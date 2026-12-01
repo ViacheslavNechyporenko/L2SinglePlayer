@@ -15,6 +15,24 @@ function Step($t) { "`n===== $t ===== $(Get-Date -Format 'HH:mm:ss')" }
 # Native tools run through cmd so their stderr never becomes a PowerShell error record.
 function Run($cmdline) { cmd /c "$cmdline 2>&1"; $script:rc = $LASTEXITCODE }
 
+# ---------- 0. What would stop the install later - said now, before anything is downloaded ----------
+# 30.11 (a user's log): no git on the PC - JDK and Ant were downloaded, then "'git' is not recognized" and a bare
+# "git clone failed with exit code 1"; the project sat in "C:\Program Files (x86)\Lineage 2\..." - a path with spaces in a
+# protected folder, while the README asks for a plain path.
+Step "Checks"
+$problems = @()
+if ($Root -match '\s') { $problems += "The project folder has a space in its path: `"$Root`". Move the whole folder to a plain path, for example C:\L2SinglePlayer or D:\L2Offline." }
+if ($Root -match '[^\x00-\x7F]') { $problems += "The project folder has non-English letters in its path: `"$Root`". Move it to a path of English letters only." }
+if ($Root -match '(?i)\\Program Files') { $problems += "The project folder is inside Program Files - Windows protects it. Move it out, for example to C:\L2SinglePlayer." }
+cmd /c "git --version >nul 2>&1"
+if ($LASTEXITCODE -ne 0) { $problems += "Git is not installed (the server core is downloaded with it). Install Git for Windows from https://git-scm.com/download/win with the default options, then run this step again." }
+if ($problems.Count -gt 0) {
+  $problems | ForEach-Object { "  - $_" }
+  throw "the install cannot go on: $($problems.Count) problem(s) above - fix them and run this step again. Nothing was downloaded."
+}
+"  git: " + (cmd /c "git --version 2>&1")
+"  folder: $Root"
+
 # ---------- 1. JDK 27 (portable, Eclipse Temurin early-access; Mobius build.xml requires source=27) ----------
 Step "JDK 27"
 $Jdk = Get-ChildItem $Tools -Directory -Filter 'jdk-27*' -ErrorAction SilentlyContinue | Select-Object -First 1

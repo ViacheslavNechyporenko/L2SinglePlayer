@@ -167,6 +167,8 @@
 - Сервер: L2J Mobius `L2J_Mobius_CT_0_Interlude` (sparse-клон в `L2J_Mobius\`), JDK 27 и Ant 1.10.15 — переносные в `tools\`.
   Сборка: `setup\01_setup.bat`. Рабочий сервер: `server\`. Запуск: `start_server.bat`.
 - БД: MariaDB 12.0 (служба, порт 3306), база `l2jmobiusinterlude`, пользователь `l2bot` (права только на эту базу).
+  Порт 3306 занят другим сервером баз — MariaDB встаёт на 3307, и серверы падают с `auth_gssapi_client`: `setup\18_db_port.bat` (правит только порт в `URL`
+  обоих `Database.ini`; откат `18_db_port_undo.bat`), STATUS «Проверенные факты».
 - LLM: llama.cpp b11972 (`llama-server`) с CUDA, `-c 8192 -np 1 -fa on -ctk q8_0 -ctv q8_0` (`llm\start_llm.bat`). Режим размышлений выключен (`/no_think`).
   R4-fix: **две модели** — чат Qwen3-4B целиком на GPU (`:8080`, слои `llm\ngl_4b.txt`, по умолчанию 99), фон (биографии, память, хроника,
   легенды, разбор смертей) Qwen3-8B на CPU (`:8081`, `--device none`, потоки `llm\threads_8b.txt`, по умолчанию 3, `--prio -1` — «ниже среднего»;
@@ -284,6 +286,10 @@
   `ServerConfig.DATAPACK_ROOT = new File(".")`, `ThreadPool.init()`, затем ItemData, SkillData, EnchantItemGroupsData, EnchantItemData, OptionData, AugmentationData. Модуль и
   распакованный GameServer.jar с major 71 → 65 **запускаются** на JDK 21 (`--enable-preview`) — для харнессов без БД этого хватает. Предметы — `new Item(objId, itemId)` +
   `setItemLocation(INVENTORY, 0, false)`; `AiBag.Context` — напрямую (Player = null). 28.11: ALL OK, 58.
+- Проверка скриптов установки без их запуска (01.12): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\SetupFilesTest.ps1` — функции `Read-L2Text`
+  (`setup\20_wizard.ps1`, чтение файла, в который пишут) и `Update-L2HostsFile` (`setup\03_client.ps1`, правка hosts байтами) берутся из скриптов разбором (функция должна
+  объявлять параметры через `param()`) и гоняются на временных файлах; настоящий hosts не трогается. 01.12: ALL OK, 19. Вечер 01.12: + `Get-L2DbUrl`
+  (`setup\05_admin.ps1`, адрес базы только из строки `URL =`, как у шагов 02, 18 и мастера) на выдуманном тексте конфига — ALL OK, 24.
 - Проверка ожидания окна NPC без игры (Core 01.12): харнесс `tools\signs_test\SignsWindowTest.java` (пакет модуля) — `AiSigns.windowStep` (клик → ожидание окна до 6 с →
   второй клик → отказ) и конструкторы `AiSigns.Stop`; без БД, KB и датапака, хватает классов модуля и ядра: `javac -d <out> -cp <классы модуля>;<классы ядра>
   tools\signs_test\SignsWindowTest.java`, `java -cp <out>;<то же> org.l2jmobius.gameserver.aibots.SignsWindowTest`. 01.12: ALL OK, 16. Окно NPC со скриптом first-talk
