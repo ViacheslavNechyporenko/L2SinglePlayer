@@ -65,6 +65,8 @@ final class AiManor
 	private static final Map<Integer, Integer> FILLED = new ConcurrentHashMap<>();
 	/** Castle id -> the day of the year a bot lord set the next period. */
 	private static final Map<Integer, Integer> LORD_SET = new ConcurrentHashMap<>();
+	/** Seed ids of the castles' production without an item template (logged once each, then skipped quietly). */
+	private static final Set<Integer> NO_TEMPLATE_SEEDS = ConcurrentHashMap.newKeySet();
 
 	private AiManor()
 	{
@@ -419,6 +421,18 @@ final class AiManor
 		final CastleManorManager manor = CastleManorManager.getInstance();
 		for (Seed s : manor.getSeedsForCastle(castle))
 		{
+			if (ItemData.getInstance().getTemplate(s.getSeedId()) == null)
+			{
+				if (NO_TEMPLATE_SEEDS.add(s.getSeedId()))
+				{
+					LOGGER.warning("AiManor: seed " + s.getSeedId() + " of castle #" + castle + " has no item template, skipped.");
+					if (dbg(me))
+					{
+						dbg(me, "seed " + s.getSeedId() + " of castle #" + castle + " has no item template, skipped");
+					}
+				}
+				continue;
+			}
 			final SeedProduction sp = manor.getSeedProduct(castle, s.getSeedId(), false);
 			if ((sp == null) || (sp.getAmount() <= 0) || s.isAlternative() || (me.getInventory().getInventoryItemCount(s.getSeedId(), -1) >= SEEDS_KEEP))
 			{

@@ -246,6 +246,19 @@
 - Mobius `build.xml` требует Java 27 (`source="27"`), Ant ≥ 1.9.10.
 - Клиентский протокол: `AllowedProtocolRevisions = 746` (`dist\game\config\Server.ini`).
 - БД: имя `l2jmobiusinterlude`; конфиги `login\config\Database.ini`, `game\config\Database.ini`; драйвер MySQL Connector/J 9.5.
+- БД не на 3306 (30.11, установка с нуля на втором ПК): порт 3306 занят другим сервером баз → установщик MariaDB 12.3.4 ставит новую на **3307**, её `mysql.exe` ходит туда сам,
+  `setup\02_database` создаёт базу и `l2bot` на 3307, а `URL` в `Database.ini` остаётся `jdbc:mysql://localhost/…` = 3306. Оба сервера падают на старте:
+  `Database: Problem initializing connection pool` ← `Unable to load authentication plugin 'auth_gssapi_client'` (чужой сервер на 3306 просит GSSAPI у любого имени, которого у него
+  нет). Проверка без пароля: вход `l2bot` с заведомо неверным паролем — на 3307 «Access denied for user 'l2bot'» (пользователь есть), на 3306 — gssapi (нет). Лечится
+  `setup\18_db_port.bat` (порт в `URL` обоих `Database.ini`, пароль не читается; откат `18_db_port_undo.bat`; лог `setup\logs\18_db_port.log`). [x] 30.11 20:45 запущен владельцем копии (`localhost` → `localhost:3307`
+  в обоих файлах); 20:46 сервер поднялся: `error0.log` пуст, `GeoEngine: Loaded 139 regions`, `AiBotManager: initialized, restored 0 bot(s)`, `Server loaded in 31 seconds`.
+- **Эталонные контрольные суммы (30.11, сняты на втором ПК; SHA-256, формат `sha256sum`) — `setup\reference\`:** `geodata_l2eola_l2d.sha256` — 139 файлов пака «L2JAcis
+  Interlude Geodata from L2Eola» (сумма от списка сумм `47432174…67629298`); `geodata_l2eola_l2j.sha256` — те же 139 после `L2dToL2j` (`3ccfac0c…29ee334e`; число блоков
+  совпало с записью 0.5); `client_key_files.sha256` — клиент из архива автора: `system\l2.exe` (491 540 байт, `790d9068…`), `engine.dll` (`508974c7…`), `core.dll`
+  (`d83449b1…`), `interface.xdat` **родной** 646 × 530 (`ee755d98…`, из `client\backups\system`; увеличенный шагом 13 — `18191b8b…`); `l2.ini` начинается с `Lineage2Ver413`.
+  Проверки по этим суммам в мастере **ещё нет** (квиз: какие файлы клиента считать «сборкой», предупреждать или запрещать). Сами клиент и геодата проектом не раздаются.
+- Свежая установка (30.11): `start_server.bat` из `setup\02_database` запускает только Login и Game — запускатель моделей `llm\start_llm.bat` он не вызывает (в отличие от
+  описанного в CLAUDE.md «Окружение»); модели — отдельным запуском `llm\start_llm.bat`. Исправлено 30.11 в `02_database`: `start_server.bat` сначала вызывает `llm\start_llm.bat`, если есть запускатель и `llm\bin\llama-server.exe` (раздел «Мастер установки»).
 - Логин-сервер: порт 2106, `AutoCreateAccounts = True`. Gameserver ↔ login: 127.0.0.1:9014.
 - Геодата: `GeoEngine.ini` → `GeoDataPath = ./data/geodata/`, `PathFinding = 2`; файлов геодаты в сборке нет.
 - Первый старт: `server\game\log\java0.log` — `GeoEngine: Loaded 0 regions`, `Pathfinding is disabled` (нет геодаты), единственный WARNING — нет папки `data\buylists\custom` (безвредно).

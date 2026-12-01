@@ -75,8 +75,15 @@ try {
   # ---------- 4. start_llm.bat ----------
   $srvArgs = "-m `"%~dp0models\$ModelFile`" --host 127.0.0.1 --port $Port -c 4096 -ngl 99 --jinja -t 6"
   $bat = "@echo off`r`ntitle L2 LLM (llama-server :$Port)`r`n`"%~dp0bin\llama-server.exe`" $srvArgs`r`npause`r`n"
-  [IO.File]::WriteAllText((Join-Path $Llm 'start_llm.bat'), $bat, [Text.Encoding]::ASCII)
-  Log "`nWrote llm\start_llm.bat: llama-server $srvArgs"
+  # 30.11: the repository ships llm\start_llm.bat - the launcher of both models in their own windows (run_4b.bat / run_8b.bat).
+  # This step used to overwrite it with the one-model line above. It is written only when there is no launcher at all.
+  $launcher = Join-Path $Llm 'start_llm.bat'
+  if (Test-Path $launcher) {
+    Log "`nllm\start_llm.bat is already there - kept (the launcher of the models; delete it to get the one-model line written here)."
+  } else {
+    [IO.File]::WriteAllText($launcher, $bat, [Text.Encoding]::ASCII)
+    Log "`nWrote llm\start_llm.bat: llama-server $srvArgs"
+  }
 
   # ---------- 5. Self-test ----------
   Log "`n== 5. Self-test =="

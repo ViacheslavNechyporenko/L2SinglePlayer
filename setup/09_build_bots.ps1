@@ -29,6 +29,9 @@ try {
   # 1. Server must be stopped
   $running = Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -match 'GameServer\.jar|LoginServer\.jar' }
   if ($running) { throw "Server is running (java pid $($running.ProcessId -join ', ')). Close the Login and Game server windows and run again." }
+  # 30.11 (install from scratch on a second PC): without server\ step 6 below created server\libs and server\game\data\aibots, and
+  # setup\02_database then found "server\game" and did not unpack the real server. Nothing is touched before the server is there.
+  if (-not (Test-Path (Join-Path $Server 'game\config'))) { throw "server\ is not unpacked yet - run setup\02_database.bat first (it unpacks the server and creates the database), then this step." }
 
   # 2. Sources
   Log "`n== 2. Copy bot sources =="

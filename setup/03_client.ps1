@@ -13,6 +13,43 @@ $Names   = @('l2authd.lineage2.com', 'l2testauthd.lineage2.com')
 function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
 Set-Content -Path $LogFile -Value "03_client $(Get-Date)" -Encoding UTF8
 
+# Rewrites a hosts file: drops the lines with $marker, and (unless $removeOnly) adds "127.0.0.1 <name> <marker>" for every name.
+# 01.12: read and written as bytes through .NET, not Get-Content / Set-Content - on a second PC Set-Content ended in "Stream was
+# not readable" while running as administrator, and the same step passed on the next run (the file was held for a moment). The
+# bytes of every other line stay as they were (Latin-1 keeps any byte), a copy goes to $backupDir before the write, the write is
+# tried several times, and a failure names the stage and the kind of the error. Checked by tools\setup_test\HostsFileTest.ps1.
+function Update-L2HostsFile {
+  param($file, $hostNames, $marker, [bool]$removeOnly, $backupDir)
+  $stage = 'read hosts'
+  try {
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    $bytes = [IO.File]::ReadAllBytes($file)
+    $skip = if (($bytes.Length -ge 3) -and ($bytes[0] -eq 0xEF) -and ($bytes[1] -eq 0xBB) -and ($bytes[2] -eq 0xBF)) { 3 } else { 0 }
+    $lines = @($latin.GetString($bytes, $skip, $bytes.Length - $skip) -split "`r?`n")
+    $kept  = @($lines | Where-Object { $_ -notmatch [regex]::Escape($marker) })
+    while (($kept.Count -gt 0) -and ($kept[$kept.Count - 1].Trim() -eq '')) { $kept = @($kept | Select-Object -First ($kept.Count - 1)) }
+    $final = if ($removeOnly) { $kept } else { $kept + @($hostNames | ForEach-Object { "127.0.0.1 $_ $marker" }) }
+    $stage = 'copy hosts to the logs folder'
+    $backup = Join-Path $backupDir ("hosts_before_" + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.txt')
+    [IO.File]::WriteAllBytes($backup, $bytes)
+    Log "hosts: $($lines.Count) line(s); copy of the file as it was: $backup"
+    $stage = 'write hosts'
+    $out = $latin.GetBytes((($final -join "`r`n") + "`r`n"))
+    $written = $false
+    for ($attempt = 1; ($attempt -le 5) -and (-not $written); $attempt++) {
+      try { [IO.File]::WriteAllBytes($file, $out); $written = $true }
+      catch {
+        if ($attempt -eq 5) { throw }
+        Log "hosts is busy (attempt $attempt of 5: $($_.Exception.GetBaseException().GetType().Name)) - waiting a second."
+        Start-Sleep -Seconds 1
+      }
+    }
+  } catch {
+    $cause = $_.Exception.GetBaseException()
+    throw "hosts file, stage '$stage': $($cause.GetType().Name) - $($cause.Message)"
+  }
+}
+
 try {
   # 1. Client check
   Log "`n== 1. Client folder =="
@@ -44,21 +81,15 @@ try {
     $hf.Attributes = $hf.Attributes -bxor [IO.FileAttributes]::ReadOnly
     Log "Removed ReadOnly attribute from hosts."
   }
-  $lines = Get-Content $Hosts -ErrorAction Stop
-  $kept  = $lines | Where-Object { $_ -notmatch [regex]::Escape($Marker) }
-  if ($Remove) {
-    Set-Content -Path $Hosts -Value $kept -Encoding ASCII -ErrorAction Stop
-    Log "Removed L2_Bot_Build entries from hosts."
-  } else {
-    $add = $Names | ForEach-Object { "127.0.0.1 $_ $Marker" }
-    Set-Content -Path $Hosts -Value ($kept + $add) -Encoding ASCII -ErrorAction Stop
-    Log "Hosts now maps to 127.0.0.1: $($Names -join ', ')"
-  }
+  Update-L2HostsFile $Hosts $Names $Marker ([bool]$Remove) (Join-Path $PSScriptRoot 'logs')
+  if ($Remove) { Log "Removed L2_Bot_Build entries from hosts." }
+  else { Log "Hosts now maps to 127.0.0.1: $($Names -join ', ')" }
   ipconfig /flushdns | Out-Null
   $r = Resolve-DnsName 'l2authd.lineage2.com' -ErrorAction SilentlyContinue | Select-Object -First 1
   Log "l2authd.lineage2.com resolves to: $($r.IPAddress)"
   Log "`nSETUP 03 FINISHED"
 } catch {
   Log "`nSETUP 03 FAILED: $($_.Exception.Message)"
-  Log "If 'Access denied' while running as administrator: antivirus (Windows Defender / other) protects the hosts file. See Claude's instructions."
+  Log "If it says UnauthorizedAccessException or IOException while 'Running as administrator: True': an antivirus or Windows Security protects the hosts file, or another program holds it. Run the step once more; if it fails again - allow changes to the hosts file in the antivirus, or add by hand (Notepad as administrator, $Hosts) the lines:"
+  foreach ($hostName in $Names) { Log "  127.0.0.1 $hostName $Marker" }
 }

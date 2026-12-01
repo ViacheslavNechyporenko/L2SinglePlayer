@@ -70,10 +70,56 @@ final class AiSigns
 	/** Stones worth less (points) are not carried to the priest. */
 	private static final int MIN_CONTRIBUTION = 30;
 	private static final int TALK_DISTANCE = 180;
+	/** Milliseconds a clicked NPC's window is waited for (the same as AiErrand.TALK_WAIT_MS; a bot tick is ~3 s). */
+	static final long WINDOW_WAIT_MS = 6000L;
+	/** Clicks (count) on one NPC before the stop gives up: the first one may be lost (a fight broke the job, the bot was casting). */
+	static final int WINDOW_CLICKS = 2;
 
-	/** One NPC of a job: which, what to do there (the result sentence, {@code null} = nothing done). */
-	record Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act)
+	/**
+	 * One NPC of a job: which, what to do there (the result sentence, {@code null} = nothing done). {@code window}: the act presses a
+	 * button of the NPC's window, so the window must have come (scripts answer a click async, a moment later) before acting.
+	 */
+	record Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act, boolean window)
 	{
+		/** A stop that acts by a direct call - no window needed. */
+		Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act)
+		{
+			this(npcName, npc, act, false);
+		}
+	}
+
+	/** What a window stop does on this tick. */
+	enum WindowStep
+	{
+		/** Click the NPC (first time, or once more after the wait ran out). */
+		CLICK,
+		/** Clicked, the window has not come yet - wait for the next tick. */
+		WAIT,
+		/** The window of this NPC came after the click - act. */
+		ACT,
+		/** Clicked {@value #WINDOW_CLICKS} times, no window - give the stop up. */
+		FAIL
+	}
+
+	/**
+	 * The window stop's decision, pure (no core, no clock): {@code clickedAt} 0 = not clicked yet (a window from before our click is not
+	 * trusted), {@code windowHere} = the window of this NPC came at or after {@code clickedAt}.
+	 */
+	static WindowStep windowStep(long now, long clickedAt, int clicks, boolean windowHere)
+	{
+		if (clickedAt == 0)
+		{
+			return WindowStep.CLICK;
+		}
+		if (windowHere)
+		{
+			return WindowStep.ACT;
+		}
+		if ((now - clickedAt) <= WINDOW_WAIT_MS)
+		{
+			return WindowStep.WAIT;
+		}
+		return clicks < WINDOW_CLICKS ? WindowStep.CLICK : WindowStep.FAIL;
 	}
 
 	static final class Job
@@ -85,11 +131,24 @@ final class AiSigns
 		AiErrand errand;
 		long started = System.currentTimeMillis();
 		long stopStarted = System.currentTimeMillis();
+		/** When the current window stop's NPC was clicked last (0 = not clicked yet). */
+		long clickedAt;
+		/** Clicks on the current window stop's NPC. */
+		int clicks;
 		final List<String> done = new ArrayList<>();
 
 		Job(String what)
 		{
 			this.what = what;
+		}
+
+		/** The current stop is over: the next one starts its clock, its clicks from zero. */
+		private void nextStop(long now)
+		{
+			stops.poll();
+			stopStarted = now;
+			clickedAt = 0;
+			clicks = 0;
 		}
 	}
 
@@ -341,16 +400,14 @@ final class AiSigns
 		}
 		if ((now - job.stopStarted) > JOB_TIMEOUT_MS)
 		{
-			job.stops.poll();
-			job.stopStarted = now;
+			job.nextStop(now);
 			job.done.add("не дошёл до " + stop.npcName());
 			return true;
 		}
 		final Npc npc = AiSocial.findNpc(me, TOWN_RANGE, stop.npc());
 		if (npc == null)
 		{
-			job.stops.poll();
-			job.stopStarted = now;
+			job.nextStop(now);
 			job.done.add("не нашёл " + stop.npcName() + " в этом городе");
 			return true;
 		}
@@ -358,18 +415,64 @@ final class AiSigns
 		{
 			if (bot.getMove().goNpc(npc, TALK_DISTANCE - 60, "идёт к " + npc.getName() + " (" + job.what + ")") == AiMove.Result.BLOCKED)
 			{
-				job.stops.poll();
-				job.stopStarted = now;
+				job.nextStop(now);
 				job.done.add("не смог подойти к " + npc.getName());
 			}
 			return true;
 		}
 		me.stopMove(null);
-		final String why = AiAct.click(bot, npc); // The NPC's window opens like a player's (the priest remembers the visitor).
-		String out = why == null ? stop.act().apply(me, npc) : null;
-		AiAct.closeDialog(bot);
-		job.stops.poll();
-		job.stopStarted = now;
+		if (!stop.window())
+		{
+			final String why = AiAct.click(bot, npc); // The NPC's window opens like a player's (the priest remembers the visitor).
+			final String out = why == null ? stop.act().apply(me, npc) : null;
+			AiAct.closeDialog(bot);
+			finishStop(bot, job, stop, npc, now, out, why);
+			return true;
+		}
+		// The act presses a button of the window: it comes async (the script's first-talk), so wait for it on the next ticks, like a player.
+		final AiAct.Dialog dialog = job.clickedAt > 0 ? AiAct.dialogSince(bot, job.clickedAt) : null;
+		final boolean windowHere = (dialog != null) && (dialog.npcObjectId() == npc.getObjectId());
+		switch (windowStep(System.currentTimeMillis(), job.clickedAt, job.clicks, windowHere))
+		{
+			case CLICK:
+			{
+				AiAct.closeDialog(bot); // An old window is not the answer to this click.
+				job.clickedAt = System.currentTimeMillis(); // Before the click: the window may come in the same millisecond.
+				job.clicks++;
+				final String why = AiAct.click(bot, npc);
+				if (why != null)
+				{
+					finishStop(bot, job, stop, npc, now, null, why);
+				}
+				else if (dbg(bot))
+				{
+					dbg(bot, "CLICK " + npc.getName() + ": waiting for the window (click " + job.clicks + ")");
+				}
+				return true;
+			}
+			case WAIT:
+			{
+				return true;
+			}
+			case ACT:
+			{
+				final String out = stop.act().apply(me, npc);
+				AiAct.closeDialog(bot);
+				finishStop(bot, job, stop, npc, now, out, null);
+				return true;
+			}
+			default: // FAIL
+			{
+				finishStop(bot, job, stop, npc, now, npc.getName() + " не ответил (окно не пришло)", null);
+				return true;
+			}
+		}
+	}
+
+	/** The stop is over with {@code out} (the result sentence, {@code null} = nothing done) or {@code why} (the click was refused). */
+	private static void finishStop(AiBot bot, Job job, Stop stop, Npc npc, long now, String out, String why)
+	{
+		job.nextStop(now);
 		if (out != null)
 		{
 			job.done.add(out);
@@ -378,7 +481,6 @@ final class AiSigns
 		{
 			dbg(bot, "STOP " + stop.npcName() + " (" + npc.getName() + "): " + (out == null ? (why == null ? "nothing to do" : why) : out));
 		}
-		return true;
 	}
 
 	private static boolean end(AiBot bot, State st, Job job, String failure)
@@ -511,7 +613,7 @@ final class AiSigns
 			return null; // No guide in this town (a village): next town visit.
 		}
 		final Job j = new Job("в подземелье Семи Печатей: " + d.name());
-		j.stops.add(new Stop(d.necro() ? "Necropolis Guide" : "Catacomb Guide", n -> n.getId() == guide, (p, npc) -> enter(bot, p, d, zone)));
+		j.stops.add(new Stop(d.necro() ? "Necropolis Guide" : "Catacomb Guide", n -> n.getId() == guide, (p, npc) -> enter(bot, p, d, zone), true));
 		return j;
 	}
 
