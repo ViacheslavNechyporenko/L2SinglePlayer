@@ -99,6 +99,7 @@ https://drive.google.com/drive/folders/1g_OtRPjrKv1SXJWtq9x5B-hO7ILE1eeQ?usp=sha
 | `12_l2db_import.bat` | Обновляет базу квестов с l2db.ru (нужен Python 3, ~12 мин; готовая версия уже лежит в `kb\`) |
 | `17_report.bat` | Собирает отчёт по логам за последние часы — пригодится, если пишете о баге |
 | `03b_unlock_client.bat` | Освобождает файлы клиента, если их держат зависшие процессы или GameGuard |
+| `22_client_fire_dll.bat` | Лечит вылет клиента в Forgotten Temple (см. «Частые проблемы»); `-Check` — только проверить (`_undo` — откат) |
 | `04_kb_export.bat`, `07_external_toolkit.bat` | Для разработки, игрокам не нужны |
 
 ---
@@ -111,6 +112,10 @@ https://drive.google.com/drive/folders/1g_OtRPjrKv1SXJWtq9x5B-hO7ILE1eeQ?usp=sha
 - **Боты застревают в стенах**: не установлена геодата (шаг 4).
 - **`09_build_bots` отказывается работать**: остановите Login- и Game-сервер.
 - **Клиент не подключается**: проверьте, что шаг 8 прошёл успешно и сервер запущен.
+- **Клиент вылетает при входе в Forgotten Temple и потом при каждом входе персонажа** (`Can't bind to native class Fire.FractalTexture`): в `client\system\` нет `nosleep.dll`,
+  а `client\system\Fire.dll` без него не загружается. Закройте игру и запустите `setup\22_client_fire_dll.bat` — он убирает из `Fire.dll` ссылку на `nosleep.dll`
+  (оригинал — в `client\backups\fire_dll\`, откат — `22_client_fire_dll_undo.bat`). Другой способ, если у вас есть `client\backups\system\nosleep.dll`: скопировать его в
+  `client\system\` (это заплатка FPS; антивирус может удалить её снова).
 
 Не получилось? Приходите в Telegram: **[t.me/L2SinglePlayer](https://t.me/L2SinglePlayer)**. Пожалуйста, приложите отчёт из `setup\17_report.bat`.
 

@@ -274,6 +274,11 @@
   texBackBottom 646 × 482 (y 48, `board_back2`, Normal), btnBookmark 66 × 21 (574, 25), HtmlViewer «BBS» 633 × 474 (8, 51), TabCtrl 538 × 23 (12, 25). `WindowsInfo.ini` [BoardWnd] хранит только posX/posY.
 - Клиент (07.11f): текстуры `client\systextures\*.utx` — Lineage2Ver121 = XOR одним байтом (ключ = 1-й байт после заголовка ^ 0xC1), пакет UE2 ver 123 / lic 27, текстуры DXT3. Есть `l2ui.HTML.SquareGray/SquareBlack/SquareBlank/SquareWhite`
   (8 × 8; SquareGray — (63,62,63) альфа 204), `Icon.etc_i.NOIMAGE`; `board_back2` — 1024 × 512, нарисовано 646 × 482.
+- Клиент (2026-12-01, баг #2): `client\system\Fire.dll` (319 488 байт, sha256 `ad75c6bc…`) статически импортирует `nosleep.dll` (одна `DllEntryPoint`, код её не вызывает —
+  импорт вписан ради загрузки заплатки FPS, таблица импорта — в хвосте секции `.reloc`); в `client\system` его нет (копия — `client\backups\system`), поэтому `Fire.dll` не грузится и нативные классы `Fire`
+  (`WetTexture`, `WaterTexture`, `FractalTexture`, `IceTexture`) не связываются — вылет в Forgotten Temple (`maps\18_23.unr`, единственная из 157 карт с `WetTexture`).
+  Карты — `Lineage2Ver111` (XOR 0xAC), пакет UE2 после 28 байт заголовка. В `client\system` против `client\backups\system` нет ещё `lineageenv.dll` / `.u`, `orc.dll`,
+  `clientdata.dat`. Лечение — `setup\22_client_fire_dll` (ADR-0007).
 - Датапак (07.11f): родные страницы доски `html/CommunityBoard/*.html` — ширина 630; кнопки-иконки 32 × 32 — `value=" "` (`Custom/buffer/main.html`). Самая длинная иконка предмета — 44 знака.
 
 ## Проверенные API
@@ -604,6 +609,9 @@
 - Орк-мистик (StartingClass/OrcMystic.xml): первые атакующие заклинания (Chill Flame 1100 и др.) — с 7 ур.; до этого бьёт рукой.
 
 ## Журнал решений
+- 2026-12-01 — баг #2, вылет клиента в Forgotten Temple (PR, квиз владельца копии): из `client\system\Fire.dll` убирается импорт отсутствующего `nosleep.dll` шагом
+  `setup\22_client_fire_dll` с бэкапом и откатом — чужой код не запускается и папка бэкапов не нужна; возврат `nosleep.dll` — только ручной совет в README; отдельный PR;
+  проверка `-Check` в мастере установки — следующей правкой PR установки; репортёру — ответ с причиной и ручным лечением (ADR-0007).
 - 2026-11-28 — Core 28.11b (квиз по разбору лаборатории 28.11): цель 61+ в C без B-частей — оставить «сразу A»; сумка — только полезное: спеллбуки и расходники не по
   уровню — NPC, лайфстоуны — в своё оружие (ловить полезный скилл), лишние — Рынок, незнакомое — склад, клан-яйца / Lunargent / Moonstone Shard — Рынок; заточка оружия,
   шмота и бижи до +6, сгоревшее — замена со склада / покупка / крафт / клан. Без ответа (взято по умолчанию): защиты от полной сумки — все три; лабораторию — с нуля.
@@ -3199,7 +3207,31 @@ Braid 36 …). Лаборатория: CRAFT 0, WEAR 0, FARM 1, CRAFT_BUY — о
 сумок («bag N stacks» в EQUIP) < 200; SHOP «sold Spellbook…/Life Stone…»; WH «ROOM: deposited…»; CRAFT_BUY → CRAFT SUCCESS вещи B; ENCHANT «-> +N», «FAILED -
 crystallized» и замена; SMITH «AUGMENT … USEFUL»; лаборатория CRAFT / WEAR > 0. В игре: у ботов оружие с «+N» и свечением ЛС, на Рынке — лайфстоуны и свитки.
 
+### Клиент 01.12 — баг #2: вылет в Forgotten Temple, `Fire.dll` без `nosleep.dll` (PR `fix/client-fire-dll`) [x] после шага 22 в храме без вылета (владелец копии, 01.12)
+Правка пришла pull request'ом (копия ShiZa039, сессия Claude 01.12); решение и альтернативы — `docs\adr\ADR-0007-client-fire-dll.md`, кратко — `docs\CHANGELOG.md`.
+**Баг** (Priority medium, Severity medium): вход в Forgotten Temple — вылет `Can't bind to native class Fire.FractalTexture` (стек: `SpriteEmitter 18_23.SpriteEmitter71` →
+`WetTexture` → `WaterTexture` → `FractalTexture` ← `UGameEngine::LoadTeleportMap`), затем вылет при каждом входе персонажа; обход — подменить `maps\18_23.unr`, войти, телепорт.
+**Причина** — STATUS «Проверенные факты», «Клиент (2026-12-01, баг #2)»: `Fire.dll` требует отсутствующий `nosleep.dll` и не грузится; карта целая.
+**Квиз (01.12):** чинить патчем `Fire.dll` (убрать импорт `nosleep.dll`), а не возвратом `nosleep.dll` (чужой код, правит `Core.dll` в памяти; нужна папка бэкапов) —
+возврат остаётся ручным советом в README; отдельный PR от `origin/main`; проверка `-Check` в мастере установки — позже, в PR установки; репортёру — ответ с причиной.
+- [~] **Шаг `setup\22_client_fire_dll`** (`.bat` / `.ps1`, откат `_undo.bat`): разбор PE, отказ при не PE32 / i386, bound import, двойном импорте, ссылке на слот функции
+  `nosleep.dll` вне таблиц импорта; ничего не меняет, если импорта нет или `nosleep.dll` лежит в `client\system`; бэкап `client\backups\fire_dll\Fire.dll` один раз,
+  сверка по sha256 (бэкап другого файла — отказ); запись → перечитывание → проверка импортов, сбой — оригинал из памяти обратно; `-Undo` — только если файл отличается от бэкапа лишь таблицей импорта; `-Check` — одно состояние (`NEEDS STEP 22` /
+  `OK nosleep present` / `OK patched by step 22` / `OK no nosleep import`); `-ClientDir`, `-LogFile` — для харнесса. Отказ при запущенном `L2.exe` из этой папки клиента.
+- Харнесс `tools\client_fire_test\ClientFireTest.ps1` (`-FireDll <client>\system\Fire.dll`; без клиента или без 32-битной проверки — `NOT EVALUATED`, код 2): **ALL OK, 47**, в том числе загрузка
+  в 32-битном процессе — оригинал `ERROR 126`, пропатченная копия `LOADED`. `-Check` на клиенте копии — `NEEDS STEP 22`.
+- [x] **Проверка в игре (01.12, владелец копии):** `-Check` → `NEEDS STEP 22`; 17:04:57 `22_client_fire_dll.bat` → `SETUP 22 FINISHED` (`setup\logs\22_client_fire_dll.log`:
+  sha256 `ad75c6bc…` → `70e56e3d…`, каталог импорта 100 → 80, бэкап в `client\backups\fire_dll`); затем Forgotten Temple (-53001, 191425, -3568; `//move_to` или
+  Gludin → Richlin 30320, 1000 адены) — «бегаю, не вылетаю». До шага на исходном `Fire.dll` вылет при входе в храм владелец воспроизвёл (окно ошибки; файла лога
+  клиент не пишет — после вылета в `client` новых файлов нет).
+- [ ] Открыто: в `client\system` нет и `lineageenv.dll` / `.u`, `orc.dll`, `clientdata.dat` (есть в `client\backups\system`) — ссылок на `LineageEnv` в пакетах
+  `Lineage2Ver111` нет, текстуры `Lineage2Ver121` не разбирались; эффекты `LineageEffectMeshes` (`WaterTexture`) и `LineageEffectsStaticmeshes` (`IceTexture`) до шага 22,
+  вероятно, тоже роняли клиент — не проверено.
+- [ ] Мастер установки: шаг клиента читает `22_client_fire_dll.ps1 -Check` (PR установки, после слияния этого PR).
+
 ## Следующая сессия
+0. **Проверка бага #2 (вылет в Forgotten Temple)** — раздел «Клиент 01.12»: воспроизвести вылет, шаг 22, вход в храм. Задача для нового диалога: «Проект L2 боты. Прочитай
+   CLAUDE.md и docs/STATUS.md. Задача: итог проверки шага 22 по setup\logs\22_client_fire_dll.log и словам владельца».
 0. **Проверка Core 28.11b (сумка, заточка, лайфстоуны, замена сгоревшего) — лаборатория с нуля** (раздел «Core 28.11b», «Проверка»): сборка 09 → `//aibot craftlab end
    confirm` → `//aibot craftlab start` → 1–2 ч. Задача для нового диалога: «Проект L2 боты. Прочитай CLAUDE.md и docs/STATUS.md. Задача: разбор лаборатории Core 28.11b
    по craftlab_report.txt, craftlab.log и debug.log (сумки, крафт B, заточка, ЛС)». Если A-цели основных ботов 61+ так и не сдвинутся — квиз по Majestic-сету (кристаллы /
