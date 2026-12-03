@@ -43,7 +43,8 @@
    `AiMeet.java` (Core 06.11e: встреча двух ботов — идут навстречу, бой и помощь по дороге, трейд вне боя) ядро не вызывает — геттеры Player, ходьба `AiMove`, бой `AiBot.fightBack`/`AiCombat.engage`,
    трейд `AiSocial.giveAdena`. «Моб бьёт X» — только `AiBot.victimOf/onMe` (у моба ближнего боя `getTarget()` пуст, жертва — `getAI().getAttackTarget()`).
    `AiBehavior.java` (Core 06.11b: навыки ИИ — программа из действий игрока) ядро не вызывает — геттеры Player/Creature, действия через `AiAct`/`AiMove`/`AiSocial`/`AiBot`.
-   `AiGroup.java` (Фаза 2: группы ботов, доска LFG, контракт и торг) и `AiBuffs.java` (Фаза 2: рынок бафов, сделки с игроками) ядро не вызывают — геттеры Player/Party/Skill/BuffInfo;
+   `AiGroup.java` (Фаза 2: группы ботов, доска LFG, контракт и торг) и `AiBuffs.java` (Фаза 2: рынок бафов, сделки с игроками) ядро не вызывают — геттеры Player/Party/Skill/BuffInfo
+   (Core 02.12: замер эффектов `watchEffects` — только чтение `World.getVisibleObjectsInRange` и геттеры Creature, строки debug `EFFECT`);
    пати через `AiSocial` (`acceptPartyInvite`, `leaveParty`, `setLeader`, `giveAdena`, `giveItem`), касты через `AiCombat.castBuff`, дорога через `AiErrand`. Цены, торг, подбор — только код (модель — слова).
    Бафы 2 ч — `EnableModifySkillDuration`/`SkillDurationList` в Player.ini (`10_server_rules` шаг 7), XML скиллов не править; Core 15.11f — и сонги / денсы, пророчества, Victory / Magnus (125 скиллов).
    Живой игрок — баффер идёт к нему сам (`AiBuffs.freeForPlayer` / `wayTo` / `PlayerDeal.comeTo`), спот-офферов нет.
@@ -57,9 +58,15 @@
    `ItemContainer#transferItem` под одним замком, оффлайн-сторона `OfflineBox` — строки БД, крючок H8 `loginGate`) и `AiBazaarBoard.java` (страницы Рынка на доске, `_bbsmarket`) — тело, ядро разрешено.
    `AiBazaarBot.java` (бот на Рынке, чат WTS/WTB/WTT, торг о лоте) ядро не вызывает — только `AiBazaar`, `AiSocial`, геттеры Player.
    `AiMemory.java`, `AiCareer.java`, `AiLife.java` только читают состояние Player (геттеры). Остальные файлы работают только через их методы.
-   Core 28.11b: `AiBag.java` (что держит сумка: лайфстоуны, свитки, спеллбуки, старые заряды, незнакомое) — логика, только геттеры Player / Item / ItemTemplate;
+   Core 28.11b: `AiBag.java` (что держит сумка: лайфстоуны, свитки, спеллбуки, старые заряды, незнакомое; Core 01.12c — ячейки сумки: `roomFor` / `roomToTake` перед
+   выдачей, срочная разгрузка) — логика, только геттеры Player / Item / ItemTemplate и справочник `ItemData#getTemplate` (только чтение, как в `AiBazaarBot`);
    `AiEnchant.java` (заточка надетого до +6 как `RequestEnchantItem`, лайфстоун в оружие у кузнеца как `RequestRefine` / `RequestRefineCancel`) — тело, ядро разрешено.
    ARCHITECTURE 18zv.
+   Core 30.11: `AiConflict.java` (стоит ли продолжать конфликт: журнал сторон, 2 смерти за 30 мин или 20 мин вражды — уступить и уйти на час, перемирие, перевес в варе;
+   свободны только 70+ с оружием A / S) — логика, ядро не вызывает: геттеры Player, `World.getPlayer`, действия через `AiHunt` (`avoidPlace`, `endRevenge`) и `AiRival`
+   (`dropRevenge`). Смерть от игрока в `AiCoach` не идёт (`AiHunt.onDeath`). ARCHITECTURE 18zw.
+   Core 30.11c: `AiNames.java` (имена ботов по народу и полу: слоги, срединный слог вместо цифр, пол вместе с именем) — данные и логика, ядро не вызывает; свободно ли имя,
+   проверяет `AiBotManager.randomName(baseClassId)`. Харнесс `tools\names_test\NamesTest.java` (хватает классов модуля; 30.11: ALL OK, 77).
    Core 18.11: `AiDossier.java` (досье — прошлое бота из `kb\bio_library.json`, родня, память по кускам) ядро не вызывает — только данные персон;
    библиотеку правят в `kb\tools\bio_lib_races.py` / `bio_lib_common.py` и собирают `python kb\tools\gen_bio_library.py` (проверяет разметку).
    Core 18.11c (кланы): тело, ядро разрешено — `AiClanCore.java` (все вызовы клановой системы: создание, члены, ранги, склад клана, уровни, клан-скиллы,
@@ -93,8 +100,9 @@
    `AiTacticsPlan.java` (планы классов из `kb\class_tactics.json`), `AiTacticsKite.java` (дистанция, кайт, укрытие), `AiTacticsSupport.java` (хилы,
    бафферы, нырок Овера). `kb\class_tactics.json` пишет `python kb\tools\gen_class_tactics.py kb`; правки руками — без сборки. ARCHITECTURE 18zh.
    Core 19.11b (Семь Печатей, манор): `AiSignsRules.java` — public, только логика (правила доступа в подземелья, список подземелий; им пользуется скрипт
-   датапака `src\datapack\scripts\custom\SevenSignsGuides`); тела, ядро разрешено — `AiSigns.java` (городские дела, выходы в подземелья, смена
-   периода ГМом через хук H9), `AiSignsTrade.java` (AA: Mammon, жрец, Рынок), `AiMultisell.java` (мультиселл бота как MultiSellChoose),
+   датапака `src\datapack\scripts\custom\SevenSignsGuides`); тела, ядро разрешено — `AiSigns.java` (городские дела, смена периода ГМом через хук H9),
+   `AiSignsDungeon.java` (Core 01.12b: выходы в подземелья — выбор по рабочему уровню, баф перед выходом, вход через гида, единый конец выхода `endOuting`;
+   `Player#setIn7sDungeon`), `AiSignsTrade.java` (AA: Mammon, жрец, Рынок), `AiMultisell.java` (мультиселл бота как MultiSellChoose),
    `AiFestival.java` (Фестиваль Тьмы), `AiManor.java` (манор замков, посев / сбор, Manor Manager). Гиды 50130 / 50131 и спавны Mammon — оверлей
    датапака (setup 10). ARCHITECTURE 18zg.
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
@@ -131,6 +139,11 @@
 
 1. Таблицы — не глубже 2 уровней; ни одной пустой ячейки (`&nbsp;`); нет таблиц без строк и строк без ячеек; у `<button>` непустой `value` (иконка — `value=" "`).
    Нарушение — вылет клиента (GPF в `NCHtmlTable::Align`, Core 07.11f). Длинная страница режется только по целой строке с закрытием тегов (`AiPanel.finish`).
+3. Core 30.11b: `bgcolor` у таблиц не использовать нигде (клиент рисует светло-серую полупрозрачную полосу любого цвета) — блоки делит линия `<img src="L2UI.SquareGray" width=W height=1>`
+   (`AiPanel.line`). Кнопка объявляется в **родном размере текстуры** — клиент её не растягивает: `smallbutton1` 49 × 23, `smallbutton2` 66 × 21, `bigbutton` 96 × 23,
+   `bigbutton3` 136 × 23 (измерено по `client\systextures\L2UI_CH3.utx`); текстура выбирается по длине подписи — `AiPanel.face(label)` (≤ 3 / ≤ 10 / ≤ 15 / длиннее), в скриптах
+   датапака — своя копия `face`. Ячейка с кнопкой не уже кнопки. Проверка без игры: `python tools\html_layout_test\check_layout.py` (30.11: 105 файлов, 209 проверок, 0 проблем;
+   на дереве до правки — 113).
 2. Ширина: родная доска клиента — HTML-область 633 px (страницы 620–630), большая доска `setup\13_board_window` — 987 px (панель 950). Текстуры — только те, что есть в клиенте
    (имена проверяются по `client\systextures\*.utx`, см. STATUS «Проверенные факты»).
 
@@ -167,6 +180,8 @@
 - Сервер: L2J Mobius `L2J_Mobius_CT_0_Interlude` (sparse-клон в `L2J_Mobius\`), JDK 27 и Ant 1.10.15 — переносные в `tools\`.
   Сборка: `setup\01_setup.bat`. Рабочий сервер: `server\`. Запуск: `start_server.bat`.
 - БД: MariaDB 12.0 (служба, порт 3306), база `l2jmobiusinterlude`, пользователь `l2bot` (права только на эту базу).
+  Порт 3306 занят другим сервером баз — MariaDB встаёт на 3307, и серверы падают с `auth_gssapi_client`: `setup\18_db_port.bat` (правит только порт в `URL`
+  обоих `Database.ini`; откат `18_db_port_undo.bat`), STATUS «Проверенные факты».
 - LLM: llama.cpp b11972 (`llama-server`) с CUDA, `-c 8192 -np 1 -fa on -ctk q8_0 -ctv q8_0` (`llm\start_llm.bat`). Режим размышлений выключен (`/no_think`).
   R4-fix: **две модели** — чат Qwen3-4B целиком на GPU (`:8080`, слои `llm\ngl_4b.txt`, по умолчанию 99), фон (биографии, память, хроника,
   легенды, разбор смертей) Qwen3-8B на CPU (`:8081`, `--device none`, потоки `llm\threads_8b.txt`, по умолчанию 3, `--prio -1` — «ниже среднего»;
@@ -187,7 +202,8 @@
   Чат — агент с инструментами (ARCHITECTURE 16): база знаний `AiKb` из `kb\*.json`, веб-поиск `AiWeb` (DuckDuckGo из Java на ПК пользователя; из облака сайты недоступны).
   Настройки агента: `server\game\data\aibots\agent.ini`, сленг: `synonyms.txt` (создаются сервером при первом старте).
 - Клиент: оригинальный Interlude (протокол 746) в `client\`, перенаправление через `hosts` (`setup\03_client`). Окно доски Alt+B увеличивает `setup\13_board_window` (9 чисел BoardWnd в
-  `client\system\interface.xdat`, 1000 × 760, проверка смещений, откат `13_board_window_undo`; ARCHITECTURE 18p).
+  `client\system\interface.xdat`, 1000 × 760, проверка смещений, откат `13_board_window_undo`; ARCHITECTURE 18p). Вылет в Forgotten Temple (`Fire.dll` требует отсутствующий
+  `nosleep.dll`) лечит `setup\22_client_fire_dll` (убирает этот импорт, бэкап `client\backups\fire_dll`, откат `_undo`, `-Check` — только проверить; ADR-0007).
 - У Claude нет терминала на компьютере пользователя: собирать и запускать сервер может только пользователь.
 - Сборка в облаке: распаковать исходники ядра из git-паков (см. ниже), `javac --release 21 --enable-preview` против `java/` + `dist/libs/*.jar` (без `*-sources.jar` — иначе javac компилирует их и падает на HikariCP)
   (GameServer.jar собран JDK 27 — class 71, javac 21 его не читает). Логику без игры проверять харнессами (KB на реальных `kb\*.json`, имитация llama-server на :8080).
@@ -284,6 +300,58 @@
   `ServerConfig.DATAPACK_ROOT = new File(".")`, `ThreadPool.init()`, затем ItemData, SkillData, EnchantItemGroupsData, EnchantItemData, OptionData, AugmentationData. Модуль и
   распакованный GameServer.jar с major 71 → 65 **запускаются** на JDK 21 (`--enable-preview`) — для харнессов без БД этого хватает. Предметы — `new Item(objId, itemId)` +
   `setItemLocation(INVENTORY, 0, false)`; `AiBag.Context` — напрямую (Player = null). 28.11: ALL OK, 58.
+- Проверка правил конфликта без игры (Core 30.11): харнесс `tools\conflict_test\ConflictTest.java` (пакет модуля) — `AiConflict.Track` на своих часах (2 смерти за 30 мин,
+  20 мин вражды, тишина 30 мин, перемирие 60 мин), `AiConflict.free(уровень, грейд оружия)`, `superior`, числа квиза; без БД, KB и датапака — хватает классов модуля.
+  Запуск: `javac -d <out> -cp <классы модуля>;L2J_Mobius\build\bin tools\conflict_test\ConflictTest.java`, `java -cp <out>;<то же> ...aibots.ConflictTest`. 30.11: ALL OK, 38.
+- Проверка скриптов установки без их запуска (01.12): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\SetupFilesTest.ps1` — функции `Read-L2Text`
+  (`setup\00_wizard.ps1`, до 02.12 — `20_wizard`; чтение файла, в который пишут) и `Update-L2HostsFile` (`setup\03_client.ps1`, правка hosts байтами) берутся из скриптов разбором (функция должна
+  объявлять параметры через `param()`) и гоняются на временных файлах; настоящий hosts не трогается. 01.12: ALL OK, 19. Вечер 01.12: + `Get-L2DbUrl`
+  (`setup\05_admin.ps1`, адрес базы только из строки `URL =`, как у шагов 02, 18 и мастера) на выдуманном тексте конфига — ALL OK, 24. 02.12: + `Sync-L2BotSources`
+  (`setup\09_build_bots.ps1`, шаг 2 — зеркало папки модуля в дереве ядра: лишние `.java` удаляются, сбой копирования — остановка) на временных папках — ALL OK, 43.
+  02.12 (пакет И1, ADR-0013): + разбор всех `catch` в `setup\[0-9]*.ps1` в обе стороны (`SETUP NN … FAILED` → последний оператор `exit 1`; `exit 1` →
+  строка итога, у 23 — через `$Tag`), строки итога 14–16 и
+  проверка кода Ant шага 01; все `.bat` шагов (сразу после запуска — `if errorlevel 1` с FAILED и именем лога, FINISHED только в `else`, ASCII / CRLF, без
+  скобок в `echo` внутри блоков); шаги 06 и 12 настоящими запусками копий во временном корне (12 — с заглушкой `l2db_import.py`, нужен Python 3,
+  иначе `SKIPPED`; и «загрузчик упал до записи json» — старый json на сервер не идёт) — ALL OK, 225.
+  03.12 (защита шага 02, ADR-0015): + функции `setup\02_database.ps1` на временных файлах (состояние базы, решение `-Reimport`, проверка
+  `Database.ini` на запись — права NTFS и чужая блокировка, метка), порядок операторов и проводка решений разбором AST, блоки шага на
+  временных папках, секреты не в выводе, файл пароля root не на диске во время вопроса и заливки; у каждой проверки — порча — ALL OK, 361.
+- Проверка обновления из git без его запуска (02.12, ADR-0010): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\UpdateTest.ps1` — шаг
+  `setup\23_update.ps1` + движок `23_update_tree.ps1` настоящими запусками на временных git-репо (bare «основной репо», `-RepoUrl`, `-SkipBuild`; запущенный сервер —
+  подменой `Get-CimInstance`, занятый jar — `FileShare.None`): ветка `main` / `stage` / `dev`, ZIP → git-копия, снимок и возврат, столкновения «файл ↔ папка», занятые
+  файлы, обрывы (`die` по строке лога), откат, замки 09 / 23, статическая проверка (нет `checkout` / `reset` / `-f` / `--hard`). Детерминированно: обёртка шага подменяет
+  `Start-Sleep` и `Add-Content` (действие по строке лога: `release`, `hold:`, `write:`, `die`), «как было» — хэш дерева. Нужен git. 02.12: ALL OK, 171.
+  03.12 (ADR-0020): + «не правки» — ZIP цели поверх git-копии, только концы строк, откат git / ZIP с CRLF, «вечное M» (`.gitattributes` + CRLF-блоб) после переключения;
+  остаются правками — настоящая правка рядом, правка в индексе, смена режима, ссылка, двоичный файл, удалённый файл цели; файл > 256 МБ без нормализации (лимит
+  параметром) — ALL OK, 214.
+  `tools\setup_test\UpdateWizardTest.ps1` — функции мастера `setup\00_wizard.ps1` + `00_wizard_steps.ps1` (до 02.12 — один `20_wizard.ps1`) разбором, копии
+  `Invoke-L2Git` и функций замка, тексты ru = en, `.bat` блоком в скобках, ASCII шагов, совпадения имён через подключение точкой: ALL OK, 91.
+  03.12 (ADR-0016, ADR-0017): + запись сборки `setup\09_build_record.ps1` на временных проектах (случай ZIP: время старше, другое содержимое), шаги 4 / 6 / 7
+  на поддельных состояниях, состояние `Fire.dll` с мемо, запуск `00_wizard.ps1 -SmokeTest` (каждая кнопка видна на двух размерах окна; порча — полоса 42 px) — ALL OK, 162.
+  03.12 (ADR-0018): + текущая ветка — текст состояния шага 8 и заголовки на поддельных состояниях, худший набор кнопок вызовом; `-SmokeTest` меряет тексты
+  списка и заголовки шагов (шаг 8 — поддельные состояния с кодом `stage`); порчи — колонки 170 / 168, окно 860 × 560, заголовок всегда с «сейчас» — ALL OK, 203.
+- Проверка защиты настроек пользователя без игры (02.12, ADR-0011): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\RulesKeepTest.ps1` — функции
+  `setup\10_rules_keep.ps1` на временных файлах и настоящий шаг 10 (с шагом 14) на временных проектах (образцы ini — ключи разбором AST шага): x5 оставлен, смена
+  значения проектом, первый запуск без памяти (свидетель — копия ядра), `life.ini`, `SkillDurationList`, правки оверлея / kb — копия в `user_edits`, правка ивентов
+  оставлена, откат 14, `-ResetRules`, значения `life.ini` = `AiLife.DEFAULT_CONFIG`. Цепочка 09 → 10 — настоящий 09 с подменой Ant (готовый zip с фиктивными jar). 02.12: ALL OK, 136. 03.12: + запись сборки
+  `server\setup_state\bots_built.txt` после удачного 09, нет её после неудачного, порядок «удалить — записать» разбором AST — ALL OK, 147.
+- Проверка шага 22 без игры (01.12): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\client_fire_test\ClientFireTest.ps1 [-FireDll <client>\system\Fire.dll]` —
+  функции PE разбором (параметры через `param()`; с 03.12 — из общего `setup\22_client_fire_pe.ps1`, его подключают шаг 22 и мастер), отказы, сквозной прогон шага на
+  временной копии клиента (`-ClientDir`, `-LogFile`), загрузка `Fire.dll` в 32-битном PowerShell (`SysWOW64`, `LoadLibraryEx`: оригинал — 126, после шага — загружен).
+  Настоящий клиент только читается; пропуск 32-битной проверки — код 2. 01.12: ALL OK, 47. 03.12 (ADR-0017): + `Get-L2FireState` во всех состояниях = `-Check` настоящего
+  шага, шаг без общего файла — ALL OK, 62.
+- Проверка ожидания окна NPC без игры (Core 01.12): харнесс `tools\signs_test\SignsWindowTest.java` (пакет модуля) — `AiSigns.windowStep` (клик → ожидание окна до 6 с →
+  второй клик → отказ) и конструкторы `AiSigns.Stop`; без БД, KB и датапака. Запуск как у `ConflictTest`: `javac -d <out> -cp <классы модуля>;L2J_Mobius\build\bin
+  tools\signs_test\SignsWindowTest.java`, `java -cp <out>;<то же> ...aibots.SignsWindowTest`. 01.12: ALL OK, 16. Окно NPC со скриптом first-talk приходит боту из другого
+  потока (`NpcClick` → `notifyEventAsync`): нажимать кнопку в тике клика нельзя — ждать `AiAct.dialogSince` (STATUS «Core 01.12»). Core 01.12b — тот же харнесс проверяет и
+  `AiSignsDungeon` (`dungeonFit`, места подземелья, `outingEnd` / `endOf`, `prepStep`, путь красного имени мимо города): ALL OK, 69. Classpath: классы модуля раньше
+  `L2J_Mobius\build\bin` (иначе старые `AiHunt` / `AiBag` из сборки перекрывают новые).
+- Проверка ячеек сумки без игры (Core 01.12c): харнесс `tools\bag_test\BagRoomTest.java` (пакет модуля) — `AiBag.newSlots / roomFor / roomToTake / mustUnload / unloadNow /
+  mayHold / unloadTo` на числах (стак в сумке, новый стак, нестакаемое; 199 / 250 / 300 из 250; склад полон / нет; трата в походе); без БД, KB и датапака, запуск как у
+  `ConflictTest`. 01.12: ALL OK, 70. Ядро роняет новый стак под ноги при стаках > лимита (`Player#addItem`, `AutoLootSlotLimit = True`) — ARCHITECTURE 18zv «Core 01.12c».
+- Проверка замера эффектов без игры (Core 02.12): харнесс `tools\effect_watch_test\EffectWatchTest.java` (пакет модуля) — чистые `AiBuffs.stripped` /
+  `newMobDebuffs` на снимках `AiBuffs.Fx` (истёк сам / снят / тоггл / замена тем же слотом / дебаф моба и игрока); без БД, KB и датапака, запуск как у `ConflictTest`.
+  02.12: ALL OK, 28.
 - Проверка обменов на Рынке с настоящей БД (Core 16.11d): харнесс `Core1611dTest` в пакете модуля. MariaDB как в Core 15.11e (порт 3307, `--skip-grant-tables`, база `l2test`); `git archive` по
   частичным пакам падает (нет объектов чужих хроник) — нужные поддеревья (`dist/db_installer/sql/game`, `dist/game/config`, `dist/game/data/stats`, `data/xsd`, `data/*.xml`) достаются
   `git ls-tree -r HEAD <путь>` + `git cat-file blob`; в `config/Database.ini` URL на 127.0.0.1:3307/l2test; KB — `data/aibots/kb`; запуск из `dist/game`. Персонажи — `Player.create` +

@@ -125,25 +125,37 @@ x.append('</list>')
 open(os.path.join(ms_dir, '%d.xml' % GRADE_CRYSTALS_MS), 'w', encoding='utf-8', newline='\r\n').write('\n'.join(x) + '\n')
 total += 3
 
-# 06.11 (user: "the text runs out of the buttons"): the "bigbutton" textures are not in the Interlude client - the client drew a
-# small default button under a 200-wide label. Two columns of 130-wide buttons with the admin panel's texture (L2UI_ch3.smallbutton2),
-# short labels (no counts), a title bar like the admin windows.
-BTN = 'height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2"'
-SHORT = {'Helmets, gloves, boots': 'Helm/Gloves/Boots'}
+# 30.11 (user: screenshots - grey bars, the labels run out of the buttons): the client draws a button's texture in its own size and
+# never stretches it, and fills every table that has a bgcolor with a light grey. The drawn sizes are measured in
+# client\\systextures\\L2UI_CH3.utx: smallbutton1 49 x 23, smallbutton2 66 x 21, bigbutton 96 x 23, bigbutton3 136 x 23. So: no bgcolor,
+# a 1 px line under the title, two columns of 96 px buttons (labels of at most 15 letters), other buttons by the length of the label.
+def face(label):
+    n = len(label.strip())
+    if n <= 3:
+        return 'width=49 height=23 back="L2UI_ch3.smallbutton1_over" fore="L2UI_ch3.smallbutton1"'
+    if n <= 10:
+        return 'width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2"'
+    if n <= 15:
+        return 'width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton"'
+    return 'width=136 height=23 back="L2UI_ch3.bigbutton3_over" fore="L2UI_ch3.bigbutton3"'
+GRID = 'width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton"'
+SHORT = {'Helmets, gloves, boots': 'Head/Hands/Feet'}
 def page(title, buttons, back):
     h = ['<html><title>GM Shop</title><body><center>',
-         '<table width=270 bgcolor=333333><tr><td align=center height=24><font color=LEVEL>GM Shop</font> &nbsp;<font color=FFFFFF>%s</font></td></tr></table>' % title,
+         '<table width=270><tr><td align=center height=24><font color=LEVEL>GM Shop</font> &nbsp;<font color=FFFFFF>%s</font></td></tr></table>' % title,
+         '<img src="L2UI.SquareGray" width=270 height=1>',
          '<font color=808080>Gear up to C grade at half the shop price</font><br>',
          '<table width=270>']
     for i in range(0, len(buttons), 2):
         row = '<tr>'
         for label, action in buttons[i:i + 2]:
-            row += '<td width=135 align=center><button value="%s" action="%s" width=130 %s></td>' % (label, action, BTN)
+            assert len(label) <= 15, 'the label "%s" does not fit the 96 px button' % label
+            row += '<td width=135 align=center><button value="%s" action="%s" %s></td>' % (label, action, GRID)
         if len(buttons[i:i + 2]) == 1:
-            row += '<td width=135></td>'
+            row += '<td width=135>&nbsp;</td>'
         h.append(row + '</tr>')
     h.append('</table><br>')
-    h.append('<button value="Back" action="bypass -h npc_%%objectId%%_Chat 0" width=80 %s>' % BTN if back else '<font color=808080>Spiritshots No grade - C, soul crystals of every stage, crystals D - B. Soulshots and blessed spiritshots: from the bots or the Giran crafters.</font>')
+    h.append('<button value="Back" action="bypass -h npc_%%objectId%%_Chat 0" %s>' % face('Back') if back else '<font color=808080>Spiritshots No grade - C, soul crystals of every stage, crystals D - B. Soulshots and blessed spiritshots: from the bots or the Giran crafters.</font>')
     h.append('</center></body></html>')
     return '\r\n'.join(h)
 main = [(v[0], 'bypass -h npc_%%objectId%%_Chat %d' % k) for k, v in pages.items()]

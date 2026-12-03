@@ -4,6 +4,11 @@ cd /d "%~dp0"
 if not exist logs mkdir logs
 echo Step 13 undo: the client's own Alt+B window size again. Close the game first.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp013_board_window.ps1" -Undo
-echo.
-echo ==== FINISHED. Tell Claude "gotovo". ====
+if errorlevel 1 (
+  echo.
+  echo ==== FAILED - the reason is at the end of setup\logs\13_board_window.log ====
+) else (
+  echo.
+  echo ==== FINISHED. Tell Claude "gotovo". ====
+)
 pause

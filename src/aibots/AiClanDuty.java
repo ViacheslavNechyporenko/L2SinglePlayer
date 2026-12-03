@@ -134,6 +134,11 @@ final class AiClanDuty
 			end(bot, "цель мертва");
 			return false;
 		}
+		if (AiConflict.yields(bot, t))
+		{
+			end(bot, "уступил этой стороне - первым не трогает"); // Core 30.11 (user quiz 30.11): gave way to that side meanwhile.
+			return false;
+		}
 		final String siege = AiSiege.outsider(me, t);
 		if (siege != null)
 		{

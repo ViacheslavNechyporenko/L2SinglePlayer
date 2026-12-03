@@ -33,4 +33,5 @@ try {
   Log "`nSETUP 04 FINISHED"
 } catch {
   Log "`nSETUP 04 FAILED: $($_.Exception.Message)"
+  exit 1
 }

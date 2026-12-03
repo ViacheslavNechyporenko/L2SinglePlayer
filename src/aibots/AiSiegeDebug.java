@@ -713,9 +713,9 @@ final class AiSiegeDebug
 	private static void list(StringBuilder sb, int w)
 	{
 		// Core 19.11b: the Seven Signs week (the period, the winner, the seals) and the GM's "next period" button; the festival teams.
-		sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td width=").append(w - 140).append("><font color=LEVEL>Seven Signs</font> <font color=").append(GRAY).append('>').append(AiSignsRules.periodLine()).append("</font></td><td width=140>").append(btn("Next SS period", "siege ssq", 130)).append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=").append(w - 140).append("><font color=LEVEL>Seven Signs</font> <font color=").append(GRAY).append('>').append(AiSignsRules.periodLine()).append("</font></td><td width=140>").append(btn("Next SS period", "siege ssq", 130)).append("</td></tr></table>");
 		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Festival of Darkness: ").append(AiSocial.transliterate(AiFestival.describeTeams())).append("</font></td></tr></table><br1>");
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=100>Castle</td><td width=160>Owner</td><td width=220>Siege</td><td width=").append(Math.max(100, w - 580)).append(">Sides</td><td width=100></td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=100>Castle</td><td width=160>Owner</td><td width=220>Siege</td><td width=").append(Math.max(100, w - 580)).append(">Sides</td><td width=100></td></tr></table>");
 		final SimpleDateFormat f = new SimpleDateFormat("dd.MM HH:mm");
 		int i = 0;
 		for (Castle c : AiSiege.castles())
@@ -723,7 +723,7 @@ final class AiSiegeDebug
 			final Siege s = c.getSiege();
 			final Run run = RUNS.get(c.getResidenceId());
 			final String when = s == null ? "-" : s.isInProgress() ? "<font color=FF5050>IN PROGRESS</font>" + ((run != null) && run.started && !run.done ? " (debug, " + Math.max(0, (run.endAt - System.currentTimeMillis()) / 60_000) + " min left)" : "") : f.format(s.getSiegeDate().getTime()) + ((run != null) && !run.done ? " <font color=LEVEL>(debug)</font>" : "");
-			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? " bgcolor=1A1A1A" : "").append("><tr><td width=100>").append(c.getName()).append("</td><td width=160>").append(ownerName(c)).append("</td><td width=220>").append(when).append("</td><td width=").append(Math.max(100, w - 580)).append("><font color=").append(GRAY).append(">att ").append(s == null ? 0 : s.getAttackerClans().size()).append(", def ").append(s == null ? 0 : s.getDefenderClans().size()).append("</font></td><td width=100>").append(btn("Open", "siege c " + c.getResidenceId(), 95)).append("</td></tr></table>");
+			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? "" : "").append("><tr><td width=100>").append(c.getName()).append("</td><td width=160>").append(ownerName(c)).append("</td><td width=220>").append(when).append("</td><td width=").append(Math.max(100, w - 580)).append("><font color=").append(GRAY).append(">att ").append(s == null ? 0 : s.getAttackerClans().size()).append(", def ").append(s == null ? 0 : s.getDefenderClans().size()).append("</font></td><td width=100>").append(btn("Open", "siege c " + c.getResidenceId(), 95)).append("</td></tr></table>");
 		}
 		sb.append("<br><table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Open a castle: the owner (NPC or a clan), the sides, Start (in 1 minute for 10 / 20 / 30 min), the log. Every running siege is logged to log\\aibots\\siege_&lt;castle&gt;.log.</font></td></tr></table>");
 	}
@@ -734,19 +734,19 @@ final class AiSiegeDebug
 		final Run run = RUNS.get(c.getResidenceId());
 		final int id = c.getResidenceId();
 		final String state = s.isInProgress() ? "<font color=FF5050>IN PROGRESS</font>" + ((run != null) && run.started && !run.done ? ", debug: " + Math.max(0, (run.endAt - System.currentTimeMillis()) / 60_000) + " min left" : "") : "next " + new SimpleDateFormat("dd.MM HH:mm").format(s.getSiegeDate().getTime()) + ((run != null) && !run.done ? " <font color=LEVEL>(debug start)</font>" : "");
-		sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - owner ").append(ownerName(c)).append(", ").append(state).append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - owner ").append(ownerName(c)).append(", ").append(state).append("</td></tr></table>");
 		sb.append("<table width=").append(w).append("><tr><td width=110><font color=").append(GRAY).append(">Attackers</font></td><td width=").append(w - 110).append('>').append(sideNames(s.getAttackerClans())).append("</td></tr></table>");
 		sb.append("<table width=").append(w).append("><tr><td width=110><font color=").append(GRAY).append(">Defenders</font></td><td width=").append(w - 110).append('>').append(c.getOwnerId() > 0 ? ownerName(c) + " (owner)" + (s.getDefenderClans().size() > 1 ? ", " : "") : "the guards (NPC)").append(sideNamesExcept(s.getDefenderClans(), c.getOwnerId())).append("</td></tr></table>");
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr>");
-		sb.append("<td width=95>").append(btn("Sides/Owner", "siege sides " + id, 90)).append("</td>");
+		sb.append("<table width=").append(w).append("><tr>");
+		sb.append("<td width=100>").append(btn("Sides/Owner", "siege sides " + id, 96)).append("</td>");
 		sb.append("<td width=85>").append(btn("Owner NPC", "siege own " + id + " 0", 80)).append("</td>");
 		sb.append("<td width=75>").append(btn("End now", "siege end " + id, 70)).append("</td>");
 		sb.append("<td width=105>").append(btn("Bots to places", "siege pos " + id, 100)).append("</td>");
 		sb.append("<td width=95>").append(btn("Warsmiths", "siege smiths " + id, 90)).append("</td>");
 		sb.append("<td width=75>").append(btn("Castles", "siege", 70)).append("</td>");
-		sb.append("<td width=").append(Math.max(10, w - 530)).append(">&nbsp;</td></tr></table>");
+		sb.append("<td width=").append(Math.max(10, w - 535)).append(">&nbsp;</td></tr></table>");
 		// Core 26.11 (user quiz 26.11): the quick test, the march, the squads, the mercenaries.
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr>");
+		sb.append("<table width=").append(w).append("><tr>");
 		// Core 27.11 (user quiz 27.11): the test of the registered sides - teleport (everybody at the places) or march (the defenders in
 		// at once, the attackers gather in the town and march for 20 min), 30 min / 1 h / 2 h.
 		sb.append("<td width=75>").append(btn("TP 30m", "siege quick " + id + " 30 0", 70)).append("</td>");
@@ -777,7 +777,7 @@ final class AiSiegeDebug
 	private static void squads(StringBuilder sb, int w, Castle c)
 	{
 		final int id = c.getResidenceId();
-		sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - squads</td><td width=80>").append(btn("Refresh", "siege squads " + id, 75)).append("</td><td width=80>").append(btn("Back", "siege c " + id, 75)).append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - squads</td><td width=80>").append(btn("Refresh", "siege squads " + id, 75)).append("</td><td width=80>").append(btn("Back", "siege c " + id, 75)).append("</td></tr></table>");
 		final AiSiegePlan.Plan plan = AiSiegePlan.of(c);
 		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append('>').append(AiSocial.transliterate(AiChronicle.cut(plan == null ? "-" : plan.describe(), 300))).append("</font></td></tr></table>");
 		final List<String[]> rows = AiSiegeWar.table(id);
@@ -786,11 +786,11 @@ final class AiSiegeDebug
 			sb.append("<table width=").append(w).append("><tr><td>No squads: nobody on siege duty at this castle now (they gather from 30 min before the start).</td></tr></table>");
 			return;
 		}
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=40>Sq</td><td width=120>Clan</td><td width=90>Task</td><td width=50>Alive</td><td width=").append(w - 300).append(">Doing</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=40>Sq</td><td width=120>Clan</td><td width=90>Task</td><td width=50>Alive</td><td width=").append(w - 300).append(">Doing</td></tr></table>");
 		int i = 0;
 		for (String[] r : rows)
 		{
-			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? " bgcolor=1A1A1A" : "").append("><tr><td width=40><font color=").append(r[0].startsWith("A") ? "FF5050" : "00FF00").append('>').append(r[0]).append("</font></td><td width=120>").append(r[1]).append("</td><td width=90>").append(AiSocial.transliterate(r[2])).append("</td><td width=50>").append(r[3]).append("</td><td width=").append(w - 300).append('>').append(AiSocial.transliterate(AiChronicle.cut(r[4].isEmpty() ? "-" : r[4], 120))).append("</td></tr></table>");
+			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? "" : "").append("><tr><td width=40><font color=").append(r[0].startsWith("A") ? "FF5050" : "00FF00").append('>').append(r[0]).append("</font></td><td width=120>").append(r[1]).append("</td><td width=90>").append(AiSocial.transliterate(r[2])).append("</td><td width=50>").append(r[3]).append("</td><td width=").append(w - 300).append('>').append(AiSocial.transliterate(AiChronicle.cut(r[4].isEmpty() ? "-" : r[4], 120))).append("</td></tr></table>");
 			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append('>').append(AiSocial.transliterate(AiChronicle.cut(r[5], 260))).append("</font></td></tr></table>");
 		}
 		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">* head of the squad (party leader); % HP; + lifts a corpse; esc escort; up risen, waits for a group; dead (lifted / not).</font></td></tr></table>");
@@ -802,8 +802,8 @@ final class AiSiegeDebug
 	{
 		final Siege s = c.getSiege();
 		final int id = c.getResidenceId();
-		sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - owner ").append(ownerName(c)).append(" - the sides</td><td width=80>").append(btn("Back", "siege c " + id, 75)).append("</td></tr></table>");
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=150>Clan</td><td width=30>Lv</td><td width=70>Online</td><td width=110>Here</td><td width=").append(Math.max(150, w - 360)).append(">Action</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - owner ").append(ownerName(c)).append(" - the sides</td><td width=80>").append(btn("Back", "siege c " + id, 75)).append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=150>Clan</td><td width=30>Lv</td><td width=70>Online</td><td width=110>Here</td><td width=").append(Math.max(150, w - 360)).append(">Action</td></tr></table>");
 		final Map<Integer, Clan> clans = new LinkedHashMap<>();
 		if (gm.getClan() != null)
 		{
@@ -827,7 +827,7 @@ final class AiSiegeDebug
 			final String here = cl.getId() == c.getOwnerId() ? "<font color=LEVEL>owner</font>" : s.checkIsAttacker(cl) ? "<font color=FF5050>attacker</font>" : s.checkIsDefender(cl) ? "<font color=00FF00>defender</font>" : cl.getCastleId() > 0 ? "<font color=" + GRAY + ">holds #" + cl.getCastleId() + "</font>" : "-";
 			// User 19.11: a <tr bgcolor> row in one big table crashed the client (ListParser::CreateElementList) - one table per row,
 			// like every other board page.
-			rows.append("<table width=").append(w).append(i++ % 2 == 1 ? " bgcolor=1A1A1A" : "").append("><tr><td width=150>").append(cl.getName()).append(gm.getClanId() == cl.getId() ? " (GM)" : "").append("</td><td width=30>").append(cl.getLevel()).append("</td><td width=70>").append(AiClanCore.online(cl).size()).append('/').append(cl.getMembersCount()).append("</td><td width=110>").append(here).append("</td><td width=").append(Math.max(150, w - 360)).append('>');
+			rows.append("<table width=").append(w).append(i++ % 2 == 1 ? "" : "").append("><tr><td width=150>").append(cl.getName()).append(gm.getClanId() == cl.getId() ? " (GM)" : "").append("</td><td width=30>").append(cl.getLevel()).append("</td><td width=70>").append(AiClanCore.online(cl).size()).append('/').append(cl.getMembersCount()).append("</td><td width=110>").append(here).append("</td><td width=").append(Math.max(150, w - 360)).append('>');
 			final String tail = " " + id + " " + cl.getId() + " " + pg;
 			rows.append(link("Attack", "siege a" + tail)).append(" &nbsp; ").append(link("Defend", "siege d" + tail)).append(" &nbsp; ").append(link("Remove", "siege r" + tail)).append(" &nbsp; ").append(link("Owner", "siege o" + tail));
 			if (cl.getLevel() < 5)
@@ -853,7 +853,7 @@ final class AiSiegeDebug
 
 	private static String btn(String text, String cmd, int width)
 	{
-		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\" width=" + width + " height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\">";
+		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\"" + AiPanel.face(text) + ">";
 	}
 
 	private static String link(String text, String cmd)

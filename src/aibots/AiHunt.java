@@ -422,6 +422,16 @@ final class AiHunt
 		{
 			_bot.getGroup().onFailure(escaped); // Phase 2: 2 deaths / escapes in half an hour -> look for a party (PvP deaths do not count).
 		}
+		else if (!escaped)
+		{
+			// Core 30.11 (user quiz 30.11; bug report 29.11 item 5): killed by a player - not a failure of the place. No "weaker
+			// monsters", no level cap, no death analysis by the model: whether the place is left is decided by AiConflict alone.
+			if (dbg())
+			{
+				dbg("DEATH", "killed by the player " + killer + " - not a failure of the place (no coach report)");
+			}
+			return;
+		}
 		final AiData.Zone zone = currentZone();
 		final boolean inPlace = (zone != null) && !((zone == _manualZone) && _manualByPlayer) && !((zone == _questZone) && _questTravelOnly) && zone.near(player.getX(), player.getY(), AiRoutes.IN_SPOT + 1000);
 		final AiBrain.Profile profile = AiSocial.profile(player);
@@ -804,6 +814,15 @@ final class AiHunt
 			{
 				return;
 			}
+			final String karmaRevive = _karmaRevive;
+			if (karmaRevive != null)
+			{
+				_karmaRevive = null;
+				if (player.getKarma() > 0)
+				{
+					karmaHunt(player, karmaRevive); // Core 01.12b: out of the guards' circle to monsters first, the town after the karma.
+				}
+			}
 			if ((!player.isInParty() || _bot.getGroup().mayFlee()) && panic(player))
 			{
 				return; // R4-fix2: escaped to town with a Scroll of Escape.
@@ -835,6 +854,10 @@ final class AiHunt
 			if ((zone == null) && (_townReplanUntil > 0))
 			{
 				return; // N1: chooseZone just sent the bot to town.
+			}
+			if ((zone != null) && (zone == _dungeonZone) && (_dungeonUntil > 0) && dungeonWalk(player, zone))
+			{
+				return; // Core 01.12b: to the next spot of the dungeon by the geodata, not by the roads (travel).
 			}
 			if ((zone != null) && !zone.near(player.getX(), player.getY(), _inZone ? AiRoutes.IN_SPOT + 600 : AiRoutes.IN_SPOT))
 			{
@@ -912,17 +935,33 @@ final class AiHunt
 		return -1;
 	}
 
-	/** Core 19.11b: a Seven Signs dungeon outing - its zone is kept until this time (AiSigns takes the bot out). */
+	/** Core 19.11b: a Seven Signs dungeon outing - its zone is kept until this time (AiSignsDungeon takes the bot out). */
 	private volatile long _dungeonUntil;
+	/** Core 01.12b: the zone of the outing (the same object as {@link #_manualZone} while it runs), {@code null} - no outing. */
+	private volatile AiData.Zone _dungeonZone;
+	/** Core 01.12b: spot indexes of the dungeon zone empty or unreachable for this bot (own set: the quest engine clears the other). */
+	private final Set<Integer> _dungeonFailed = ConcurrentHashMap.newKeySet();
+	/** Core 01.12b: walking to the next spot of the dungeon zone (a spot was empty). */
+	private boolean _dungeonWalk;
+	/** Core 01.12b: every spot of the dungeon zone was empty or unreachable - AiSignsDungeon ends the outing ("empty everywhere"). */
+	private volatile boolean _dungeonEmpty;
+	/** Core 01.12b: spots of the dungeon zone this close to an empty place count as seen empty too (their monsters were in sight). */
+	private static final int DUNGEON_SEEN = 1500;
+	/** Core 01.12b: a dungeon spot is reached this close (the same as a zone spot in {@link #travel}). */
+	private static final int DUNGEON_ARRIVE = 600;
 
 	/**
 	 * Core 19.11b (user 19.11: "one of their spots"): the bot was sent inside a necropolis / catacomb by its guide - it hunts that zone
-	 * until {@code until}; AiSigns takes it out (SoE, else /unstuck, in a quiet moment).
+	 * until {@code until}; AiSignsDungeon takes it out (SoE, else /unstuck, in a quiet moment).
 	 */
 	void dungeonAt(AiData.Zone zone, long until)
 	{
 		_manualZone = zone;
 		_manualByPlayer = false;
+		_dungeonZone = zone;
+		_dungeonFailed.clear();
+		_dungeonWalk = false;
+		_dungeonEmpty = false;
 		_dungeonUntil = until;
 		_townReplanUntil = 0;
 		_badZones.remove(zone.id());
@@ -933,7 +972,7 @@ final class AiHunt
 		_bot.getMove().reset();
 		if (dbg())
 		{
-			dbg("ZONE", "SEVEN SIGNS DUNGEON: hunts " + zone.name() + " (#" + zone.id() + ", lvl " + zone.lvlMin() + "-" + zone.lvlMax() + ") for " + ((until - System.currentTimeMillis()) / 60_000) + " min");
+			dbg("ZONE", "SEVEN SIGNS DUNGEON: hunts " + zone.name() + " (#" + zone.id() + ", lvl " + zone.lvlMin() + "-" + zone.lvlMax() + ", " + zone.spots().length + " spots) for " + ((until - System.currentTimeMillis()) / 60_000) + " min");
 		}
 	}
 
@@ -941,6 +980,10 @@ final class AiHunt
 	void leaveDungeon()
 	{
 		_dungeonUntil = 0;
+		_dungeonZone = null;
+		_dungeonFailed.clear();
+		_dungeonWalk = false;
+		_dungeonEmpty = false;
 		_manualZone = null;
 		_zone = null;
 		_inZone = false;
@@ -951,6 +994,137 @@ final class AiHunt
 	long dungeonUntil()
 	{
 		return _dungeonUntil;
+	}
+
+	/** Core 01.12b: every spot of the outing's zone was empty or unreachable for this bot (AiSignsDungeon: "empty everywhere"). */
+	boolean dungeonEmpty()
+	{
+		return _dungeonEmpty;
+	}
+
+	/**
+	 * Core 01.12b (user quiz 01.12): a Seven Signs dungeon has no roads (no journey planner under the ground) - the bot walks to the next
+	 * spot of its zone by the geodata (AiMove: the geodata path for a goal within {@value AiMove#GEO_GOAL}), fighting back on the way; a
+	 * spot it cannot reach counts as empty; no spot left - it waits for AiSignsDungeon to end the outing ("empty everywhere").
+	 * @return {@code true} while the bot walks to a spot of the dungeon (nothing else this tick)
+	 */
+	private boolean dungeonWalk(Player player, AiData.Zone zone)
+	{
+		if (!_dungeonWalk && zone.near(player.getX(), player.getY(), _inZone ? AiRoutes.IN_SPOT + 600 : AiRoutes.IN_SPOT))
+		{
+			return false; // At a spot: the hunt.
+		}
+		_inZone = false;
+		if (_bot.isUnderAttack())
+		{
+			setHunting(true); // Fight back, like on the way to a zone.
+			focusAttacker(player);
+			return true;
+		}
+		if (player.isInCombat() && (player.getTarget() != null) && player.isAutoPlaying())
+		{
+			return true; // Finish the fight, then walk on.
+		}
+		setHunting(false);
+		if (loot(player) || rest(player, true))
+		{
+			return true;
+		}
+		int[] spot = _spot;
+		if ((spot == null) || _dungeonFailed.contains(spotIndex(zone, spot)))
+		{
+			final int next = nextDungeonSpot(zone.spots(), _dungeonFailed, player.getX(), player.getY());
+			if (next < 0)
+			{
+				_dungeonWalk = false;
+				dungeonAllEmpty(player, zone);
+				return true; // Stands (fights back above) until AiSignsDungeon takes it out.
+			}
+			_spot = spot = zone.spots()[next];
+			_dungeonWalk = true;
+			if (dbg())
+			{
+				dbg("ZONE", "SEVEN SIGNS DUNGEON: walks to spot #" + next + " " + spot[0] + "," + spot[1] + "," + spot[2] + " by the geodata (" + (int) Math.hypot(spot[0] - player.getX(), spot[1] - player.getY()) + " straight), " + (zone.spots().length - _dungeonFailed.size()) + " of " + zone.spots().length + " spots left");
+			}
+		}
+		final AiMove.Result result = _bot.getMove().go(spot[0], spot[1], spot[2], DUNGEON_ARRIVE, "идёт к другому месту подземелья: " + zone.name());
+		if (result == AiMove.Result.ARRIVED)
+		{
+			_dungeonWalk = false;
+			_lastPrey = System.currentTimeMillis();
+			if (dbg())
+			{
+				dbg("ZONE", "SEVEN SIGNS DUNGEON: at spot " + spot[0] + "," + spot[1] + "," + spot[2] + " - hunting");
+			}
+			return false;
+		}
+		if (result == AiMove.Result.BLOCKED)
+		{
+			_dungeonFailed.add(spotIndex(zone, spot));
+			_spot = null;
+			if (dbg())
+			{
+				dbg("ZONE", "SEVEN SIGNS DUNGEON: spot " + spot[0] + "," + spot[1] + "," + spot[2] + " UNREACHABLE from " + AiBot.pos(player) + " - " + (zone.spots().length - _dungeonFailed.size()) + " spot(s) left");
+			}
+		}
+		return true;
+	}
+
+	/** Core 01.12b: no spot of the dungeon zone is left - said once; AiSignsDungeon ends the outing. */
+	private void dungeonAllEmpty(Player player, AiData.Zone zone)
+	{
+		if (!_dungeonEmpty)
+		{
+			_dungeonEmpty = true;
+			if (dbg())
+			{
+				dbg("ZONE", "SEVEN SIGNS DUNGEON: all " + zone.spots().length + " spots of " + zone.name() + " EMPTY or unreachable (at " + AiBot.pos(player) + ") - the outing ends");
+			}
+		}
+	}
+
+	/** Core 01.12b: the index of the spot nearest to (x, y) that is not in {@code failed}; {@code -1} - every spot failed. */
+	static int nextDungeonSpot(int[][] spots, Set<Integer> failed, int x, int y)
+	{
+		int best = -1;
+		double bestDistance = Double.MAX_VALUE;
+		for (int i = 0; i < spots.length; i++)
+		{
+			final double d = Math.hypot(spots[i][0] - x, spots[i][1] - y);
+			if (!failed.contains(i) && (d < bestDistance))
+			{
+				bestDistance = d;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * Core 01.12b: the place at (x, y) was empty - every spot not failed yet within {@code range} is marked failed (seen empty), at least the
+	 * nearest one not failed yet. @return how many spots were marked now
+	 */
+	static int markEmptyAround(int[][] spots, Set<Integer> failed, int x, int y, int range)
+	{
+		int marked = 0;
+		for (int i = 0; i < spots.length; i++)
+		{
+			if (!failed.contains(i) && (Math.hypot(spots[i][0] - x, spots[i][1] - y) <= range))
+			{
+				failed.add(i);
+				marked++;
+			}
+		}
+		if (marked == 0)
+		{
+			final int nearest = nextDungeonSpot(spots, failed, x, y);
+			if (nearest >= 0)
+			{
+				failed.add(nearest);
+				marked++;
+			}
+		}
+		return marked;
 	}
 
 	/**
@@ -972,6 +1146,59 @@ final class AiHunt
 		}
 	}
 
+	/** Core 30.11 (user quiz 30.11): the revenge is called off before its time (AiConflict) - zones by level again. */
+	void endRevenge()
+	{
+		if (_revengeUntil > 0)
+		{
+			_revengeUntil = 0;
+			_manualZone = null;
+			_inZone = false;
+			_spot = null;
+			if (dbg())
+			{
+				dbg("ZONE", "REVENGE called off - zones by level again");
+			}
+		}
+	}
+
+	/**
+	 * Core 01.12b (user quiz 01.12: "a dungeon by the working level of the hunt"): the level the bot hunts at - its level with the career
+	 * risk, minus the gear behind the level (a party leader: its worst-geared member), a caster without potions and spiritshots, the
+	 * AiCoach retreat / level cap. {@link #chooseZone} and the Seven Signs dungeon choice (AiSignsDungeon) take their zones by it.
+	 */
+	int workLevel(Player player)
+	{
+		int biased = Math.max(1, player.getLevel() + _bot.getCareer().levelBias()); // R4: career risk SAFE -2 / BOLD +2.
+		int lag = gearLag(player);
+		if (_bot.getGroup().leadsHunt() && player.isInParty())
+		{
+			// Core 07.11 (user: two mages in No grade, no D weapon, no spiritshots, unbuffed, killed by the ants of the Ant Nest
+			// while the party hunted there): the party hunts for its worst-geared member.
+			for (Player m : player.getParty().getMembers())
+			{
+				lag = Math.max(lag, gearLag(m) - Math.max(0, m.getLevel() - player.getLevel()));
+			}
+		}
+		if (lag > 0)
+		{
+			biased = Math.max(1, biased - lag); // Core 07.11: gear behind the level - weaker monsters (cause GEAR in 75% of the deaths).
+		}
+		if (AiSocial.profile(player).mage() && (player.getInventory().getItemByItemId(1060) == null) && (player.getInventory().getItemByItemId(1061) == null) && (player.getInventory().getItemByItemId(AiBrain.GHP) == null) && player.getAutoSoulShot().isEmpty())
+		{
+			biased = Math.max(1, biased - 2); // R4-fix P3: a caster without potions and spiritshots hunts 2 levels lower (30.10: Oleok, 4 deaths).
+		}
+		if (isRetreating())
+		{
+			biased = Math.max(1, biased - 2); // R4-fix2b: AiCoach - weaker monsters for a while (level up, earn for gear).
+		}
+		else if (System.currentTimeMillis() < _levelCapUntil)
+		{
+			biased = Math.max(1, biased - 1); // R4-fix2b: AiCoach - the monsters were too strong.
+		}
+		return biased;
+	}
+
 	/** Manual spot first (dropped when outgrown), else a zone for the level that the bot has not failed to reach lately. */
 	private AiData.Zone chooseZone(Player player)
 	{
@@ -982,7 +1209,7 @@ final class AiHunt
 			_manualZone = null; // Core 17.11c: the revenge is over - zones by level again.
 		}
 		AiData.Zone zone = _manualZone;
-		if ((zone != null) && (level > (zone.lvlMax() + 3)))
+		if ((zone != null) && (zone != _dungeonZone) && (level > (zone.lvlMax() + 3))) // Core 01.12b: an outgrown dungeon - AiSignsDungeon ends the outing ("outgrew").
 		{
 			_manualZone = zone = null; // Outgrew the place it was told to hunt at.
 			if (dbg())
@@ -990,7 +1217,7 @@ final class AiHunt
 				dbg("ZONE", "outgrew the manual hunting spot (Lv " + level + ") - choosing a zone by level");
 			}
 		}
-		if ((zone != null) && !_manualByPlayer && (_revengeUntil == 0) && (_dungeonUntil == 0) && (player.getKarma() == 0) && ((System.currentTimeMillis() - _fallbackSince) > FALLBACK_MAX_MS)) // Core 16.11: a red name keeps a spot with monsters (empty - emptyZone). Core 19.11b: a dungeon outing keeps its zone (AiSigns ends it).
+		if ((zone != null) && !_manualByPlayer && (_revengeUntil == 0) && (_dungeonUntil == 0) && (player.getKarma() == 0) && ((System.currentTimeMillis() - _fallbackSince) > FALLBACK_MAX_MS)) // Core 16.11: a red name keeps a spot with monsters (empty - emptyZone). Core 19.11b: a dungeon outing keeps its zone (AiSignsDungeon ends it).
 		{
 			_manualZone = zone = null; // N1: a fallback spot is a stopgap, not a home.
 			if (!nearTown(player))
@@ -1029,33 +1256,7 @@ final class AiHunt
 			}
 		}
 		zone = _zone;
-		int biased = Math.max(1, level + _bot.getCareer().levelBias()); // R4: career risk SAFE -2 / BOLD +2.
-		int lag = gearLag(player);
-		if (_bot.getGroup().leadsHunt() && player.isInParty())
-		{
-			// Core 07.11 (user: two mages in No grade, no D weapon, no spiritshots, unbuffed, killed by the ants of the Ant Nest
-			// while the party hunted there): the party hunts for its worst-geared member.
-			for (Player m : player.getParty().getMembers())
-			{
-				lag = Math.max(lag, gearLag(m) - Math.max(0, m.getLevel() - player.getLevel()));
-			}
-		}
-		if (lag > 0)
-		{
-			biased = Math.max(1, biased - lag); // Core 07.11: gear behind the level - weaker monsters (cause GEAR in 75% of the deaths).
-		}
-		if (AiSocial.profile(player).mage() && (player.getInventory().getItemByItemId(1060) == null) && (player.getInventory().getItemByItemId(1061) == null) && (player.getInventory().getItemByItemId(AiBrain.GHP) == null) && player.getAutoSoulShot().isEmpty())
-		{
-			biased = Math.max(1, biased - 2); // R4-fix P3: a caster without potions and spiritshots hunts 2 levels lower (30.10: Oleok, 4 deaths).
-		}
-		if (isRetreating())
-		{
-			biased = Math.max(1, biased - 2); // R4-fix2b: AiCoach - weaker monsters for a while (level up, earn for gear).
-		}
-		else if (System.currentTimeMillis() < _levelCapUntil)
-		{
-			biased = Math.max(1, biased - 1); // R4-fix2b: AiCoach - the monsters were too strong.
-		}
+		final int biased = workLevel(player);
 		// Core 17.11 (user quiz; 17.11 12:56 Devil's Isle - three casters, no healer, wiped): a party without a healer keeps out of
 		// zones full of aggressive monsters - its leader re-chooses when the zone is mostly aggressive.
 		final double aggroLevels = _bot.getGroup().leadsHunt() && !AiGroup.hasHealer(player.getParty()) ? NO_HEALER_AGGRO_LEVELS : 0;
@@ -1295,6 +1496,15 @@ final class AiHunt
 	/** N1: go to the nearest town and choose the zone again from there (see {@link #_townReplanUntil}). */
 	private void startTownReplan(Player player, String why)
 	{
+		if (_dungeonUntil > 0)
+		{
+			// Core 01.12b (user quiz 01.12): no re-plan from a Seven Signs dungeon - its zone is kept, AiSignsDungeon ends the outing.
+			if (dbg())
+			{
+				dbg("ZONE", "TOWN REPLAN (" + why + ") NOT started - a Seven Signs dungeon outing keeps its zone");
+			}
+			return;
+		}
 		if (player.getKarma() > 0)
 		{
 			karmaHunt(player, why); // Core 16.11: no town for a red name - it washes the karma on monsters near it.
@@ -1341,9 +1551,12 @@ final class AiHunt
 		_karmaTried.values().removeIf(t -> (now - t) > KARMA_RETRY_MS);
 		final int level = player.getLevel();
 		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), level);
+		final int t = AiRoutes.nearestTownAnyDistance(player.getX(), player.getY());
+		final AiData.Town town = t < 0 ? null : AiData.getTowns().get(t);
 		int[] best = null;
 		String bestName = "";
 		double bestCost = Double.MAX_VALUE;
+		boolean bestAway = false;
 		for (AiData.Zone z : AiData.getZones())
 		{
 			if (isBad(z.id()) || (z.lvlMedian() > (level + 1)) || (z.lvlMax() < (level - 8)))
@@ -1358,12 +1571,16 @@ final class AiHunt
 					continue;
 				}
 				final double walk = field.cost(s[0], s[1], s[2]);
-				final double cost = walk < Double.MAX_VALUE ? walk : straight * 2; // No road from a chaotic point: the geodata path tries.
+				// Core 01.12b (user quiz 01.12, bug #1: Patrol / Kosmos killed the red names again and again by the town): a spot the straight
+				// way to which does not come nearer the town's guards counts first.
+				final boolean away = (town == null) || awayFromTown(player.getX(), player.getY(), s[0], s[1], town.x(), town.y(), KARMA_TOWN_CLEAR);
+				final double cost = (walk < Double.MAX_VALUE ? walk : straight * 2) + (away ? 0 : KARMA_TOWN_PENALTY); // No road from a chaotic point: the geodata path tries.
 				if (cost < bestCost)
 				{
 					bestCost = cost;
 					best = s;
 					bestName = z.name();
+					bestAway = away;
 				}
 			}
 		}
@@ -1396,9 +1613,39 @@ final class AiHunt
 		}
 		if (dbg())
 		{
-			dbg("ZONE", "KARMA " + player.getKarma() + " (" + why + "): no town, gatekeeper or SoE with a red name - " + (best == null ? "hunts around " + AiBot.pos(player) : "walks to " + bestName + " at " + best[0] + "," + best[1] + "," + best[2] + " (" + (int) Math.hypot(best[0] - player.getX(), best[1] - player.getY()) + " away)"));
+			dbg("ZONE", "KARMA " + player.getKarma() + " (" + why + "): no town, gatekeeper or SoE with a red name - " + (best == null ? "hunts around " + AiBot.pos(player) : "walks to " + bestName + " at " + best[0] + "," + best[1] + "," + best[2] + " (" + (int) Math.hypot(best[0] - player.getX(), best[1] - player.getY()) + " away" + (town == null ? "" : bestAway ? ", away from " + AiKb.townName(t) : ", PAST " + AiKb.townName(t) + " - no spot away from it") + ")"));
 		}
 	}
+
+	/** Core 01.12b: a red name's way to monsters keeps off the town's guards - this close to the town point at most counts as inside. */
+	private static final int KARMA_TOWN_CLEAR = 4000;
+	/** Core 01.12b: a karma spot whose way comes nearer the town costs this much more (taken only when no other is near). */
+	private static final double KARMA_TOWN_PENALTY = 1_000_000;
+
+	/**
+	 * Core 01.12b (pure): the straight way from the bot (bx, by) to a spot (sx, sy) comes no nearer the town point (tx, ty) than the bot is
+	 * now, or than {@code clear} - the guards' circle is not crossed (a red name walks round the town or away from it).
+	 */
+	static boolean awayFromTown(int bx, int by, int sx, int sy, int tx, int ty, int clear)
+	{
+		final double dx = sx - bx;
+		final double dy = sy - by;
+		final double len2 = (dx * dx) + (dy * dy);
+		final double k = len2 == 0 ? 0 : Math.max(0, Math.min(1, (((tx - bx) * dx) + ((ty - by) * dy)) / len2));
+		final double nearest = Math.hypot((bx + (k * dx)) - tx, (by + (k * dy)) - ty);
+		return nearest >= (Math.min(Math.hypot(bx - tx, by - ty), clear) - 1);
+	}
+
+	/**
+	 * Core 01.12b (user quiz 01.12, bug #1): revived with karma (AiBot.reviveAt; the core puts a red name at a chaotic point by the town) -
+	 * the next hunt tick sends it to monsters away from the town to wash the karma off, before anything else.
+	 */
+	void revivedWithKarma(String why)
+	{
+		_karmaRevive = why;
+	}
+
+	private volatile String _karmaRevive;
 
 	private static long karmaKey(int[] s)
 	{
@@ -1417,9 +1664,9 @@ final class AiHunt
 		{
 			return;
 		}
-		if ((_manualZone != null) && _manualByPlayer)
+		if (((_manualZone != null) && _manualByPlayer) || (_dungeonUntil > 0))
 		{
-			return;
+			return; // Core 01.12b: a dungeon outing keeps its zone until AiSignsDungeon ends it (an escape to town ends it at once).
 		}
 		_blockedZones = 0;
 		if (nearTown(player))
@@ -1729,6 +1976,27 @@ final class AiHunt
 		_lastPrey = System.currentTimeMillis();
 		if (zone == null)
 		{
+			return;
+		}
+		if ((zone == _dungeonZone) && (_dungeonUntil > 0))
+		{
+			// Core 01.12b (user quiz 01.12; 01.12 run: 279 outings dropped as a "fallback spot" after 90 s, then "no zone has a way from
+			// here"): the dungeon zone is kept until its time - the spots in sight are empty, the bot walks to the next one.
+			final int marked = markEmptyAround(zone.spots(), _dungeonFailed, player.getX(), player.getY(), DUNGEON_SEEN);
+			_spot = null;
+			_inZone = false;
+			_bot.getMove().reset();
+			if (nextDungeonSpot(zone.spots(), _dungeonFailed, player.getX(), player.getY()) < 0)
+			{
+				dungeonAllEmpty(player, zone);
+				return;
+			}
+			_dungeonWalk = true;
+			_bot.event("zone", "здесь в подземелье пусто - иду к другому месту: " + zone.name());
+			if (dbg())
+			{
+				dbg("ZONE", "SEVEN SIGNS DUNGEON: " + marked + " spot(s) around " + AiBot.pos(player) + " EMPTY for " + (EMPTY_ZONE_MS / 1000) + " s - next spot, " + (zone.spots().length - _dungeonFailed.size()) + " of " + zone.spots().length + " left");
+			}
 			return;
 		}
 		if ((zone == _questZone) && ((_failedSpots.size() + 1) >= zone.spots().length))

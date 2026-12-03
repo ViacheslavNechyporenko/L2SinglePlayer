@@ -14,7 +14,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
@@ -123,20 +125,26 @@ final class AiGearGift
 		{
 			return null;
 		}
-		PENDING.remove(k);
-		GIVEN.add(k);
 		if (me.getLevel() < MIN_LEVEL)
 		{
+			PENDING.remove(k);
+			GIVEN.add(k);
 			return null; // Below 61 now - no gift (the user's "61+ now").
 		}
 		final String done = dress(me);
+		if (done == null)
+		{
+			return null; // Core 01.12c: no bag slots for the gift - it stays on the list (next login, the end of a town trip).
+		}
+		PENDING.remove(k);
+		GIVEN.add(k);
 		bot.manualGear(); // Its own gear logic leaves the gift alone for a while.
 		bot.event("gift", "получил" + bot.getPersona().g("", "а") + " в подарок: " + done);
 		LOGGER.info("AiGearGift: " + me.getName() + " (" + me.getLevel() + ", " + me.getPlayerClass() + "): " + done + "; load " + me.getCurrentLoad() + "/" + me.getMaxLoad());
 		return done;
 	}
 
-	/** The gift itself: the plan's gear of the grade dressed, the old gear in the warehouse, the supplies. */
+	/** The gift itself: the plan's gear of the grade dressed, the old gear in the warehouse, the supplies; {@code null} - no bag slots for it (Core 01.12c). */
 	static String dress(Player me)
 	{
 		final boolean s = me.getLevel() >= S_LEVEL;
@@ -153,28 +161,9 @@ final class AiGearGift
 		final AiData.GearPlan plan = AiData.gearPlan(role, grade);
 		final AiData.RoleSpec spec = AiData.roleSpec(role);
 		final List<String> got = new ArrayList<>();
+		final List<Integer> wear = new ArrayList<>();
 		if (plan != null)
 		{
-			// The old gear to the warehouse (the bag when the warehouse is full).
-			int stored = 0;
-			for (int slot : SLOTS)
-			{
-				final Item old = me.getInventory().getPaperdollItem(slot);
-				if (old == null)
-				{
-					continue;
-				}
-				me.getInventory().unEquipItemInSlot(slot);
-				if (me.getWarehouse().getSize() < me.getWareHouseLimit())
-				{
-					final Item moved = me.getInventory().transferItem(ItemProcessType.TRANSFER, old.getObjectId(), old.getCount(), me.getWarehouse(), me, null);
-					if (moved != null)
-					{
-						stored++;
-					}
-				}
-			}
-			final List<Integer> wear = new ArrayList<>();
 			if (!plan.weapons().isEmpty())
 			{
 				wear.add(plan.weapons().get(0));
@@ -222,6 +211,45 @@ final class AiGearGift
 					wear.add(id);
 				}
 			}
+		}
+		final boolean mage = (spec != null) ? spec.mage() : me.isMageClass();
+		final int shot = mage ? (s ? BSPS_S : BSPS_A) : (s ? SOULSHOT_S : SOULSHOT_A);
+		final int arrow = s ? ARROW_S : ARROW_A;
+		// Core 01.12c (bug report 01.12 #1): the whole gift into free bag slots (the old gear may stay in the bag when the warehouse is full,
+		// the arrows counted for any role) - else it waits on the list (AiGearGift.spawned: the next login, the end of a town trip).
+		final Map<Integer, Integer> all = new LinkedHashMap<>();
+		for (int id : wear)
+		{
+			all.merge(id, 1, Integer::sum);
+		}
+		all.merge(shot, SHOTS, Integer::sum);
+		all.merge(arrow, ARROWS, Integer::sum);
+		all.merge(GREATER_CP, CP_POTIONS, Integer::sum);
+		if (!AiBag.roomForAll(me, all, "A / S gear gift"))
+		{
+			return null;
+		}
+		if (plan != null)
+		{
+			// The old gear to the warehouse (the bag when the warehouse is full).
+			int stored = 0;
+			for (int slot : SLOTS)
+			{
+				final Item old = me.getInventory().getPaperdollItem(slot);
+				if (old == null)
+				{
+					continue;
+				}
+				me.getInventory().unEquipItemInSlot(slot);
+				if (me.getWarehouse().getSize() < me.getWareHouseLimit())
+				{
+					final Item moved = me.getInventory().transferItem(ItemProcessType.TRANSFER, old.getObjectId(), old.getCount(), me.getWarehouse(), me, null);
+					if (moved != null)
+					{
+						stored++;
+					}
+				}
+			}
 			int worn = 0;
 			for (int id : wear)
 			{
@@ -241,14 +269,11 @@ final class AiGearGift
 		{
 			got.add("нет плана снаряжения для роли " + role);
 		}
-		final boolean mage = (spec != null) ? spec.mage() : me.isMageClass();
-		final int shot = mage ? (s ? BSPS_S : BSPS_A) : (s ? SOULSHOT_S : SOULSHOT_A);
 		me.getInventory().addItem(ItemProcessType.REWARD, shot, SHOTS, me, null);
 		got.add(SHOTS + " " + itemName(shot));
 		final Item weapon = me.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
 		if ("ARCHER".equals(role) || ((weapon != null) && weapon.getTemplate().getName().contains("Bow")))
 		{
-			final int arrow = s ? ARROW_S : ARROW_A;
 			me.getInventory().addItem(ItemProcessType.REWARD, arrow, ARROWS, me, null);
 			got.add(ARROWS + " " + itemName(arrow));
 		}

@@ -1,7 +1,8 @@
 # Step 06: install geodata for L2J Mobius CT_0 Interlude.
 # Mobius GeoEngine loads files named "X_Y.l2j" (L2J format) for regions X=16..26, Y=10..25 from server\game\data\geodata\.
 # Put the downloaded geodata (zip/7z already unpacked, or a .zip) into L2_Bot_Build\geodata_src\ and run this script.
-# It detects the format; L2J files are copied, other formats are only reported (Claude will provide a converter).
+# It detects the format; L2J files are copied. 02.12 (quiz): no L2J files - the step fails; L2D files - the reason names
+# setup\06b_convert_l2d.bat (it converts them and runs this step), other formats - the counts above the end line.
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Src     = Join-Path $Root 'geodata_src'
@@ -46,10 +47,13 @@ try {
     }
     Log "`nCopied $copied .l2j files to $Dst (skipped outside range: $skipped)."
     Log "Restart the server (close both windows, run start_server.bat) - log must show 'GeoEngine: Loaded N regions'."
+  } elseif ($l2d.Count -gt 0) {
+    throw "no L2J geodata (X_Y.l2j) in $Src, nothing installed; found $($l2d.Count) L2D file(s) (X_Y.l2d) - run setup\06b_convert_l2d.bat, it converts them to L2J and installs them"
   } else {
-    Log "`nNo L2J files - nothing installed. Tell Claude the format above; a converter will be prepared."
+    throw "no L2J geodata (X_Y.l2j) in $Src, nothing installed; found: L2OFF $($conv.Count), pathnode $($path.Count), files in all $($all.Count) (the formats are listed above) - Mobius needs X_Y.l2j files"
   }
   Log "`nSETUP 06 FINISHED"
 } catch {
   Log "`nSETUP 06 FAILED: $($_.Exception.Message)"
+  exit 1
 }

@@ -22,7 +22,6 @@ import org.l2jmobius.gameserver.util.HtmlUtil;
  */
 final class AiClanBoard
 {
-	private static final String BTN = " height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"";
 	private static final String GRAY = "A0A0A0";
 	private static volatile List<String[]> _pvp = List.of();
 	private static volatile List<String[]> _pk = List.of();
@@ -137,9 +136,9 @@ final class AiClanBoard
 			}
 		})
 		{
-			sb.append("<td width=110>").append(t[0].equals(tab) ? "<font color=LEVEL>[" + t[1] + "]</font>" : "<button value=\"" + t[1] + "\" action=\"bypass _bbsclans " + t[0] + "\" width=105" + BTN + ">").append("</td>");
+			sb.append("<td width=110>").append(t[0].equals(tab) ? "<font color=LEVEL>[" + t[1] + "]</font>" : "<button value=\"" + t[1] + "\" action=\"bypass _bbsclans " + t[0] + "\"" + AiPanel.face(t[1]) + ">").append("</td>");
 		}
-		sb.append("<td width=110><button value=\"Market\" action=\"bypass _bbsmarket\" width=105").append(BTN).append("></td><td width=").append(Math.max(10, w - 550)).append("></td></tr></table><br>");
+		sb.append("<td width=110><button value=\"Market\" action=\"bypass _bbsmarket\"").append(AiPanel.face("Market")).append("></td><td width=").append(Math.max(10, w - 550)).append(">&nbsp;</td></tr></table><br>");
 		switch (tab)
 		{
 			case "pk" -> table(sb, w, "PK", _pk);
@@ -152,11 +151,11 @@ final class AiClanBoard
 
 	private static void table(StringBuilder sb, int w, String what, List<String[]> rows)
 	{
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=40>#</td><td width=180>Name</td><td width=160>Clan</td><td width=60>Level</td><td width=170>Class</td><td width=80>").append(what).append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=40>#</td><td width=180>Name</td><td width=160>Clan</td><td width=60>Level</td><td width=170>Class</td><td width=80>").append(what).append("</td></tr></table>");
 		int i = 1;
 		for (String[] r : rows)
 		{
-			sb.append("<table width=").append(w).append(i % 2 == 0 ? " bgcolor=1A1A1A" : "").append("><tr><td width=40>").append(i++).append("</td><td width=180>").append(r[0]).append("</td><td width=160><font color=").append(GRAY).append('>').append(r[1]).append("</font></td><td width=60>").append(r[2]).append("</td><td width=170>").append(r[4]).append("</td><td width=80><font color=LEVEL>").append(r[3]).append("</font></td></tr></table>");
+			sb.append("<table width=").append(w).append(i % 2 == 0 ? "" : "").append("><tr><td width=40>").append(i++).append("</td><td width=180>").append(r[0]).append("</td><td width=160><font color=").append(GRAY).append('>').append(r[1]).append("</font></td><td width=60>").append(r[2]).append("</td><td width=170>").append(r[4]).append("</td><td width=80><font color=LEVEL>").append(r[3]).append("</font></td></tr></table>");
 		}
 		if (rows.isEmpty())
 		{
@@ -166,7 +165,7 @@ final class AiClanBoard
 
 	private static void clans(StringBuilder sb, int w)
 	{
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=150>Clan</td><td width=40>Lv</td><td width=120>Leader</td><td width=60>People</td><td width=70>Rep</td><td width=").append(Math.max(100, w - 440)).append(">Wars / ally / castle / hall</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=150>Clan</td><td width=40>Lv</td><td width=120>Leader</td><td width=60>People</td><td width=70>Rep</td><td width=").append(Math.max(100, w - 440)).append(">Wars / ally / castle / hall</td></tr></table>");
 		final List<Clan> list = new ArrayList<>(AiClanCore.clans());
 		list.sort(Comparator.comparingInt(Clan::getLevel).thenComparingInt(Clan::getReputationScore).reversed());
 		int i = 0;
@@ -194,7 +193,7 @@ final class AiClanBoard
 			{
 				extra.add("hall");
 			}
-			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? " bgcolor=1A1A1A" : "").append("><tr><td width=150>").append(c.getName()).append("</td><td width=40>").append(c.getLevel()).append("</td><td width=120>").append(c.getLeaderName()).append("</td><td width=60>").append(c.getMembersCount()).append("</td><td width=70>").append(c.getReputationScore()).append("</td><td width=").append(Math.max(100, w - 440)).append("><font color=").append(GRAY).append('>').append(String.join(", ", extra)).append("</font></td></tr></table>");
+			sb.append("<table width=").append(w).append(i++ % 2 == 1 ? "" : "").append("><tr><td width=150>").append(c.getName()).append("</td><td width=40>").append(c.getLevel()).append("</td><td width=120>").append(c.getLeaderName()).append("</td><td width=60>").append(c.getMembersCount()).append("</td><td width=70>").append(c.getReputationScore()).append("</td><td width=").append(Math.max(100, w - 440)).append("><font color=").append(GRAY).append('>').append(String.join(", ", extra)).append("</font></td></tr></table>");
 			final AiClan.State s = AiClan.state(c.getId());
 			if ((s != null) && !s.motto.isEmpty())
 			{
@@ -258,9 +257,9 @@ final class AiClanBoard
 		}
 		final int width = AiPanel.width(gm);
 		final StringBuilder sb = new StringBuilder(14000);
-		sb.append("<html><body><center><br1>");
-		sb.append("<table width=").append(width).append(" bgcolor=333333><tr><td height=24>&nbsp;<font color=LEVEL>AI BOTS</font> <font color=A0A0A0>GM panel</font> &nbsp; Clans</td>");
-		sb.append("<td width=80>").append(abtn("Bots", "bots", 75)).append("</td><td width=80>").append(abtn("Clans", "clans", 75)).append("</td><td width=80>").append(abtn("Siege", "siege", 75)).append("</td><td width=90><button value=\"Players view\" action=\"bypass _bbsclans\" width=85").append(BTN).append("></td></tr></table>");
+		sb.append("<html><body><center><br>");
+		sb.append("<table width=").append(width).append("><tr><td height=24>&nbsp;<font color=LEVEL>AI BOTS</font> <font color=A0A0A0>GM panel</font> &nbsp; Clans</td>");
+		sb.append("<td width=80>").append(abtn("Bots", "bots", 75)).append("</td><td width=80>").append(abtn("Clans", "clans", 75)).append("</td><td width=80>").append(abtn("Siege", "siege", 75)).append("</td><td width=100><button value=\"Players view\" action=\"bypass _bbsclans\"").append(AiPanel.face("Players view")).append("></td></tr></table>");
 		if (!note.isEmpty())
 		{
 			sb.append("<font color=00FF00>").append(note).append("</font><br>");
@@ -279,7 +278,7 @@ final class AiClanBoard
 
 	private static String abtn(String text, String cmd, int width)
 	{
-		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\" width=" + width + BTN + ">";
+		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\"" + AiPanel.face(text) + ">";
 	}
 
 	private static int parse(String s)
@@ -296,7 +295,7 @@ final class AiClanBoard
 
 	private static void adminList(StringBuilder sb, int w)
 	{
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=140>Clan</td><td width=70>Nature</td><td width=30>Lv</td><td width=110>Leader</td><td width=50>Ppl</td><td width=90>Treasury</td><td width=60>Rep</td><td width=").append(Math.max(80, w - 630)).append(">Goal</td><td width=80></td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=140>Clan</td><td width=70>Nature</td><td width=30>Lv</td><td width=110>Leader</td><td width=50>Ppl</td><td width=90>Treasury</td><td width=60>Rep</td><td width=").append(Math.max(80, w - 630)).append(">Goal</td><td width=80></td></tr></table>");
 		for (AiClan.State s : AiClan.states())
 		{
 			final Clan c = s.clan();
@@ -310,7 +309,7 @@ final class AiClanBoard
 		final List<String> raids = AiRaid.raidsText();
 		if (!raids.isEmpty())
 		{
-			sb.append("<br><table width=").append(w).append(" bgcolor=222222><tr><td><font color=LEVEL>Raids now</font></td></tr></table>");
+			sb.append("<br><table width=").append(w).append("><tr><td><font color=LEVEL>Raids now</font></td></tr></table>");
 			for (String line : raids)
 			{
 				sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append('>').append(AiSocial.transliterate(AiChronicle.cut(line, 140))).append("</font></td></tr></table>");
@@ -325,7 +324,7 @@ final class AiClanBoard
 		{
 			return;
 		}
-		sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - ").append(s.style).append(", level ").append(c.getLevel()).append(", rep ").append(c.getReputationScore()).append(", treasury ").append(AiClan.fmt(AiClanCore.treasury(c))).append(", skills ").append(AiClanCore.skillCount(c)).append("</td>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - ").append(s.style).append(", level ").append(c.getLevel()).append(", rep ").append(c.getReputationScore()).append(", treasury ").append(AiClan.fmt(AiClanCore.treasury(c))).append(", skills ").append(AiClanCore.skillCount(c)).append("</td>");
 		sb.append("<td width=100>").append(abtn("Siege in 30m", "clans siege " + s.id, 95)).append("</td><td width=70>").append(abtn("Peace", "clans peace " + s.id, 65)).append("</td><td width=80>").append(abtn("Dissolve", "clans dissolve " + s.id, 75)).append("</td></tr></table>");
 		line(sb, w, "Motto", s.motto);
 		line(sb, w, "Leader / founder", c.getLeaderName() + " / " + s.founder);

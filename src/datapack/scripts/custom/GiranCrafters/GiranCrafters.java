@@ -204,11 +204,12 @@ public class GiranCrafters extends Script
 		sb.append("<br>");
 		for (int i = 0; i < c.pageTitles().size(); i++)
 		{
-			sb.append("<button value=\"").append(c.pageTitles().get(i)).append(" (").append(c.pages().get(i).size()).append(")\" action=\"bypass -h Script GiranCrafters page ").append(i).append("\" width=200 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"><br1>");
+			final String pageLabel = c.pageTitles().get(i) + " (" + c.pages().get(i).size() + ")";
+			sb.append("<button value=\"").append(pageLabel).append("\" action=\"bypass -h Script GiranCrafters page ").append(i).append("\"").append(face(pageLabel)).append("><br1>");
 		}
 		if (c.npcId() == SUPPLY_CRAFTER)
 		{
-			sb.append("<br><button value=\"Crystallize my items\" action=\"bypass -h Script GiranCrafters cryst\" width=200 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"><br1>");
+			sb.append("<br><button value=\"Crystallize my items\" action=\"bypass -h Script GiranCrafters cryst\"").append(face("Crystallize my items")).append("><br1>");
 			sb.append("<font color=\"808080\">Graded shots: Soul/Spirit Ore (grocers) + crystals (crystallize D+ gear here).</font>");
 		}
 		return page(c, sb.toString());
@@ -269,7 +270,7 @@ public class GiranCrafters extends Script
 		sb.append("<br>");
 		if (ok)
 		{
-			sb.append("<button value=\"Craft\" action=\"bypass -h Script GiranCrafters craft ").append(r.id()).append("\" width=120 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"><br>");
+			sb.append("<button value=\"Craft\" action=\"bypass -h Script GiranCrafters craft ").append(r.id()).append("\"").append(face("Craft")).append("><br>");
 		}
 		else
 		{
@@ -312,6 +313,28 @@ public class GiranCrafters extends Script
 		}
 		sb.append("<br><a action=\"bypass -h Script GiranCrafters main\">Back</a>");
 		return page(c, sb.toString());
+	}
+
+	/**
+	 * Core 30.11b: a button in the size its texture is drawn in (the client never stretches it) - by the length of the label.
+	 * The sizes are measured in the client's L2UI_CH3.utx; the same rule as AiPanel.face of the bot module.
+	 */
+	private static String face(String label)
+	{
+		final int letters = label == null ? 0 : label.trim().length();
+		if (letters <= 3)
+		{
+			return " width=49 height=23 back=\"L2UI_ch3.smallbutton1_over\" fore=\"L2UI_ch3.smallbutton1\"";
+		}
+		if (letters <= 10)
+		{
+			return " width=66 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"";
+		}
+		if (letters <= 15)
+		{
+			return " width=96 height=23 back=\"L2UI_ch3.bigbutton_over\" fore=\"L2UI_ch3.bigbutton\"";
+		}
+		return " width=136 height=23 back=\"L2UI_ch3.bigbutton3_over\" fore=\"L2UI_ch3.bigbutton3\"";
 	}
 
 	private static String adena(int value)

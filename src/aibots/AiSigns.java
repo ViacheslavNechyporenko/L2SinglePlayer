@@ -23,10 +23,8 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.config.FeatureConfig;
-import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
-import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.mechanics.sevensigns.SevenSigns;
 import org.l2jmobius.gameserver.entity.zone.ZoneId;
@@ -35,7 +33,7 @@ import org.l2jmobius.gameserver.entity.zone.ZoneId;
  * A town job: one or more NPCs in a row - walk to it, talk to it (the window opens like a player's), act (the priest's own button or the
  * same core call its button makes); a road (an errand to a far town's gatekeeper) can come first. One job at a time, at most every
  * {@value #JOB_GAP_MS} ms, only in a town with priests, out of a fight, when the bot has nothing else to do in town (AiGoals, before
- * the hunt). The dungeon outing ends in {@link #outingTick}.
+ * the hunt). The dungeon outings (the roll of step 4, the buffs, the hunt inside, the end) - {@link AiSignsDungeon}.
  */
 final class AiSigns
 {
@@ -58,22 +56,62 @@ final class AiSigns
 	static final Set<Integer> DUSK_PRIESTS = Set.of(31085, 31086, 31087, 31088, 31089, 31090, 31091, 31169, 31693, 31695, 31998);
 	/** A priest / guide this close counts as "in this town". */
 	static final int TOWN_RANGE = 4000;
-	private static final long JOB_GAP_MS = 15 * 60_000L;
+	static final long JOB_GAP_MS = 15 * 60_000L;
 	private static final long JOB_TIMEOUT_MS = 5 * 60_000L;
 	private static final long ROAD_TIMEOUT_MS = 15 * 60_000L;
-	/** User 19.11: "one of their spots" - one roll a town visit, 1 in 3, at most every this long. */
-	private static final long OUTING_GAP_MS = 40 * 60_000L;
-	private static final long OUTING_MIN_MS = 40 * 60_000L;
-	private static final long OUTING_MAX_MS = 80 * 60_000L;
-	/** Farther than this from the dungeon's entrance spot - the bot is out (SoE for supplies, a death, the change of the period). */
-	private static final int OUT_OF_DUNGEON = 15_000;
 	/** Stones worth less (points) are not carried to the priest. */
 	private static final int MIN_CONTRIBUTION = 30;
 	private static final int TALK_DISTANCE = 180;
+	/** Milliseconds a clicked NPC's window is waited for (the same as AiErrand.TALK_WAIT_MS; a bot tick is ~3 s). */
+	static final long WINDOW_WAIT_MS = 6000L;
+	/** Clicks (count) on one NPC before the stop gives up: the first one may be lost (a fight broke the job, the bot was casting). */
+	static final int WINDOW_CLICKS = 2;
 
-	/** One NPC of a job: which, what to do there (the result sentence, {@code null} = nothing done). */
-	record Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act)
+	/**
+	 * One NPC of a job: which, what to do there (the result sentence, {@code null} = nothing done). {@code window}: the act presses a
+	 * button of the NPC's window, so the window must have come (scripts answer a click async, a moment later) before acting.
+	 */
+	record Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act, boolean window)
 	{
+		/** A stop that acts by a direct call - no window needed. */
+		Stop(String npcName, Predicate<Npc> npc, BiFunction<Player, Npc, String> act)
+		{
+			this(npcName, npc, act, false);
+		}
+	}
+
+	/** What a window stop does on this tick. */
+	enum WindowStep
+	{
+		/** Click the NPC (first time, or once more after the wait ran out). */
+		CLICK,
+		/** Clicked, the window has not come yet - wait for the next tick. */
+		WAIT,
+		/** The window of this NPC came after the click - act. */
+		ACT,
+		/** Clicked {@value #WINDOW_CLICKS} times, no window - give the stop up. */
+		FAIL
+	}
+
+	/**
+	 * The window stop's decision, pure (no core, no clock): {@code clickedAt} 0 = not clicked yet (a window from before our click is not
+	 * trusted), {@code windowHere} = the window of this NPC came at or after {@code clickedAt}.
+	 */
+	static WindowStep windowStep(long now, long clickedAt, int clicks, boolean windowHere)
+	{
+		if (clickedAt == 0)
+		{
+			return WindowStep.CLICK;
+		}
+		if (windowHere)
+		{
+			return WindowStep.ACT;
+		}
+		if ((now - clickedAt) <= WINDOW_WAIT_MS)
+		{
+			return WindowStep.WAIT;
+		}
+		return clicks < WINDOW_CLICKS ? WindowStep.CLICK : WindowStep.FAIL;
 	}
 
 	static final class Job
@@ -85,11 +123,24 @@ final class AiSigns
 		AiErrand errand;
 		long started = System.currentTimeMillis();
 		long stopStarted = System.currentTimeMillis();
+		/** When the current window stop's NPC was clicked last (0 = not clicked yet). */
+		long clickedAt;
+		/** Clicks on the current window stop's NPC. */
+		int clicks;
 		final List<String> done = new ArrayList<>();
 
 		Job(String what)
 		{
 			this.what = what;
+		}
+
+		/** The current stop is over: the next one starts its clock, its clicks from zero. */
+		private void nextStop(long now)
+		{
+			stops.poll();
+			stopStarted = now;
+			clickedAt = 0;
+			clicks = 0;
 		}
 	}
 
@@ -97,11 +148,8 @@ final class AiSigns
 	{
 		volatile Job job;
 		long nextJob;
-		long nextOuting;
 		int contribCycle = -1;
 		long contribAt;
-		AiSignsRules.Dungeon outing;
-		long outingEndLogged;
 	}
 
 	private static final Map<String, State> STATES = new ConcurrentHashMap<>();
@@ -207,14 +255,17 @@ final class AiSigns
 	/** @return {@code true} while a town job drives the bot */
 	static boolean tick(AiBot bot, Player me)
 	{
-		if ((me == null) || me.isDead() || me.isTeleporting() || bot.isEscaping())
+		if (me == null)
 		{
 			return false;
 		}
 		final State st = state(bot);
-		if (bot.getHunt().dungeonUntil() > 0)
+		if (AiSignsDungeon.busy(bot))
 		{
-			outingTick(bot, me, st);
+			return AiSignsDungeon.tick(bot, me); // Core 01.12b: a dungeon outing (inside, or the buffs before it).
+		}
+		if (me.isDead() || me.isTeleporting() || bot.isEscaping())
+		{
 			return false;
 		}
 		final Job job = st.job;
@@ -231,7 +282,7 @@ final class AiSigns
 		final Job next = pick(bot, me, st);
 		if (next == null)
 		{
-			return false;
+			return AiSignsDungeon.busy(bot); // Core 01.12b: buying the buffs before an outing holds the bot in town.
 		}
 		st.job = next;
 		st.nextJob = now + JOB_GAP_MS + Rnd.get(0, 300_000);
@@ -283,19 +334,11 @@ final class AiSigns
 			j.stops.add(new Stop(priestName, n -> mine.contains(n.getId()), (p, npc) -> contribute(bot, p)));
 			return j;
 		}
-		// 4. A dungeon outing (solo; 1 roll of 3 a town visit).
-		final long now = System.currentTimeMillis();
-		if ((now >= st.nextOuting) && !me.isInParty() && (me.getKarma() == 0))
+		// 4. A dungeon outing (solo; 1 roll of 3 a town visit; Core 01.12b: AiSignsDungeon, the buffs first - busy while it buys them).
+		final Job outing = AiSignsDungeon.pick(bot, me);
+		if ((outing != null) || AiSignsDungeon.busy(bot))
 		{
-			st.nextOuting = now + OUTING_GAP_MS;
-			if (Rnd.get(3) == 0)
-			{
-				final Job j = outingJob(bot, me);
-				if (j != null)
-				{
-					return j;
-				}
-			}
+			return outing;
 		}
 		// 5. Ancient Adena: Mammon, the priests' goods, the stones exchanged.
 		final Job trade = AiSignsTrade.pick(bot, me, cabal);
@@ -341,16 +384,14 @@ final class AiSigns
 		}
 		if ((now - job.stopStarted) > JOB_TIMEOUT_MS)
 		{
-			job.stops.poll();
-			job.stopStarted = now;
+			job.nextStop(now);
 			job.done.add("не дошёл до " + stop.npcName());
 			return true;
 		}
 		final Npc npc = AiSocial.findNpc(me, TOWN_RANGE, stop.npc());
 		if (npc == null)
 		{
-			job.stops.poll();
-			job.stopStarted = now;
+			job.nextStop(now);
 			job.done.add("не нашёл " + stop.npcName() + " в этом городе");
 			return true;
 		}
@@ -358,18 +399,64 @@ final class AiSigns
 		{
 			if (bot.getMove().goNpc(npc, TALK_DISTANCE - 60, "идёт к " + npc.getName() + " (" + job.what + ")") == AiMove.Result.BLOCKED)
 			{
-				job.stops.poll();
-				job.stopStarted = now;
+				job.nextStop(now);
 				job.done.add("не смог подойти к " + npc.getName());
 			}
 			return true;
 		}
 		me.stopMove(null);
-		final String why = AiAct.click(bot, npc); // The NPC's window opens like a player's (the priest remembers the visitor).
-		String out = why == null ? stop.act().apply(me, npc) : null;
-		AiAct.closeDialog(bot);
-		job.stops.poll();
-		job.stopStarted = now;
+		if (!stop.window())
+		{
+			final String why = AiAct.click(bot, npc); // The NPC's window opens like a player's (the priest remembers the visitor).
+			final String out = why == null ? stop.act().apply(me, npc) : null;
+			AiAct.closeDialog(bot);
+			finishStop(bot, job, stop, npc, now, out, why);
+			return true;
+		}
+		// The act presses a button of the window: it comes async (the script's first-talk), so wait for it on the next ticks, like a player.
+		final AiAct.Dialog dialog = job.clickedAt > 0 ? AiAct.dialogSince(bot, job.clickedAt) : null;
+		final boolean windowHere = (dialog != null) && (dialog.npcObjectId() == npc.getObjectId());
+		switch (windowStep(System.currentTimeMillis(), job.clickedAt, job.clicks, windowHere))
+		{
+			case CLICK:
+			{
+				AiAct.closeDialog(bot); // An old window is not the answer to this click.
+				job.clickedAt = System.currentTimeMillis(); // Before the click: the window may come in the same millisecond.
+				job.clicks++;
+				final String why = AiAct.click(bot, npc);
+				if (why != null)
+				{
+					finishStop(bot, job, stop, npc, now, null, why);
+				}
+				else if (dbg(bot))
+				{
+					dbg(bot, "CLICK " + npc.getName() + ": waiting for the window (click " + job.clicks + ")");
+				}
+				return true;
+			}
+			case WAIT:
+			{
+				return true;
+			}
+			case ACT:
+			{
+				final String out = stop.act().apply(me, npc);
+				AiAct.closeDialog(bot);
+				finishStop(bot, job, stop, npc, now, out, null);
+				return true;
+			}
+			default: // FAIL
+			{
+				finishStop(bot, job, stop, npc, now, npc.getName() + " не ответил (окно не пришло)", null);
+				return true;
+			}
+		}
+	}
+
+	/** The stop is over with {@code out} (the result sentence, {@code null} = nothing done) or {@code why} (the click was refused). */
+	private static void finishStop(AiBot bot, Job job, Stop stop, Npc npc, long now, String out, String why)
+	{
+		job.nextStop(now);
 		if (out != null)
 		{
 			job.done.add(out);
@@ -378,7 +465,6 @@ final class AiSigns
 		{
 			dbg(bot, "STOP " + stop.npcName() + " (" + npc.getName() + "): " + (out == null ? (why == null ? "nothing to do" : why) : out));
 		}
-		return true;
 	}
 
 	private static boolean end(AiBot bot, State st, Job job, String failure)
@@ -472,119 +558,6 @@ final class AiSigns
 		state(bot).contribAt = System.currentTimeMillis();
 		state(bot).contribCycle = ss.getCurrentCycle();
 		return "сдал за свою сторону печатные камни (синих " + give[0] + ", зелёных " + give[1] + ", красных " + give[2] + "), мой вклад " + score + "; остальное оставил себе";
-	}
-
-	// ---------------------------------------------------------------- the dungeons
-
-	/** The dungeon zone for the bot's level it may enter now and the guide of its kind in this town, as a job; {@code null} if none. */
-	private static Job outingJob(AiBot bot, Player me)
-	{
-		final int level = me.getLevel();
-		AiSignsRules.Dungeon best = null;
-		AiData.Zone bestZone = null;
-		int bestDiff = Integer.MAX_VALUE;
-		for (int zid : AiData.dungeonZones())
-		{
-			final AiData.Zone z = AiData.getZone(zid);
-			final AiSignsRules.Dungeon d = AiSignsRules.bySpawnFile(AiData.dungeonOf(zid));
-			if ((z == null) || (d == null) || (z.lvlMin() > (level + 3)) || (z.lvlMax() < (level - 6)) || !AiSignsRules.canEnter(me, d.necro()))
-			{
-				continue;
-			}
-			final int diff = Math.abs(z.lvlMedian() - (level + 1)) + Rnd.get(3);
-			if (diff < bestDiff)
-			{
-				bestDiff = diff;
-				best = d;
-				bestZone = z;
-			}
-		}
-		if (best == null)
-		{
-			return null;
-		}
-		final AiSignsRules.Dungeon d = best;
-		final AiData.Zone zone = bestZone;
-		final int guide = d.necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE;
-		if (AiSocial.findNpc(me, TOWN_RANGE, n -> n.getId() == guide) == null)
-		{
-			return null; // No guide in this town (a village): next town visit.
-		}
-		final Job j = new Job("в подземелье Семи Печатей: " + d.name());
-		j.stops.add(new Stop(d.necro() ? "Necropolis Guide" : "Catacomb Guide", n -> n.getId() == guide, (p, npc) -> enter(bot, p, d, zone)));
-		return j;
-	}
-
-	/** The guide's button of the dungeon (its window is open), then the hunt of its zone inside. */
-	private static String enter(AiBot bot, Player me, AiSignsRules.Dungeon d, AiData.Zone zone)
-	{
-		final String label = d.name() + " (Lv " + d.minLevel() + "-" + d.maxLevel() + ")";
-		final String result = AiAct.choose(bot, label);
-		if (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > 1500)
-		{
-			return "не попал в " + d.name() + ": " + result;
-		}
-		final long until = System.currentTimeMillis() + OUTING_MIN_MS + Rnd.get(0, (int) (OUTING_MAX_MS - OUTING_MIN_MS));
-		// The bot is at the entrance spot inside: the zone keeps its own spots plus this one (no journey planner under the ground).
-		final int[][] spots = new int[zone.spots().length + 1][];
-		spots[0] = new int[]
-		{
-			d.x(),
-			d.y(),
-			d.z(),
-			1
-		};
-		System.arraycopy(zone.spots(), 0, spots, 1, zone.spots().length);
-		final AiData.Zone inside = new AiData.Zone(zone.id(), d.name() + " (" + zone.name() + ")", d.x(), d.y(), d.z(), zone.radius(), zone.lvlMin(), zone.lvlMax(), zone.lvlMedian(), zone.aggroShare(), zone.expPerKill(), zone.region(), spots);
-		bot.getHunt().dungeonAt(inside, until);
-		state(bot).outing = d;
-		LOGGER.info("AiSigns: " + bot.getName() + " (Lv " + me.getLevel() + ") entered " + d.name() + " for " + ((until - System.currentTimeMillis()) / 60_000) + " min.");
-		return "гид перенёс меня в " + d.name() + " - охочусь там ~" + ((until - System.currentTimeMillis()) / 60_000) + " мин";
-	}
-
-	/** Inside a dungeon: out when the time is over / the bot outgrew it - SoE, else /unstuck, in a quiet moment; already out - forgotten. */
-	private static void outingTick(AiBot bot, Player me, State st)
-	{
-		final AiSignsRules.Dungeon d = st.outing;
-		final long until = bot.getHunt().dungeonUntil();
-		if ((d == null) || (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > OUT_OF_DUNGEON))
-		{
-			bot.getHunt().leaveDungeon(); // Out already (a trip for supplies, a death, the losers sent out at the change of the period).
-			me.setIn7sDungeon(false);
-			st.outing = null;
-			if (dbg(bot))
-			{
-				dbg(bot, "OUTING over - the bot is out of " + (d == null ? "the dungeon" : d.name()) + " (" + AiBot.pos(me) + ")");
-			}
-			return;
-		}
-		final boolean over = System.currentTimeMillis() > until;
-		final boolean outgrew = me.getLevel() > (d.maxLevel() + 3);
-		final boolean closed = !AiSignsRules.canEnter(me, d.necro());
-		if (!over && !outgrew && !closed)
-		{
-			return;
-		}
-		final boolean quiet = !me.isInCombat() && !bot.isUnderAttack() && World.getVisibleObjectsInRange(me, Monster.class, 900, m -> AiBot.onMe(m, me)).isEmpty();
-		if (!quiet)
-		{
-			if (dbg(bot) && ((System.currentTimeMillis() - st.outingEndLogged) > 60_000))
-			{
-				st.outingEndLogged = System.currentTimeMillis();
-				dbg(bot, "OUTING end waits for a quiet moment (monsters on the bot)");
-			}
-			return;
-		}
-		final String why = "выхожу из " + d.name() + (outgrew ? " - перерос" : closed ? " - подземелье закрыто для моей стороны" : " - нагулялся");
-		bot.getHunt().leaveDungeon();
-		me.setIn7sDungeon(false);
-		st.outing = null;
-		bot.setHunting(false);
-		bot.event("signs", why + (bot.hasEscapeScroll() ? ", читаю Scroll of Escape" : ", /unstuck"));
-		if (!bot.useEscapeScroll("Seven Signs dungeon outing over"))
-		{
-			bot.teleportToTown("Seven Signs dungeon outing over - no Scroll of Escape, /unstuck");
-		}
 	}
 
 	/** For the GM panel and the debug: the bot's Seven Signs state in a line. */

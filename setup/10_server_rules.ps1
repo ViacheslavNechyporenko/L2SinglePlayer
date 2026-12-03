@@ -25,7 +25,13 @@
 #     ballista 150, hero 5000, academy 950 / 3250, festival 1000, raid ranking x5; a castle taken 5000 - Aden and Goddard 25000 by
 #     the bots' code); the clan quests 508 / 509 / 510 x5 come with the datapack overlay (src\datapack\scripts\quests);
 # 11. the minor epics (Queen Ant, Core, Orfen, Zaken) and their retinue level 80 (user 18.11: the level only, the strength stays).
+# 02.12 (ADR-0011, setup\10_rules_keep.ps1): the user's settings are kept - a value the user changed on the server (setup\16_rates, by
+#     hand) stays (a log line), a file of step 3 the user changed is saved to server\backup\user_edits_<time> before it is replaced,
+#     a datapack file of steps 4 / 5 / 6 / 11 the user changed is not edited (the witness: the mark of the last run, or the stock file of
+#     the core tree's datapack L2J_Mobius\...\dist\game\data - this step edits only server\game\data). -ResetRules: every value and edit of the
+#     project again (a copy of each changed file first); step 09 sets its own again at the next build.
 # Never touches Database.ini or the DB.
+param([switch]$ResetRules)
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Chron   = Join-Path $Root 'L2J_Mobius\L2J_Mobius_CT_0_Interlude'
@@ -33,23 +39,34 @@ $Server  = Join-Path $Root 'server'
 $Data    = Join-Path $Server 'game\data'
 $LogFile = Join-Path $PSScriptRoot 'logs\10_server_rules.log'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
-Set-Content -Path $LogFile -Value "10_server_rules $(Get-Date)" -Encoding UTF8
+function Log {
+  param($m)
+  Write-Host $m; Add-Content -LiteralPath $LogFile -Value $m -Encoding UTF8
+}
 try {
+  # 02.12 (ADR-0011 section 10): the log is written anew first - a log that cannot be written stops the step (exit 1, no FINISHED), so an
+  # old "SETUP 10 FINISHED" is never read as this run's. The header carries the time of the run (step 09 compares it with its own start).
+  try { Set-Content -LiteralPath $LogFile -Value "10_server_rules $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')" -Encoding UTF8 -ErrorAction Stop }
+  catch {
+    Write-Host "`nSETUP 10 FAILED: cannot write the log $LogFile - $($_.Exception.Message)"
+    exit 1
+  }
   # 1. Server must be stopped
   $running = Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -match 'GameServer\.jar|LoginServer\.jar' }
   if ($running) { throw "Server is running (java pid $($running.ProcessId -join ', ')). Close the Login and Game server windows and run again." }
   if (-not (Test-Path $Data)) { throw "Server data folder not found: $Data" }
+  # 02.12 (ADR-0011): the record of what the project wrote - server\setup_state\rules_written.txt.
+  $keepScript = Join-Path $PSScriptRoot '10_rules_keep.ps1'
+  if (-not (Test-Path -LiteralPath $keepScript -PathType Leaf)) { throw "setup\10_rules_keep.ps1 not found - the setup folder is incomplete; update the project again (setup\23_update.bat) or take the whole folder." }
+  . $keepScript
+  Open-L2Keep -Server $Server -DistDir (Join-Path $Chron 'dist') -Step '10' -Reset:$ResetRules
 
-  # 2. Configs
+  # 2. Configs: the core tree's copy always gets the project's value; the server's only when it is still the one the project wrote.
   Log "`n== 2. Configs =="
-  function Set-Ini($ini, $key, $value) {
-    if (-not (Test-Path $ini)) { Log "  not found: $ini"; return }
-    $c = [IO.File]::ReadAllText($ini)
-    if ($c -notmatch "(?m)^$key\s*=") { throw "key $key not found in $ini (Mobius changed?) - tell Claude." }
-    $c2 = [regex]::Replace($c, "(?m)^$key\s*=.*$", "$key = $value")
-    if ($c2 -ne $c) { [IO.File]::WriteAllText($ini, $c2, $Utf8NoBom); Log "  $key = $value" } else { Log "  $key already $value" }
-  }
+  # The project's earlier values of a key (key -> @('old', ...)): a server value equal to one of them counts as the project's when there
+  # is no record (a value changed by the project after the core tree was cloned again). Empty now. Used by steps 2, 7, 8 and 10.
+  $rulesWas = @{}
+  $labRates = Join-Path $Server 'backup\craftlab\Rates.ini'   # step 14's copy of Rates.ini (its undo puts it back) gets the same value
   $epic = '6656,1;6657,1;6658,1;6659,1;6660,1;6661,1;6662,1;8191,1'   # epic boss jewels stay x1
   $rates = [ordered]@{
     'RateXp' = '25'; 'RateSp' = '25'; 'RatePartyXp' = '25'; 'RatePartySp' = '25'
@@ -64,37 +81,40 @@ try {
     'RateQuestRewardXP' = '2'; 'RateQuestRewardSP' = '2'; 'RateQuestRewardAdena' = '2'; 'RateQuestReward' = '1'   # quest rates x2 (user 30.10)
     'PetXpRate' = '10'
   }
-  foreach ($base in (Join-Path $Server 'game\config'), (Join-Path $Chron 'dist\game\config')) {
-    if (-not (Test-Path $base)) { continue }
-    Log " $base"
-    foreach ($k in $rates.Keys) { Set-Ini (Join-Path $base 'Rates.ini') $k $rates[$k] }
-    Set-Ini (Join-Path $base 'Player.ini') 'AutoLearnSkills' 'True'              # all class skills on level up / login
-    Set-Ini (Join-Path $base 'Player.ini') 'AutoLearnSkillsWithoutItems' 'True'  # spellbooks not needed
-    Set-Ini (Join-Path $base 'Player.ini') 'MaxFreeTeleportLevel' '0'            # user 07.11: the fees apply at every level (bots pay them too)
+  Log " Rates.ini"
+  foreach ($k in $rates.Keys) {
+    $ruleResult = Set-L2Rule 'game\config\Rates.ini' $k $rates[$k] -Must -Was $rulesWas[$k]
+    if (($ruleResult -eq 'written') -and (Test-Path -LiteralPath $labRates -PathType Leaf)) {
+      $labText = [IO.File]::ReadAllText($labRates)
+      $labNew = Set-L2IniValue $labText $k $rates[$k]
+      if ($labNew -cne $labText) {
+        $labCopy = Save-L2UserEditOnce $labRates   # 02.12 (review): the lab backup is saved before its first change in a run
+        if ($labCopy) { Log "    a copy of the lab backup is saved to $labCopy" }
+        [IO.File]::WriteAllText($labRates, $labNew, $Utf8NoBom); Log "    also in the lab backup (step 14 undo puts it back): $labRates"
+      }
+    }
   }
+  Log " Player.ini"
+  $null = Set-L2Rule 'game\config\Player.ini' 'AutoLearnSkills' 'True' -Must -Was $rulesWas['AutoLearnSkills']                         # all class skills on level up / login
+  $null = Set-L2Rule 'game\config\Player.ini' 'AutoLearnSkillsWithoutItems' 'True' -Must -Was $rulesWas['AutoLearnSkillsWithoutItems'] # spellbooks not needed
+  $null = Set-L2Rule 'game\config\Player.ini' 'MaxFreeTeleportLevel' '0' -Must -Was $rulesWas['MaxFreeTeleportLevel']                 # user 07.11: the fees apply at every level (bots pay them too)
 
-  # 3. Datapack overlay
+  # 3. Datapack overlay (02.12, ADR-0011: a file the user changed is saved to server\backup\user_edits_<time> before it is replaced;
+  #    the original of a file is still saved once to data_backup_l2bot)
   Log "`n== 3. Datapack overlay (src\datapack -> server\game\data) =="
   $srcRoot = Join-Path $Root 'src\datapack'
   $bakRoot = Join-Path $Server 'game\data_backup_l2bot'
-  $files = Get-ChildItem $srcRoot -Recurse -File
+  $files = @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File)
   foreach ($f in $files) {
-    $rel = $f.FullName.Substring($srcRoot.Length + 1)
-    $dst = Join-Path $Data $rel
-    $bak = Join-Path $bakRoot $rel
-    if ((Test-Path $dst) -and -not (Test-Path $bak)) {
-      New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null
-      Copy-Item $dst $bak -Force; Log "  backup  $rel"
-    }
-    New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-    Copy-Item $f.FullName $dst -Force
+    $overlayRel = $f.FullName.Substring($srcRoot.Length + 1)
+    $null = Install-L2File $f.FullName (Join-Path $Data $overlayRel) ('game\data\' + $overlayRel) (Join-Path $bakRoot $overlayRel)
   }
   Log "  copied $($files.Count) files"
   # KB used by the town NPC scripts and the bots (crafting.json, gear.json, travel.json, supplies.json, zones...)
   $kbDst = Join-Path $Data 'aibots\kb'
   New-Item -ItemType Directory -Force -Path $kbDst | Out-Null
-  $kbFiles = Get-ChildItem (Join-Path $Root 'kb') -Filter *.json -File
-  foreach ($f in $kbFiles) { Copy-Item $f.FullName $kbDst -Force }
+  $kbFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'kb') -Filter *.json -File)
+  foreach ($f in $kbFiles) { $null = Install-L2File $f.FullName (Join-Path $kbDst $f.Name) ('game\data\aibots\kb\' + $f.Name) }
   Log "  copied $($kbFiles.Count) KB files to $kbDst"
 
   # 4. Rule C1: Spoil (254) 1-11 + Sweeper (42) for everybody, levels as the dwarf spoiler (Scavenger/Bounty Hunter trees).
@@ -107,65 +127,70 @@ try {
   }
   $trees = Get-ChildItem (Join-Path $Data 'stats\players\skillTrees\StartingClass') -Filter *.xml
   if ($trees.Count -ne 9) { throw "expected 9 starting class skill trees, found $($trees.Count)" }
-  foreach ($t in $trees) {
-    $x = [IO.File]::ReadAllText($t.FullName)
-    if ($x -match 'AIBOTS C1') { Log "  $($t.Name): already present"; continue }
+  # 02.12 (ADR-0011): each edit in place is a script block text -> new text; Protect-L2Edit applies it and decides (a file the user changed
+  # is not edited), the step writes the new text and Set-L2Mark remembers the file as it is left.
+  $editC1 = {
+    param($Text)
+    if ($Text -match 'AIBOTS C1') { return $Text }
     # Dwarven Fighter already has Spoil 1 / Sweeper at level 10 - replaced by the common block (from level 1).
-    $x = [regex]::Replace($x, '(?m)^[ \t]*<skill [^>]*skillId="(254|42)" skillLevel="1"[^>]*/>[ \t]*\r?\n', '')
-    $idx = $x.IndexOf('</skillTree>')
-    if ($idx -lt 0) { throw "</skillTree> not found in $($t.Name)" }
-    $x = $x.Substring(0, $idx).TrimEnd("`t") + $c1 + "`t" + $x.Substring($idx)
-    [IO.File]::WriteAllText($t.FullName, $x, $Utf8NoBom)
-    Log "  $($t.Name): added"
+    $out = [regex]::Replace($Text, '(?m)^[ \t]*<skill [^>]*skillId="(254|42)" skillLevel="1"[^>]*/>[ \t]*\r?\n', '')
+    $at = $out.IndexOf('</skillTree>')
+    if ($at -lt 0) { throw '</skillTree> not found' }
+    return ($out.Substring(0, $at).TrimEnd("`t") + $c1 + "`t" + $out.Substring($at))
+  }.GetNewClosure()
+  foreach ($t in $trees) {
+    $plan = Protect-L2Edit $t.FullName 'Spoil + Sweeper for every class' $editC1
+    if ($plan.State -eq 'same') { Log "  $($t.Name): already present" }
+    elseif ($plan.State -eq 'edit') { [IO.File]::WriteAllText($t.FullName, $plan.Text, $Utf8NoBom); Set-L2Mark $t.FullName; Log "  $($t.Name): added" }
   }
 
   # 5. Events: minimum level 76 -> 40 (schedules come from the overlay config.xml files)
   Log "`n== 5. Events =="
+  $editEvent = {
+    param($Text)
+    $out = [regex]::Replace($Text, 'MINIMUM_PARTICIPANT_LEVEL = \d+;', 'MINIMUM_PARTICIPANT_LEVEL = 40; // L2_Bot_Build (was 76)')
+    return $out.Replace('// L2_Bot_Build (was 76) // L2_Bot_Build (was 76)', '// L2_Bot_Build (was 76)')
+  }
   foreach ($ev in 'TeamVsTeam\TvT.java', 'CaptureTheFlag\CtF.java', 'Deathmatch\Deathmatch.java') {
     $file = Join-Path $Data "scripts\custom\events\$ev"
     if (-not (Test-Path $file)) { Log "  not found: $file"; continue }
-    $x = [IO.File]::ReadAllText($file)
-    $y = [regex]::Replace($x, 'MINIMUM_PARTICIPANT_LEVEL = \d+;', 'MINIMUM_PARTICIPANT_LEVEL = 40; // L2_Bot_Build (was 76)')
-    $y = $y.Replace('// L2_Bot_Build (was 76) // L2_Bot_Build (was 76)', '// L2_Bot_Build (was 76)')
-    if ($y -ne $x) { [IO.File]::WriteAllText($file, $y, $Utf8NoBom); Log "  $ev : min level 40" } else { Log "  $ev : unchanged" }
+    $plan = Protect-L2Edit $file 'min level 40' $editEvent
+    if ($plan.State -eq 'same') { Log "  $ev : unchanged" }
+    elseif ($plan.State -eq 'edit') { [IO.File]::WriteAllText($file, $plan.Text, $Utf8NoBom); Set-L2Mark $file; Log "  $ev : min level 40" }
   }
 
   # 6. Scroll of Escape: 10 s instead of 20 s (user 06.11). Only the hitTime of skill 2013 changes.
   Log "`n== 6. Scroll of Escape 10 s =="
   $soe = Join-Path $Data 'stats\skills\02000-02099.xml'
-  if (Test-Path $soe) {
-    $x = [IO.File]::ReadAllText($soe)
-    $y = [regex]::Replace($x, '(<skill id="2013" levels="1" name="Scroll of Escape">(?:(?!</skill>)[\s\S])*?<hitTime>)\d+(</hitTime>)', '${1}10000${2}')
-    if ($y -ne $x) { [IO.File]::WriteAllText($soe, $y, $Utf8NoBom); Log "  skill 2013 hitTime = 10000" } else { Log "  skill 2013 already 10000 (or not found)" }
-  } else { Log "  not found: $soe" }
+  $editSoe = {
+    param($Text)
+    return [regex]::Replace($Text, '(<skill id="2013" levels="1" name="Scroll of Escape">(?:(?!</skill>)[\s\S])*?<hitTime>)\d+(</hitTime>)', '${1}10000${2}')
+  }
+  if (-not (Test-Path $soe)) { Log "  not found: $soe" }
+  else {
+    $plan = Protect-L2Edit $soe 'skill 2013 hitTime 10000' $editSoe
+    if ($plan.State -eq 'same') { Log "  skill 2013 already 10000 (or not found)" }
+    elseif ($plan.State -eq 'edit') { [IO.File]::WriteAllText($soe, $plan.Text, $Utf8NoBom); Set-L2Mark $soe; Log "  skill 2013 hitTime = 10000" }
+  }
 
   # 7. Buffs 2 hours (user 06.11; songs / dances / prophecies too - user 15.11): the core's own option - no skill XML is touched. Enchanted buffs: +7200 on top of the enchant.
   Log "`n== 7. Buffs 2 hours =="
   $durations = '72,7200;77,7200;86,7200;91,7200;99,7200;112,7200;123,7200;230,7200;264,7200;265,7200;266,7200;267,7200;268,7200;269,7200;270,7200;271,7200;272,7200;273,7200;274,7200;275,7200;276,7200;277,7200;303,7200;304,7200;305,7200;306,7200;307,7200;308,7200;309,7200;310,7200;311,7200;349,7200;363,7200;364,7200;365,7200;366,7200;415,7200;416,7200;1002,7200;1003,7200;1004,7200;1005,7200;1006,7200;1007,7200;1008,7200;1009,7200;1010,7200;1032,7200;1033,7200;1035,7200;1036,7200;1040,7200;1043,7200;1044,7200;1045,7200;1047,7200;1048,7200;1059,7200;1062,7200;1068,7200;1073,7200;1077,7200;1078,7200;1085,7200;1086,7200;1087,7200;1139,7200;1140,7200;1141,7200;1144,7200;1145,7200;1146,7200;1182,7200;1189,7200;1191,7200;1204,7200;1232,7200;1238,7200;1240,7200;1242,7200;1243,7200;1249,7200;1250,7200;1251,7200;1252,7200;1253,7200;1257,7200;1259,7200;1260,7200;1261,7200;1268,7200;1282,7200;1284,7200;1303,7200;1304,7200;1307,7200;1308,7200;1309,7200;1310,7200;1311,7200;1346,7200;1347,7200;1348,7200;1349,7200;1352,7200;1353,7200;1354,7200;1355,7200;1356,7200;1357,7200;1362,7200;1363,7200;1364,7200;1365,7200;1388,7200;1389,7200;1390,7200;1391,7200;1392,7200;1393,7200;1397,7200;1413,7200;1414,7200;1415,7200;1416,7200'
-  foreach ($base in (Join-Path $Server 'game\config'), (Join-Path $Chron 'dist\game\config')) {
-    $ini = Join-Path $base 'Player.ini'
-    if (-not (Test-Path $ini)) { continue }
-    Set-Ini $ini 'EnableModifySkillDuration' 'True'
-    $c = [IO.File]::ReadAllText($ini)
-    if ($c -notmatch '(?m)^SkillDurationList\s*=') { throw "key SkillDurationList not found in $ini (Mobius changed?) - tell Claude." }
-    # The value may run over several lines ending with a backslash: all of them are replaced by one line.
-    $c2 = [regex]::Replace($c, '(?m)^SkillDurationList\s*=(?:[^\r\n]*\\\r?\n)*[^\r\n]*', ('SkillDurationList = ' + $durations))
-    if ($c2 -ne $c) { [IO.File]::WriteAllText($ini, $c2, $Utf8NoBom); Log "  $ini : SkillDurationList = 125 buffs, songs and dances x 7200 s" } else { Log "  $ini : SkillDurationList already set" }
-  }
+  # The value may run over several lines ending with a backslash: all of them are replaced by one line (Set-L2IniValue).
+  $null = Set-L2Rule 'game\config\Player.ini' 'EnableModifySkillDuration' 'True' -Must -Was $rulesWas['EnableModifySkillDuration']
+  $null = Set-L2Rule 'game\config\Player.ini' 'SkillDurationList' $durations -Must -Show '125 buffs, songs and dances x 7200 s' -Was $rulesWas['SkillDurationList']
 
   # 8. life.ini of the bots: PkPlayers = any (the file is written by the server on its first start; missing = defaults, already "any").
+  #    No copy in the core tree; a key the file does not have yet is skipped (the server adds it on start with the same value).
+  #    The values here = AiLife.DEFAULT_CONFIG (tools\setup_test\RulesKeepTest.ps1 compares them). Changing one: the old value goes to
+  #    $rulesWas and the new one into AiLife.DEFAULT_CONFIG too.
   Log "`n== 8. Bots: PK of players =="
   $life = Join-Path $Data 'aibots\life.ini'
   if (Test-Path $life) {
-    $c = [IO.File]::ReadAllText($life)
-    $c2 = [regex]::Replace($c, '(?m)^PkPlayers\s*=[^\r\n]*', 'PkPlayers = any')
-    if ($c2 -ne $c) { [IO.File]::WriteAllText($life, $c2, $Utf8NoBom); Log "  PkPlayers = any" } else { Log "  PkPlayers already any (or not set)" }
-    # Profession prices (user 07.11). A key the file does not have yet is added by the server on start with the same value.
+    $null = Set-L2Rule 'game\data\aibots\life.ini' 'PkPlayers' 'any' -ServerOnly -Was $rulesWas['PkPlayers']
+    # Profession prices (user 07.11).
     $fees = [ordered]@{ 'ProfessionFee1' = '50000'; 'ProfessionFee2' = '500000'; 'ProfessionFee3' = '1000000000'; 'BotProfessionFee1' = '50000'; 'BotProfessionFee2' = '100000'; 'BotProfessionFee3' = '5000000' }
-    $c = [IO.File]::ReadAllText($life)
-    $c2 = $c
-    foreach ($k in $fees.Keys) { $c2 = [regex]::Replace($c2, "(?m)^$k\s*=[^\r\n]*", "$k = $($fees[$k])") }
-    if ($c2 -ne $c) { [IO.File]::WriteAllText($life, $c2, $Utf8NoBom); Log "  profession prices set (players 50000 / 500000 / 1000000000, bots 50000 / 100000 / 5000000)" } else { Log "  profession prices already set (or not in the file yet)" }
+    foreach ($k in $fees.Keys) { $null = Set-L2Rule 'game\data\aibots\life.ini' $k $fees[$k] -ServerOnly -Was $rulesWas[$k] }
   } else { Log "  life.ini not there yet - the server writes it with PkPlayers = any and the profession prices of user 07.11" }
 
   # 9. //aibot without the confirmation popup (user 06.11): an admin command missing from AdminCommands.xml is auto-added by Mobius
@@ -198,29 +223,40 @@ try {
     'DaysBeforeJoinAClan' = '0'; 'DaysBeforeCreateAClan' = '0'; 'DaysBeforeJoinAllyWhenLeaved' = '0'; 'DaysBeforeJoinAllyWhenDismissed' = '0'
     'DaysBeforeAcceptNewClanWhenDismissed' = '0'; 'DaysBeforeCreateNewAllyWhenDissolved' = '0'; 'AltMaxNumOfClansInAlly' = '2'; 'AltClanMembersForWar' = '7'
   }
-  foreach ($base in (Join-Path $Server 'game\config'), (Join-Path $Chron 'dist\game\config')) {
-    if (-not (Test-Path $base)) { continue }
-    Log " $base"
-    foreach ($k in $feature.Keys) { Set-Ini (Join-Path $base 'Feature.ini') $k $feature[$k] }
-    foreach ($k in $player.Keys) { Set-Ini (Join-Path $base 'Player.ini') $k $player[$k] }
-  }
+  foreach ($k in $feature.Keys) { $null = Set-L2Rule 'game\config\Feature.ini' $k $feature[$k] -Must -Was $rulesWas[$k] }
+  foreach ($k in $player.Keys) { $null = Set-L2Rule 'game\config\Player.ini' $k $player[$k] -Must -Was $rulesWas[$k] }
 
   # 11. The minor epics and their retinue level 80 (user 18.11: only the level - no raid curse for 70-80, the strength stays).
   Log "`n== 11. Minor epics level 80 =="
   $epicIds = @(29001, 29002, 29003, 29004, 29005, 29006, 29007, 29008, 29009, 29010, 29011, 29012, 29013, 29014, 29015, 29016, 29017, 29018, 29022, 29023, 29024, 29026, 29027)
   $npcXml = Join-Path $Data 'stats\npcs\29000-29099.xml'
-  if (Test-Path $npcXml) {
-    $c = [IO.File]::ReadAllText($npcXml)
-    $c2 = $c
-    foreach ($id in $epicIds) { $c2 = [regex]::Replace($c2, "(<npc id=`"$id`" level=`")\d+`"", ('${1}' + '80"')) }
-    if ($c2 -ne $c) {
+  $editEpics = {
+    param($Text)
+    $out = $Text
+    foreach ($id in $epicIds) { $out = [regex]::Replace($out, "(<npc id=`"$id`" level=`")\d+`"", ('${1}' + '80"')) }
+    return $out
+  }.GetNewClosure()
+  if (-not (Test-Path $npcXml)) { Log "  not found: $npcXml" }
+  else {
+    $plan = Protect-L2Edit $npcXml "$($epicIds.Count) NPC level 80" $editEpics
+    if ($plan.State -eq 'same') { Log "  minor epics already level 80" }
+    elseif ($plan.State -eq 'edit') {
       $bak = Join-Path $Server 'game\data_backup_l2bot\stats\npcs\29000-29099.xml'
       if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null; Copy-Item $npcXml $bak }
-      [IO.File]::WriteAllText($npcXml, $c2, $Utf8NoBom); Log "  $npcXml : $($epicIds.Count) NPC -> level 80"
-    } else { Log "  minor epics already level 80" }
-  } else { Log "  not found: $npcXml" }
+      [IO.File]::WriteAllText($npcXml, $plan.Text, $Utf8NoBom); Set-L2Mark $npcXml; Log "  $npcXml : $($epicIds.Count) NPC -> level 80"
+    }
+  }
 
+  Log ""
+  Save-L2Keep
+  Write-L2KeepSummary
   Log "`nSETUP 10 FINISHED - start the server; GameServer log must contain 'LiveServer: spawned 48 service NPCs' and 'GiranCrafters: spawned 12 crafters'."
 } catch {
-  Log "`nSETUP 10 FAILED: $($_.Exception.Message)"
+  $failText = $_.Exception.Message
+  if (Get-Command Save-L2Keep -ErrorAction SilentlyContinue) {
+    try { Save-L2Keep; Write-L2KeepSummary } catch { Log "  the record of this run is not saved: $($_.Exception.Message)" }
+  }
+  Log "`nSETUP 10 FAILED: $failText"
+  exit 1
 }
+exit 0

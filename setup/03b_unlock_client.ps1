@@ -34,6 +34,10 @@ $bak = Join-Path $Root 'client\system_orig'
 if (Test-Path $bak) { Log "client\system_orig already exists - rename skipped. Move it away first." }
 else {
   try { Rename-Item $sys 'system_orig' -ErrorAction Stop; Log "OK: client\system renamed to client\system_orig. Put the NoGG system into client\system." }
-  catch { Log "Still locked: $($_.Exception.Message)`nReboot Windows, then rename client\system BEFORE starting the client." }
+  catch {
+    Log "Still locked: $($_.Exception.Message)`nReboot Windows, then rename client\system BEFORE starting the client."
+    Log "`nSETUP 03b FAILED: client\system is still locked - reboot Windows, then run this step again."
+    exit 1
+  }
 }
 Log "`nSETUP 03b FINISHED"

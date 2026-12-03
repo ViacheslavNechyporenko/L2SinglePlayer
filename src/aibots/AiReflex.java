@@ -447,6 +447,8 @@ final class AiReflex
 	/** Pays the Class Manager fee and changes the class (server rule C3). @return {@code true} if the class changed */
 	private boolean buyProfession(Player player, PlayerClass current, int level, int fee)
 	{
+		// Core 01.12c (bug report 01.12 #1, review): no bag slot check for the class change coupons - 8869 / 8870 are is_dropable = false in the
+		// datapack, the core never drops them (Player#addItem drops only a dropable item), and a full bag must not hold the profession back.
 		if (!player.reduceAdena(ItemProcessType.FEE, fee, player, false))
 		{
 			return false;

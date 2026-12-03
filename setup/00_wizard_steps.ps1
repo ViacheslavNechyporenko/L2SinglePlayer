@@ -1,0 +1,654 @@
+# The setup wizard, part 2 (ADR-0010 section 8, round 6): what is on the PC and the steps - dot-sourced by setup\00_wizard.ps1 (the
+# window and its buttons). Only functions here, no top-level code; they use the variables of the wizard: $Setup, $Root, $Logs,
+# $UpdateRepo, $UpdateBranches, $AllText, $script:Lang, $script:RemoteHeads / RemoteAt, $script:HashMemo, $script:FireMemo, and its
+# Read-L2Text.
+#  T                    a text of setup\00_wizard_text.json in the language of the window
+#  Get-L2State          read-only checks: files of the project, MariaDB (step 19), hosts, the URL port, java, the chat model, git,
+#                       the project against the record of the last build (Compare-L2BuildRecord, setup\09_build_record.ps1, 03.12)
+#  Get-L2Steps          the eight steps: state, lines, buttons
+#  Get-L2StateWord / Get-L2StepHeading / Get-L2UpdStateText / Get-L2TitleTail   03.12: the branch in the list, the titles, -Check
+#  Get-L2FireView / Get-L2NewerLog   03.12: Fire.dll of the client for step 6 (memo), the newer of two logs
+#  Get-L2LogView        the end of a step's log and its hints in plain words
+#  Enter-L2StepLock / Test-L2StepLock / Get-L2HeldLocks   the locks of steps 23 and 09 (copies of setup\23_update.ps1)
+#  Invoke-L2Git         git with its output captured (a copy of setup\23_update_tree.ps1)
+
+function T {
+  param($key)
+  $phrase = $AllText.($script:Lang).$key
+  if (-not $phrase) { $phrase = $AllText.en.$key }
+  if (-not $phrase) { return $key }
+  if ($args.Count -gt 0) { return [string]::Format($phrase, [object[]]$args) }
+  return $phrase
+}
+
+function Test-L2LogHas {
+  param($logName, $marker)
+  $content = Read-L2Text (Join-Path $Logs $logName)
+  return ([bool]$content -and $content.Contains($marker))
+}
+
+# 02.12: the LAST end line of a step's log ("SETUP NN ... FINISHED" / "FAILED") is $marker - a refused second run adds its own end
+# line to the log of the running one, and the running one writes its own end after it.
+function Test-L2LogEnd {
+  param($logName, $marker)
+  $marks = [regex]::Matches("$(Read-L2Text (Join-Path $Logs $logName))", 'SETUP \d+\w*(?: UNDO)? (?:FINISHED|FAILED)')
+  return (($marks.Count -gt 0) -and $marks[$marks.Count - 1].Value.StartsWith($marker))
+}
+
+# Step locks of 23 and 09 (setup\logs\23_update.lock, 09_build_bots.lock): the holder keeps the file open for writing and lets others
+# only read it - a second holder is refused, the token inside can be read. A killed holder frees the lock by itself.
+# The same two functions are in setup\23_update.ps1, setup\09_build_bots.ps1 and setup\00_wizard.ps1 (the harness compares them).
+function Enter-L2StepLock {
+  param($LockPath, [string]$Token)
+  $stream = $null
+  try { $stream = New-Object IO.FileStream($LockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read) }
+  catch { return $null }
+  try {
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$Token")
+    $stream.SetLength(0)
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+  } catch { $stream.Dispose(); return $null }
+  return $stream
+}
+
+function Test-L2StepLock {
+  param($LockPath)
+  $state = @{ Held = $false; Token = '' }
+  $probe = $null
+  try { $probe = New-Object IO.FileStream($LockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+  catch [IO.FileNotFoundException] { return $state }
+  catch [IO.DirectoryNotFoundException] { return $state }
+  catch [IO.IOException] { $state.Held = $true }
+  catch { return $state }
+  finally { if ($probe) { $probe.Dispose() } }
+  if (-not $state.Held) { return $state }
+  try {
+    $reader = New-Object IO.FileStream($LockPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+      $buffer = New-Object byte[] 256
+      $count = $reader.Read($buffer, 0, $buffer.Length)
+      $state.Token = [Text.Encoding]::ASCII.GetString($buffer, 0, $count).Trim()
+    } finally { $reader.Dispose() }
+  } catch { }
+  return $state
+}
+
+# The steps whose lock is held now: '23' (update), '09' (build) - a step started outside this window counts too.
+function Get-L2HeldLocks {
+  param($LogsDir)
+  $held = @()
+  if ((Test-L2StepLock (Join-Path $LogsDir '23_update.lock')).Held) { $held += '23' }
+  if ((Test-L2StepLock (Join-Path $LogsDir '09_build_bots.lock')).Held) { $held += '09' }
+  return $held
+}
+
+# The port of the URL line of the game server's database config; 0 - no config yet. Only that line is looked at.
+function Get-L2UrlPort {
+  param()
+  $ini = Join-Path $Root 'server\game\config\Database.ini'
+  if (-not (Test-Path -LiteralPath $ini)) { return 0 }
+  foreach ($line in ("$(Read-L2Text $ini)" -split "`r?`n")) {
+    if ($line -match '^URL\s*=\s*jdbc:(?:mysql|mariadb)://[^/:\s]+(?::(\d+))?/') {
+      if ($Matches[1]) { return [int]$Matches[1] }
+      return 3306
+    }
+  }
+  return 0
+}
+
+# git with its output captured (the same function as in setup\23_update.ps1): stdout, stderr, the exit code; no windows, no
+# credential manager, a slow transfer is dropped, a timeout kills git with its child processes (taskkill /T); git never looks
+# above the folder it is given (GIT_CEILING_DIRECTORIES).
+function Invoke-L2Git {
+  param($Dir, [string[]]$GitArgs, [int]$TimeoutMs = 0, [hashtable]$ExtraEnv = $null)
+  $exe = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $exe) { throw "Git is not installed - get Git for Windows from git-scm.com/download/win and run again." }
+  $parts = @('-c', 'core.quotepath=off', '-c', 'credential.helper=', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60')
+  if ($Dir) { $parts += @('-C', "$Dir") }
+  $parts += $GitArgs
+  $quoted = foreach ($part in $parts) {
+    if (($part -eq '') -or ($part -match '[\s"]')) { '"' + (($part -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' } else { $part }
+  }
+  $info = New-Object Diagnostics.ProcessStartInfo
+  $info.FileName = $exe.Source
+  $info.Arguments = ($quoted -join ' ')
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+  $info.WorkingDirectory = if ($Dir) { "$Dir" } else { [IO.Path]::GetTempPath() }
+  $info.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+  $info.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+  if ($Dir) {
+    $above = Split-Path -Parent ([IO.Path]::GetFullPath("$Dir"))
+    if ($above) { $info.EnvironmentVariables['GIT_CEILING_DIRECTORIES'] = ($above -replace '\\', '/') }
+  }
+  if ($ExtraEnv) { foreach ($key in $ExtraEnv.Keys) { $info.EnvironmentVariables[$key] = "$($ExtraEnv[$key])" } }
+  $proc = [Diagnostics.Process]::Start($info)
+  $errTask = $proc.StandardError.ReadToEndAsync()
+  $outTask = $proc.StandardOutput.ReadToEndAsync()
+  if (($TimeoutMs -gt 0) -and (-not $proc.WaitForExit($TimeoutMs))) {
+    $killer = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+    try { Start-Process -FilePath $killer -ArgumentList "/T /F /PID $($proc.Id)" -WindowStyle Hidden -Wait -ErrorAction Stop } catch { }
+    try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+    return @{ Code = -1; Out = ''; Err = "git $($GitArgs -join ' ') did not answer in $([int]($TimeoutMs / 1000)) s" }
+  }
+  $proc.WaitForExit()
+  $result = @{ Code = $proc.ExitCode; Out = "$($outTask.Result)"; Err = "$($errTask.Result)" }
+  $proc.Dispose()
+  if ($result.Err -match 'dubious ownership') {
+    $why = (($result.Err -split "`r?`n") | Where-Object { $_ -match 'dubious ownership' } | Select-Object -First 1).Trim()
+    throw "Git does not trust the project folder (dubious ownership): it belongs to another Windows user. Git said: $why"
+  }
+  return $result
+}
+
+# The tips of main / stage / dev in the main repository ('' - no such branch there); $null - the repository did not answer.
+function Get-L2RemoteHeads {
+  param($Url)
+  try { $remote = Invoke-L2Git $null @('ls-remote', $Url, 'refs/heads/main', 'refs/heads/stage', 'refs/heads/dev') 20000 } catch { return $null }
+  if ($remote.Code -ne 0) { return $null }
+  $tipsFound = @{ main = ''; stage = ''; dev = '' }
+  foreach ($line in ($remote.Out -split "`r?`n")) {
+    if ($line -match '^([0-9a-f]{40,64})\s+refs/heads/(main|stage|dev)$') { $tipsFound[$Matches[2]] = $Matches[1] }
+  }
+  return $tipsFound
+}
+
+# Where the project folder is and how it stands against the tips of the main repository ($Heads of Get-L2RemoteHeads, $null - unknown).
+# Zip - no commit (no .git, or a .git without a commit); Broken - git cannot read the .git (what git said; not a ZIP install - step 23
+# stops on it); Latest / Newer - only for a folder on main / stage / dev; Count - new commits when the tip is already downloaded (-1 -
+# not known without a download); NoUpdater - downloaded tips without setup/23_update.ps1.
+function Get-L2UpdateState {
+  param($RootDir, $Heads)
+  $upd = @{ Zip = $false; Broken = ''; Sha = ''; Branch = ''; Owner = $false; Heads = $Heads; Latest = $false; Newer = $false; Count = -1; NoUpdater = @(); Failed = '' }
+  if (-not (Test-Path -LiteralPath (Join-Path $RootDir '.git'))) { $upd.Zip = $true; return $upd }
+  try {
+    $probe = Invoke-L2Git $RootDir @('rev-parse', '--git-dir')
+    if ($probe.Code -ne 0) {
+      $said = (("$($probe.Err)" -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 1)
+      $upd.Broken = if ($said) { "$said".Trim() } else { "git exit code $($probe.Code)" }
+      return $upd
+    }
+    $head = Invoke-L2Git $RootDir @('rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    if ($head.Code -ne 0) { $upd.Zip = $true; return $upd }
+    $upd.Sha = $head.Out.Trim()
+    $name = Invoke-L2Git $RootDir @('symbolic-ref', '-q', '--short', 'HEAD')
+    if ($name.Code -eq 0) { $upd.Branch = $name.Out.Trim() }
+    if ($Heads) {
+      foreach ($branchName in 'main', 'stage', 'dev') {
+        $tip = $Heads[$branchName]
+        if (-not $tip) { continue }
+        if ((Invoke-L2Git $RootDir @('cat-file', '-e', "$tip^{commit}")).Code -ne 0) { continue }
+        if ((Invoke-L2Git $RootDir @('cat-file', '-e', "${tip}:setup/23_update.ps1")).Code -ne 0) { $upd.NoUpdater += $branchName }
+      }
+      $tip = if ($upd.Branch -cin 'main', 'stage', 'dev') { $Heads[$upd.Branch] } else { '' }
+      if ($tip) {
+        if ($tip -eq $upd.Sha) { $upd.Latest = $true }
+        elseif ((Invoke-L2Git $RootDir @('cat-file', '-e', "$tip^{commit}")).Code -eq 0) {
+          $upd.Count = [int]((Invoke-L2Git $RootDir @('rev-list', '--count', "HEAD..$tip")).Out.Trim())
+          if ($upd.Count -eq 0) { $upd.Latest = $true } else { $upd.Newer = $true }
+        }
+        else { $upd.Newer = $true }
+      }
+    }
+  } catch {
+    if ("$($_.Exception.Message)" -match 'dubious ownership') { $upd.Owner = $true } else { $upd.Failed = "$($_.Exception.Message)" }
+  }
+  return $upd
+}
+
+# setup\logs\23_update_before.txt of the last update (key=value lines: branch, commit, time, backup); $null - none.
+function Read-L2UpdateBefore {
+  param($RecordFile)
+  $content = Read-L2Text $RecordFile
+  if (-not $content) { return $null }
+  $before = @{}
+  foreach ($line in ($content -split "`r?`n")) {
+    if ($line -match '^\s*([a-z]+)\s*=\s*(.*?)\s*$') { $before[$Matches[1]] = $Matches[2] }
+  }
+  if (-not $before.commit -or -not $before.branch) { return $null }
+  return $before
+}
+
+# The pointer of a stopped run names its backup; its tx.txt says restored=files once the files are back (only git is left then).
+function Test-L2PendingRestored {
+  param($RootDir, $PointerPath)
+  $pointerText = Read-L2Text $PointerPath
+  if ((-not $pointerText) -or ($pointerText -notmatch '(?m)^\s*backup\s*=\s*(.+?)\s*$')) { return $false }
+  $txText = Read-L2Text (Join-Path (Join-Path $RootDir $Matches[1]) 'tx.txt')
+  return ([bool]$txText -and ($txText -match '(?m)^\s*restored\s*=\s*files\s*$'))
+}
+
+function Get-L2ShortSha {
+  param($Sha)
+  if ((-not $Sha) -or ($Sha -eq 'none')) { return 'none' }
+  return $Sha.Substring(0, [math]::Min(7, $Sha.Length))
+}
+
+# 03.12 (owner's quiz): the state of client\system\Fire.dll (Get-L2FireState of setup\22_client_fire_pe.ps1). The PE is parsed again
+# only when Fire.dll (length, time), nosleep.dll (there or not) or the backup client\backups\fire_dll\Fire.dll (length, time) change -
+# $script:FireMemo of the window. Read-only; never throws.
+function Get-L2FireView {
+  param($ClientDir)
+  try {
+    $stamps = @()
+    foreach ($part in 'system\Fire.dll', 'system\nosleep.dll', 'backups\fire_dll\Fire.dll') {
+      $partPath = Join-Path $ClientDir $part
+      if (Test-Path -LiteralPath $partPath -PathType Leaf) { $partItem = Get-Item -LiteralPath $partPath; $stamps += "$($partItem.Length)/$($partItem.LastWriteTimeUtc.Ticks)" }
+      else { $stamps += 'none' }
+    }
+    # nosleep.dll counts only as there or not.
+    if ($stamps[1] -ne 'none') { $stamps[1] = 'there' }
+    $memoKey = "$([IO.Path]::GetFullPath($ClientDir))|$($stamps -join '|')"
+    if (($script:FireMemo -is [hashtable]) -and $script:FireMemo.ContainsKey($memoKey)) { return $script:FireMemo[$memoKey] }
+    $seen = Get-L2FireState -ClientDir $ClientDir
+    # A bad read is not kept (review 03.12): a Fire.dll held for a moment (an antivirus) reads well at the next refresh.
+    if (($script:FireMemo -is [hashtable]) -and ($seen.State -ne 'bad')) { $script:FireMemo[$memoKey] = $seen }
+    return $seen
+  } catch { return @{ State = 'bad'; Why = "$($_.Exception.Message)" } }
+}
+
+# The name of the newer (LastWriteTime) of two logs of setup\logs; the first one when neither is there.
+function Get-L2NewerLog {
+  param($FirstName, $SecondName)
+  $firstFile = Join-Path $Logs $FirstName
+  $secondFile = Join-Path $Logs $SecondName
+  if (-not (Test-Path -LiteralPath $secondFile -PathType Leaf)) { return $FirstName }
+  if (-not (Test-Path -LiteralPath $firstFile -PathType Leaf)) { return $SecondName }
+  if ((Get-Item -LiteralPath $secondFile).LastWriteTimeUtc -gt (Get-Item -LiteralPath $firstFile).LastWriteTimeUtc) { return $SecondName }
+  return $FirstName
+}
+
+function Get-L2State {
+  param()
+  $st = @{}
+  $tools = Join-Path $Root 'tools'
+  $st.Jdk = [bool](Get-ChildItem -LiteralPath $tools -Directory -Filter 'jdk-27*' -ErrorAction SilentlyContinue | Select-Object -First 1)
+  $st.Ant = [bool](Get-ChildItem -LiteralPath $tools -Directory -Filter 'apache-ant-*' -ErrorAction SilentlyContinue | Select-Object -First 1)
+  $st.Zip = Test-Path -LiteralPath (Join-Path $Root 'L2J_Mobius\build\L2J_Mobius_CT_0_Interlude.zip')
+  # What stops step 1 (setup\01_setup checks the same): no git, a path with spaces / non-English letters, Program Files.
+  $st.Git = [bool](Get-Command git -ErrorAction SilentlyContinue)
+  $st.PathBad = [bool](($Root -match '\s') -or ($Root -match '[^\x00-\x7F]') -or ($Root -match '(?i)\\Program Files'))
+  $st.Server = Test-Path -LiteralPath (Join-Path $Root 'server\game\config')
+  $st.Db = @(Get-L2MariaDb)
+  $st.DbRec = $st.Db | Where-Object { $_.Recommended } | Select-Object -First 1
+  $st.DbLogOk = Test-L2LogHas '02_database.log' 'SETUP 02 FINISHED'
+  $st.UrlPort = Get-L2UrlPort
+  $st.Geo = @(Get-ChildItem -LiteralPath (Join-Path $Root 'server\game\data\geodata') -Filter *.l2j -File -ErrorAction SilentlyContinue).Count
+  $src = Join-Path $Root 'geodata_src'
+  $st.SrcL2d = @(Get-ChildItem -LiteralPath $src -Filter *.l2d -File -ErrorAction SilentlyContinue).Count
+  $st.SrcL2j = @(Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.l2j', '.zip' }).Count
+  $st.BotsLogOk = Test-L2LogEnd '09_build_bots.log' 'SETUP 09 FINISHED'
+  $st.Kb = Test-Path -LiteralPath (Join-Path $Root 'server\game\data\aibots\kb')
+  # 03.12: the project against the record of the last build (setup\09_build_record.ps1) - by content, not by the time of the files
+  # (a ZIP gives them the time of the commit); a file is hashed only when its time differs, once (the memo of the window).
+  $st.Build = Compare-L2BuildRecord $Root (Join-Path $Root 'server\setup_state\bots_built.txt') $script:HashMemo
+  $st.LlmBin = Test-Path -LiteralPath (Join-Path $Root 'llm\bin\llama-server.exe')
+  $model4 = Join-Path $Root 'llm\models\Qwen3-4B-Q4_K_M.gguf'
+  $st.Model4 = [bool]((Test-Path -LiteralPath $model4) -and ((Get-Item -LiteralPath $model4).Length -gt 2000000000))
+  $st.Model8 = Test-Path -LiteralPath (Join-Path $Root 'llm\models\Qwen3-8B-Q4_K_M.gguf')
+  $st.Client = Test-Path -LiteralPath (Join-Path $Root 'client\system\l2.exe')
+  # 03.12: Fire.dll of the client (step 22) and whether its game runs (then step 22 refuses - no button).
+  $st.Fire = Get-L2FireView (Join-Path $Root 'client')
+  $st.GameRunning = $false
+  try { $st.GameRunning = [bool](Test-L2GameRunning -ClientDir (Join-Path $Root 'client')) } catch { }
+  $st.Hosts = $false
+  $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+  if (Test-Path -LiteralPath $hostsFile) {
+    foreach ($line in ("$(Read-L2Text $hostsFile)" -split "`r?`n")) { if ($line -match '^\s*127\.0\.0\.1\s+(.*\s)?l2authd\.lineage2\.com(\s|$)') { $st.Hosts = $true } }
+  }
+  $st.ServerRunning = [bool](Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'GameServer\.jar|LoginServer\.jar' })
+  $st.LlmAnswers = Test-L2DbPort 8080
+  # The Game server's memory limit (-Xmx of java.cfg, setup\21_server_memory) and whether a late run ran out of it.
+  $st.HeapGb = 0
+  $javaCfg = Join-Path $Root 'server\game\java.cfg'
+  if ("$(Read-L2Text $javaCfg)" -match '-Xmx(\d+)[gG]') { $st.HeapGb = [int]$Matches[1] }
+  $st.Oom = $false
+  foreach ($errName in 'error0.log', 'error1.log') {
+    $errFile = Join-Path $Root "server\game\log\$errName"
+    if ((Test-Path -LiteralPath $errFile) -and ((Get-Item -LiteralPath $errFile).Length -lt 20MB) -and ("$(Read-L2Text $errFile)".Contains('OutOfMemoryError'))) { $st.Oom = $true }
+  }
+  # Update: the main repository is asked at most once in 10 minutes (the Check button clears $script:RemoteAt).
+  $st.UpdBefore = Read-L2UpdateBefore (Join-Path $Logs '23_update_before.txt')
+  # A run of step 23 that stopped in the middle: the next update or undo puts its files back first. While the lock of step 23 is
+  # held the pointer is the one of the run going on now. UpdRestored - its files are back already (restored=files in its tx.txt).
+  $st.UpdRunning = (Test-L2StepLock (Join-Path $Logs '23_update.lock')).Held
+  $st.UpdPending = Test-Path -LiteralPath (Join-Path $Logs '23_update_pending.txt')
+  $st.UpdRestored = Test-L2PendingRestored $Root (Join-Path $Logs '23_update_pending.txt')
+  $st.Upd = $null
+  if ($st.Git) {
+    if ((-not $script:RemoteAt) -or (((Get-Date) - $script:RemoteAt).TotalMinutes -ge 10)) {
+      $script:RemoteHeads = Get-L2RemoteHeads $UpdateRepo
+      $script:RemoteAt = Get-Date
+    }
+    $st.Upd = Get-L2UpdateState $Root $script:RemoteHeads
+  }
+  return $st
+}
+
+# ---------------------------------------------------------------- the steps
+# Kind: run (start the file), folder (open in Explorer), confirm (ask $question Yes / No first, then run).
+function New-L2Action {
+  param($label, $file, $arguments, $kind, $question)
+  return @{ Label = $label; File = $file; Args = $arguments; Kind = $kind; Question = $question }
+}
+# 03.12: $stateText (optional) - what the list, -Check and the title on the right show instead of the status word (step 8: the branch).
+function New-L2Step {
+  param($id, $status, $lines, $actions, $logName, $stateText = '')
+  return [pscustomobject]@{ Id = $id; Title = (T "s_$id"); Status = $status; Lines = @($lines); Actions = @($actions); Log = $logName; StateText = "$stateText" }
+}
+
+# The state column of the list and of -Check: the state text of the step, else the status word.
+function Get-L2StateWord {
+  param($step)
+  if ($step.StateText) { return $step.StateText }
+  return (T "st_$($step.Status)")
+}
+
+# The title on the right: "<step> - now <state text>" (step 8), else "<step> - <status word>". A blocked step or one to fix: its
+# state text carries the status word already - no "now" (the heading fits the smallest window, 03.12).
+function Get-L2StepHeading {
+  param($step)
+  if ($step.StateText -and ($step.Status -in 'blocked', 'fix')) { return "$($step.Title) - $($step.StateText)" }
+  if ($step.StateText) { return "$($step.Title) - $(T 'upd_title_now' $step.StateText)" }
+  return "$($step.Title) - $(T "st_$($step.Status)")"
+}
+
+# 03.12 (owner's quiz): the short state of step 8 - the branch code / name and how fresh it is: "dev . up to date", "dev . newer: 3",
+# "dev . newer out", "dev" (the main repository did not answer), "from ZIP", "feature/x", "commit abc1234"; a blocked / fix step adds
+# its status word instead of the freshness. '' - nothing known about the branch (no git, a broken .git, another owner): the status word.
+function Get-L2UpdStateText {
+  param($upd, $status)
+  if ((-not $upd) -or $upd.Broken -or $upd.Owner) { return '' }
+  $fresh = ''
+  if ($upd.Zip) { $label = T 'upd_state_zip' }
+  elseif ($upd.Branch) {
+    $label = $upd.Branch
+    if (($upd.Branch -cin $UpdateBranches) -and $upd.Heads) {
+      if ($upd.Latest) { $fresh = T 'upd_state_latest' }
+      elseif ($upd.Newer -and ($upd.Count -gt 0)) { $fresh = T 'upd_state_newer_n' $upd.Count }
+      elseif ($upd.Newer) { $fresh = T 'upd_state_newer' }
+    }
+  }
+  elseif ($upd.Sha) { $label = T 'upd_state_detached' (Get-L2ShortSha $upd.Sha) }
+  else { return '' }
+  if ($status -in 'blocked', 'fix') { $fresh = T "st_$status" }
+  if ($fresh) { return (T 'upd_state' $label $fresh) }
+  return $label
+}
+
+# 03.12: what the window title adds - "branch dev . 132a23f", "install from a ZIP", "commit abc1234"; '' - no git or nothing known.
+function Get-L2TitleTail {
+  param($upd)
+  if ((-not $upd) -or $upd.Broken -or $upd.Owner) { return '' }
+  if ($upd.Zip) { return (T 'title_zip') }
+  if ($upd.Branch -and $upd.Sha) { return (T 'title_branch' $upd.Branch (Get-L2ShortSha $upd.Sha)) }
+  if ($upd.Sha) { return (T 'title_detached' (Get-L2ShortSha $upd.Sha)) }
+  return ''
+}
+
+function Get-L2Steps {
+  param($st)
+  $steps = @()
+
+  # 1. Build
+  $lines = @(); $acts = @()
+  if ($st.Jdk -and $st.Ant -and $st.Zip) { $status = 'done'; $lines += (T 'build_done') }
+  else {
+    $status = 'ready'; $miss = @()
+    if (-not $st.Jdk) { $miss += 'JDK 27' }
+    if (-not $st.Ant) { $miss += 'Apache Ant' }
+    if (-not $st.Zip) { $miss += 'L2J Mobius (build)' }
+    $lines += (T 'build_miss' ($miss -join ', '))
+    if ($st.PathBad) { $status = 'blocked'; $lines += (T 'build_path' $Root) }
+    if (-not $st.Git) { $status = 'blocked'; $lines += (T 'build_git') }
+    if ($status -eq 'ready') { $lines += (T 'build_need'); $acts += (New-L2Action (T 'a_build') (Join-Path $Setup '01_setup.bat') '' 'run') }
+  }
+  $steps += (New-L2Step 'build' $status $lines $acts '01_setup.log')
+
+  # 2. Database
+  $lines = @(); $acts = @(); $logName = '02_database.log'
+  foreach ($db in $st.Db) {
+    $service = if ($db.Service) { "$($db.Service) ($($db.State))" } else { T 'db_noservice' }
+    $answer = if ($db.Answers) { T 'db_answers' } else { T 'db_silent' }
+    $lines += (T 'db_found' $db.Product $db.Version $db.Dir $service $db.Port $answer)
+  }
+  $answering = @($st.Db | Where-Object { $_.Answers } | ForEach-Object { $_.Port })
+  if ($answering.Count -gt 1) { $lines += (T 'db_several' ($answering -join ', ')) }
+  $rec = $st.DbRec
+  if (-not $rec) { $status = 'blocked'; $lines += (T 'db_none') }
+  else {
+    $lines += (T 'db_rec' $rec.Product $rec.Version $rec.Port)
+    if ($st.Server -and $st.DbLogOk) {
+      if ($st.UrlPort -eq $rec.Port) { $status = 'done'; $lines += (T 'db_done'); $lines += (T 'db_port_ok' $st.UrlPort) }
+      else {
+        $status = 'fix'; $logName = '18_db_port.log'
+        $lines += (T 'db_port_bad' $st.UrlPort $rec.Port)
+        if ($st.ServerRunning) { $lines += (T 'server_running') }
+        else { $acts += (New-L2Action (T 'a_port' $rec.Port) (Join-Path $Setup '18_db_port.bat') "-Port $($rec.Port)" 'run') }
+      }
+    }
+    elseif (-not $st.Zip) { $status = 'blocked'; $lines += (T 'db_need_build') }
+    else { $status = 'ready'; $lines += (T 'db_ready'); $acts += (New-L2Action (T 'a_db') (Join-Path $Setup '02_database.bat') '' 'run') }
+  }
+  $acts += (New-L2Action (T 'a_find_db') (Join-Path $Setup '19_find_mariadb.bat') '' 'run')
+  $steps += (New-L2Step 'db' $status $lines $acts $logName)
+
+  # 3. Geodata
+  $lines = @(); $acts = @()
+  if ($st.Geo -gt 0) { $status = 'done'; $lines += (T 'geo_done' $st.Geo); if ($st.Geo -lt 139) { $lines += (T 'geo_few') } }
+  elseif (-not $st.Server) { $status = 'blocked'; $lines += (T 'geo_need_server') }
+  elseif ($st.SrcL2j -gt 0) { $status = 'ready'; $lines += (T 'geo_src_l2j' $st.SrcL2j); $acts += (New-L2Action (T 'a_geo') (Join-Path $Setup '06_geodata.bat') '' 'run') }
+  elseif ($st.SrcL2d -gt 0) { $status = 'ready'; $lines += (T 'geo_src_l2d' $st.SrcL2d); $acts += (New-L2Action (T 'a_geo_conv') (Join-Path $Setup '06b_convert_l2d.bat') '' 'run') }
+  else { $status = 'blocked'; $lines += (T 'geo_none') }
+  $acts += (New-L2Action (T 'a_geo_folder') (Join-Path $Root 'geodata_src') '' 'folder')
+  $steps += (New-L2Step 'geo' $status $lines $acts '06_geodata.log')
+
+  # 4. Bots
+  $lines = @(); $acts = @()
+  # 03.12: done only when the project is as the record of the build says; no record (a build of an older step 09), a record that
+  # cannot be used, changed files - a line and the build button (a state without Build counts as not the same).
+  $build = $st.Build
+  $buildSame = [bool]($build -and ($build.State -eq 'same'))
+  if (-not ($st.Zip -and $st.Server)) { $status = 'blocked'; $lines += (T 'bots_need') }
+  elseif ($st.BotsLogOk -and $st.Kb -and $buildSame) { $status = 'done'; $lines += (T 'bots_done') }
+  else {
+    if ($build -and ($build.State -eq 'bad')) { $lines += (T 'bots_badrecord' $build.Why) }
+    elseif ($build -and ($build.State -eq 'none') -and $st.BotsLogOk) { $lines += (T 'bots_norecord') }
+    elseif ($build -and ($build.State -eq 'changed')) {
+      $changedFiles = @($build.Changed)
+      $shownFiles = (@($changedFiles | Select-Object -First 3) -join ', ')
+      if ($changedFiles.Count -gt 3) { $shownFiles += ', ...' }
+      $lines += (T 'bots_changed' $changedFiles.Count $shownFiles)
+    }
+    $lines += (T 'bots_ready')
+    if ($st.ServerRunning) { $status = 'blocked'; $lines += (T 'server_running') }
+    else { $status = 'ready'; $acts += (New-L2Action (T 'a_bots') (Join-Path $Setup '09_build_bots.bat') '' 'run') }
+  }
+  $steps += (New-L2Step 'bots' $status $lines $acts '09_build_bots.log')
+
+  # 5. Language model
+  $lines = @(); $acts = @()
+  if ($st.LlmBin -and $st.Model4) {
+    $status = 'done'; $lines += (T 'llm_done')
+    if ($st.Model8) { $lines += (T 'llm_8b_yes') }
+    else { $lines += (T 'llm_8b_no'); $acts += (New-L2Action (T 'a_llm8') (Join-Path $Setup '11_llm_8b.bat') '' 'run') }
+  }
+  else { $status = 'ready'; $lines += (T 'llm_need'); $acts += (New-L2Action (T 'a_llm') (Join-Path $Setup '08_llm.bat') '' 'run') }
+  $steps += (New-L2Step 'llm' $status $lines $acts '08_llm.log')
+
+  # 6. Client
+  $lines = @(); $acts = @()
+  if (-not $st.Client) { $status = 'blocked'; $lines += (T 'client_none'); $acts += (New-L2Action (T 'a_client_folder') (Join-Path $Root 'client') '' 'folder') }
+  else {
+    if ($st.Hosts) { $status = 'done'; $lines += (T 'client_done') }
+    else { $status = 'ready'; $lines += (T 'client_ready'); $acts += (New-L2Action (T 'a_client') (Join-Path $Setup '03_client.bat') '' 'run') }
+    # 03.12 (owner's quiz): Fire.dll (step 22) - "need" makes a done step "fix"; the button only while the game is closed.
+    $fire = $st.Fire
+    $fireState = if ($fire) { "$($fire.State)" } else { '' }
+    if ($fireState -eq 'need') {
+      if ($st.Hosts) { $status = 'fix' }
+      $lines += (T 'client_fire_need')
+      if ($st.GameRunning) { $lines += (T 'client_fire_game') }
+      else { $acts += (New-L2Action (T 'a_fire') (Join-Path $Setup '22_client_fire_dll.bat') '' 'run') }
+    }
+    elseif ($fireState -eq 'patched') {
+      $lines += (T 'client_fire_patched')
+      if ($st.GameRunning) { $lines += (T 'client_fire_game') }
+      else { $acts += (New-L2Action (T 'a_fire_undo') (Join-Path $Setup '22_client_fire_dll_undo.bat') '' 'confirm' (T 'q_fire_undo')) }
+    }
+    elseif ($fireState -eq 'nosleep') { $lines += (T 'client_fire_nosleep') }
+    elseif ($fireState -eq 'clean') { $lines += (T 'client_fire_ok') }
+    elseif ($fireState -in 'nofile', 'bad') { $lines += (T 'client_fire_bad' "$($fire.Why)") }
+  }
+  # 03.12: the log of the step is the newer of 03_client.log and 22_client_fire_dll.log (after the Fire.dll button - the log of step 22).
+  $steps += (New-L2Step 'client' $status $lines $acts (Get-L2NewerLog '03_client.log' '22_client_fire_dll.log'))
+
+  # 7. Launch
+  $lines = @(); $acts = @()
+  if (-not ($st.Server -and $st.DbLogOk -and $st.BotsLogOk)) { $status = 'blocked'; $lines += (T 'play_need') }
+  else {
+    $status = 'info'; $lines += (T 'play_hint')
+    # 03.12: an out-of-date build only warns - the status and the server button stay (the owner's quiz).
+    if ($st.BotsLogOk -and (-not $buildSame)) { $lines += (T 'play_stale') }
+    $lines += $(if ($st.LlmAnswers) { T 'play_llm_on' } else { T 'play_llm_off' })
+    $lines += $(if ($st.ServerRunning) { T 'play_server_on' } else { T 'play_server_off' })
+    if ($st.LlmBin -and -not $st.LlmAnswers) { $acts += (New-L2Action (T 'a_models') (Join-Path $Root 'llm\start_llm.bat') '' 'run') }
+    if (-not $st.ServerRunning) { $acts += (New-L2Action (T 'a_server') (Join-Path $Root 'start_server.bat') '' 'run') }
+    if ($st.Client) { $acts += (New-L2Action (T 'a_game') (Join-Path $Root 'client\system\l2.exe') '' 'run') }
+    $acts += (New-L2Action (T 'a_gm') (Join-Path $Setup '05_admin.bat') '' 'run')
+    # Memory of the Game server: what it has, what that means in bots, and the buttons to change it (server stopped only).
+    if ($st.Oom) { $lines += (T 'play_oom') }
+    if ($st.HeapGb -gt 0) { $lines += (T 'mem_now' $st.HeapGb ([math]::Max(0, [int](($st.HeapGb - 1.5) * 60)))) }
+    $lines += (T 'mem_guide')
+    if (-not $st.ServerRunning) {
+      foreach ($size in 8, 12, 16) { if ($size -ne $st.HeapGb) { $acts += (New-L2Action (T 'a_mem' $size) (Join-Path $Setup '21_server_memory.bat') "-Gb $size" 'run') } }
+    }
+  }
+  $steps += (New-L2Step 'play' $status $lines $acts '05_admin.log')
+
+  # 8. Update from the main repository (setup\23_update)
+  $lines = @(); $acts = @()
+  $upd = $st.Upd
+  if (-not $st.Git) { $status = 'blocked'; $lines += (T 'build_git') }
+  else {
+    $nowLabel = T 'upd_from_zip'
+    if ($upd.Zip) { $lines += (T 'upd_now_zip') }
+    elseif ($upd.Broken) { $lines += (T 'upd_broken' $upd.Broken) }
+    elseif ($upd.Owner) { $lines += (T 'upd_owner') }
+    elseif ($upd.Branch -cin $UpdateBranches) {
+      $nowLabel = "$(T "br_$($upd.Branch)") ($($upd.Branch))"
+      $lines += (T 'upd_now_branch' (T "br_$($upd.Branch)") $upd.Branch (Get-L2ShortSha $upd.Sha))
+    }
+    elseif ($upd.Branch) { $nowLabel = $upd.Branch; $lines += (T 'upd_now_work' $upd.Branch (Get-L2ShortSha $upd.Sha)) }
+    else { $nowLabel = Get-L2ShortSha $upd.Sha; $lines += (T 'upd_now_detached' (Get-L2ShortSha $upd.Sha)) }
+    if ($upd.Failed) { $lines += (T 'ui_error' $upd.Failed) }
+    if (-not $upd.Heads) { $lines += (T 'upd_check_failed') }
+    else {
+      if ($upd.Latest) { $lines += (T 'upd_latest') }
+      elseif ($upd.Newer -and ($upd.Count -gt 0)) { $lines += (T 'upd_newer_n' $upd.Count) }
+      elseif ($upd.Newer) { $lines += (T 'upd_newer') }
+      $tips = @()
+      foreach ($branchName in $UpdateBranches) {
+        $tip = $upd.Heads[$branchName]
+        if (-not $tip) { $tips += (T 'upd_tip_none' (T "br_$branchName") $branchName); continue }
+        $tipText = T 'upd_tip' (T "br_$branchName") $branchName (Get-L2ShortSha $tip)
+        if ($upd.NoUpdater -contains $branchName) { $tipText += (T 'upd_tip_old') }
+        $tips += $tipText
+      }
+      $lines += (T 'upd_tips' ($tips -join '; '))
+    }
+    $lines += (T 'upd_hint')
+    $before = $st.UpdBefore
+    if ($before) {
+      $wasLabel = if ($before.branch -eq 'none') { T 'upd_from_zip' } else { "$($before.branch) $(Get-L2ShortSha $before.commit)" }
+      $lines += (T 'upd_before' $wasLabel $before.time "$($before.backup)\aibots_data")
+    }
+    # The pointer while step 23 runs is the run going on now, not a stopped one. A stopped run with a broken .git: its files go back
+    # first (step 23 puts them back before it looks at .git) - the button is there until restored=files.
+    $pending = $st.UpdPending -and (-not $st.UpdRunning)
+    $undoBat = Join-Path $Setup '23_update_undo.bat'
+    if ($st.UpdRunning) { $lines += (T 'upd_running') }
+    elseif ($pending -and $upd.Broken -and $st.UpdRestored) { $lines += (T 'upd_broken_pending') }
+    elseif ($pending -and $upd.Broken) { $lines += (T 'upd_broken_pending_files') }
+    elseif ($pending -and $st.UpdRestored) { $lines += (T 'upd_pending_git') }
+    elseif ($pending) { $lines += (T 'upd_pending') }
+    $lines += (T 'upd_check_every')
+    if ($st.ServerRunning) { $status = 'blocked'; $lines += (T 'server_running') }
+    elseif ($pending -and $upd.Broken -and (-not $st.UpdRestored)) {
+      $status = 'fix'
+      $acts += (New-L2Action (T 'a_upd_pending') $undoBat '' 'confirm' (T 'q_upd_pending'))
+    }
+    elseif ($upd.Owner -or $upd.Broken) { $status = 'blocked' }
+    else {
+      $status = if ($upd.Latest) { 'done' } elseif ($upd.Newer) { 'ready' } else { 'info' }
+      $updateBat = Join-Path $Setup '23_update.bat'
+      foreach ($branchName in $UpdateBranches) {
+        $toLabel = "$(T "br_$branchName") ($branchName)"
+        if ((-not $upd.Zip) -and ($upd.Branch -ceq $branchName)) { $acts += (New-L2Action (T 'a_upd_update' $toLabel) $updateBat "-Branch $branchName" 'run') }
+        else { $acts += (New-L2Action (T 'a_upd_switch' $toLabel) $updateBat "-Branch $branchName" 'confirm' (T 'q_upd_switch' $nowLabel $toLabel)) }
+      }
+      if ($pending) {
+        # A run stopped in the middle: the undo button only puts its files back (one press - one action), the question says so.
+        $acts += (New-L2Action (T 'a_upd_pending') $undoBat '' 'confirm' (T 'q_upd_pending'))
+      } elseif ($before) {
+        $wasLabel = if ($before.branch -eq 'none') { T 'upd_from_zip' } else { "$($before.branch) $(Get-L2ShortSha $before.commit)" }
+        $acts += (New-L2Action (T 'a_upd_undo') $undoBat '' 'confirm' (T 'q_upd_undo' $wasLabel "$($before.backup)\aibots_data"))
+      }
+    }
+  }
+  $steps += (New-L2Step 'update' $status $lines $acts '23_update.log' (Get-L2UpdStateText $st.Upd $status))
+  return $steps
+}
+
+# The end of a step's log and what it means in plain words.
+function Get-L2LogView {
+  param($logName)
+  $file = Join-Path $Logs $logName
+  if (-not (Test-Path -LiteralPath $file)) { return @{ File = $file; Hints = @((T 'h_nolog')); Tail = '' } }
+  $content = Read-L2Text $file
+  if ($null -eq $content) { return @{ File = $file; Hints = @((T 'h_busy')); Tail = '' } }
+  $hints = @()
+  # 02.12: the LAST end line counts - a refused second run of step 23 adds its own line to the log of the running one.
+  $marks = [regex]::Matches($content, 'SETUP \d+\w*(?: UNDO)? (?:FINISHED|FAILED: ([^\r\n]+))')
+  if ($marks.Count -gt 0) {
+    $lastMark = $marks[$marks.Count - 1]
+    if ($lastMark.Groups[1].Success) { $hints += (T 'h_failed' $lastMark.Groups[1].Value) } else { $hints += (T 'h_finished') }
+    if ($lastMark.Value -match 'Another update is running') { $hints += (T 'h_upd_busy') }
+  }
+  $tail = (($content -split "`r?`n") | Select-Object -Last 40) -join "`r`n"
+  # A run that could not put its files back fully: only that hint - the others say "the folder is as it was", untrue then.
+  $exclusive = [ordered]@{ 'putting the files back is not finished' = 'h_upd_putback'; 'git metadata cannot be restored' = 'h_upd_git_broken'; 'git could not be set' = 'h_upd_git_set'
+    'the files are back by manifest\.txt, but git is not touched' = 'h_upd_tx_broken' }
+  foreach ($pattern in $exclusive.Keys) { if ($content -match $pattern) { return @{ File = $file; Hints = @($hints + (T $exclusive[$pattern])); Tail = $tail } } }
+  if ($content -match "Git is not installed|'git' is not recognized") { $hints += (T 'h_nogit') }
+  if ($content -match 'has a space in its path|non-English letters in its path|inside Program Files') { $hints += (T 'h_path') }
+  if ($content -match 'mysql\.exe not found') { $hints += (T 'h_db_notfound') }
+  if ($content -match 'Root login failed|Could not log in as root') { $hints += (T 'h_root') }
+  if ($content -match 'Server is running') { $hints += (T 'h_running') }
+  if ($content -match 'anchor not found') { $hints += (T 'h_anchor') }
+  if ($content -match 'Ant build failed|BUILD FAILED') { $hints += (T 'h_build') }
+  if ($content -match 'Download failed|size mismatch|could not be resolved|Unable to connect') { $hints += (T 'h_download') }
+  if ($content -match 'Build zip not found|is not unpacked yet') { $hints += (T 'h_nosource') }
+  # Step 23 (update): its stops change nothing - what to do about each.
+  # The log of an undo ends with SETUP 23 UNDO - its hints differ (the files are back already; no advice to commit).
+  $undoLog = $content -match 'SETUP 23 UNDO (FINISHED|FAILED)'
+  if ($content -match 'Local changes in tracked files') { $hints += $(if ($undoLog) { T 'h_upd_local_undo' } else { T 'h_upd_local' }) }
+  if ($content -match 'dubious ownership') { $hints += (T 'h_upd_owner' ($Root -replace '\\', '/')) }
+  if ($content -match 'step 09 failed') { $hints += $(if ($undoLog) { T 'h_upd_09_undo' } else { T 'h_upd_09' }) }
+  if ($content -match 'Files held by a program') { $hints += $(if ($undoLog) { T 'h_upd_held_undo' } else { T 'h_upd_held' }) }
+  # The other stops of step 23 and the lock refusals of 23 / 09: one hint for each (the keys are in 00_wizard_text.json).
+  $stepHints = [ordered]@{ 'has commits of its own' = 'h_upd_own'; 'has no setup/23_update\.ps1' = 'h_upd_noupd'; 'putting the files back is not finished' = 'h_upd_putback'
+    'Nothing to undo' = 'h_upd_nothing'; 'nothing else was undone' = 'h_upd_rollback_only'; 'Step 09 \(build\) is running' = 'h_upd_09_busy'; 'Another build is running' = 'h_09_busy'
+    'Step 23 \(update\) is running' = 'h_09_upd'; 'Another git program works in the project folder' = 'h_upd_gitlock'; 'Too many leftover files' = 'h_upd_extra'
+    'has no \.gitignore' = 'h_upd_noignore'; 'Delete setup\\logs\\23_update_pending\.txt' ='h_upd_pending_lost'; 'has no manifest\.txt' = 'h_upd_oldbackup'
+    '23_update_before\.txt could not be removed' = 'h_upd_record_held'; 'FAILED: cannot move ' = 'h_upd_cannot_move'
+    'git metadata cannot be restored' = 'h_upd_git_broken'; '\.git is missing, but the undo was not done' = 'h_upd_zip_nogit'
+    'is open in another folder of this git' = 'h_upd_worktree'; 'A link \(a junction or a symbolic link\) is on the way' = 'h_upd_link' }
+  foreach ($pattern in $stepHints.Keys) { if ($content -match $pattern) { $hints += (T $stepHints[$pattern]) } }
+  return @{ File = $file; Hints = $hints; Tail = $tail }
+}

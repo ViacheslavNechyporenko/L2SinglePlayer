@@ -42,6 +42,8 @@ final class AiClanRecruit
 	static final String REVENGE = "revenge:";
 	private static final String OFFERED = "offered:";
 	private static final String LEFT = "left:";
+	/** Core 30.11: when the clan sent its last revenge squad (ms since the epoch). */
+	private static final String SQUAD_AT = "squadAt";
 	private static final long RECRUIT_GAP_MS = 50 * 60_000L;
 	private static final long PRESS_GAP_MS = 40 * 60_000L;
 	private static final long TRIAL_MS = 10 * 60_000L;
@@ -755,11 +757,18 @@ final class AiClanRecruit
 		}
 		if (killer.getClanId() > 0)
 		{
-			AiClanWar.grievance(s, killer.getClanId(), clan.isAtWarWith(killer.getClanId()) ? 0 : 6, killer.getName() + " убил " + victim.getName());
+			// Core 30.11 (user quiz 30.11): a death in a fight over a hunting place weighs half - three of them are not a war yet.
+			AiClanWar.grievance(s, killer.getClanId(), clan.isAtWarWith(killer.getClanId()) ? 0 : AiRival.enemies(vp, killer) ? 3 : 6, killer.getName() + " убил " + victim.getName());
 		}
 		if (clan.isAtWarWith(killer.getClanId()) || AiSiege.busy(victim))
 		{
 			return; // A war death - the war's own count; a siege - the siege.
+		}
+		// Core 30.11 (user quiz 30.11): a clan mostly below Lv 70 / A-grade sends a revenge squad at most once an hour.
+		final long squadNow = System.currentTimeMillis();
+		if (AiConflict.weakClan(clan) && ((squadNow - s.num(SQUAD_AT, 0)) < AiConflict.SQUAD_GAP_MS))
+		{
+			return;
 		}
 		double chance = 0.35 + ((s.style == AiClan.Style.WAR) || (s.style == AiClan.Style.CRUEL) ? 0.2 : 0) + (s.isOfficer(victim.getName()) ? 0.2 : 0);
 		if (PRESS.containsKey(key(victim.getName())))
@@ -773,7 +782,7 @@ final class AiClanRecruit
 		final List<AiBot> squad = new ArrayList<>();
 		for (AiBot b : AiClan.bots(clan))
 		{
-			if ((b != victim) && (squad.size() < 4) && !AiClanDuty.busy(b) && (b.getPlayer().getLevel() >= (killer.getLevel() - 5)) && (((b.getPersona().traits().aggression() + b.getPersona().traits().bravery()) / 2) + (AiClan.isKin(b.getPersona(), victim.getName()) ? 0.3 : 0) >= 0.5))
+			if ((b != victim) && (squad.size() < 4) && !AiClanDuty.busy(b) && !AiConflict.yields(b, killer) && (b.getPlayer().getLevel() >= (killer.getLevel() - 5)) && (((b.getPersona().traits().aggression() + b.getPersona().traits().bravery()) / 2) + (AiClan.isKin(b.getPersona(), victim.getName()) ? 0.3 : 0) >= 0.5))
 			{
 				squad.add(b);
 			}
@@ -801,6 +810,7 @@ final class AiClanRecruit
 		}
 		if (sent > 0)
 		{
+			s.set(SQUAD_AT, squadNow);
 			s.log("отряд мести (" + sent + ") идёт за " + killer.getName() + " — он убил " + victim.getName());
 			AiClanTalk.event(s, clan, squad.get(0), killer.getName() + " убил твоего соклана " + victim.getName() + ". Ты собираешь отряд мести (" + sent + " человек) — скажи это клану, по характеру.", killer.getName() + " убил " + victim.getName() + ". Идём мстить, кто со мной — за мной.");
 		}

@@ -19,13 +19,14 @@ try {
   if ($running) { Log "WARNING: the Game server is running - the new cast time works after its restart." }
 
   if ($Undo) {
-    if (-not (Test-Path $Backup)) { Log "No backup in $Backup - nothing to put back."; return }
+    if (-not (Test-Path $Backup)) { Log "No backup in $Backup - nothing to put back."; Log "`nSETUP 15 UNDO FINISHED - nothing to put back."; return }
     foreach ($t in $targets) {
       $b = Join-Path $Backup $t.File
       if (Test-Path $b) { Copy-Item $b (Join-Path $Skills $t.File) -Force; Log "  restored $($t.File)" } else { Log "  no backup of $($t.File)" }
     }
     Remove-Item $Backup -Recurse -Force
     Log "Done: the siege machines cast 5 minutes again."
+    Log "`nSETUP 15 UNDO FINISHED - start the server."
     return
   }
 
@@ -56,8 +57,11 @@ try {
   Log ""
   Log "Done. Start the server: the Warsmith's Siege Golem / Wild Hog Cannon cast 30 s."
   Log "After the tests: stop the server, setup\15_siege_fast_cast_undo.bat."
+  Log "`nSETUP 15 FINISHED - start the server."
 }
 catch {
   Log "ERROR: $($_.Exception.Message)"
+  # 02.12 (quiz): the end line the wizard reads, after the old ERROR line.
+  if ($Undo) { Log "`nSETUP 15 UNDO FAILED: $($_.Exception.Message)" } else { Log "`nSETUP 15 FAILED: $($_.Exception.Message)" }
   exit 1
 }

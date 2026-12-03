@@ -384,7 +384,7 @@ public class AiBot
 			throw new IllegalArgumentException("Unknown class id " + classId + ".");
 		}
 
-		final boolean female = Rnd.get(2) == 1;
+		final boolean female = AiNames.sexOf(name, Rnd.get(2) == 1); // Core 30.11c: the sex drawn with the name (a woman's name - a woman).
 		final PlayerAppearance appearance = new PlayerAppearance((byte) Rnd.get(3), (byte) Rnd.get(4), (byte) Rnd.get(female ? 7 : 5), female);
 		final Player player = Player.create(template, ACCOUNT_PREFIX + name.toLowerCase(), name, appearance);
 		if (player == null)
@@ -740,6 +740,7 @@ public class AiBot
 			{
 				_career.watch(p);
 				_group.sample(p);
+				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
 				if ((++_slowTick % SLOW_TICKS) == 0)
 				{
 					useRecoveryScrolls(); // R4-fix2: scrolls bought earlier / looted.
@@ -1390,6 +1391,11 @@ public class AiBot
 			dbg("DEATH", "killed by " + killer + " at " + pos(p) + ", mode " + _goals.describe() + _goals.debugTrip() + ", adena " + (p == null ? 0 : p.getAdena()) + " - revive in town in " + REVIVE_DELAY_MS + " ms");
 		}
 		_hunt.onDeath(_player, killer, killerLevel, false); // R4-fix2b: the facts go to AiCoach.
+		if (_hunt.dungeonUntil() > 0)
+		{
+			AiSignsDungeon.endOuting(this, _player, AiSignsDungeon.OutingEnd.DEATH, killer); // Core 01.12b: dead - the dungeon outing is over at once.
+		}
+		AiSignsDungeon.dropPrep(this, "death"); // Core 01.12b: no buffs bought for an outing any more.
 		_career.onDeath();
 		stopHunting();
 		_move.reset();
@@ -1494,7 +1500,17 @@ public class AiBot
 			{
 				dbg("TELEPORT", "revived and sent to town: " + from + " -> " + pos(player) + ", back to work in " + RETURN_HOME_DELAY_MS + " ms");
 			}
-			if (!AiSiege.busy(this))
+			if ((player.getKarma() > 0) && (where == TeleportWhereType.TOWN))
+			{
+				// Core 01.12b (user quiz 01.12, bug #1: Wilos, Maran - revived by the town with karma, killed by its Patrol / Kosmos again and
+				// again): no rest and no business in town - out of the guards' circle to monsters, the karma washed off first.
+				_hunt.revivedWithKarma("revived with karma " + player.getKarma() + " at " + pos(player));
+				if (dbg())
+				{
+					dbg("DEATH", "revived with karma " + player.getKarma() + " at " + pos(player) + " - no town business, to monsters away from the guards first");
+				}
+			}
+			else if (!AiSiege.busy(this))
 			{
 				_goals.checkTripSoon(); // Already in town: restock / sell / upgrade before going back (Core 27.11e: not from a siege).
 			}
@@ -2005,6 +2021,11 @@ public class AiBot
 		final Player player = _player;
 		if ((player != null) && !player.isDead())
 		{
+			if (_hunt.dungeonUntil() > 0)
+			{
+				AiSignsDungeon.endOuting(this, player, AiSignsDungeon.endOf(why), why); // Core 01.12b: out of the dungeon by SoE / unstuck (panic, a trip) - over now.
+			}
+			AiSignsDungeon.dropPrep(this, "escape to town: " + why); // Core 01.12b: the town of the roll is left.
 			final String from = pos(player);
 			player.teleToLocation(TeleportWhereType.TOWN);
 			finishTeleport(player);

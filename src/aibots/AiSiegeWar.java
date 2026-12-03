@@ -3953,12 +3953,13 @@ final class AiSiegeWar
 			final long gems = me.getInventory().getInventoryItemCount(e[3], -1);
 			final long wantCrystals = e[2] * 2L;
 			final long wantGems = (long) e[4] * Math.max(10, minutes);
-			if (crystals < wantCrystals)
+			// Core 01.12c: only into a free bag slot - else the next prep (the town, the test siege) gives them.
+			if ((crystals < wantCrystals) && AiBag.roomFor(me, e[1], (int) (wantCrystals - crystals), 0, "siege engine crystals"))
 			{
 				me.addItem(ItemProcessType.BUY, e[1], (int) (wantCrystals - crystals), null, false);
 				gave = true;
 			}
-			if (gems < wantGems)
+			if ((gems < wantGems) && AiBag.roomFor(me, e[3], (int) (wantGems - gems), 0, "siege engine gemstones"))
 			{
 				me.addItem(ItemProcessType.BUY, e[3], (int) (wantGems - gems), null, false);
 				gave = true;
