@@ -1188,6 +1188,10 @@ final class AiHunt
 		{
 			biased = Math.max(1, biased - 2); // R4-fix P3: a caster without potions and spiritshots hunts 2 levels lower (30.10: Oleok, 4 deaths).
 		}
+		if (AiQuest.professionLate(player))
+		{
+			biased = Math.max(1, biased - PROF_LATE_LEVELS); // Core 03.12 (user quiz 03.12): no profession yet - the old skills, weaker monsters.
+		}
 		if (isRetreating())
 		{
 			biased = Math.max(1, biased - 2); // R4-fix2b: AiCoach - weaker monsters for a while (level up, earn for gear).
@@ -1533,8 +1537,12 @@ final class AiHunt
 	/** Core 16.11: monster spots tried for washing the karma (x/1000, y/1000 key -> when) - the next call takes another one. */
 	private final Map<Long, Long> _karmaTried = new ConcurrentHashMap<>();
 	private long _karmaLogged;
+	/** Core 03.12: the profession due and not taken - the working level this many levels lower. */
+	static final int PROF_LATE_LEVELS = 5;
 	/** Core 16.11: a red name looks for monsters this far at most (straight). */
 	private static final int KARMA_RADIUS = 25_000;
+	/** Core 03.12: no zone of the wash level within KARMA_RADIUS - this far then (walking, the towns round). */
+	private static final int KARMA_RADIUS_FAR = 60_000;
 	/** Core 16.11: a karma spot is not taken again for this long (empty, unreachable). */
 	private static final long KARMA_RETRY_MS = 20 * 60_000L;
 
@@ -1553,34 +1561,43 @@ final class AiHunt
 		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), level);
 		final int t = AiRoutes.nearestTownAnyDistance(player.getX(), player.getY());
 		final AiData.Town town = t < 0 ? null : AiData.getTowns().get(t);
+		// Core 03.12 (user quiz 03.12: "monsters of its working level"; the run 01.12: a Lv 70 washed on 55-62 monsters for hours - the core
+		// takes karma off by the exp of the kill): the zone by the hunt's working level, never grey; potions / shots running out - a bit
+		// weaker until they are brought (AiKarma). Was: any zone with monsters up to the level -8 nearest.
+		final boolean low = AiKarma.lowSupplies(AiSocial.snapshot(player, 0, java.util.Set.of()));
+		final int wash = AiKarma.washLevel(level, workLevel(player), low);
 		int[] best = null;
 		String bestName = "";
 		double bestCost = Double.MAX_VALUE;
 		boolean bestAway = false;
-		for (AiData.Zone z : AiData.getZones())
+		for (int pass = 0; (pass < 2) && (best == null); pass++)
 		{
-			if (isBad(z.id()) || (z.lvlMedian() > (level + 1)) || (z.lvlMax() < (level - 8)))
+			final int radius = pass == 0 ? KARMA_RADIUS : KARMA_RADIUS_FAR;
+			for (AiData.Zone z : AiData.getZones())
 			{
-				continue;
-			}
-			for (int[] s : z.spots())
-			{
-				final double straight = Math.hypot(s[0] - player.getX(), s[1] - player.getY());
-				if ((straight > KARMA_RADIUS) || _karmaTried.containsKey(karmaKey(s)))
+				if (isBad(z.id()) || !AiKarma.washZone(z.lvlMedian(), z.lvlMin(), level, wash))
 				{
 					continue;
 				}
-				final double walk = field.cost(s[0], s[1], s[2]);
-				// Core 01.12b (user quiz 01.12, bug #1: Patrol / Kosmos killed the red names again and again by the town): a spot the straight
-				// way to which does not come nearer the town's guards counts first.
-				final boolean away = (town == null) || awayFromTown(player.getX(), player.getY(), s[0], s[1], town.x(), town.y(), KARMA_TOWN_CLEAR);
-				final double cost = (walk < Double.MAX_VALUE ? walk : straight * 2) + (away ? 0 : KARMA_TOWN_PENALTY); // No road from a chaotic point: the geodata path tries.
-				if (cost < bestCost)
+				for (int[] s : z.spots())
 				{
-					bestCost = cost;
-					best = s;
-					bestName = z.name();
-					bestAway = away;
+					final double straight = Math.hypot(s[0] - player.getX(), s[1] - player.getY());
+					if ((straight > radius) || _karmaTried.containsKey(karmaKey(s)) || AiKarma.inTown(s[0], s[1]))
+					{
+						continue;
+					}
+					final double walk = field.cost(s[0], s[1], s[2]);
+					// Core 01.12b (user quiz 01.12, bug #1: Patrol / Kosmos killed the red names again and again by the town): a spot the straight
+					// way to which does not come nearer the town's guards counts first.
+					final boolean away = (town == null) || awayFromTown(player.getX(), player.getY(), s[0], s[1], town.x(), town.y(), KARMA_TOWN_CLEAR);
+					final double cost = (walk < Double.MAX_VALUE ? walk : straight * 2) + (away ? 0 : KARMA_TOWN_PENALTY); // No road from a chaotic point: the geodata path tries.
+					if (cost < bestCost)
+					{
+						bestCost = cost;
+						best = s;
+						bestName = z.name();
+						bestAway = away;
+					}
 				}
 			}
 		}
@@ -1595,7 +1612,7 @@ final class AiHunt
 		else
 		{
 			_karmaTried.put(karmaKey(best), now);
-			_manualZone = new AiData.Zone(-1, "мобы для отмывания кармы (" + bestName + ")", best[0], best[1], best[2], 1500, Math.max(1, level - 8), level + 2, level, 0, 0, "", new int[][]
+			_manualZone = new AiData.Zone(-1, "мобы для отмывания кармы (" + bestName + ")", best[0], best[1], best[2], 1500, Math.max(1, wash - 3), wash + 3, wash, 0, 0, "", new int[][]
 			{
 				best
 			});
@@ -1613,7 +1630,7 @@ final class AiHunt
 		}
 		if (dbg())
 		{
-			dbg("ZONE", "KARMA " + player.getKarma() + " (" + why + "): no town, gatekeeper or SoE with a red name - " + (best == null ? "hunts around " + AiBot.pos(player) : "walks to " + bestName + " at " + best[0] + "," + best[1] + "," + best[2] + " (" + (int) Math.hypot(best[0] - player.getX(), best[1] - player.getY()) + " away" + (town == null ? "" : bestAway ? ", away from " + AiKb.townName(t) : ", PAST " + AiKb.townName(t) + " - no spot away from it") + ")"));
+			dbg("ZONE", "KARMA " + player.getKarma() + " (" + why + "): wash level " + wash + " (Lv " + level + ", work " + workLevel(player) + (low ? ", potions / shots run out" : "") + "), no town, gatekeeper or SoE with a red name - " + (best == null ? "hunts around " + AiBot.pos(player) : "walks to " + bestName + " at " + best[0] + "," + best[1] + "," + best[2] + " (" + (int) Math.hypot(best[0] - player.getX(), best[1] - player.getY()) + " away" + (town == null ? "" : bestAway ? ", away from " + AiKb.townName(t) : ", PAST " + AiKb.townName(t) + " - no spot away from it") + ")"));
 		}
 	}
 
@@ -2275,11 +2292,18 @@ final class AiHunt
 	 */
 	private boolean loot(Player player)
 	{
-		if (_bot.isUnderAttack() || !player.isInventoryUnder90(false) || player.isSitting())
+		// Core 03.12 (user quiz 03.12): fewer than AiBag.RESERVE free slots - no pick-up (the autoplay's neither); the trip unloads the bag.
+		final boolean low = AiBag.lowRoom(player);
+		if (player.getAutoPlaySettings().doPickup() == low)
+		{
+			player.getAutoPlaySettings().setPickup(!low);
+		}
+		if (low || _bot.isUnderAttack() || !player.isInventoryUnder90(false) || player.isSitting())
 		{
 			return false;
 		}
-		final Item item = World.getFirstVisibleObjectInRange(player, Item.class, LOOT_RANGE, i -> i.isSpawned() && (!i.isProtected() || (i.getOwnerId() == player.getObjectId())) && GeoEngine.getInstance().canMoveToTarget(player.getX(), player.getY(), player.getZ(), i.getX(), i.getY(), i.getZ(), player.getInstanceId()));
+		// Core 03.12 (bug report 29.11 item 3): free items by owner and drop protection (AiPkDrop.free) - a player's death drop too.
+		final Item item = World.getFirstVisibleObjectInRange(player, Item.class, LOOT_RANGE, i -> i.isSpawned() && AiPkDrop.free(i, player) && GeoEngine.getInstance().canMoveToTarget(player.getX(), player.getY(), player.getZ(), i.getX(), i.getY(), i.getZ(), player.getInstanceId()));
 		if (item == null)
 		{
 			return false;
@@ -2296,7 +2320,12 @@ final class AiHunt
 		{
 			dbg("HUNT", "LOOT picks up " + item.getName() + " x" + item.getCount() + " at " + AiBot.pos(player));
 		}
+		final AiPkDrop.Drop drop = AiPkDrop.of(item);
 		player.doPickupItem(item);
+		if ((drop != null) && !item.isSpawned())
+		{
+			AiPkDrop.onPicked(_bot, player, drop); // Core 03.12: a player's death drop - its own, a friend's (give back?), a stranger's.
+		}
 		return true;
 	}
 

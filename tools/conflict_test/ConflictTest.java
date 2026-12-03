@@ -40,36 +40,36 @@ public class ConflictTest
 		check(!AiConflict.free(61, 4), "Lv 61 with the gift A weapon (Core 27.11j) is limited");
 		check(!AiConflict.free(80, 0), "Lv 80 without a weapon is limited");
 
-		// ---- deaths: 2 from one side within 30 minutes.
+		// ---- deaths: Core 03.12 (user quiz 03.12 "5 min and 1 death") - one death from a side is enough.
 		AiConflict.Track t = new AiConflict.Track();
 		check(!t.tired(T0), "an empty track is not tired");
-		t.death(T0);
-		check(t.deaths(T0) == 1, "one death counted");
-		check(!t.tired(T0 + MIN), "one death - goes on");
-		t.death(T0 + (5 * MIN));
-		check(t.tired(T0 + (5 * MIN)), "the second death within 30 min - not worth going on");
+		t.contact(T0);
+		check(!t.tired(T0 + MIN), "a contact without a death - goes on");
+		t.death(T0 + (2 * MIN));
+		check(t.deaths(T0 + (2 * MIN)) == 1, "one death counted");
+		check(t.tired(T0 + (2 * MIN)), "the first death from the side - not worth going on (Core 03.12)");
 
-		// ---- the length: 20 minutes of a conflict, deaths or not.
+		// ---- the length: 10 minutes of a conflict, deaths or not (Core 03.12, was 20).
 		t = new AiConflict.Track();
 		t.contact(T0);
-		check(!t.tired(T0 + (19 * MIN)), "19 minutes of a conflict without deaths - goes on");
-		check(t.tired(T0 + (21 * MIN)), "21 minutes of a conflict - too long");
+		check(!t.tired(T0 + (9 * MIN)), "9 minutes of a conflict without deaths - goes on");
+		check(t.tired(T0 + (11 * MIN)), "11 minutes of a conflict - too long");
 
 		// ---- quiet for more than 30 minutes: the old conflict is over, the next one has its own clock and count.
 		t = new AiConflict.Track();
 		t.death(T0);
 		check(!t.tired(T0 + (31 * MIN)), "31 quiet minutes - the conflict is forgotten");
-		t.death(T0 + (40 * MIN));
-		check(t.deaths(T0 + (40 * MIN)) == 1, "a new conflict after the quiet starts its count from one");
-		check(!t.tired(T0 + (40 * MIN)), "the first death of the new conflict - goes on");
+		t.contact(T0 + (40 * MIN));
+		check(t.deaths(T0 + (40 * MIN)) == 0, "a new conflict after the quiet starts its count from zero");
+		check(!t.tired(T0 + (40 * MIN)), "the new conflict without a death - goes on");
 
-		// ---- deaths 31 minutes apart with contacts in between: only one of them is inside the window, but the conflict is too long.
+		// ---- contacts 8 minutes apart: no death, but the conflict lasts 16 minutes - too long.
 		t = new AiConflict.Track();
-		t.death(T0);
-		t.contact(T0 + (15 * MIN));
-		t.death(T0 + (31 * MIN));
-		check(t.deaths(T0 + (31 * MIN)) == 1, "the first death left the 30 minute window");
-		check(t.tired(T0 + (31 * MIN)), "but the conflict lasts 31 minutes - too long");
+		t.contact(T0);
+		t.contact(T0 + (8 * MIN));
+		t.contact(T0 + (16 * MIN));
+		check(t.deaths(T0 + (16 * MIN)) == 0, "no death in the conflict");
+		check(t.tired(T0 + (16 * MIN)), "but it lasts 16 minutes - too long");
 
 		// ---- the truce: 60 minutes, the conflict is closed.
 		t = new AiConflict.Track();
@@ -93,10 +93,10 @@ public class ConflictTest
 		check(!AiConflict.superior(1, 3, -20), "1 on 3 - never");
 		check(AiConflict.superior(4, 3, 6), "4 on 3 - the upper hand by numbers (the level gap is AiClanWar's own check)");
 
-		// ---- the numbers of the quiz (30.11).
-		check(AiConflict.DEATHS == 2, "2 deaths");
+		// ---- the numbers of the quizzes (30.11; 03.12: 1 death, 10 minutes).
+		check(AiConflict.DEATHS == 1, "1 death (Core 03.12)");
 		check(AiConflict.DEATHS_WINDOW_MS == (30 * MIN), "within 30 minutes");
-		check(AiConflict.MAX_CONFLICT_MS == (20 * MIN), "or 20 minutes of a conflict");
+		check(AiConflict.MAX_CONFLICT_MS == (10 * MIN), "or 10 minutes of a conflict (Core 03.12)");
 		check(AiConflict.AWAY_MS == (60 * MIN), "away for an hour");
 		check(AiConflict.WAR_ENGAGE_GAP_MS == (15 * MIN), "a war enemy on sight once in 15 minutes");
 		check(AiConflict.SQUAD_GAP_MS == (60 * MIN), "a revenge squad of a weak clan once an hour");

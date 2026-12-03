@@ -230,6 +230,7 @@ public class AiBotManager
 			return;
 		}
 		AiRival.onPlayerKilled(target.asPlayer()); // Core 17.11c: a side of a fight over a place may have fallen (to anyone).
+		AiPkDrop.onPlayerDeath(target.asPlayer(), event.getAttacker()); // Core 03.12: what fell out of him (a bot or a live player).
 		final AiBot bot = _bots.get(target.getName().toLowerCase());
 		if ((bot != null) && (bot.getPlayer() == target))
 		{
@@ -376,6 +377,69 @@ public class AiBotManager
 	 * {@code retired.txt} and are not given again.
 	 * @return lines for the GM
 	 */
+	/**
+	 * Core 03.12 (user quiz 03.12: "the siege Warsmiths only on the test sieges, and remove the old ones"): one bot leaves for good - out of its
+	 * clan (AiClanCore.remove), out of the world and of active.txt, the character deleted (the core's own deletion), its Market lots
+	 * forgotten, its memory to {@code data/aibots/archive/<time>/memory}. Only a bot of this manager ({@code aibot_} account).
+	 * @return what happened (for the log / the GM)
+	 */
+	public synchronized String deleteBot(String name, String why)
+	{
+		final AiBot bot = _bots.get(name.toLowerCase());
+		if (bot == null)
+		{
+			return name + ": not a bot of this server - kept";
+		}
+		final Player p = bot.getPlayer();
+		final int objectId = p != null ? p.getObjectId() : org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().getIdByName(name);
+		for (org.l2jmobius.gameserver.entity.clan.Clan clan : org.l2jmobius.gameserver.data.sql.ClanTable.getInstance().getClans())
+		{
+			if ((clan.getClanMember(name) != null) && (clan.getClanMember(name).getObjectId() == clan.getLeaderId()))
+			{
+				return name + ": the leader of the clan " + clan.getName() + " - kept";
+			}
+		}
+		for (org.l2jmobius.gameserver.entity.clan.Clan clan : org.l2jmobius.gameserver.data.sql.ClanTable.getInstance().getClans())
+		{
+			if (clan.getClanMember(name) != null)
+			{
+				AiClanCore.remove(clan, name, false);
+			}
+		}
+		if (bot.isSpawned())
+		{
+			bot.despawn();
+		}
+		_bots.remove(name.toLowerCase());
+		saveActiveList();
+		if (objectId > 0)
+		{
+			final Player still = World.getPlayer(objectId);
+			if (still != null)
+			{
+				org.l2jmobius.gameserver.network.Disconnection.of(still).storeAndDelete();
+			}
+			org.l2jmobius.gameserver.network.GameClient.deleteCharByObjId(objectId);
+			AiBazaar.forget(java.util.Set.of(objectId), List.of(name));
+		}
+		try
+		{
+			final Path f = AiPersona.DIR.resolve(name.toLowerCase() + ".json");
+			if (Files.exists(f))
+			{
+				final Path archive = Path.of("data", "aibots", "archive", java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")), "memory");
+				Files.createDirectories(archive);
+				Files.move(f, archive.resolve(f.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+		}
+		catch (Exception e)
+		{
+			LOGGER.warning("AiBotManager: " + name + " - the memory file was not archived: " + e.getMessage());
+		}
+		LOGGER.info("AiBotManager: " + name + " deleted (" + why + ").");
+		return name + " deleted (" + why + ")";
+	}
+
 	public synchronized List<String> wipe()
 	{
 		final List<String> out = new ArrayList<>();
@@ -613,6 +677,17 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Ты меня только что бил — какая пати?" : "Сначала бьёшь, потом в пати зовёшь? Нет.");
 				return;
 			}
+			if (!buffDeal && (bot != null) && AiChronicle.feud(target, requestor) && (Rnd.nextDouble() < AiChronicle.FEUD_REFUSAL))
+			{
+				// Core 03.12 (user quiz 03.12): elves and dark elves - a refusal for the race ~1 time in 6, the rest is in words.
+				if (AiDebugLog.on(target.getName()))
+				{
+					AiDebugLog.log(target.getName(), "PARTY", "declined " + requestor.getName() + ": the old feud of the races (1 in 6)");
+				}
+				AiSocial.declinePartyInvite(requestor);
+				AiSocial.whisper(target, requestor, AiChronicle.feudRefusal(target));
+				return;
+			}
 			// Core 17.11 (user quiz: "not always, but most of the time"): raid / siege / event / own fight - no; else by character, ~85%.
 			if (!buffDeal && !target.isInParty() && (bot != null) && (bot.getCombat().isGroupBusy() || (Rnd.nextDouble() > Math.min(0.95, 0.7 + (AiBuffs.socialOf(bot) * 0.3)))))
 			{
@@ -646,6 +721,11 @@ public class AiBotManager
 			else if (bot != null)
 			{
 				LOGGER.info("AiBotManager: " + target.getName() + " joined the party of " + requestor.getName() + ".");
+				final String grumble = target.isInParty() ? AiChronicle.feudInParty(target, target.getParty().getMembers()) : null;
+				if (grumble != null)
+				{
+					AiSocial.say(target, ChatType.PARTY, grumble);
+				}
 				askPartyForHelp(bot, requestor);
 			}
 		}, 1500 + Rnd.get(2500)); // A human needs a moment to click "accept".
@@ -2287,8 +2367,9 @@ public class AiBotManager
 				}
 				case "smiths":
 				{
-					// Core 27.11 (user quiz 27.11): //aibot smiths - a Warsmith 76 for every bot clan without one, now.
-					gm.sendMessage(AiSocial.transliterate(AiSiegeSmith.run(gm)));
+					// Core 27.11 (user quiz 27.11): //aibot smiths. Core 03.12 (user quiz 03.12): Warsmiths only for a test siege (its page, button
+					// Warsmiths) - this command deletes the old permanent ones and a test's leftovers.
+					gm.sendMessage(AiSocial.transliterate(AiSiegeSmith.cleanup()));
 					return true;
 				}
 				case "craftlab":

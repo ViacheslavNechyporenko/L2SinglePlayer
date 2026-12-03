@@ -247,6 +247,54 @@ try {
     }
   }
 
+  # 12. Red names as in Interlude (user quiz 03.12): no gatekeeper (already), no merchant, no warehouse; SoE and trade with players stay.
+  #     The bots with karma do not go to town at all (AiKarma) - their party / clan brings potions and shots.
+  Log "`n== 12. Red names (karma) =="
+  $karma = [ordered]@{ 'AltKarmaPlayerCanUseGK' = 'False'; 'AltKarmaPlayerCanShop' = 'False'; 'AltKarmaPlayerCanUseWareHouse' = 'False' }
+  foreach ($k in $karma.Keys) { $null = Set-L2Rule 'game\config\Player.ini' $k $karma[$k] -Must -Was $rulesWas[$k] }
+
+  # 13. Cancel (user quiz 03.12): a monster's NPC Cancel Magic (4094) takes 1-3 random buffs, a raid boss's BOSS Cancel Magic (4177) 1-5
+  #     (both were DispelAll - every buff, songs and dances); Cancellation (1056, Sorcerer / Spellsinger...) lands ~50 % (level gap,
+  #     resistance) and takes 1-5 random buffs (was 5 % a buff, 5 at most); Touch of Death (342, Dark Avenger) on its own roll (40 % CON)
+  #     1-10 random buffs (was 25 % a buff, 5 at most). The effect DispelRandom comes with the overlay (scripts\handlers\skill\effects) and
+  #     is registered in handlers\EffectMasterHandler.java here.
+  Log "`n== 13. Cancel: random buffs, limits =="
+  $emh = Join-Path $Data 'scripts\handlers\EffectMasterHandler.java'
+  $editEmh = {
+    param($Text)
+    if ($Text -match 'DispelRandom\.class') { return $Text }
+    $out = [regex]::Replace($Text, '(\r?\n)(\t+)DispelBySlotProbability\.class,', '$1$2DispelBySlotProbability.class,$1$2DispelRandom.class, // L2_Bot_Build Core 03.12')
+    if ($out -ceq $Text) { throw 'DispelBySlotProbability.class not found (Mobius changed?) - tell Claude.' }
+    return $out
+  }
+  if (-not (Test-Path $emh)) { Log "  not found: $emh" }
+  else {
+    $plan = Protect-L2Edit $emh 'DispelRandom registered' $editEmh
+    if ($plan.State -eq 'same') { Log "  EffectMasterHandler: DispelRandom already registered" }
+    elseif ($plan.State -eq 'edit') { [IO.File]::WriteAllText($emh, $plan.Text, $Utf8NoBom); Set-L2Mark $emh; Log "  EffectMasterHandler: DispelRandom registered" }
+  }
+  $cancels = @(
+    @{ File = 'stats\skills\04000-04099.xml'; Id = '4094'; Old = '<effect name="DispelAll" />'; New = '<effect name="DispelRandom"><max>3</max></effect> <!-- L2_Bot_Build Core 03.12: 1-3 random buffs (was DispelAll) -->'; Show = 'NPC Cancel Magic 1-3' },
+    @{ File = 'stats\skills\04100-04199.xml'; Id = '4177'; Old = '<effect name="DispelAll" />'; New = '<effect name="DispelRandom"><max>5</max></effect> <!-- L2_Bot_Build Core 03.12: 1-5 random buffs (was DispelAll) -->'; Show = 'BOSS Cancel Magic 1-5' },
+    @{ File = 'stats\skills\01000-01099.xml'; Id = '1056'; Old = '<effect name="DispelByCategory">(?:(?!</effect>)[\s\S])*?</effect>'; New = '<effect name="DispelRandom"><max>5</max><chance>50</chance></effect> <!-- L2_Bot_Build Core 03.12: lands ~50 % (level gap, resistance), 1-5 random buffs -->'; Show = 'Cancellation ~50 %, 1-5' },
+    @{ File = 'stats\skills\00300-00399.xml'; Id = '342'; Old = '<effect name="DispelByCategory">(?:(?!</effect>)[\s\S])*?</effect>'; New = '<effect name="DispelRandom"><max>10</max><skillRate>true</skillRate></effect> <!-- L2_Bot_Build Core 03.12: on the roll of the skill, 1-10 random buffs -->'; Show = 'Touch of Death 1-10' }
+  )
+  foreach ($cn in $cancels) {
+    $file = Join-Path $Data $cn.File
+    if (-not (Test-Path $file)) { Log "  not found: $file"; continue }
+    $pattern = '(<skill id="' + $cn.Id + '"[^>]*>(?:(?!</skill>)[\s\S])*?)' + $cn.Old
+    $newEffect = $cn.New
+    $editCancel = {
+      param($Text)
+      $m = [regex]::Match($Text, $pattern)
+      if (-not $m.Success) { return $Text }
+      return $Text.Substring(0, $m.Index) + $m.Groups[1].Value + $newEffect + $Text.Substring($m.Index + $m.Length)
+    }.GetNewClosure()
+    $plan = Protect-L2Edit $file $cn.Show $editCancel
+    if ($plan.State -eq 'same') { Log "  skill $($cn.Id): already $($cn.Show)" }
+    elseif ($plan.State -eq 'edit') { [IO.File]::WriteAllText($file, $plan.Text, $Utf8NoBom); Set-L2Mark $file; Log "  skill $($cn.Id): $($cn.Show)" }
+  }
+
   Log ""
   Save-L2Keep
   Write-L2KeepSummary

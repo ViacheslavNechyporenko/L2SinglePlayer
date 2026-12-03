@@ -8,6 +8,9 @@
  */
 package org.l2jmobius.gameserver.aibots;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -151,10 +154,140 @@ final class AiBag
 		return p.getInventory().getNonQuestSize();
 	}
 
-	/** Core 01.12c: the bag holds {@value #UNLOAD_PCT} % of its slots or more. */
+	/**
+	 * Core 03.12 (user quiz 03.12: "keep at least 20 free slots: short of them the bot does not spoil and does not pick up, it goes to unload
+	 * at once"): the free slots the bag always keeps - the core drops every new stack of a full bag on the ground (Player#addItem: the sweep,
+	 * a quest reward, a craft).
+	 */
+	static final int RESERVE = 20;
+
+	/** Core 03.12: fewer than {@value #RESERVE} free slots - no spoil, no pick-up (AiHunt, AiReflex), the unload now ({@link #mustUnload}). */
+	static boolean lowRoom(Player p)
+	{
+		return freeSlots(p) < RESERVE;
+	}
+
+	/** Core 01.12c: the bag holds {@value #UNLOAD_PCT} % of its slots or more. Core 03.12: or fewer than {@value #RESERVE} slots are free. */
 	static boolean mustUnload(int stacks, int limit)
 	{
-		return (stacks * 100L) >= ((long) limit * UNLOAD_PCT);
+		return ((stacks * 100L) >= ((long) limit * UNLOAD_PCT)) || ((limit - stacks) < RESERVE);
+	}
+
+	// ---------------------------------------------------------------- Core 03.12: the dear items (never to a merchant)
+
+	/** The item ids the user marked dear (the map's tab «Дорогие», {@code data\aibots\keep_items.json}): never sold to a merchant. */
+	static final Path KEEP_FILE = Path.of("data", "aibots", "keep_items.json");
+	private static volatile Set<Integer> _keep = Set.of();
+	private static volatile long _keepMtime = -1;
+	private static volatile long _keepChecked;
+
+	/** The dear item ids (the file read again when it changed, at most every 10 s). */
+	static Set<Integer> keepIds()
+	{
+		final long now = System.currentTimeMillis();
+		if ((now - _keepChecked) > 10_000)
+		{
+			_keepChecked = now;
+			try
+			{
+				final long m = Files.exists(KEEP_FILE) ? Files.getLastModifiedTime(KEEP_FILE).toMillis() : 0;
+				if (m != _keepMtime)
+				{
+					_keepMtime = m;
+					_keep = m == 0 ? Set.of() : parseIds(Files.readString(KEEP_FILE, StandardCharsets.UTF_8));
+				}
+			}
+			catch (Exception e)
+			{
+				java.util.logging.Logger.getLogger(AiBag.class.getName()).warning("AiBag: cannot read " + KEEP_FILE + ": " + e.getMessage());
+			}
+		}
+		return _keep;
+	}
+
+	/** Core 03.12: the user marked the item dear - the Market, the warehouse, never a merchant. */
+	static boolean expensive(int itemId)
+	{
+		return keepIds().contains(itemId);
+	}
+
+	/** Pure: the item ids of a text - every number in it ("57, 1234;5678" -> 57, 1234, 5678), 1 and up. */
+	static Set<Integer> parseIds(String text)
+	{
+		final Set<Integer> out = new java.util.TreeSet<>();
+		final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{1,6}").matcher(text == null ? "" : text);
+		while (m.find())
+		{
+			final int id = Integer.parseInt(m.group());
+			if (id > 0)
+			{
+				out.add(id);
+			}
+		}
+		return out;
+	}
+
+	/** The map's tab: {@code {"ids":[...],"items":[{"id":N,"name":"..."}]}}. */
+	static String keepJson()
+	{
+		final StringBuilder sb = new StringBuilder("{\"ids\":[");
+		final StringBuilder items = new StringBuilder();
+		boolean first = true;
+		for (int id : new java.util.TreeSet<>(keepIds()))
+		{
+			final ItemTemplate t = ItemData.getInstance().getTemplate(id);
+			sb.append(first ? "" : ",").append(id);
+			items.append(first ? "" : ",").append("{\"id\":").append(id).append(",\"name\":").append(AiLlm.jsonString(t == null ? "? (нет такого предмета)" : t.getName())).append('}');
+			first = false;
+		}
+		return sb.append("],\"items\":[").append(items).append("]}").toString();
+	}
+
+	/** The map's tab saves the list ({@code {"ids":"57, 1234"}}): written at once, the bots take it within 10 s. */
+	static String saveKeep(Object body)
+	{
+		final Object ids = body instanceof Map<?, ?> m ? m.get("ids") : null;
+		final Set<Integer> set = parseIds(ids == null ? "" : String.valueOf(ids));
+		try
+		{
+			Files.createDirectories(KEEP_FILE.getParent());
+			final StringBuilder sb = new StringBuilder("{\"ids\": [");
+			boolean first = true;
+			for (int id : set)
+			{
+				sb.append(first ? "" : ", ").append(id);
+				first = false;
+			}
+			Files.writeString(KEEP_FILE, sb.append("]}\n").toString(), StandardCharsets.UTF_8);
+		}
+		catch (Exception e)
+		{
+			return "{\"error\":" + AiLlm.jsonString("cannot write " + KEEP_FILE + ": " + e.getMessage()) + "}";
+		}
+		_keep = Set.copyOf(set);
+		_keepMtime = -1;
+		_keepChecked = 0;
+		return keepJson();
+	}
+
+	/**
+	 * Core 03.12 (user quiz 03.12: "the resources with no room in the warehouse and not needed for its craft - to the merchant, but not the
+	 * parts and recipes of B / A / S"): a STORE item that goes to the merchant once the warehouse has no slot for it - not a dear one
+	 * ({@link #expensive}), not one of the bot's goals ({@code wish}); a part / recipe only below B and not top (AiBrain.cheapGood, Core 16.11),
+	 * a resource (material, ore, crystal, gem) when not top.
+	 */
+	static boolean npcWhenFull(int itemId, Set<Integer> wish)
+	{
+		if (expensive(itemId) || wish.contains(itemId))
+		{
+			return false;
+		}
+		final AiData.Good good = AiData.getGood(itemId);
+		if (good == null)
+		{
+			return false;
+		}
+		return ("part".equals(good.cls()) || "recipe".equals(good.cls())) ? AiBrain.cheapGood(itemId) : !good.top();
 	}
 
 	/**

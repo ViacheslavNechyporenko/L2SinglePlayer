@@ -168,7 +168,8 @@ final class AiRaid
 	private static final long BRAWL_MS = 180_000;
 	private static final long LIVE_ANSWER_MS = 4 * 60_000L;
 	private static final long EPIC_GAP_MS = 3 * 3_600_000L;
-	private static final int MIN_PARTY = 7;
+	/** Core 03.12 (user quiz 03.12: "a raid boss only with a full party"): a squad is 9 (was 7-9); a live caller is one of his squad's 9. */
+	private static final int MIN_PARTY = 9;
 	private static final int MAX_PARTY = 9;
 	private static final int CURSE_GAP = 8;
 	private static final int SEE_STRIKE = 3000;
@@ -656,8 +657,11 @@ final class AiRaid
 		return (p.getLevel() <= (bossLevel + CURSE_GAP)) && (p.getLevel() >= (bossLevel - 10)) && gradeOk(p, role, bossLevel);
 	}
 
-	/** A full party (user 18.11): a tank, a healer (2 Bishops better), a buffer, damage; 7-9; every member through the grade gate. */
-	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel)
+	/**
+	 * A full party (user 18.11): a tank, a healer (2 Bishops better), a buffer, damage; every member through the grade gate.
+	 * @param seats the bots of the squad - all of them or none (Core 03.12: 9, 8 beside a live caller)
+	 */
+	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int seats)
 	{
 		final Map<String, Role> picked = new LinkedHashMap<>();
 		final Map<Role, Integer> need = new LinkedHashMap<>();
@@ -671,7 +675,7 @@ final class AiRaid
 		{
 			for (AiBot b : pool)
 			{
-				if ((picked.size() >= MAX_PARTY) || (picked.values().stream().filter(r -> r == n.getKey()).count() >= n.getValue()))
+				if ((picked.size() >= seats) || (picked.values().stream().filter(r -> r == n.getKey()).count() >= n.getValue()))
 				{
 					break;
 				}
@@ -686,12 +690,12 @@ final class AiRaid
 		{
 			final Player p = b.getPlayer();
 			final Role r = role(p) == Role.DESTROYER ? Role.DESTROYER : role(p) == Role.HEALER ? Role.HEALER : Role.DD;
-			if ((picked.size() < MAX_PARTY) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel))
+			if ((picked.size() < seats) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel))
 			{
 				picked.put(b.getName(), r);
 			}
 		}
-		final boolean ok = picked.containsValue(Role.TANK) && picked.containsValue(Role.HEALER) && (picked.size() >= MIN_PARTY);
+		final boolean ok = picked.containsValue(Role.TANK) && picked.containsValue(Role.HEALER) && (picked.size() >= seats);
 		return ok ? picked : Map.of();
 	}
 
@@ -874,7 +878,7 @@ final class AiRaid
 		final List<AiBot> rest = new ArrayList<>(willing);
 		while (r.squads.size() < wanted)
 		{
-			final Map<String, Role> sq = compose(rest, boss.getLevel());
+			final Map<String, Role> sq = compose(rest, boss.getLevel(), seats(r));
 			if (sq.isEmpty())
 			{
 				break;
@@ -889,7 +893,7 @@ final class AiRaid
 			{
 				final List<AiBot> mixed = new ArrayList<>(rest);
 				mixed.addAll(helpers.keySet());
-				final Map<String, Role> sq = compose(mixed, boss.getLevel());
+				final Map<String, Role> sq = compose(mixed, boss.getLevel(), seats(r));
 				if (!sq.isEmpty())
 				{
 					final Map<String, Help> kinds = new HashMap<>();
@@ -902,6 +906,12 @@ final class AiRaid
 			}
 		}
 		return !r.squads.isEmpty();
+	}
+
+	/** Core 03.12: the bots of the next squad - a full party, the live caller's own squad one less (he is the 9th). */
+	private static int seats(Raid r)
+	{
+		return MIN_PARTY - ((r.playerLed && r.squads.isEmpty()) ? 1 : 0);
 	}
 
 	private static void addSquad(Raid r, Map<String, Role> sq, Map<String, Help> kinds)
@@ -1248,12 +1258,14 @@ final class AiRaid
 				}
 				final long here = members.stream().filter(b -> b.getPlayer().calculateDistance2D(new Location(r.x, r.y, r.z)) < 700).count();
 				final Epic e = r.epicId > 0 ? EPICS.get(r.epicId) : null;
-				final boolean time = e != null ? now >= e.startAt : ((here >= Math.max(MIN_PARTY, (members.size() * 0.75))) || ((now - r.phaseAt) > GATHER_MS));
+				// Core 03.12 (user quiz 03.12): every bot of the squads at the boss - the parties go full or not at all.
+				final int full = r.roles.size();
+				final boolean time = e != null ? now >= e.startAt : ((here >= full) || ((now - r.phaseAt) > GATHER_MS));
 				if (time || ((e != null) && ((now - r.phaseAt) > (GATHER_MS + 600_000))))
 				{
-					if (here < Math.min(MIN_PARTY, members.size()))
+					if (here < full)
 					{
-						end(r, false, "не собрались вовремя (" + here + " из " + members.size() + ")");
+						end(r, false, "не собрали полную группу (" + here + " из " + full + ")");
 						return;
 					}
 					party(r, members);

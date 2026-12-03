@@ -58,8 +58,27 @@ final class AiCombat
 	private static final long SUPPORT_MS = 1000;
 	private static final long FIGHT_MS = 500;
 	private static final long MAX_FIGHT_MS = 180_000;
-	/** Core 17.11c: a fight over a place lasts as long as the sides stand (AiRival ends it). */
-	private static final long FEUD_FIGHT_MS = 600_000;
+	/** Core 17.11c: a fight over a place lasts as long as the sides stand (AiRival ends it). Core 03.12 (user quiz 03.12): 5 min (was 10). */
+	private static final long FEUD_FIGHT_MS = 300_000;
+	/** Core 03.12 (user quiz 03.12): the party / clan helps only while the ally is losing - HP below this, or more enemies than its own. */
+	static final int LOSING_HP_PCT = 50;
+	/** Core 03.12: enemies and allies of the attacked one are counted this close to it. */
+	private static final int LOSING_RANGE = 900;
+	/** Core 03.12 (user quiz 03.12): one help call per enemy per fight (was: on every hit, every 2.5 s). */
+	private static final long HELP_CALL_GAP_MS = MAX_FIGHT_MS;
+	/**
+	 * Core 03.12 (user quiz 03.12 "white"): a target without a flag and karma has this long to answer the first hit - no answer, the fight is
+	 * over (a kill would give karma). A fight with a flagged foe ends the same way once his flag is gone.
+	 */
+	static final long WHITE_GRACE_MS = 8_000;
+	/** Core 03.12: a white target this low is not hit at all any more - the next hit may kill it, and the kill gives karma. */
+	static final int WHITE_LOW_HP_PCT = 25;
+	/** Core 03.12: a white target that did not answer is not attacked first again for this long (a revenge, a duty, a fight over a place). */
+	static final long WHITE_LEFT_MS = 30 * 60_000L;
+	/** Core 03.12 (user quiz 03.12 "red names"): one hunt on a red name per bot in this long (was: 25 % on every check). */
+	static final long RED_HUNT_GAP_MS = 30 * 60_000L;
+	/** Core 03.12: a red name is "alone" with nobody of his party / clan this close to him. */
+	private static final int RED_ALONE_RANGE = 1500;
 	/** Core 17.11c (user quiz): courage needed to hit back (was 0.55 - the bots ran from nearly everyone). */
 	private static final double FIGHT_BACK_COURAGE = 0.4;
 	/** Core 17.11c (user quiz): healers keep the allies above this HP %, Warcryers / Overlords above this CP %. */
@@ -113,6 +132,19 @@ final class AiCombat
 	private volatile boolean _duel;
 	/** Core 17.11c: the fight is one over a place (AiRival) - longer, no running, the next enemy after this one. */
 	private volatile boolean _feud;
+	/** Core 03.12: the fight is the PREDATOR's own PK decision - the only one that goes on against a white target. */
+	private volatile boolean _pk;
+	/** Core 03.12: since when the foe of this fight is white (0 - flagged / red / no karma for a kill). */
+	private volatile long _whiteSince;
+	/** Core 03.12: the foe of this fight was seen flagged / red - when he turns white the fight ends at once (no grace). */
+	private volatile boolean _foeAnswered;
+	private volatile long _whiteRefusedLog;
+	/** Core 03.12: white targets that did not answer the first hit (name -> not attacked first until). */
+	private final Map<String, Long> _whiteLeft = new ConcurrentHashMap<>();
+	/** Core 03.12: enemies this bot already called its party / clan against (name -> when) - one call per fight. */
+	private final Map<String, Long> _helpCalled = new ConcurrentHashMap<>();
+	/** Core 03.12: the next hunt on a red name not before this. */
+	private volatile long _nextRedHunt;
 	/** Phase 2b: aggro skills of the knights (Aggression, Aura of Hate, Tribunal, Judgment) - pull a mob off a healer / mage. */
 	private static final int[] AGGRO_SKILLS =
 	{
@@ -365,7 +397,8 @@ final class AiCombat
 		}
 		// Core 18.11c (user quiz: "bots a bit sturdier"): pressed by a cruel clan, a war enemy, clanmates near - braver; called the clan.
 		courage += AiClanRecruit.courageBonus(me, enemy);
-		if ((me.getClan() != null) && (me.getCurrentHpPercent() < 70) && (enemy.getClanId() != me.getClanId()) && !AiSiege.busy(_bot))
+		// Core 03.12 (user quiz 03.12): the clan is called only while the bot is losing (was: below 70 % HP on any fight).
+		if ((me.getClan() != null) && losing(me) && (enemy.getClanId() != me.getClanId()) && !AiSiege.busy(_bot))
 		{
 			AiClanRecruit.callClan(_bot, enemy, "напал" + (me.getClan().isAtWarWith(enemy.getClanId()) ? " враг по вару" : ""));
 		}
@@ -383,7 +416,7 @@ final class AiCombat
 			dbg("DECIDE vs " + enemy.getName() + ": courage " + String.format("%.2f", courage) + " (bravery " + t.bravery() + ", aggression " + t.aggression() + ", level diff " + levelDiff + ", HP " + (int) (hp * 100) + "%) -> " + (fight ? "FIGHT BACK" : "RUN and call for help"));
 		}
 		cry(me, enemy, fight);
-		callForHelp(me, enemy);
+		callForHelpOnce(me, enemy);
 		if (_bot.isEscaping() && (!fight || _bot.escapeFirm()))
 		{
 			// User 18.11 (quiz «по ситуации»): running from death, or not daring to fight - the scroll is the way out, it reads on.
@@ -466,6 +499,117 @@ final class AiCombat
 		AiSocial.say(me, ChatType.GENERAL, lines[Rnd.get(lines.length)]);
 	}
 
+	/**
+	 * Core 03.12 (user quiz 03.12: "only the party and the clan, only while the ally is losing; one call per fight, not on every hit"): the
+	 * call goes out when the bot is losing ({@link #losing(Player)}) and at most once per enemy in {@value #HELP_CALL_GAP_MS} ms. A siege or a
+	 * raid keeps its own rules (the call as before).
+	 */
+	private void callForHelpOnce(Player me, Player enemy)
+	{
+		if (AiSiege.busy(_bot) || AiRaid.busy(_bot))
+		{
+			callForHelp(me, enemy);
+			return;
+		}
+		if (!losing(me))
+		{
+			return;
+		}
+		final long now = System.currentTimeMillis();
+		final String k = enemy.getName().toLowerCase();
+		final Long last = _helpCalled.get(k);
+		if ((last != null) && ((now - last) < HELP_CALL_GAP_MS))
+		{
+			return;
+		}
+		_helpCalled.values().removeIf(t -> (now - t) > HELP_CALL_GAP_MS);
+		_helpCalled.put(k, now);
+		if (dbg())
+		{
+			dbg("HELP CALL vs " + enemy.getName() + ": losing (HP " + me.getCurrentHpPercent() + "%) - the party and the clan around are called once");
+		}
+		callForHelp(me, enemy);
+	}
+
+	/** Core 03.12 (user quiz 03.12): the side that helps - the same party or the same clan (not the alliance, not a friend). */
+	static boolean helpSide(Player a, Player b)
+	{
+		if ((a == null) || (b == null) || (a == b))
+		{
+			return false;
+		}
+		return (a.isInParty() && (a.getParty() == b.getParty())) || ((a.getClanId() > 0) && (a.getClanId() == b.getClanId()));
+	}
+
+	/** Core 03.12 (pure): the attacked one is losing - HP below {@value #LOSING_HP_PCT} %, or more enemies on its side than its own. */
+	static boolean losing(int hpPct, int enemies, int allies)
+	{
+		return (hpPct < LOSING_HP_PCT) || (enemies > allies);
+	}
+
+	/**
+	 * Core 03.12: {@code friend} is losing - players hitting it or its party / clan within {@value #LOSING_RANGE} against its party / clan
+	 * standing there (itself included).
+	 */
+	static boolean losing(Player friend)
+	{
+		if (friend == null)
+		{
+			return false;
+		}
+		int enemies = 0;
+		int allies = 1;
+		for (Player p : World.getVisibleObjectsInRange(friend, Player.class, LOSING_RANGE))
+		{
+			if ((p == friend) || p.isDead())
+			{
+				continue;
+			}
+			if (helpSide(friend, p))
+			{
+				allies++;
+			}
+			else if ((p.isAttackingNow() || p.isCastingNow()) && (p.getTarget() instanceof Player t) && ((t == friend) || helpSide(friend, t)))
+			{
+				enemies++;
+			}
+		}
+		return losing(friend.getCurrentHpPercent(), enemies, allies);
+	}
+
+	/**
+	 * Core 03.12 (pure; user quiz 03.12 "white"): killing such a target gives karma - no PvP flag, no karma, no war both ways, not in a PvP
+	 * zone and not both in a siege zone.
+	 */
+	static boolean white(int karma, int pvpFlag, boolean mutualWar, boolean noKarmaZone)
+	{
+		return (karma == 0) && (pvpFlag == 0) && !mutualWar && !noKarmaZone;
+	}
+
+	/** Core 03.12: the kill of {@code foe} by {@code me} would give karma (as Player#onKillUpdatePvPKarma decides it). */
+	static boolean white(Player me, Player foe)
+	{
+		if ((me == null) || (foe == null) || foe.isInOlympiadMode() || (me.isInDuel() && foe.isInDuel()) || (me.isOnEvent() && foe.isOnEvent()))
+		{
+			return false;
+		}
+		final boolean war = (me.getClan() != null) && (foe.getClan() != null) && me.getClan().isAtWarWith(foe.getClanId()) && foe.getClan().isAtWarWith(me.getClanId());
+		final boolean zone = me.isInsideZone(ZoneId.PVP) || foe.isInsideZone(ZoneId.PVP) || (me.isInsideZone(ZoneId.SIEGE) && foe.isInsideZone(ZoneId.SIEGE));
+		return white(foe.getKarma(), foe.getPvpFlag(), war, zone);
+	}
+
+	/** Core 03.12: {@code target} did not answer this bot's first hit lately and is white still - no new first hit (AiClanDuty ends on it). */
+	boolean leftWhite(Player target)
+	{
+		final Player me = _bot.getPlayer();
+		if ((me == null) || (target == null))
+		{
+			return false;
+		}
+		final Long until = _whiteLeft.get(target.getName().toLowerCase());
+		return (until != null) && (until > System.currentTimeMillis()) && white(me, target);
+	}
+
 	/** Friends nearby hear the call and decide themselves. */
 	private void callForHelp(Player me, Player enemy)
 	{
@@ -515,6 +659,12 @@ final class AiCombat
 		{
 			return;
 		}
+		// Core 03.12 (user quiz 03.12): out of a siege / raid only the party and the clan help - a friend of another clan stays out.
+		final boolean squad = AiSiege.busy(_bot) || AiRaid.busy(_bot);
+		if (!squad && !mate && !helpSide(me, friend))
+		{
+			return;
+		}
 		if (mate && AiRival.enemies(friend, enemy))
 		{
 			AiRival.join(me, friend); // Core 17.11c (user quiz): a fight over the place - the whole party joins, no doubts.
@@ -524,6 +674,10 @@ final class AiCombat
 			}
 			_bot.getRival().fightWhenFree(enemy, "защищает " + friend.getName() + " в бою за место охоты");
 			return;
+		}
+		if (!squad && !losing(friend))
+		{
+			return; // Core 03.12 (user quiz 03.12): the ally holds its own - no new fighter, no new chain.
 		}
 		final AiPersona.Traits t = _bot.getPersona().traits();
 		// Phase 2b (user): a party member under attack - the whole party hits back, cowards too.
@@ -587,6 +741,12 @@ final class AiCombat
 	/** Starts (or switches) a fight with {@code enemy}. */
 	synchronized void engage(Creature enemy, String reason)
 	{
+		engage(enemy, reason, false);
+	}
+
+	/** @param pk the PREDATOR's own PK decision ({@link #huntRedOrPk}) - the only fight that goes on against a white target (Core 03.12) */
+	private synchronized void engage(Creature enemy, String reason, boolean pk)
+	{
 		final Player me = _bot.getPlayer();
 		if ((me == null) || me.isDead() || (enemy == null) || enemy.isDead() || (_enemy == enemy))
 		{
@@ -617,6 +777,17 @@ final class AiCombat
 			return;
 		}
 		final boolean hitsMe = (foe != null) && (foe.getTarget() == me) && (foe.isAttackingNow() || foe.isCastingNow());
+		if ((foe != null) && !pk && !hitsMe && leftWhite(foe))
+		{
+			// Core 03.12 (user quiz 03.12 "white"): he did not answer the first hit and has no flag - no second first hit (a duty, a revenge).
+			final long now = System.currentTimeMillis();
+			if (dbg() && ((now - _whiteRefusedLog) > 60_000))
+			{
+				_whiteRefusedLog = now;
+				dbg("ENGAGE REFUSED " + foe.getName() + " - he did not answer the first hit and is white (no flag, no karma): a kill would give karma (" + reason + ")");
+			}
+			return;
+		}
 		final Long blind = foe == null ? null : _blind.get(foe.getName());
 		if ((blind != null) && (blind > System.currentTimeMillis()) && !hitsMe && AiSiege.busy(_bot))
 		{
@@ -664,6 +835,9 @@ final class AiCombat
 		_reason = reason;
 		_duel = false;
 		_feud = false;
+		_pk = pk;
+		_whiteSince = 0;
+		_foeAnswered = false;
 		_fightStarted = System.currentTimeMillis();
 		_blindSince = 0;
 		_fleeUntil = 0;
@@ -683,6 +857,55 @@ final class AiCombat
 		{
 			_fightTask = ThreadPool.scheduleAtFixedRate(this::fightTick, 100, FIGHT_MS);
 		}
+	}
+
+	/**
+	 * Core 03.12 (user quiz 03.12 "white": "the fight breaks off as soon as the enemy turns white; the first hit is allowed"): a foe that
+	 * was flagged / red and is white now - the fight ends at once; a foe white from the start has {@value #WHITE_GRACE_MS} ms to answer the
+	 * first hit; a white foe below {@value #WHITE_LOW_HP_PCT} % is not hit again. The PREDATOR's PK and a war both ways go on (the caller).
+	 * @return {@code true} if the fight was ended
+	 */
+	private boolean whiteStop(Player me, Player foe)
+	{
+		if (!white(me, foe))
+		{
+			_foeAnswered = true;
+			_whiteSince = 0;
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		if (_whiteSince == 0)
+		{
+			_whiteSince = now;
+		}
+		final boolean low = foe.getCurrentHpPercent() < WHITE_LOW_HP_PCT;
+		final String why;
+		if (_foeAnswered)
+		{
+			why = "his flag is gone - he is white now";
+		}
+		else if (low)
+		{
+			why = "he is white and nearly dead";
+		}
+		else if ((now - _whiteSince) > WHITE_GRACE_MS)
+		{
+			why = "he is white and did not answer for " + (WHITE_GRACE_MS / 1000) + " s";
+		}
+		else
+		{
+			return false;
+		}
+		_whiteLeft.values().removeIf(t -> t < now);
+		_whiteLeft.put(foe.getName().toLowerCase(), now + WHITE_LEFT_MS);
+		final boolean feud = _feud;
+		_feud = false; // No "next enemy of the other side" after this one.
+		endFight("WHITE: " + why + " - a kill would give karma, the fight is over", false);
+		if (feud)
+		{
+			AiRival.noAnswer(me, foe); // The fight over the place: the silent side gives way.
+		}
+		return true;
 	}
 
 	private void fightTick()
@@ -709,6 +932,10 @@ final class AiCombat
 			if (enemy.isPlayable() && (own(me, enemy.asPlayer()) || AiLimits.isDrainer(enemy.asPlayer())))
 			{
 				endFight("own side now (party / clan / alliance) or a drainer under the limits", false); // Core 26.11c
+				return;
+			}
+			if (enemy.isPlayer() && !_duel && !_pk && whiteStop(me, enemy.asPlayer()))
+			{
 				return;
 			}
 			if (_duel)
@@ -1899,6 +2126,19 @@ final class AiCombat
 		return false;
 	}
 
+	/** Core 03.12: nobody of the red name's party / clan stands within {@value #RED_ALONE_RANGE} of him. */
+	private static boolean redAlone(Player red)
+	{
+		for (Player p : World.getVisibleObjectsInRange(red, Player.class, RED_ALONE_RANGE))
+		{
+			if ((p != red) && !p.isDead() && helpSide(red, p))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/** Red names nearby are fair game (DEFENSIVE / PREDATOR); the PREDATOR stance sometimes attacks an innocent (PK). */
 	private void huntRedOrPk(Player me)
 	{
@@ -1910,13 +2150,25 @@ final class AiCombat
 			return;
 		}
 		final AiPersona.Traits t = _bot.getPersona().traits();
-		for (Player other : World.getVisibleObjectsInRange(me, Player.class, SEE_RANGE))
+		// Core 03.12 (user quiz 03.12 "red names": rarely and with a reckoning; the run 01.12-02.12: 2 173 deaths of "охотится на убийцу"):
+		// DEFENSIVE / PREDATOR only (PEACEFUL left above), a red name alone (nobody of his party / clan near him) and not stronger than the
+		// bot, at most one such hunt in RED_HUNT_GAP_MS.
+		final long nowRed = System.currentTimeMillis();
+		if (nowRed >= _nextRedHunt)
 		{
-			if ((other.getKarma() > 0) && !other.isDead() && !other.isInsideZone(ZoneId.PEACE) && !isFriendOf(me, other) && ((other.getLevel() - me.getLevel()) <= (t.bravery() >= 0.7 ? 6 : 3)) && (Rnd.get(100) < 25))
+			for (Player other : World.getVisibleObjectsInRange(me, Player.class, SEE_RANGE))
 			{
-				AiChronicle.note(_bot.getName(), _bot.getName() + _bot.getPersona().g(" бросился", " бросилась") + " на убийцу с красным именем " + other.getName(), 1);
-				engage(other, "охотится на убийцу " + other.getName());
-				return;
+				if ((other.getKarma() > 0) && !other.isDead() && !other.isInsideZone(ZoneId.PEACE) && !isFriendOf(me, other) && (other.getLevel() <= me.getLevel()) && redAlone(other) && (Rnd.get(100) < 25))
+				{
+					_nextRedHunt = nowRed + RED_HUNT_GAP_MS;
+					AiChronicle.note(_bot.getName(), _bot.getName() + _bot.getPersona().g(" бросился", " бросилась") + " на убийцу с красным именем " + other.getName(), 1);
+					if (dbg())
+					{
+						dbg("RED HUNT " + other.getName() + " Lv" + other.getLevel() + " karma " + other.getKarma() + ": alone, not stronger - the next one not before " + (RED_HUNT_GAP_MS / 60_000) + " min");
+					}
+					engage(other, "охотится на убийцу " + other.getName());
+					return;
+				}
 			}
 		}
 		if (!"PREDATOR".equals(stance))
@@ -1963,7 +2215,7 @@ final class AiCombat
 				dbg("PK decision: attacks innocent " + victim.getName() + " Lv" + victim.getLevel() + " (chance " + String.format("%.3f", chance) + "/min, aggression " + t.aggression() + ")");
 			}
 			_bot.getPersona().remember(_bot.getPersona().g("решил", "решила") + " пролить кровь " + victim.getName() + _bot.getPersona().g(" — просто потому что мог", " — просто потому что могла"), victim.getName());
-			engage(victim, "напал на " + victim.getName() + " (PK)");
+			engage(victim, "напал на " + victim.getName() + " (PK)", true);
 		}
 	}
 }

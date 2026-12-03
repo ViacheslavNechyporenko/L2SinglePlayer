@@ -2858,7 +2858,7 @@ GHP, квестовое, новичковые, без оружия, полный
   мести не чаще раза в час (ключ состояния клана `squadAt`, мс); в отряд не идут уступившие убийце.
 - `AiClanDuty.tick`: бот уступил цели долга — долг снят.
 
-Числа — константы `AiConflict` (`FREE_LEVEL` 70, `FREE_WEAPON_GRADE` 4, `DEATHS` 2, `DEATHS_WINDOW_MS` 30 мин, `MAX_CONFLICT_MS` 20 мин, `QUIET_MS` 30 мин, `AWAY_MS` 60 мин,
+Числа — константы `AiConflict` (Core 03.12, 18zx: `DEATHS` 1, `MAX_CONFLICT_MS` 10 мин) (`FREE_LEVEL` 70, `FREE_WEAPON_GRADE` 4, `DEATHS` 2, `DEATHS_WINDOW_MS` 30 мин, `MAX_CONFLICT_MS` 20 мин, `QUIET_MS` 30 мин, `AWAY_MS` 60 мин,
 `WAR_ENGAGE_GAP_MS` 15 мин, `SQUAD_GAP_MS` 60 мин, `EASY_LEVELS` 5). Журнал — в памяти, после перезапуска сервера пуст (кроме `squadAt` в `clans.json`).
 
 **Лог** (debug.log, категория PVP): «GIVES WAY to the side of X, leaves <зона>: …», «TRUCE with the side of X for 60 min: …», «FIGHT OVER THE PLACE timed out: deaths N (…)
@@ -2870,3 +2870,127 @@ vs M (…)», «LOST the fight over … - not worth going on (…): no vote, lea
 **Файлы.** Новые: AiConflict (логика), `tools\conflict_test\ConflictTest.java`. Изменены: AiRival (`Feud.deathsA / deathsB / revenge`, `attack` с признаком мести, `end` →
 boolean, `afterLoss`, `onSteal`, `onWarned`, `dropRevenge`), AiHunt (`onDeath`, `endRevenge`), AiClanWar (`scan`), AiClanRecruit (`onMemberKilled`, `SQUAD_AT`), AiClanDuty
 (`tick`), AiBotManager (`onCreatureDeath`).
+
+## 18zx. Core 03.12: цепочки PvP короче, белых не добивают, красные моются на своих мобах и не ходят в город, дроп со смерти игрока поднимают и возвращают (2026-12-03, разбор прогона 01.12–02.12 и квиз)
+
+Повод: разбор прогона 01.12–02.12 (`Надейнные баги\2026-12-02 разбор прогона …`, STATUS): 56 % смертей — от игроков, ~1 025 в час, тысячи коротких цепочек «удар →
+помощь → месть»; 1 632 смерти с кармой, 10 159 выпавших вещей; красные моются на мобах до уровня −8 часами; 96 из 123 смертей от стражи — в 5 мин после воскрешения с
+кармой (Eastan — тип Guard, в обходе не было ни одного стражника); экипировку с ПК не поднимал никто, даже хозяин. Квиз владельца 03.12 — 3 раунда, «Журнал решений».
+
+**Помощь** (`AiCombat`). Зов на помощь — `callForHelpOnce`: только когда бот проигрывает (`losing`: HP < `LOSING_HP_PCT` 50 % или игроков, бьющих его / его пати и клан в
+`LOSING_RANGE` 900, больше, чем его пати и клана там же), и не чаще раза на врага за `HELP_CALL_GAP_MS` (= `MAX_FIGHT_MS`, 3 мин); было — на каждый удар раз в 2,5 с. Зов клана
+(`AiClanRecruit.callClan` из `decide`) — тоже по `losing`, а не «HP < 70 %». `helpFriend`: вне осады / РБ (`AiSiege.busy`, `AiRaid.busy` — там правила как раньше) помогают
+только пати и клан (`helpSide`; знакомые с симпатией — нет) и только пока союзник проигрывает; бой за место своей пати — вся пати, как раньше.
+
+**Белые** (`AiCombat.white`, как `Player#onKillUpdatePvPKarma`: без флага, без кармы, не вар в обе стороны, не PvP-зона и не оба в зоне осады). `fightTick` → `whiteStop`: враг
+был флагнут / красный и стал белым — бой окончен сразу; белый с начала боя — `WHITE_GRACE_MS` 8 с на ответ, белый ниже `WHITE_LOW_HP_PCT` 25 % — бой окончен (добивание дало бы
+карму). Белый, не ответивший, — в `_whiteLeft` на `WHITE_LEFT_MS` 30 мин: `engage` не бьёт его первым снова (если он не бьёт бота), `AiClanDuty.tick` снимает долг
+(`leftWhite`). Исключения: ПК хищника (`engage(…, pk = true)` из `huntRedOrPk`), вар в обе стороны, дуэль, олимпиада, ивент. Бой за место (`_feud`): белый не ответил —
+`AiRival.noAnswer`: никого из его стороны у места не флагнуто — бой окончен, `AiConflict.feudTimedOut` с одной «смертью» у молчащей стороны (она уступает: уходит на час).
+
+**Красные на виду** (`huntRedOrPk`): DEFENSIVE / PREDATOR (PEACEFUL — нет), красный один (`redAlone`: никого его пати / клана в `RED_ALONE_RANGE` 1 500), не выше уровня бота,
+не чаще раза в `RED_HUNT_GAP_MS` 30 мин на бота (шанс 25 % на проверку остался); было — 25 % на каждую проверку, красный до +3 / +6 уровней.
+
+**Длина** (квиз «5 мин и 1 смерть»): `AiRival.FEUD_MAX_MS` 5 мин (было 10), `AiCombat.FEUD_FIGHT_MS` 5 мин; `AiConflict.DEATHS` 1 (было 2), `MAX_CONFLICT_MS` 10 мин (было 20).
+70+ с оружием A / S — свободны, как раньше.
+
+**Красные** (`AiKarma`, логика: геттеры Player, `World.getPlayer`; встреча — `AiMeet`).
+- Отмыв (`AiHunt.karmaHunt`): уровень `washLevel(уровень, workLevel, мало банок / зарядов)` — рабочий уровень, не ниже уровня −6 и не выше +2; кончаются банки / заряды
+  (`lacking` по снимку `AiSocial.snapshot`) — не выше уровня −4 и не ниже −7. Зона — `washZone` (как `AiRoutes.fits` для этого уровня и медиана выше уровня −10: серых нет),
+  места не в городе (`inTown`); радиус 25 000, нет — 60 000 (`KARMA_RADIUS_FAR`), нет и там — мобы вокруг, как раньше. Ядро снимает карму по опыту убийства.
+- Город (`AiKarma.inTown`: в `TOWN_RADIUS` 3 500 от точки города `AiData.Town`): `AiMove.go` красного в город не ведёт (BLOCKED, строка MOVE раз в минуту), если он сам не в
+  городе; дорога красного (`AiRoutes.plan(…, avoidTowns)`) не входит, не выходит и не проходит через узлы городов (`townNodes`, кэш на граф); стража — круги в обходе
+  (`AiMove.threats` / `guards`: все `Guard` в 3 500, радиус max(800, агр) + 300, вес 100) на любой ходьбе красного, в том числе к мобу и по месту охоты.
+- Правила сервера (setup 10, раздел 12): `AltKarmaPlayerCanUseGK` / `CanShop` / `CanUseWareHouse` = False (SoE и трейд с игроками — можно).
+- Банки и заряды (`askSupplies`, из `AiTrip` при карме, не чаще раза в `ASK_GAP_MS` 15 мин): `lacking` — банки уровня, заряды оружия, стрелы лука; спрашиваются пати / клан /
+  друзья (`isFriendOf`) не красные, не в бою / встрече / осаде / РБ, в `ASK_RANGE` 30 000; донор даёт из сумки (`spare`: своё — половину, чужое — всё; меньше 10 — не даёт),
+  берётся тот, кто закроет больше позиций, затем ближний; пати / клан идут всегда, друг — по характеру (`willing`). Цена — цена бота (`botPrice`, ГМ-шоп `gmBotPrice`,
+  бесплатное ботам — 0), не больше адены красного. Слова — в чат пати / клана или шёпотом. Встреча — `AiMeet.startBring(…, SUPPLY, …)`.
+
+**Встреча с доставкой** (`AiMeet.Bring` RETURN / SUPPLY, `startBring`): продажа с городом −1; донор несёт то, что в сумке (`prepare`: товар урезается до сумки, ни склада, ни
+города); спрашивающий живёт как обычно (охотится, моется), пока донор дальше `BRING_HOLD` 1 500, ближе — ждёт; срок `BRING_MS` 20 мин; трейд `AiSocial.tradeGoods` (цена 0 —
+подарок); слова, память, симпатия +15 (возврат) — `afterBring`.
+
+**Дроп со смерти игрока** (`AiPkDrop`, тело: `World`, `Item`, инвентарь, `ThreadPool`).
+- Учёт: `AiBotManager.onCreatureDeath` → `onPlayerDeath` (любой игрок, бот или живой) → через 1,5 с вещи в 300 от тела, выроненные им (`Item._dropperObjectId` рефлексией;
+  нет — время выпадения ± 2,5 с): владелец, убийца, место, время. `setDropTime(0)` — таймер ядра (`ItemsAutoDestroyTaskManager`) отпускает вещь; `sweep` (раз в минуту)
+  удаляет её через `KEEP_MS` 30 мин (`decayMe`), поднятые — забывает. Работает при любых `DestroyPlayerDroppedItem` / `DestroyEquipableItem`. Дроп мобов — по таймеру ядра.
+- Подбор (`free`): владелец 0 / сам бот / его пати-лутер и `DropProtection#tryPickUp` — вместо прежнего `!isProtected() || owner == я` (флаг «не удалять» ставился на всю
+  экипировку игрока — её не поднимал никто). `AiHunt.loot`, `AiAct.pickup`, путь к вещам здесь → `onPicked`.
+- Кто идёт: хозяин после воскрешения (`OWN_RANGE` 25 000 по прямой, до `KEEP_MS`); друзья (`isFriendOf`) в `FRIEND_RANGE` 2 000 от смерти — `FRIEND_MS` 5 мин; никто — пока
+  убийца стоит в `KILLER_NEAR` 2 000 от вещей (если он не свой). `tick` из `AiBot.tick` после встречи; не в бою, побеге, встрече, осаде, РБ.
+- Что с поднятым (`onPicked`): своё — радуется; друга — живому игроку всегда, боту — по `returns` (честь − жадность, +0,3 пати / клан, + симпатия / 200 ≥ 0,2), иначе себе (и
+  память об этом); чужое — себе. Долг (`Debt`, один хозяин за раз) — `manualGear` (не надеть чужое 30 мин); боту — `AiMeet.startBring(…, RETURN, …)` (надетое снимается
+  `unEquipItemInSlot`), живому — шёпот, ходьба к нему (дальше 20 000 — ждёт), `AiSocial.giveItem`; час не вышло — себе.
+
+**Лог.** COMBAT: «HELP CALL vs X: losing …», «FIGHT END vs X: WHITE: … - a kill would give karma …», «ENGAGE REFUSED X - he did not answer the first hit and is white …»,
+«RED HUNT X …»; PVP: «FIGHT OVER THE PLACE - no answer: … they give way»; ZONE: «KARMA K (…): wash level W (Lv L, work N[, potions / shots run out]) …»; MOVE: «…: the goal
+… is in a town - a red name (karma K) does not go there»; TRIP: «KARMA SUPPLIES: needs … - X brings … for N»; LOOT: «PK DROP: …»; MEET: «BRING START (RETURN|SUPPLY)
+…», «BRING: … in the bag - goes to X»; java0.log: «AiPkDrop: N item(s) fell out of X (killed by Y) at …», «AiPkDrop: N item(s) of players' deaths lay 30 min - removed.»,
+«AiBot: X returned … to Y», «AiBot: X brought … to the red name Y for N adena.».
+
+**Харнесс** `tools\pvp_karma_test\PvpKarmaTest.java` (пакет модуля; без игры, БД и KB): `losing`, `white`, числа квиза, `washLevel`, `washZone`, `spare`, `returns`, `expired`.
+03.12: ALL OK, 43. `ConflictTest` — под новые числа (1 смерть, 10 мин): ALL OK, 38.
+
+**Файлы.** Новые: AiKarma (логика), AiPkDrop (тело), `tools\pvp_karma_test\PvpKarmaTest.java`. Изменены: AiCombat (помощь, белые, красные, `engage(…, pk)`), AiRival
+(`FEUD_MAX_MS`, `noAnswer`), AiConflict (`DEATHS`, `MAX_CONFLICT_MS`), AiClanDuty (`leftWhite`), AiHunt (`karmaHunt`, `loot`), AiAct (`pickup`), AiMove (`threats`, `guards`,
+город красного, дорога без городов), AiRoutes (`plan(…, avoidTowns)`, `townNodes`, `dijkstra` с запретными узлами), AiMeet (`Bring`, `startBring`, `afterBring`, `prepare`),
+AiTrip (`askSupplies`), AiBot (`AiPkDrop.tick`), AiBotManager (`AiPkDrop.onPlayerDeath`), `setup\10_server_rules.ps1` (раздел 12), `tools\conflict_test\ConflictTest.java`.
+
+## 18zy. Core 03.12b: дуалы в ГМ-шопе, Варсмиты только на тестах, аугмент не падает, резерв сумки и «дорогие» предметы, Кенсел — случайные бафы, профессия первой, пати до 9, вражда народов словами (2026-12-03, квиз владельца)
+
+**ГМ-шоп.** `kb\tools\gen_gmshop.py`: тип `DUAL` — своя вкладка «Duals» (`ORDER` дописан в конец — ID прочих листов не сдвинулись: D `9100216`, C `9100316`;
+`DISPLAY` — порядок кнопок: после «Swords 2H»); в лист — только дуалы, кованые в ванильных мультиселлах (`smithed`), без Shadow / Monster Only; `*`-дуалы (не
+продаются) — тоже, если кованые. `kb\gear.json` — `gm: true` у 60 ID (AiBrain покупает их в ГМ-шопе). `50100.htm` не перегенерирован (кнопка GHP 9100404 — ручная).
+
+**Варсмиты.** Раньше (18zl) — постоянный Варсмит 76 в каждом клане замка. Теперь `AiSiegeSmith.forTest(castle, gm)` из `AiSiegeDebug.start` (тест `//aibot siege`):
+создаёт под кланы теста, запоминает (`data\aibots\siege_smiths.json` — `{"cleaned": bool, "test": ["castleId:name"]}`), `endTest(castleId)` удаляет в конце и при отмене.
+`cleanup()` (через 180 с после старта, один раз — `cleaned`; вручную `//aibot smiths`): имена из `log\java*.log` по строке `AiSiegeSmith: X Lv N Warsmith -> ` и
+оставшиеся тестовые → `AiBotManager.deleteBot(name, why)`: не бот / глава клана — остаётся; `AiClanCore.remove`, деспаун, `active.txt`, `storeAndDelete`,
+`GameClient.deleteCharByObjId`, лоты Маркета (`AiBazaar.forget`), персона — в `data\aibots\archive\<время>\memory`.
+
+**Аугмент.** Крючок H15 (09): `Player#onDieDropItem`, перед `itemDrop.isTimeLimitedItem() ||` — `itemDrop.isAugmented() ||`. Ядро роняло аугмент, когда
+`AltAllowAugmentTrade = True` (`isDropable`); теперь — никогда, у бота и живого.
+
+**Сумка.** `AiBag.RESERVE` 20 слотов (квест-награда, крафт, дроп РБ): `mustUnload(stacks, limit)` — 80 % или `limit − stacks < 20`; `lowRoom(p)` — `AiReflex` не
+спойлит, `AiHunt.loot` выключает подбор автоплея и не идёт за вещами. `npcWhenFull(id, wish)` — последний аргумент `unloadTo` (`cheap`) в `AiSocial.sortBag`: STORE
+без места на складе → торговцу, если не «дорогой», не цель, часть / рецепт `AiBrain.cheapGood` (ниже B, не топ), ресурс — не топ; иначе остаётся (Маркет / склад).
+«Дорогие»: `keepIds()` — `data\aibots\keep_items.json` (`{"ids": [...]}`, перечитка по mtime, не чаще 10 с), `expensive(id)`; в `sortBag` SELL «дорогого» →
+TRADE (экипировка) или STORE. Карта: `GET/POST /api/keepitems` (`AiMap` → `AiBag.keepJson / saveKeep`), вкладка «Дорогие» (`web\index.html`, `map.js`:
+`loadKeep / saveKeep / renderKeep`) — текст с ID через запятую, список с названиями (`ItemData`). `parseIds` — числа до 6 цифр, > 0, без повторов.
+
+**Кенсел.** Эффект `DispelRandom` (`src\datapack\scripts\handlers\skill\effects\DispelRandom.java`, оверлей шага 10 раздел 3; регистрация — раздел 13, строка
+`DispelRandom.class,` после `DispelBySlotProbability.class,` в `EffectMasterHandler.java`; скрипты компилируются при старте). Мгновенный, `EffectType.DISPEL`.
+Параметры — дочерние элементы `<effect>` (DocumentBase, без XSD): `max` (3), `chance` (−1 — всегда; иначе `chance / resMod × (1 + (магУр − урЦели) / 100)`, 5–95 %,
+`resMod` — из `CANCEL_VULN` цели и `CANCEL_PROF` кастера, как `Formulas#calcCancelEffects`), `skillRate` (true — `Formulas.calcEffectSuccess` скилла, свой ролл:
+у мгновенных эффектов ядро его не делает). Цель — не РБ; бафы `getBuffs()` + `getDances()` с `canBeStolen`, перемешаны, снимается `Rnd.get(1, max)`
+(`stopSkillEffects(REMOVED, skill)`). Раздел 13 шага 10 (`Protect-L2Edit`, правку пользователя не трогает): 4094 `DispelAll` → `max 3`; 4177 → `max 5`;
+1056 `DispelByCategory` (5 % на баф, до 5) → `max 5, chance 50`; 342 (25 %, до 5) → `max 10, skillRate`.
+
+**Профессия.** `AiQuest.prefersQuest`: при полном плане квестов — всегда квест (было: «адена на взнос в сумке — купить», Core 07.11, и стратегия карьеры BUY);
+`PROF_QUEST_GRACE` 5 — на уровне профы +5 без пруфов `_profByQuest = false` → `AiReflex.professionCheck` покупает. `PROF_QUEST_BEFORE` 1 — `choose` берёт квест на
+профу с уровня −1 (было −2); `proofPick(p)` — какой взял бы сейчас; `tick`: активный не-профный квест откладывается (`end()`, без бана), если `proofPick` есть.
+`professionFocus()` — `AiGroup`: не идёт в пати по постам и раз в минуту выходит из пати (если пати не помогает с квестом). `professionLate(p)` — уровень профы
+достигнут, класс прежний, тир продаётся → `AiHunt.workLevel` −`PROF_LATE_LEVELS` 5. `AiBrain.professionFund(tier, level, grade)` — взнос копится при любом
+оружии (было: 2-я — с оружием грейда уровня, 3-я — с A); склад — как в N1 (`plan`: недостающее — из банка в этот поход). `AiTactics.weak`: правило
+`OBSOLETE_GAP` (маг. уровень на 14 ниже) не трогает нюк, сильнейший в своём виде (`bestOfKind` — `bestPower` магии / физики, цель ONE).
+
+**Пати и РБ.** `AiGroup.MAX_MEMBERS` 5 → 9, `MAX_WITH_SUPPORT` 7 → 9; пост на доске снимается при полной пати (было 4), лидер ищет ещё до 9 (было — до 4).
+`AiRaid.MIN_PARTY` 7 → 9: `compose(pool, level, seats)` — ровно `seats` ботов (`seats(r)`: 9, первый сквад живого зовущего — 8); сбор: старт, когда у босса все боты
+сквадов (`r.roles.size()`), по таймеру `GATHER_MS` — неполный сбор → «не собрали полную группу (N из M)». Кланы-помощники — `fitCount ≥ 9`.
+
+**Народы.** Отказы эльф ↔ тёмный эльф давала модель: в промпте чата текст народа («кровные враги», «ненавидят»). `AiChronicle.FEUD_RULE` — в `chatPersona` после
+текста народа (после обрезки 520): вражда в словах, отказ — раз из шести. Код: `feud(a, b)`, `FEUD_REFUSAL` 1/6 — `AiBotManager.onPartyInvite` (живой зовёт; шёпот
+`feudRefusal`), `AiGroup` (пост бота; заметка `feudReason`); вступил в пати с другим народом — `feudInParty` (половина раз) в чат группы.
+
+**Лог.** LEVEL / QUEST: «PROFESSION … EARN by quest (quests first (quiz 03.12) …; the fee from Lv N)», «CHOSE profession quest …», «QUEST #… put aside - the profession
+quest comes first»; GROUP: «не пошёл в группу к X - иду за профессией», «… - <вражда>», «пора делать квест на профессию»; RAID: «не собрали полную группу»;
+PARTY: «declined X: the old feud of the races (1 in 6)»; java0.log: «AiBotManager: X deleted (…)», «AiSiegeSmith: test Warsmith X Lv N for Clan (castle id)».
+
+**Харнесс** `tools\party_prof_test\PartyProfTest.java` (пакет модуля; без игры, БД и KB): пати до 9 (`fitFacts`), `feud`, 1/6 на 60 000 бросков, `FEUD_RULE`,
+константы профессии, `professionFund` при No grade. 03.12: ALL OK, 20. `BagRoomTest` — резерв 20 (лимит 80: 60 нет, 61 да), `parseIds`, `npcWhenFull`: ALL OK, 78.
+
+**Файлы.** Новые: `src\datapack\scripts\handlers\skill\effects\DispelRandom.java`, `src\datapack\multisell\custom\9100216.xml`, `9100316.xml`,
+`tools\party_prof_test\PartyProfTest.java`. Изменены: AiSiegeSmith, AiSiegeDebug, AiBotManager (`deleteBot`, `onPartyInvite`), AiBag, AiSocial (`sortBag`), AiHunt (`loot`,
+`workLevel`), AiReflex (спойл), AiMap, `web\index.html`, `map.js`, `map.css`, AiQuest, AiBrain, AiTactics, AiGroup, AiRaid, AiChronicle, AiPersona, `kb\tools\gen_gmshop.py`,
+`kb\gear.json`, `50100-2.htm`, `50100-3.htm`, `setup\09_build_bots.ps1` (H15), `setup\10_server_rules.ps1` (раздел 13), `tools\bag_test\BagRoomTest.java`.

@@ -171,12 +171,14 @@ final class AiSiegeDebug
 					if (run.started && !siege.isInProgress())
 					{
 						run.done = true;
+						AiSiegeSmith.endTest(id); // Core 03.12: the test's Warsmiths go.
 						log(c, "debug: после прогона карма снята до 0 у " + AiSiege.clearKarma(c)); // Core 27.11i: before AiSiege's end (the duty still known).
 						log(c, "debug: прогон окончен, замок у " + ownerName(c) + "; обычное расписание вернётся в течение часа");
 					}
 					if (!run.started && (now > (run.startAt + 600_000)))
 					{
 						run.done = true;
+						AiSiegeSmith.endTest(id); // Core 03.12
 						log(c, "debug: осада не началась (нет атакующих? ядро её отменило) - прогон снят");
 					}
 				}
@@ -426,6 +428,8 @@ final class AiSiegeDebug
 		siege.startAutoTask();
 		RUNS.put(c.getResidenceId(), new Run(c.getResidenceId(), minutes, at, march > 0));
 		AiSiegePlan.of(c);
+		final String smiths = AiSiegeSmith.forTest(c, null); // Core 03.12 (user quiz 03.12): Warsmiths only for the test, deleted after it.
+		log(c, "debug: " + smiths);
 		log(c, "debug: GM - осада через " + (march > 0 ? march + " мин (марш: боты идут сами)" : "1 минуту (телепорт на места)") + " на " + minutes + " мин. Владелец: " + ownerName(c) + ". Атакуют: " + sideNames(siege.getAttackerClans()) + ". Защищают: " + sideNames(siege.getDefenderClans()));
 		AiClanCore.announce("Осада замка " + c.getName() + " начнётся через " + (march > 0 ? march + " мин" : "минуту") + "!");
 		return "Siege of " + c.getName() + " starts in " + (march > 0 ? march + " min (march: the bots go themselves)" : "1 minute (teleport to the places)") + " for " + minutes + " min.";
@@ -478,6 +482,7 @@ final class AiSiegeDebug
 			if ((run != null) && !run.done)
 			{
 				run.done = true;
+				AiSiegeSmith.endTest(c.getResidenceId()); // Core 03.12
 				log(c, "debug: GM отменил прогон до начала");
 				return "The run is cancelled (the siege had not started); the normal schedule comes back within an hour.";
 			}
@@ -645,7 +650,7 @@ final class AiSiegeDebug
 				case "start" -> note = start(c, Math.max(5, Math.min(120, arg == 0 ? SHORT_10 : arg)), Math.max(0, Math.min(30, page)));
 				case "quick" -> note = quick(gm, c, Math.max(5, Math.min(120, arg == 0 ? 120 : arg)), Math.max(0, Math.min(30, page)));
 				case "mercs" -> note = AiSiege.forceMercs(c);
-				case "smiths" -> note = AiSiegeSmith.run(gm);
+				case "smiths" -> note = AiSiegeSmith.run(gm, c); // Core 03.12: the test's Warsmiths (deleted after it).
 				case "squads" -> squads = true;
 				case "end" -> note = end(c);
 				case "own" -> note = owner(c, arg);
@@ -765,7 +770,7 @@ final class AiSiegeDebug
 		{
 			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Mercenaries: ").append(merc).append("</font></td></tr></table>");
 		}
-		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Test: the sides you registered (Sides), leaders Lv 5, fighters 40+. TP - everybody at the places at the start (the defenders inside); march - the defenders go in at once, the attackers gather in the town and march (20 min). Warsmiths get the machines' crystals for the whole test. Map layer \"Осада\" at 127.0.0.1:8787.</font></td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Test: the sides you registered (Sides), leaders Lv 5, fighters 40+. TP - everybody at the places at the start (the defenders inside); march - the defenders go in at once, the attackers gather in the town and march (20 min). A clan of the test without a Warsmith gets one for the test only (deleted after it); Warsmiths get the machines' crystals for the whole test. Map layer \"Осада\" at 127.0.0.1:8787.</font></td></tr></table>");
 		sb.append("<br><font color=LEVEL>Log</font> <font color=").append(GRAY).append(">(newest first; also log\\aibots\\siege_").append(c.getName().toLowerCase()).append(".log)</font><br>");
 		for (String l : lines(id, 20))
 		{

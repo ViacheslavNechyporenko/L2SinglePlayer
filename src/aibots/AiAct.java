@@ -622,7 +622,7 @@ final class AiAct
 		{
 			return "не в игре";
 		}
-		final Item item = World.getFirstVisibleObjectInRange(me, Item.class, PICKUP_RANGE, i -> i.isSpawned() && (!i.isProtected() || (i.getOwnerId() == me.getObjectId())));
+		final Item item = World.getFirstVisibleObjectInRange(me, Item.class, PICKUP_RANGE, i -> i.isSpawned() && AiPkDrop.free(i, me)); // Core 03.12
 		if (item == null)
 		{
 			return "поднимать нечего - рядом на земле ничего моего нет";
@@ -632,7 +632,12 @@ final class AiAct
 			me.getAI().setIntentionPickUp(item); // Walks there and picks it up, like a click on the item.
 			return "иду поднимать " + item.getName();
 		}
+		final AiPkDrop.Drop drop = AiPkDrop.of(item);
 		me.doPickupItem(item);
+		if ((drop != null) && !item.isSpawned())
+		{
+			AiPkDrop.onPicked(bot, me, drop); // Core 03.12: a player's death drop - its own, a friend's (give back?), a stranger's.
+		}
 		return "поднял " + item.getName();
 	}
 

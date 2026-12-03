@@ -65,6 +65,9 @@
    Core 30.11: `AiConflict.java` (стоит ли продолжать конфликт: журнал сторон, 2 смерти за 30 мин или 20 мин вражды — уступить и уйти на час, перемирие, перевес в варе;
    свободны только 70+ с оружием A / S) — логика, ядро не вызывает: геттеры Player, `World.getPlayer`, действия через `AiHunt` (`avoidPlace`, `endRevenge`) и `AiRival`
    (`dropRevenge`). Смерть от игрока в `AiCoach` не идёт (`AiHunt.onDeath`). ARCHITECTURE 18zw.
+   Core 03.12: `AiKarma.java` (жизнь красного: уровень и зона отмыва, «не в город», банки / заряды приносят свои через `AiMeet.startBring`) — логика, ядро не вызывает:
+   геттеры Player, `World.getPlayer`; `AiPkDrop.java` (дроп со смерти игрока: учёт, 30 мин на земле, кто поднимает и кому возвращает) — тело, ядро разрешено (`World`,
+   `Item` — `setDropTime` / `decayMe` / `_dropperObjectId` рефлексией, инвентарь, `ThreadPool`). ARCHITECTURE 18zx.
    Core 30.11c: `AiNames.java` (имена ботов по народу и полу: слоги, срединный слог вместо цифр, пол вместе с именем) — данные и логика, ядро не вызывает; свободно ли имя,
    проверяет `AiBotManager.randomName(baseClassId)`. Харнесс `tools\names_test\NamesTest.java` (хватает классов модуля; 30.11: ALL OK, 77).
    Core 18.11: `AiDossier.java` (досье — прошлое бота из `kb\bio_library.json`, родня, память по кускам) ядро не вызывает — только данные персон;
@@ -91,6 +94,9 @@
    `AiSiegeClimb.java` (путь по этажам к печати, подножие лестницы), `AiDoorPacket.java` (пакет двери для клиента: DoorInfo 0x4C или StaticObjectInfo;
    крючок H13 в `Door.java`); setup 15 — каст осадных машин 30 с (тесты), откат 15_undo. ARCHITECTURE 18zo. Core 27.11e: логика — `AiSiegeSeal.java`
    (места печати и подножие лестницы по геодате); крючок H14 (`ConditionPlayerCanResurrect`: рес на осаде по правилам Interlude). ARCHITECTURE 18zp.
+   Core 03.12b: крючок H15 (`Player#onDieDropItem`: аугментированное не падает со смерти); эффект `DispelRandom` — скрипт оверлея
+   (`src\datapack\scripts\handlers\skill\effects`), регистрация и правка скиллов 4094 / 4177 / 1056 / 342 — шаг 10 раздел 13; Варсмиты — только на тестовых
+   осадах, `AiBotManager.deleteBot` (персонаж из БД — необратимо); «дорогие» предметы — `data\aibots\keep_items.json` (вкладка карты). ARCHITECTURE 18zy.
    Core 27.11j: логика — `AiGearGift.java` (разовый подарок A / S-грейда, сосок, стрел, банок CP ботам 61+, `data\aibots\gear_gift.json`); тело —
    `AiTacticsPos.java` (позиция дальников: дальность, видимость, врозь). ARCHITECTURE 18zt.
    Core 19.11 (бой v2): тело, ядро разрешено — `AiTactics.java` (профили классов из `kb\class_combat.json`, правило силы, ротация автоплея, шаги по
@@ -300,6 +306,10 @@
   `ServerConfig.DATAPACK_ROOT = new File(".")`, `ThreadPool.init()`, затем ItemData, SkillData, EnchantItemGroupsData, EnchantItemData, OptionData, AugmentationData. Модуль и
   распакованный GameServer.jar с major 71 → 65 **запускаются** на JDK 21 (`--enable-preview`) — для харнессов без БД этого хватает. Предметы — `new Item(objId, itemId)` +
   `setItemLocation(INVENTORY, 0, false)`; `AiBag.Context` — напрямую (Player = null). 28.11: ALL OK, 58.
+- Проверка пати до 9, вражды народов и профессии без игры (Core 03.12b): харнесс `tools\party_prof_test\PartyProfTest.java` (пакет модуля) — `AiGroup.fitFacts`,
+  `AiChronicle.feud / FEUD_REFUSAL / FEUD_RULE`, `AiQuest.PROF_QUEST_BEFORE`, `AiHunt.PROF_LATE_LEVELS`, `AiBrain.professionFund`. 03.12: ALL OK, 20.
+- Проверка правил PvP, красных и дропа с ПК без игры (Core 03.12): харнесс `tools\pvp_karma_test\PvpKarmaTest.java` (пакет модуля) — `AiCombat.losing / white`,
+  `AiKarma.washLevel / washZone / spare`, `AiPkDrop.returns / expired`, числа квиза 03.12. Классы модуля и ядра в classpath (как `ConflictTest`). 03.12: ALL OK, 43.
 - Проверка правил конфликта без игры (Core 30.11): харнесс `tools\conflict_test\ConflictTest.java` (пакет модуля) — `AiConflict.Track` на своих часах (2 смерти за 30 мин,
   20 мин вражды, тишина 30 мин, перемирие 60 мин), `AiConflict.free(уровень, грейд оружия)`, `superior`, числа квиза; без БД, KB и датапака — хватает классов модуля.
   Запуск: `javac -d <out> -cp <классы модуля>;L2J_Mobius\build\bin tools\conflict_test\ConflictTest.java`, `java -cp <out>;<то же> ...aibots.ConflictTest`. 30.11: ALL OK, 38.

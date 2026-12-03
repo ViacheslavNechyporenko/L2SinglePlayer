@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.l2jmobius.gameserver.entity.actor.Player;
+
 /**
  * One story for the whole world (R4, ARCHITECTURE 18).
  * <ul>
@@ -251,6 +253,55 @@ final class AiChronicle
 			return "";
 		}
 		return AiData.getString(r, "nature", "") + " Ценности: " + AiData.getString(r, "values", "") + ". Речь: " + AiData.getString(r, "speech", "") + ". Отношение к другим: " + AiData.getString(r, "relations", "") + ".";
+	}
+
+	/** Core 03.12 (user quiz 03.12): a party refused for the old feud of elves and dark elves this often (else the feud is in words). */
+	static final double FEUD_REFUSAL = 1.0 / 6;
+
+	/** Core 03.12: the feud of the races goes into words; a party is refused for it rarely (the chat persona, after the race text). */
+	static final String FEUD_RULE = " Вражда народов живёт в словах и подколках: в группу, на охоту и в бой рядом с ними ты идёшь, ворча; отказ из-за народа — редкость (примерно раз из шести).";
+
+	/** Core 03.12: an elf and a dark elf (either way). */
+	static boolean feud(Player a, Player b)
+	{
+		return (a != null) && (b != null) && feud(a.getRace().name(), b.getRace().name());
+	}
+
+	static boolean feud(String raceA, String raceB)
+	{
+		return ("ELF".equals(raceA) && "DARK_ELF".equals(raceB)) || ("DARK_ELF".equals(raceA) && "ELF".equals(raceB));
+	}
+
+	/** Core 03.12: why {@code me} would not go with the other race (a note, a whisper). */
+	static String feudReason(Player me)
+	{
+		return "ELF".equals(me.getRace().name()) ? pickOne("с тёмными эльфами мой народ в одной группе не ходит", "тёмному эльфу спину не доверю") : pickOne("светлым эльфам я не служу щитом", "со светлыми - только на разных тропах");
+	}
+
+	/** Core 03.12: the refusal said to a live player who invited the bot. */
+	static String feudRefusal(Player me)
+	{
+		return "ELF".equals(me.getRace().name()) ? pickOne("С тёмным эльфом в одной группе? Кровь моего народа против. Ищи своих.", "Нет. Тёмным я спину не подставляю.") : pickOne("Светлый зовёт меня в группу? Шилен бы посмеялась. Нет.", "Со светлыми не хожу. Не сегодня.");
+	}
+
+	/** Core 03.12: a line of the old feud when the bot joins a party with the other race in it, or {@code null} (half the time none). */
+	static String feudInParty(Player me, java.util.Collection<Player> members)
+	{
+		boolean foe = false;
+		for (Player m : members)
+		{
+			foe |= (m != me) && feud(me, m);
+		}
+		if (!foe || (java.util.concurrent.ThreadLocalRandom.current().nextInt(2) == 0))
+		{
+			return null;
+		}
+		return "ELF".equals(me.getRace().name()) ? pickOne("Тёмный эльф в группе... Ладно. Но спиной к тебе не встану.", "Иду. Хоть тут и пахнет Шилен.") : pickOne("Светлые здесь? Ладно, пригодятся - пусть лечат и не поют гимнов.", "Хм, светлый эльф. Посмотрим, чего стоит твоя хвалёная доблесть.");
+	}
+
+	private static String pickOne(String a, String b)
+	{
+		return java.util.concurrent.ThreadLocalRandom.current().nextBoolean() ? a : b;
 	}
 
 	/** Seeds of origin stories of the race (the bio job picks one per bot). */

@@ -226,6 +226,7 @@ final class AiMap
 				case "/api/learned/delete" -> deleteLearned(body);
 				case "/api/problems/delete" -> deleteProblem(body);
 				case "/api/gm/teleport" -> teleportGm(body);
+				case "/api/keepitems" -> post ? AiBag.saveKeep(body) : AiBag.keepJson(); // Core 03.12: the dear items (never to a merchant).
 				default -> null;
 			};
 			if (json == null)

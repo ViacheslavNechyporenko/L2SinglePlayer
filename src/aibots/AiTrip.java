@@ -337,6 +337,8 @@ final class AiTrip
 			if ((me.getKarma() > 0) && !_forced)
 			{
 				// A red name: guards attack in town and gatekeepers refuse (AltKarmaPlayerCanUseGK = False) - burn the karma on monsters first.
+				// Core 03.12 (user quiz 03.12): out of potions / shots - its party / clan / friends are asked to bring them (AiKarma).
+				AiKarma.askSupplies(_bot, me, AiSocial.snapshot(me, minutesSinceMarket(), Set.of()));
 				if (dbg() && ((now - _lastKarmaLog) > 300_000))
 				{
 					_lastKarmaLog = now;

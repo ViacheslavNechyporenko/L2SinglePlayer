@@ -9,7 +9,8 @@
 #     H11 (Core 26.11: a bot's Shadow weapon loses its mana like a player's), H12a-c (Core 26.11b: quest items x20 for the bots of the
 #     craft lab only - AiBotManager.questItemBonus), H13a-b (Core 27.11d: doors go to the client as gates - DoorInfo 0x4C, AiDoorPacket;
 #     //aibot doorpacket mobius switches back), H14 (Core 27.11e: siege resurrection by the Interlude rule - a defender while a control tower
-#     stands, an attacker while his flag stands) - marked // AIBOTS-HOOK Hn, idempotent;
+#     stands, an attacker while his flag stands), H15 (Core 03.12: an augmented item never drops at a player's death, whatever
+#     AltAllowAugmentTrade says - user quiz 03.12) - marked // AIBOTS-HOOK Hn, idempotent;
 #  4. configs (repo dist + server): EnableAutoPlay/AssistLeader = True, GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
@@ -221,6 +222,9 @@ try {
   # tower stands, an attacker while his clan's flag stands (the two checks above it stay; no clan - still no).
   $cres = Join-Path $Chron 'java\org\l2jmobius\gameserver\mechanics\conditions\ConditionPlayerCanResurrect.java'
   Apply-Hook $cres 'H14' 'else\r?\n(\t+)\{\r?\n\t+canResurrect = false;\r?\n\t+if \(effector\.isPlayer\(\)\)\r?\n\t+\{\r?\n\t+effector\.sendPacket\(SystemMessageId\.IT_IS_NOT_POSSIBLE_TO_RESURRECT_IN_BATTLEFIELDS_WHERE_A_SIEGE_WAR_IS_TAKING_PLACE\);\r?\n\t+\}\r?\n\t+\}' "else // AIBOTS-HOOK H14 (Interlude: a defender while a control tower stands, an attacker while his flag stands)`r`n`${1}{`r`n`${1}`tcanResurrect = true;`r`n`${1}}"
+  # H15 (Core 03.12, user 03.12: "an augmented weapon must not drop from a PK, bot or human"): Player#onDieDropItem skips an augmented item
+  # (Item#isDropable lets it drop when AltAllowAugmentTrade = True - the Market's setting; the death drop does not depend on it any more).
+  Apply-Hook $pl 'H15' '(\t+)(itemDrop\.isTimeLimitedItem\(\) \|\| // do not drop Time Limited Items)' "`${1}`$2`r`n`${1}itemDrop.isAugmented() || // AIBOTS-HOOK H15 (no augmented item at a death)"
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

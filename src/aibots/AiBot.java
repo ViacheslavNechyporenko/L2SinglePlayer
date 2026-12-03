@@ -807,6 +807,11 @@ public class AiBot
 				_wdSince = 0; // N1 watchdog: a meeting is progress of its own - a fresh window afterwards.
 				return; // 06.11: walking to / fighting next to / trading with another bot it agreed to meet.
 			}
+			if ((p != null) && !p.isDead() && AiPkDrop.tick(this, p))
+			{
+				_wdSince = 0; // Core 03.12: walking to things that fell out of it / a friend at a death, or bringing a live player his.
+				return;
+			}
 			if ((p != null) && !p.isDead() && _pvp.tick(p))
 			{
 				return; // Phase 2b: a duel is being set up / starts (both stand for the countdown).

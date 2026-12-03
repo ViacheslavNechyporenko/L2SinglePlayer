@@ -127,12 +127,8 @@ public final class AiBrain
 	 */
 	public static int professionFund(int tier, int level, int weaponGrade)
 	{
-		// The 3rd profession (Lv 76) is saved for with an A grade weapon - S comes later, from drops / crafts.
-		final int required = tier == 1 ? gradeForLevel(level) : tier >= 2 ? Math.min(4, gradeForLevel(level)) : 0;
-		if (weaponGrade < required)
-		{
-			return 0;
-		}
+		// Core 03.12 (user quiz 03.12: "the money for the profession first, from the warehouse too"): the fee is saved for whatever the weapon
+		// (was: the 2nd only with a weapon of the level's grade, the 3rd with an A one).
 		return professionFund(tier, level);
 	}
 	

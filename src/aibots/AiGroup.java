@@ -74,7 +74,8 @@ final class AiGroup
 	static final int MIN_LEVEL = 20;
 	static final int BAND = 5;
 	static final int BAND_MYSTIC = 9;
-	static final int MAX_MEMBERS = 5;
+	/** Core 03.12 (user quiz 03.12): parties up to the full 9 (was 5). */
+	static final int MAX_MEMBERS = 9;
 	static final int SUPPORT_LFG_LEVEL = 45;
 	static final long FAIL_WINDOW_MS = 1_800_000;
 	static final int FAILS_TO_ASK = 2;
@@ -108,7 +109,7 @@ final class AiGroup
 	/** Core 17.11: a member within this range in combat - the minute is a hunting minute of the party. */
 	static final int PRESENT_RANGE = 1500;
 	/** Core 17.11 (user quiz): a healer / buffer the party lacks still gets in when the party has up to this many. */
-	static final int MAX_WITH_SUPPORT = 7;
+	static final int MAX_WITH_SUPPORT = 9;
 	/** Core 17.11 (user quiz): a live player passing a hunting bot - the chance of an invitation, the gaps per bot and per player. */
 	static final double INVITE_HUMAN_CHANCE = 0.5;
 	static final long INVITE_HUMAN_BOT_GAP_MS = 30 * 60_000L;
@@ -298,6 +299,8 @@ final class AiGroup
 
 	private final AiBot _bot;
 	private final Deque<Long> _fails = new ArrayDeque<>();
+	/** Core 03.12: the next time a bot in a party checks whether its profession quest is due. */
+	private long _nextProfCheck;
 	private int _deaths;
 	private int _flees;
 	private final long[] _kills = new long[KILL_SAMPLES];
@@ -994,6 +997,18 @@ final class AiGroup
 		{
 			chance -= 0.15; // Core 08.11: was 0.25 - 2 505 refusals "свои дела (квест)" in a night, almost every bot has a quest.
 		}
+		if (_bot.getQuest().professionFocus())
+		{
+			// Core 03.12 (user quiz 03.12): from the profession level -1 the profession quest comes before everything else.
+			note("не пошёл в группу к " + best.getName() + " - иду за профессией");
+			return false;
+		}
+		if (AiChronicle.feud(p, op) && (Rnd.nextDouble() < AiChronicle.FEUD_REFUSAL))
+		{
+			// Core 03.12 (user quiz 03.12): elves and dark elves - a refusal for the race ~1 time in 6, the rest of the feud is in words.
+			note("не пошёл в группу к " + best.getName() + " - " + AiChronicle.feudReason(p));
+			return false;
+		}
 		final List<Player> theirs = membersOf(op);
 		if (fillsMissing(p, theirs))
 		{
@@ -1041,7 +1056,7 @@ final class AiGroup
 			}
 			owner.getGroup().startContract(op, now);
 			startContract(p, now);
-			if (op.getParty().getMemberCount() >= Math.min(MAX_MEMBERS, 4))
+			if (op.getParty().getMemberCount() >= MAX_MEMBERS) // Core 03.12: the post stays until the party is full (was 4).
 			{
 				BOARD.remove(key(owner.getName()));
 			}
@@ -1052,7 +1067,8 @@ final class AiGroup
 		_bot.getPersona().adjust(owner.getName(), 2, 1, null);
 		// 06.11 22:10 (user: Peros said "го вместе" next to me, to nobody): the answer goes to the party it joined, not to the
 		// people around (the leader is often in another town).
-		AiSocial.say(p, ChatType.PARTY, pick("привет, я к вам", "+ иду", "го вместе"));
+		final String grumble = AiChronicle.feudInParty(p, op.getParty().getMembers());
+		AiSocial.say(p, ChatType.PARTY, grumble != null ? grumble : pick("привет, я к вам", "+ иду", "го вместе"));
 		return true;
 	}
 
@@ -1203,6 +1219,16 @@ final class AiGroup
 			if (p.isInParty())
 			{
 				fixLeader(p.getParty());
+			}
+		}
+		if ((_questHelpUntil == 0) && (now >= _nextProfCheck))
+		{
+			_nextProfCheck = now + 60_000;
+			if (_bot.getQuest().professionFocus())
+			{
+				// Core 03.12 (user quiz 03.12): from the profession level -1 everything else waits - the party too (unless it helps).
+				leave("пора делать квест на профессию", false);
+				return;
 			}
 		}
 		if (now < _until)
@@ -1502,7 +1528,8 @@ final class AiGroup
 		final String missing = missingRole(members);
 		// Core 17.11 (user quiz): roles first - a healer, a buffer; a tank only when it does not go well without one (deaths).
 		final String need = "healer".equals(missing) ? "лекарь" : "buffer".equals(missing) ? "баффер" : ("tank".equals(missing) && (deaths > 0)) ? "танк" : null;
-		if ((need == null) && ((party.size() > 3) || ((deaths == 0) && (Rnd.nextDouble() > (0.5 * AiBuffs.socialOf(_bot))))))
+		// Core 03.12 (user quiz 03.12): a party looks for more up to the full 9 (was: 4 and no more posts).
+		if ((need == null) && ((party.size() >= MAX_MEMBERS) || ((deaths == 0) && (Rnd.nextDouble() > (0.5 * AiBuffs.socialOf(_bot))))))
 		{
 			_postedAt = now; // Asked itself; not again for a while.
 			return;

@@ -8,6 +8,10 @@ Core 14.11 (user 14.11): a page of soul crystals for special abilities - every c
 the same prices are in kb/special_abilities.json; the bots buy there and insert the SA at a blacksmith themselves), and a page of the
 grade crystals D / C / B at the reference price (every B recipe needs C or B crystals, no merchant sells them; the same prices are in
 kb/supplies.json - gen_economy.py GM_CRYSTALS).
+Core 03.12 (user 03.12: "Bladedancers, Gladiators and Duelists run with two-handed and one-handed swords"): a page of dual swords D / C
+(made by the blacksmith's multisell from two swords - no shop sells them, no recipe makes them; the ones a vanilla multisell produces,
+no Shadow / Monster Only), at half the reference price like the rest; after a new run kb/gear.json gets gm = true for them
+(kb/tools/gen_economy.py reads src/datapack/multisell/custom/91*.xml).
 Usage: python gen_gmshop.py <datapack_dir> <out_dir (src/datapack)>"""
 import glob, os, sys, xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
@@ -33,6 +37,10 @@ for f in glob.glob(dp + '/buylists/*.xml'):
     if 3000000 <= bid < 3300000:
         sold |= {int(i.get('id')) for i in ET.parse(f).getroot().findall('item')}
 crafted = {int(p.get('id')) for p in ET.parse(dp + '/Recipes.xml').getroot().iter('production')}
+# Core 03.12: what the vanilla multisells produce (the blacksmith's duals, multisell 1001 and others) - the duals' source.
+smithed = set()
+for f in glob.glob(dp + '/multisell/*.xml'):
+    smithed |= {int(p.get('id')) for p in ET.parse(f).getroot().iter('production')}
 
 JEWEL = ('neck', 'rear;lear', 'rfinger;lfinger')
 def group(d):
@@ -42,7 +50,7 @@ def group(d):
         two = b == 'lrhand'
         return {('SWORD', False): 'Swords 1H', ('SWORD', True): 'Swords 2H', ('BLUNT', False): 'Blunts 1H', ('BLUNT', True): 'Blunts 2H',
                 ('DAGGER', False): 'Daggers', ('BOW', True): 'Bows', ('POLE', True): 'Polearms', ('DUALFIST', True): 'Fists',
-                ('ETC', False): 'Magic books'}.get((wt, two))
+                ('ETC', False): 'Magic books', ('DUAL', True): 'Duals'}.get((wt, two))
     if b in JEWEL: return 'Jewels'
     if b == 'lhand': return 'Shields'
     at = d.get('armor_type')
@@ -51,8 +59,12 @@ def group(d):
     if b in ('head', 'gloves', 'feet'): return 'Helmets, gloves, boots'
     return None
 
+# The multisell id is 9100000 + page * 100 + the place in ORDER (a new group goes to the end - the ids of the others stay); the
+# buttons go in DISPLAY order (Core 03.12: the duals next to the swords).
 ORDER = ['Swords 1H', 'Swords 2H', 'Blunts 1H', 'Blunts 2H', 'Daggers', 'Bows', 'Polearms', 'Fists', 'Magic books',
-         'Heavy armor', 'Light armor', 'Robes', 'Helmets, gloves, boots', 'Shields', 'Jewels']
+         'Heavy armor', 'Light armor', 'Robes', 'Helmets, gloves, boots', 'Shields', 'Jewels', 'Duals']
+DISPLAY = ['Swords 1H', 'Swords 2H', 'Duals', 'Blunts 1H', 'Blunts 2H', 'Daggers', 'Bows', 'Polearms', 'Fists', 'Magic books',
+           'Heavy armor', 'Light armor', 'Robes', 'Helmets, gloves, boots', 'Shields', 'Jewels']
 GRADES = [('NONE', 'No grade'), ('D', 'D grade'), ('C', 'C grade')]
 shop = {}
 for i, d in items.items():
@@ -61,8 +73,10 @@ for i, d in items.items():
     if g not in ('NONE', 'D', 'C'): continue
     if d.get('is_tradable') == 'false' or d.get('is_sellable') == 'false' or d.get('is_questitem') == 'true': continue
     if d.get('for_npc') == 'true': continue  # Core 07.11: pet weapons / armor (Canines, Wolf's / Hatchling's armor) are not for players.
-    if '*' in d['name'] or ' - ' in d['name']: continue
-    if i not in sold and i not in crafted: continue
+    dual = d.get('weapon_type') == 'DUAL'
+    if ('*' in d['name'] and not dual) or ' - ' in d['name']: continue
+    if dual and (d['name'].startswith('Shadow Item') or 'Monster Only' in d['name'] or i not in smithed): continue
+    if i not in sold and i not in crafted and not dual: continue
     price = int(int(d.get('price') or 0) * PRICE_FACTOR)
     grp = group(d)
     if price <= 0 or grp is None: continue
@@ -88,6 +102,7 @@ for gi, (g, gname) in enumerate(GRADES):
         open(os.path.join(ms_dir, '%d.xml' % ms_id), 'w', encoding='utf-8', newline='\r\n').write('\n'.join(x) + '\n')
         total += len(lst)
         buttons.append((grp, ms_id, len(lst)))
+    buttons.sort(key=lambda b: DISPLAY.index(b[0]))
     pages[gi + 1] = (gname, buttons)
 
 # Shots (one multisell)

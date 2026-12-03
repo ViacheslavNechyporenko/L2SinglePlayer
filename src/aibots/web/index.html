@@ -22,6 +22,7 @@
 			<button data-tab="find">Поиск</button>
 			<button data-tab="bots">Боты <span id="botCount" class="badge"></span></button>
 			<button data-tab="siege">Осада</button>
+			<button data-tab="keep">Дорогие</button>
 			<button data-tab="help">?</button>
 		</nav>
 
@@ -110,6 +111,15 @@
 				<div id="spList" class="list"></div>
 			</details>
 			<div id="siegeList" class="list"></div>
+		</section>
+
+		<section id="tab-keep" class="tab">
+			<p class="muted">Предметы, которые боты считают дорогими: в магазин NPC их не продают — снаряжение выставляют на Рынок, остальное кладут на склад. ID через запятую. Боты подхватывают список за 10 секунд, без перезапуска сервера (файл <code>data\aibots\keep_items.json</code>).</p>
+			<label class="row">ID предметов
+				<textarea id="keepIds" rows="5" placeholder="например: 6577, 6578, 5550"></textarea>
+			</label>
+			<div class="btns"><button id="keepSave" class="primary">Сохранить</button><button id="keepReload">Обновить</button></div>
+			<div id="keepList" class="list"></div>
 		</section>
 
 		<section id="tab-help" class="tab help">

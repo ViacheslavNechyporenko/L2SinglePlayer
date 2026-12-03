@@ -38,9 +38,11 @@ final class AiConflict
 	static final int FREE_LEVEL = 70;
 	/** Weapon grades as in AiBrain.gradeForLevel: 0 none, 1 D, 2 C, 3 B, 4 A, 5 S. */
 	static final int FREE_WEAPON_GRADE = 4;
-	static final int DEATHS = 2;
+	/** Core 03.12 (user quiz 03.12: "5 min and 1 death"): one death from a side is enough to give way (was 2). */
+	static final int DEATHS = 1;
 	static final long DEATHS_WINDOW_MS = 30 * 60_000L;
-	static final long MAX_CONFLICT_MS = 20 * 60_000L;
+	/** Core 03.12 (user quiz 03.12): a conflict lasts 10 min at most (was 20). */
+	static final long MAX_CONFLICT_MS = 10 * 60_000L;
 	/** No contact with the side for this long - the conflict is over, the next one starts its own clock. */
 	static final long QUIET_MS = 30 * 60_000L;
 	static final long AWAY_MS = 60 * 60_000L;

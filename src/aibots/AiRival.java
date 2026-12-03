@@ -61,7 +61,8 @@ final class AiRival
 	static final long DISPUTE_GAP_MS = 10 * 60_000L;
 	static final long FINISH_MOBS_MS = 30_000;
 	static final int FEUD_RANGE = 3000;
-	static final long FEUD_MAX_MS = 10 * 60_000L;
+	/** Core 03.12 (user quiz 03.12: "5 min and 1 death"): a fight over a place lasts 5 min at most (was 10). */
+	static final long FEUD_MAX_MS = 5 * 60_000L;
 	static final long LOSER_AWAY_MS = 60 * 60_000L;
 	static final long REVENGE_MS = 40 * 60_000L;
 	static final int PARTY_RANGE = 1500;
@@ -574,6 +575,42 @@ final class AiRival
 					}
 				}
 			}
+		}
+	}
+
+	/**
+	 * Core 03.12 (user quiz 03.12: "the first hit is allowed; no answer and he ran - the fight breaks off, the place is the attacker's"):
+	 * {@code me} stopped hitting {@code foe} of its fight over a place - he is white (no flag, no karma). Nobody of his side near the place
+	 * is flagged / red any more - the fight is over without karma, and his side gives way (leaves the place for an hour, AiConflict).
+	 */
+	static void noAnswer(Player me, Player foe)
+	{
+		final Feud f = feudOf(me);
+		if ((f == null) || (foe == null))
+		{
+			return;
+		}
+		final Set<String> silent = f.sideOf(foe.getName());
+		if ((silent == null) || (silent == f.sideOf(me.getName())))
+		{
+			return;
+		}
+		for (String n : silent)
+		{
+			final Player p = World.getPlayer(n);
+			if ((p != null) && !p.isDead() && (Math.hypot(p.getX() - f.x, p.getY() - f.y) <= FEUD_RANGE) && !AiCombat.white(me, p))
+			{
+				return; // Somebody of that side fights back - the fight goes on.
+			}
+		}
+		if (end(f, null))
+		{
+			final AiBot b = botOf(me);
+			if ((b != null) && AiDebugLog.on(b.getName()))
+			{
+				AiDebugLog.log(b.getName(), "PVP", "FIGHT OVER THE PLACE - no answer: " + silent + " did not fight back (white) - the place is ours, they give way");
+			}
+			AiConflict.feudTimedOut(f.a, f.b, silent == f.a ? 1 : 0, silent == f.b ? 1 : 0);
 		}
 	}
 

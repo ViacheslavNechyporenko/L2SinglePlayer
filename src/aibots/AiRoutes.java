@@ -941,6 +941,12 @@ public final class AiRoutes
 
 	private static void dijkstra(Graph g, double[] dist, PriorityQueue<double[]> pq, Edge[] via, int band)
 	{
+		dijkstra(g, dist, pq, via, band, Set.of());
+	}
+
+	/** @param banned Core 03.12: nodes not entered (a red name's towns) */
+	private static void dijkstra(Graph g, double[] dist, PriorityQueue<double[]> pq, Edge[] via, int band, Set<Integer> banned)
+	{
 		while (!pq.isEmpty())
 		{
 			final double[] cur = pq.poll();
@@ -951,6 +957,10 @@ public final class AiRoutes
 			}
 			for (Edge e : g.out().get(u))
 			{
+				if (banned.contains(e.to()))
+				{
+					continue;
+				}
 				final double c = dist[u] + edgeCost(e, band);
 				if (c < dist[e.to()])
 				{
@@ -1008,9 +1018,40 @@ public final class AiRoutes
 	 */
 	static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level)
 	{
+		return plan(x, y, z, gx, gy, gz, skip, level, false);
+	}
+
+	/** Core 03.12: the town road nodes of the graph (within AiKarma.TOWN_RADIUS of a town point), for the graph they were counted on. */
+	private static volatile Graph _townNodesOf;
+	private static volatile Set<Integer> _townNodes = Set.of();
+
+	/** Core 03.12: road nodes a red name never passes - the ones in towns (the guards). */
+	static Set<Integer> townNodes()
+	{
+		final Graph g = _graph;
+		if ((_townNodesOf != g) || (_townNodes.isEmpty() && !AiData.getTowns().isEmpty()))
+		{
+			final Set<Integer> set = new java.util.HashSet<>();
+			for (Node n : g.nodes())
+			{
+				if ((n != null) && AiKarma.inTown(n.x(), n.y()))
+				{
+					set.add(n.id());
+				}
+			}
+			_townNodes = set;
+			_townNodesOf = g;
+		}
+		return _townNodes;
+	}
+
+	/** @param avoidTowns Core 03.12: a red name - no road node in a town is entered, left or passed ({@link #townNodes}) */
+	static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level, boolean avoidTowns)
+	{
 		final int band = band(level);
 		final Graph g = _graph;
 		final Node[] nodes = g.nodes();
+		final Set<Integer> banned = avoidTowns ? townNodes() : Set.of();
 		if ((nodes.length == 0) || offroad(x, y, z, gx, gy, gz, NEAR_WALK))
 		{
 			return null;
@@ -1021,7 +1062,7 @@ public final class AiRoutes
 		final PriorityQueue<double[]> pq = new PriorityQueue<>((a, b) -> Double.compare(a[0], b[0]));
 		for (Node n : nodes)
 		{
-			if ((n == null) || skip.contains(n.id()) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS))
+			if ((n == null) || skip.contains(n.id()) || banned.contains(n.id()) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS))
 			{
 				continue;
 			}
@@ -1037,14 +1078,16 @@ public final class AiRoutes
 		}
 		if (pq.isEmpty())
 		{
-			relaxedEntries(nodes, x, y, skip, dist, pq);
+			final Set<Integer> notIn = new java.util.HashSet<>(skip);
+			notIn.addAll(banned);
+			relaxedEntries(nodes, x, y, notIn, dist, pq);
 		}
-		dijkstra(g, dist, pq, via, band);
+		dijkstra(g, dist, pq, via, band, banned);
 		int exit = -1;
 		double best = Double.MAX_VALUE;
 		for (Node n : nodes)
 		{
-			if ((n == null) || (dist[n.id()] == Double.MAX_VALUE))
+			if ((n == null) || (dist[n.id()] == Double.MAX_VALUE) || banned.contains(n.id()))
 			{
 				continue;
 			}

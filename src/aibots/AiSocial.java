@@ -1599,9 +1599,15 @@ public final class AiSocial
 			// Core 08.11: what an NPC will not buy is not junk (08.11: Halys carried "junk 4" to the shop on every trip, sold 0) -
 			// it goes to the warehouse when the warehouse takes it, else it stays (and is reported when the bag is too heavy).
 			// Core 01.12c: both rules in AiBag.unloadTo, on the warehouse's slots left after this pass's other new stacks.
+			// Core 03.12 (user quiz 03.12): a dear item (the map's tab «Дорогие») never goes to a merchant - gear to the Market, the rest to the
+			// warehouse; a resource with no warehouse slot and not of the bot's goals goes to the merchant (not the parts / recipes of B+).
+			if ((use == AiBrain.Use.SELL) && AiBag.expensive(item.getId()))
+			{
+				use = g != null ? AiBrain.Use.TRADE : AiBrain.Use.STORE;
+			}
 			final boolean newWh = !item.isStackable() || (player.getWarehouse().getItemByItemId(item.getId()) == null);
 			final AiBrain.Use wanted = use;
-			use = AiBag.unloadTo(use, !item.isQuestItem() && item.isSellable(), item.isDepositable(true), !newWh || (whLeft > 0), newWh && (whLeft <= WH_FREE_SLOTS), AiBrain.cheapGood(item.getId()));
+			use = AiBag.unloadTo(use, !item.isQuestItem() && item.isSellable(), item.isDepositable(true), !newWh || (whLeft > 0), newWh && (whLeft <= WH_FREE_SLOTS), AiBag.npcWhenFull(item.getId(), wish));
 			if (newWh && item.isDepositable(true) && (whLeft > 0) && ((use == AiBrain.Use.STORE) || (use == AiBrain.Use.TRADE)))
 			{
 				whLeft--;

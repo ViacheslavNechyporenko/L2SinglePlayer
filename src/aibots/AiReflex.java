@@ -286,9 +286,9 @@ final class AiReflex
 				return; // Core 19.11b: a seed of the land on a fresh monster before the first hit.
 			}
 			final Skill spoil = player.getKnownSkill(SPOIL);
-			if (spoil == null)
+			if ((spoil == null) || AiBag.lowRoom(player))
 			{
-				return;
+				return; // Core 03.12 (user quiz 03.12): fewer than AiBag.RESERVE free slots - no spoil (the sweep would drop on the ground).
 			}
 			if (_spoilPending && player.isSkillDisabled(spoil))
 			{

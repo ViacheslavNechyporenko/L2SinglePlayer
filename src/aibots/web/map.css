@@ -41,7 +41,8 @@ button:disabled { opacity: .5; cursor: default; }
 button.primary { background: #0e7490; border-color: #0e7490; }
 button.danger { background: #7f1d1d; border-color: #991b1b; }
 button.wide { width: 100%; margin-top: 10px; }
-input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
+input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
+label.row textarea { width: 100%; resize: vertical; }
 input[type=number] { width: 90px; }
 label.row { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; }
 label.row input { width: 100%; }

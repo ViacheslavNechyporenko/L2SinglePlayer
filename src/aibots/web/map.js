@@ -1550,10 +1550,33 @@
 			refreshSiege();
 			refreshPosts();
 		}
+		if (id === 'keep') loadKeep().catch((e) => toast(e.message, true));
+	}
+
+	// Core 03.12: the dear items (never sold to a merchant) - data\aibots\keep_items.json through /api/keepitems.
+	function renderKeep(j) {
+		$('#keepIds').value = (j.ids || []).join(', ');
+		const list = $('#keepList');
+		list.replaceChildren(...(j.items || []).map((it) => h('div', { class: 'item' }, h('div', { class: 't' }, String(it.id)), h('div', { class: 's' }, it.name))));
+		if (!(j.items || []).length) list.replaceChildren(h('div', { class: 'item' }, h('div', { class: 's' }, 'Список пуст — боты продают в NPC всё, что им не нужно.')));
+	}
+
+	async function loadKeep() {
+		renderKeep(await api('/api/keepitems'));
+	}
+
+	async function saveKeep() {
+		const j = await api('/api/keepitems', { ids: $('#keepIds').value });
+		renderKeep(j);
+		toast('Сохранено: ' + (j.ids || []).length + ' предмет(ов)');
 	}
 
 	function bindUi() {
 		for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
+		if ($('#keepSave')) {
+			$('#keepSave').addEventListener('click', () => saveKeep().catch((e) => toast(e.message, true)));
+			$('#keepReload').addEventListener('click', () => loadKeep().catch((e) => toast(e.message, true)));
+		}
 		for (const b of document.querySelectorAll('#modes button')) {
 			b.addEventListener('click', () => {
 				const m = b.dataset.mode;
