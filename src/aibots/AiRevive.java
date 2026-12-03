@@ -261,6 +261,10 @@ final class AiRevive
 			return 0;
 		}
 		final int n = (int) (SIEGE_SCROLLS - have);
+		if (!AiBag.roomFor(me, BLESSED_RES_SCROLL, n, 0, "siege scrolls"))
+		{
+			return 0; // Core 01.12c: no bag slot - the next siege duty tops them up.
+		}
 		me.addItem(org.l2jmobius.gameserver.entity.item.enums.ItemProcessType.BUY, BLESSED_RES_SCROLL, n, null, false);
 		bot.event("prep", "на осаду взял" + bot.getPersona().g("", "а") + " благословенные свитки воскрешения: +" + n + " (бесплатно, до " + SIEGE_SCROLLS + ")");
 		return n;
@@ -317,7 +321,7 @@ final class AiRevive
 		}
 		final int shot = AiBrain.shotOf(AiSocial.profile(me).mage(), AiSocial.weaponGrade(me));
 		final long have = me.getInventory().getInventoryItemCount(shot, -1);
-		if (have < AiBrain.SHOT_STOCK)
+		if ((have < AiBrain.SHOT_STOCK) && AiBag.roomFor(me, shot, (int) (AiBrain.SHOT_STOCK - have), 0, "free shots before " + why)) // Core 01.12c
 		{
 			me.addItem(org.l2jmobius.gameserver.entity.item.enums.ItemProcessType.BUY, shot, (int) (AiBrain.SHOT_STOCK - have), null, false);
 			bot.event("prep", "перед " + why + " пополнил" + bot.getPersona().g("", "а") + " заряды до " + AiBrain.SHOT_STOCK + " (ГМ-шоп, бесплатно)");
@@ -439,6 +443,10 @@ final class AiRevive
 		if ((me == null) || !GIFT_PENDING.contains(k) || GIFT_GIVEN.contains(k))
 		{
 			return false;
+		}
+		if (!AiBag.roomFor(me, AiBrain.MANA_POTION, AiBrain.MANA_GIFT, 0, "mana potion gift"))
+		{
+			return false; // Core 01.12c: no bag slot - the gift stays on the list (next login, the end of a town trip).
 		}
 		me.addItem(org.l2jmobius.gameserver.entity.item.enums.ItemProcessType.REWARD, AiBrain.MANA_POTION, AiBrain.MANA_GIFT, null, false);
 		GIFT_PENDING.remove(k);

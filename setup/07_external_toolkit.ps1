@@ -29,4 +29,5 @@ try {
   Log "`nSETUP 07 FINISHED"
 } catch {
   Log "`nSETUP 07 FAILED: $($_.Exception.Message)"
+  exit 1
 }

@@ -72,7 +72,38 @@ final class AiPanel
 	static final int WIDE = 950;
 	/** Wider than this - the wide layout (more columns, the class column, one more bag column...). */
 	private static final int WIDE_FROM = 700;
-	private static final String BTN = " height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"";
+	/**
+	 * Core 30.11b (user 30.11, screenshots of the GM shop and the panel): the client draws a button's texture in its own size and never
+	 * stretches it - a button declared wider keeps its 66 px frame, the label runs out of it and the next tile shows at the right
+	 * edge. The drawn sizes are measured in client\\systextures\\L2UI_CH3.utx (alpha of mip 0): smallbutton1 49 x 23, smallbutton2
+	 * 66 x 21, bigbutton 96 x 23, bigbutton3 136 x 23. The texture is picked by the length of the label (about 5.6 px a letter) and
+	 * the button is declared in the texture's own size.
+	 * @return the width, height, back and fore attributes of the button
+	 */
+	static String face(String label)
+	{
+		final int letters = label == null ? 0 : label.trim().length();
+		if (letters <= 3)
+		{
+			return " width=49 height=23 back=\"L2UI_ch3.smallbutton1_over\" fore=\"L2UI_ch3.smallbutton1\"";
+		}
+		if (letters <= 10)
+		{
+			return " width=66 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"";
+		}
+		if (letters <= 15)
+		{
+			return " width=96 height=23 back=\"L2UI_ch3.bigbutton_over\" fore=\"L2UI_ch3.bigbutton\"";
+		}
+		return " width=136 height=23 back=\"L2UI_ch3.bigbutton3_over\" fore=\"L2UI_ch3.bigbutton3\"";
+	}
+
+	/** Core 30.11b: a 1 px line across the page - what splits the blocks now that no table has a bgcolor (as on the Market). */
+	static void line(StringBuilder sb, int w)
+	{
+		sb.append("<img src=\"L2UI.SquareGray\" width=").append(w).append(" height=1>");
+	}
+
 	/** Core 07.11f: an empty paper doll slot - a dark square of the client's own HTML textures (l2ui.HTML.SquareGray, 8x8, alpha 204). */
 	private static final String EMPTY_SLOT = "<img src=\"L2UI.SquareGray\" width=32 height=32>";
 	private static final String[] SLOT_NAMES =
@@ -375,7 +406,7 @@ final class AiPanel
 		final int pages = Math.max(1, (all.size() + BOTS_PER_PAGE - 1) / BOTS_PER_PAGE);
 		final int p = Math.max(0, Math.min(page, pages - 1));
 		final StringBuilder sb = head(w, "Bots", null, "bots");
-		sb.append("<table width=").append(w).append(" bgcolor=111111><tr><td>Bots online: <font color=LEVEL>").append(all.size()).append("</font> &nbsp; <font color=808080>").append(esc(cut(t(AiPath.stats()), wide ? 120 : 70))).append("</font></td></tr></table><br1>");
+		sb.append("<table width=").append(w).append("><tr><td>Bots online: <font color=LEVEL>").append(all.size()).append("</font> &nbsp; <font color=808080>").append(esc(cut(t(AiPath.stats()), wide ? 120 : 70))).append("</font></td></tr></table><br1>");
 		// Columns: name, level, [class], HP, where, doing, actions - the class only on the wide board.
 		final int cName = 105;
 		final int cLv = 30;
@@ -384,7 +415,7 @@ final class AiPanel
 		final int cWhere = wide ? 185 : 125;
 		final int cAct = 100;
 		final int cDoing = w - cName - cLv - cClass - cHp - cWhere - cAct;
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr>");
+		sb.append("<table width=").append(w).append("><tr>");
 		sb.append("<td width=").append(cName).append("><font color=LEVEL>Name</font></td><td width=").append(cLv).append("><font color=LEVEL>Lv</font></td>");
 		if (wide)
 		{
@@ -444,7 +475,7 @@ final class AiPanel
 		final int value = left - 110;
 		final int chars = value / 5; // ~5 px a character of the board font
 		sb.append("<table width=").append(w).append("><tr><td width=").append(left).append(" valign=top>");
-		sb.append("<table width=").append(left).append(" bgcolor=111111>");
+		sb.append("<table width=").append(left).append(">");
 		row(sb, value, "Level / class", "<font color=LEVEL>" + bp.getLevel() + "</font> " + esc(shortClass(bp)) + (bp.isDead() ? " <font color=FF5050>DEAD</font>" : ""));
 		row(sb, value, "HP / MP", (int) bp.getCurrentHp() + " / " + bp.getMaxHp() + " &nbsp; " + (int) bp.getCurrentMp() + " / " + bp.getMaxMp());
 		row(sb, value, "Adena", String.format("%,d", bp.getAdena()));
@@ -495,7 +526,7 @@ final class AiPanel
 			row(sb, value, "Escape", "<font color=LEVEL>" + esc(t(escape)) + "</font>");
 		}
 		sb.append("</table></td><td width=10>&nbsp;</td><td width=").append(right).append(" valign=top>");
-		sb.append("<table width=").append(right).append(" bgcolor=222222><tr><td align=center><font color=LEVEL>Actions</font></td></tr>");
+		sb.append("<table width=").append(right).append("><tr><td align=center><font color=LEVEL>Actions</font></td></tr>");
 		for (String[] a : new String[][]
 		{
 			{
@@ -544,7 +575,7 @@ final class AiPanel
 
 	private static void section(StringBuilder sb, int w, String title, List<String> lines)
 	{
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td><font color=LEVEL>").append(title).append(": ").append(lines.size()).append("</font></td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(title).append(": ").append(lines.size()).append("</font></td></tr></table>");
 		sb.append("<table width=").append(w).append(">");
 		if (lines.isEmpty())
 		{
@@ -631,7 +662,7 @@ final class AiPanel
 		final StringBuilder sb = head(w, botName + ": inventory", botName, "inv");
 		note(sb, w, note);
 		// Mode bar.
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=100><font color=LEVEL>Click does:</font></td>");
+		sb.append("<table width=").append(w).append("><tr><td width=100><font color=LEVEL>Click does:</font></td>");
 		for (String[] m : new String[][]
 		{
 			{
@@ -657,8 +688,8 @@ final class AiPanel
 		final int dollW = DOLL_CELL * 3;
 		sb.append("<table width=").append(dollW + 10 + bagW).append("><tr><td width=").append(dollW).append(" valign=top>");
 		// Paper doll, laid out like the client's Alt+V: icon row + text row for every 3 slots.
-		sb.append("<table width=").append(dollW).append(" bgcolor=222222><tr><td align=center><font color=LEVEL>Worn</font></td></tr></table>");
-		sb.append("<table width=").append(dollW).append(" bgcolor=111111>");
+		sb.append("<table width=").append(dollW).append("><tr><td align=center><font color=LEVEL>Worn</font></td></tr></table>");
+		sb.append("<table width=").append(dollW).append(">");
 		for (Cell[] row : doll)
 		{
 			sb.append("<tr>");
@@ -675,13 +706,13 @@ final class AiPanel
 		}
 		sb.append("</table><br>");
 		// Add an item (kept from 06.11b).
-		sb.append("<table width=").append(dollW).append(" bgcolor=222222><tr><td><font color=LEVEL>Add item</font> <font color=808080>id or name, count</font></td></tr></table>");
+		sb.append("<table width=").append(dollW).append("><tr><td><font color=LEVEL>Add item</font> <font color=808080>id or name, count</font></td></tr></table>");
 		sb.append("<table width=").append(dollW).append("><tr><td width=140><edit var=\"iid\" width=130 height=15></td><td width=").append(dollW - 140).append("><edit var=\"icnt\" width=50 height=15></td></tr></table>");
 		sb.append(btn("Add", "add " + botName + " $icnt $iid", 80));
 		sb.append("</td><td width=10>&nbsp;</td><td width=").append(bagW).append(" valign=top>");
 		// The bag: a grid of icons, the count / enchant in the row under every icon row.
-		sb.append("<table width=").append(bagW).append(" bgcolor=222222><tr><td align=center><font color=LEVEL>Bag</font> <font color=808080>").append(stacks).append(" stacks").append(pages > 1 ? ", page " + (page + 1) + " / " + pages : "").append("</font></td></tr></table>");
-		sb.append("<table width=").append(bagW).append(" bgcolor=111111>");
+		sb.append("<table width=").append(bagW).append("><tr><td align=center><font color=LEVEL>Bag</font> <font color=808080>").append(stacks).append(" stacks").append(pages > 1 ? ", page " + (page + 1) + " / " + pages : "").append("</font></td></tr></table>");
+		sb.append("<table width=").append(bagW).append(">");
 		if (bag.isEmpty())
 		{
 			sb.append("<tr><td align=center height=40><font color=808080>The bag is empty.</font></td></tr>");
@@ -846,7 +877,7 @@ final class AiPanel
 		final Player bp = bot.getPlayer();
 		final StringBuilder sb = head(w, bot.getName() + ": quests", bot.getName(), "quests");
 		final int value = w - 110;
-		sb.append("<table width=").append(w).append(" bgcolor=111111>");
+		sb.append("<table width=").append(w).append(">");
 		final String now = bot.getQuest().panelText();
 		row(sb, value, "Working on", now.isEmpty() ? "<font color=808080>no quest</font>" : "<font color=LEVEL>" + esc(cut(t(now), value / 2)) + "</font>");
 		final String help = bot.getQuest().panelHelp();
@@ -861,7 +892,7 @@ final class AiPanel
 		}
 		sb.append("</table><br>");
 		final int cName = w - 60 - 140;
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr><td width=60><font color=LEVEL>#</font></td><td width=").append(cName).append("><font color=LEVEL>Quest taken</font></td><td width=140><font color=LEVEL>Step (cond)</font></td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td width=60><font color=LEVEL>#</font></td><td width=").append(cName).append("><font color=LEVEL>Quest taken</font></td><td width=140><font color=LEVEL>Step (cond)</font></td></tr></table>");
 		sb.append("<table width=").append(w).append(">");
 		int n = 0;
 		for (Quest q : bp.getAllActiveQuests())
@@ -902,7 +933,7 @@ final class AiPanel
 		final AiPersona p = bot.getPersona();
 		final AiDossier d = p.dossier();
 		final int value = w - 130;
-		sb.append("<table width=").append(w).append(" bgcolor=111111>");
+		sb.append("<table width=").append(w).append(">");
 		if (d == null)
 		{
 			row(sb, value, "Dossier", "<font color=808080>none yet (assembled on the next login of the bot; kb\\bio_library.json " + (AiDossier.ready() ? "loaded" : "MISSING") + ")</font>");
@@ -983,7 +1014,7 @@ final class AiPanel
 	private static void effectList(StringBuilder sb, int width, AiBot bot, String title, List<BuffInfo> list, String color)
 	{
 		final int cName = width - 75 - 70;
-		sb.append("<table width=").append(width).append(" bgcolor=222222><tr><td><font color=").append(color).append(">").append(title).append(": ").append(list.size()).append("</font></td></tr></table><table width=").append(width).append(">");
+		sb.append("<table width=").append(width).append("><tr><td><font color=").append(color).append(">").append(title).append(": ").append(list.size()).append("</font></td></tr></table><table width=").append(width).append(">");
 		int n = 0;
 		for (BuffInfo info : list)
 		{
@@ -1018,13 +1049,13 @@ final class AiPanel
 		final AiBehavior.Run run = bot.getGoals().behavior();
 		if (run != null)
 		{
-			sb.append("<table width=").append(w).append(" bgcolor=111111><tr><td width=").append(w - 120).append(">Running: <font color=LEVEL>").append(esc(cut(t(run.describe()), 200))).append("</font></td><td width=120>").append(btn("Stop", "stop " + bot.getName(), 90)).append("</td></tr></table><br>");
+			sb.append("<table width=").append(w).append("><tr><td width=").append(w - 120).append(">Running: <font color=LEVEL>").append(esc(cut(t(run.describe()), 200))).append("</font></td><td width=120>").append(btn("Stop", "stop " + bot.getName(), 90)).append("</td></tr></table><br>");
 		}
 		final int right = wide(w) ? 380 : 250;
 		final int left = w - right - 10;
 		final int cName = left - 160;
 		sb.append("<table width=").append(w).append("><tr><td width=").append(left).append(" valign=top>");
-		sb.append("<table width=").append(left).append(" bgcolor=222222><tr><td><font color=LEVEL>Skills (every bot knows them)</font></td></tr></table><table width=").append(left).append(">");
+		sb.append("<table width=").append(left).append("><tr><td><font color=LEVEL>Skills (every bot knows them)</font></td></tr></table><table width=").append(left).append(">");
 		int n = 0;
 		for (AiSkills.Learned l : AiSkills.all())
 		{
@@ -1039,7 +1070,7 @@ final class AiPanel
 			sb.append("<tr><td><font color=808080>none yet</font></td></tr>");
 		}
 		sb.append("</table></td><td width=10>&nbsp;</td><td width=").append(right).append(" valign=top>");
-		sb.append("<table width=").append(right).append(" bgcolor=222222><tr><td><font color=LEVEL>New AI skill</font></td></tr></table>");
+		sb.append("<table width=").append(right).append("><tr><td><font color=LEVEL>New AI skill</font></td></tr></table>");
 		sb.append("<font color=A0A0A0>Describe in words what to do - the model writes a program of player actions.</font><br1>");
 		sb.append("<multiedit var=\"skilltext\" width=").append(right - 10).append(" height=70><br1>");
 		sb.append(btn("Record skill", "newskill " + bot.getName() + " $skilltext", 140));
@@ -1176,6 +1207,12 @@ final class AiPanel
 			return "No item \"" + what + "\" (an id or the exact name).";
 		}
 		count = Math.max(1, Math.min(count, 1_000_000));
+		// Core 01.12c (bug report 01.12 #1): no slot for a new stack - the core would drop the item at the bot's feet (Player#addItem).
+		if (!AiBag.roomFor(bp, id, count, 0, "GM panel, " + gm.getName()))
+		{
+			log(gm, bot, "add " + id + " x" + count + " REFUSED: the bag is full (" + AiBag.stacks(bp) + "/" + bp.getInventoryLimit() + ")");
+			return "The bag is full (" + AiBag.stacks(bp) + "/" + bp.getInventoryLimit() + ") - not given.";
+		}
 		final Item it = bp.addItem(ItemProcessType.NONE, id, count, gm, false);
 		log(gm, bot, "add " + id + " x" + count + (it == null ? " FAILED" : ""));
 		return it == null ? "Could not add." : "Added " + it.getName() + " x" + count + ".";
@@ -1298,26 +1335,28 @@ final class AiPanel
 	static StringBuilder head(int w, String title, String botName, String active)
 	{
 		final StringBuilder sb = new StringBuilder(MAX_HTML + 512);
-		sb.append("<html><body><center><br1>");
-		sb.append("<table width=").append(w).append(" bgcolor=333333><tr><td height=24>&nbsp;<font color=LEVEL>AI BOTS</font> <font color=A0A0A0>GM panel</font> &nbsp; <font color=FFFFFF>").append(esc(title)).append("</font></td></tr></table>");
+		sb.append("<html><body><center><br>");
+		sb.append("<table width=").append(w).append("><tr><td height=24>&nbsp;<font color=LEVEL>AI BOTS</font> <font color=A0A0A0>GM panel</font> &nbsp; <font color=FFFFFF>").append(esc(title)).append("</font></td></tr></table>");
+		line(sb, w);
 		final String refresh = botName == null ? active : active + " " + botName;
-		sb.append("<table width=").append(w).append(" bgcolor=222222><tr>");
+		sb.append("<table width=").append(w).append("><tr>");
 		sb.append("<td width=80>").append(btn(wide(w) ? "Narrow" : "Wide", "size " + refresh, 75)).append("</td>");
 		sb.append("<td width=80>").append(btn("Bots", "bots", 75)).append("</td>");
 		sb.append("<td width=105>").append(btn("Groups/Deals", "groups", 100)).append("</td>");
 		sb.append("<td width=80>").append(btn("Refresh", refresh, 75)).append("</td>");
 		sb.append("<td width=55>").append(btn("Map", "map", 50)).append("</td>"); // U4: the route map editor in the browser
-		sb.append("<td width=65>").append(btn("Clans", "clans", 60)).append("</td>"); // Core 18.11c
-		sb.append("<td width=65>").append(btn("Siege", "siege", 60)).append("</td>"); // Core 18.11e: the siege debugger
+		sb.append("<td width=70>").append(btn("Clans", "clans", 66)).append("</td>"); // Core 18.11c
+		sb.append("<td width=70>").append(btn("Siege", "siege", 66)).append("</td>"); // Core 18.11e: the siege debugger
 		sb.append("<td width=55>").append(btn("Lab", "craftlab", 50)).append("</td>"); // Core 26.11b: the craft lab
-		sb.append("<td width=95><button value=\"Server home\" action=\"bypass _bbstop\" width=90").append(BTN).append("></td>");
-		sb.append("<td width=75><button value=\"Market\" action=\"bypass _bbsmarket\" width=70").append(BTN).append("></td>"); // Core 15.11e
+		sb.append("<td width=100><button value=\"Server home\" action=\"bypass _bbstop\"").append(face("Server home")).append("></td>");
+		sb.append("<td width=75><button value=\"Market\" action=\"bypass _bbsmarket\"").append(face("Market")).append("></td>"); // Core 15.11e
 		sb.append("<td width=70>").append(btn("Close", "close", 65)).append("</td>");
-		sb.append("<td width=").append(Math.max(10, w - 825)).append(">&nbsp;</td>");
+		sb.append("<td width=").append(Math.max(10, w - 840)).append(">&nbsp;</td>");
 		sb.append("</tr></table>");
+		line(sb, w);
 		if (botName != null)
 		{
-			sb.append("<table width=").append(w).append(" bgcolor=1A1A1A><tr><td width=").append(w - (6 * 88)).append(">&nbsp;<font color=LEVEL>").append(botName).append("</font></td>");
+			sb.append("<table width=").append(w).append("><tr><td width=").append(w - (6 * 88)).append(">&nbsp;<font color=LEVEL>").append(botName).append("</font></td>");
 			for (String[] tab : new String[][]
 			{
 				{
@@ -1376,7 +1415,7 @@ final class AiPanel
 	{
 		if ((note != null) && !note.isEmpty())
 		{
-			sb.append("<table width=").append(w).append(" bgcolor=113311><tr><td><font color=00FF00>").append(esc(cut(t(note), 400))).append("</font></td></tr></table><br1>");
+			sb.append("<table width=").append(w).append("><tr><td><font color=00FF00>").append(esc(cut(t(note), 400))).append("</font></td></tr></table><br1>");
 		}
 	}
 
@@ -1387,7 +1426,7 @@ final class AiPanel
 
 	private static String btn(String text, String cmd, int width)
 	{
-		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\" width=" + width + BTN + ">";
+		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\"" + face(text) + ">";
 	}
 
 	private static String hpColor(int percent)

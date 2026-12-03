@@ -153,7 +153,12 @@ final class AiSiegeSmith
 		}
 		try
 		{
-			final String name = AiBotManager.randomName();
+			final String name = AiBotManager.randomName(DWARVEN_FIGHTER);
+			if (name == null)
+			{
+				LOGGER.warning("AiSiegeSmith: no Warsmith for " + clan.getName() + ": no free name.");
+				return;
+			}
 			final String result = AiBotManager.getInstance().spawnBot(name, DWARVEN_FIGHTER, null, WARSMITH);
 			final AiBot bot = AiBotManager.getInstance().getBot(name);
 			final Player p = bot == null ? null : bot.getPlayer();

@@ -80,4 +80,5 @@ try {
   Log "`nSETUP 11 FINISHED - start llm\start_llm.bat (it picks the 8B model), then the server."
 } catch {
   Log "`nSETUP 11 FAILED: $($_.Exception.Message)"
+  exit 1
 }

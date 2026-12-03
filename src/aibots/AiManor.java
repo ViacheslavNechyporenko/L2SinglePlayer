@@ -65,6 +65,8 @@ final class AiManor
 	private static final Map<Integer, Integer> FILLED = new ConcurrentHashMap<>();
 	/** Castle id -> the day of the year a bot lord set the next period. */
 	private static final Map<Integer, Integer> LORD_SET = new ConcurrentHashMap<>();
+	/** Seed ids of the castles' production without an item template (logged once each, then skipped quietly). */
+	private static final Set<Integer> NO_TEMPLATE_SEEDS = ConcurrentHashMap.newKeySet();
 
 	private AiManor()
 	{
@@ -419,6 +421,18 @@ final class AiManor
 		final CastleManorManager manor = CastleManorManager.getInstance();
 		for (Seed s : manor.getSeedsForCastle(castle))
 		{
+			if (ItemData.getInstance().getTemplate(s.getSeedId()) == null)
+			{
+				if (NO_TEMPLATE_SEEDS.add(s.getSeedId()))
+				{
+					LOGGER.warning("AiManor: seed " + s.getSeedId() + " of castle #" + castle + " has no item template, skipped.");
+					if (dbg(me))
+					{
+						dbg(me, "seed " + s.getSeedId() + " of castle #" + castle + " has no item template, skipped");
+					}
+				}
+				continue;
+			}
 			final SeedProduction sp = manor.getSeedProduct(castle, s.getSeedId(), false);
 			if ((sp == null) || (sp.getAmount() <= 0) || s.isAlternative() || (me.getInventory().getInventoryItemCount(s.getSeedId(), -1) >= SEEDS_KEEP))
 			{
@@ -454,6 +468,10 @@ final class AiManor
 				continue;
 			}
 			final int count = (int) Math.max(1, ((long) cp.getPrice() * n) / reward.getReferencePrice());
+			if (!AiBag.roomFor(me, reward.getId(), count, have == n ? 1 : 0, "manor reward for " + AiMultisell.name(cp.getId())))
+			{
+				continue; // Core 01.12c: no bag slot for the reward - the crop stays, sold at the next visit.
+			}
 			if (!cp.decreaseAmount(n) || !me.destroyItemByItemId(ItemProcessType.SELL, cp.getId(), n, npc, false))
 			{
 				continue;
@@ -498,7 +516,7 @@ final class AiManor
 			}
 			final int n = Math.min(SEEDS_BUY, sp.getAmount());
 			final long price = (long) sp.getPrice() * n;
-			if ((n <= 0) || (price > (me.getAdena() / 4)) || !me.getInventory().validateCapacityByItemId(s.getSeedId()))
+			if ((n <= 0) || (price > (me.getAdena() / 4)) || !AiBag.roomFor(me, s.getSeedId(), n, 0, "manor seeds")) // Core 01.12c
 			{
 				continue;
 			}

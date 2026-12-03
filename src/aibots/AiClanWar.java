@@ -370,7 +370,7 @@ final class AiClanWar
 				continue;
 			}
 			final Clan oc = o.getClan();
-			if ((oc != null) && AiClanCore.mutualWar(clan, oc) && !AiRaid.truce(p, o) && (AiSiege.outsider(p, o) == null))
+			if ((oc != null) && AiClanCore.mutualWar(clan, oc) && !AiRaid.truce(p, o) && (AiSiege.outsider(p, o) == null) && !AiConflict.yields(bot, o))
 			{
 				enemies++;
 				final double d = p.calculateDistance3D(o);
@@ -395,6 +395,13 @@ final class AiClanWar
 			}
 			return;
 		}
+		// Core 30.11 (user quiz 30.11; bug report 29.11 item 5): below Lv 70 / A-grade a war enemy is attacked on sight only with the
+		// upper hand and at most once in 15 minutes per enemy - the war stays, the levelling goes on.
+		if (!AiConflict.free(p) && (!AiConflict.superior(friends + 1, enemies, gap) || !AiConflict.warReady(bot, target)))
+		{
+			return;
+		}
+		AiConflict.warEngaged(bot, target);
 		if (RND.nextDouble() < 0.4)
 		{
 			AiSocial.sayNear(p, AiClanTalk.pick(new String[]

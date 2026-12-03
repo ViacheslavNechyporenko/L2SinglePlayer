@@ -23,14 +23,20 @@ try {
   $script = Join-Path $Root 'kb\tools\l2db_import.py'
   $kb = Join-Path $Root 'kb'
   $env:PYTHONIOENCODING = 'utf-8'
+  $importStart = (Get-Date).AddSeconds(-1)
   & cmd /c "$py `"$script`" --kb `"$kb`" --delay 2 2>&1" | ForEach-Object { Log "  $_" }
-  if ($LASTEXITCODE -ne 0) { Log "Some pages failed (network) - run again later to fetch the rest." }
+  $importCode = $LASTEXITCODE
+  if ($importCode -ne 0) { Log "l2db_import.py exit code $importCode - some pages were not downloaded, or the import itself failed (the lines above)." }
   $out = Join-Path $kb 'l2db_quests.json'
-  if (Test-Path $out) {
+  # Review 02.12: only a json this run wrote goes to the server - not the one of an earlier run when the import broke before writing.
+  if ((Test-Path $out) -and ((Get-Item -LiteralPath $out).LastWriteTime -ge $importStart)) {
     $dst = Join-Path $Root 'server\game\data\aibots\kb'
     if (Test-Path $dst) { Copy-Item $out $dst -Force; Log "copied to $dst (restart the server or //aibot reload)" }
   }
+  # 02.12 (quiz): what was downloaded is copied above, and a partial run is a failed step - its next run fetches only the missing pages.
+  if ($importCode -ne 0) { throw "l2db_import.py ended with code $importCode - pages not downloaded (network) or the import failed, see the lines above; run this step again, it fetches only the missing ones" }
   Log "`nSETUP 12 FINISHED"
 } catch {
   Log "`nSETUP 12 FAILED: $($_.Exception.Message)"
+  exit 1
 }

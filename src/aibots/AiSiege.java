@@ -1425,6 +1425,11 @@ final class AiSiege
 			{
 				total += job.prices.get(e.getKey()) * e.getValue();
 			}
+			if (!AiBag.roomForAll(me, job.tickets, "mercenary tickets"))
+			{
+				job.waitUntil = now + 600_000L; // Core 01.12c: no bag slots - the treasury pays when the tickets fit (10 min).
+				return false;
+			}
 			if (AiClanCore.transferOut(clan, total) < total)
 			{
 				MERC_JOBS.remove(bot.getName().toLowerCase());
@@ -1660,6 +1665,12 @@ final class AiSiege
 			return false;
 		}
 		final long gems = me.getInventory().getInventoryItemCount(AiBrain.GEMSTONE_C, -1);
+		if ((gems < 300) && !AiBag.roomFor(me, AiBrain.GEMSTONE_C, (int) (300 - gems), 0, "Gemstone C for the headquarters"))
+		{
+			HQ_TRIED.put(clan.getId(), now + 60_000L); // Core 01.12c: no bag slot - the flag waits a minute.
+			AiSiegeDebug.log(c, "штаб: у " + me.getName() + " сумка полна (" + AiBag.stacks(me) + "/" + me.getInventoryLimit() + ") - Gemstone C не взять, флаг через минуту");
+			return false;
+		}
 		if (gems < 300)
 		{
 			// Core 27.11 (the test of 27.11: no leader had the 300 Gemstone C - no flag, the dead went to the town): Gemstone C is free for

@@ -1007,7 +1007,7 @@ final class AiCraftLab
 
 	private static String btn(String text, String cmd, int width)
 	{
-		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\" width=" + width + " height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\">";
+		return "<button value=\"" + text + "\" action=\"bypass admin_aibot panel " + cmd + "\"" + AiPanel.face(text) + ">";
 	}
 
 	// ---------------------------------------------------------------- helpers

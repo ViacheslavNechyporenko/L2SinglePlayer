@@ -203,6 +203,7 @@ public class AiBotManager
 				{
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
 					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
+					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
 				}
 				AiClanWar.onWarKill(killer, victim); // Core 18.11c: the war count, boasts.
 			}
@@ -247,31 +248,33 @@ public class AiBotManager
 		}
 	}
 	
-	private static final String[] NAME_START =
-	{
-		"Ar", "Bel", "Cor", "Dar", "El", "Fen", "Gal", "Hal", "Is", "Jor", "Kal", "Lor", "Mar", "Nor", "Or", "Per", "Ral", "Sil", "Tor", "Ul", "Val", "Wil", "Zar", "Kir", "Dim", "Vla", "Ser", "Ole", "Ign", "Rus"
-	};
-	private static final String[] NAME_END =
-	{
-		"an", "ek", "ion", "is", "or", "us", "ix", "en", "ar", "eth", "in", "ok", "ys", "ard", "iel", "os", "ka", "ra", "na", "vin"
-	};
+	/** Core 30.11c: draws of a short name before a middle syllable goes in, of a one-middle name before a second one, and in all. */
+	private static final int NAME_SHORT_DRAWS = 80;
+	private static final int NAME_LONGER_DRAWS = 220;
+	private static final int NAME_DRAWS = 320;
 	
-	/** A free, valid character name like "Darek" or "Silion7". */
-	static String randomName()
+	/**
+	 * Core 30.11c (bug report 29.11 item 9, user quiz 30.11): a free name of the people of {@code baseClassId} and of a sex drawn
+	 * here ({@link AiNames}: "Aldren", "Sylwen", "Grokar"). Short names first; when they are taken - a middle syllable, then two;
+	 * never a digit (the old generator had 600 names for everybody, then "Silion47", then "Bot1234"). Not a name of a wiped bot (the
+	 * chronicle remembers them) and no stray memory file.
+	 * @return the name, or {@code null} when no free one was found - the bot is not created then
+	 */
+	static String randomName(int baseClassId)
 	{
-		for (int attempt = 0; attempt < 200; attempt++)
+		final String race = AiNames.raceOf(baseClassId);
+		final boolean female = Rnd.get(2) == 1;
+		for (int attempt = 0; attempt < NAME_DRAWS; attempt++)
 		{
-			String name = NAME_START[Rnd.get(NAME_START.length)] + NAME_END[Rnd.get(NAME_END.length)];
-			if (attempt > 50)
+			final String name = AiNames.make(race, female, attempt < NAME_SHORT_DRAWS ? 0 : attempt < NAME_LONGER_DRAWS ? 1 : 2);
+			if ((name != null) && AiBot.isValidName(name) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !retiredNames().contains(name.toLowerCase()) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json")))
 			{
-				name += Rnd.get(10, 99);
-			}
-			if (AiBot.isValidName(name) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !retiredNames().contains(name.toLowerCase()) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json")))
-			{
-				return name; // N1b: not a name of a wiped bot (the chronicle remembers them) and no stray memory file.
+				AiNames.reserve(name, female);
+				return name;
 			}
 		}
-		return "Bot" + Rnd.get(1000, 9999);
+		LOGGER.warning("AiBotManager: no free name for a " + race + (female ? " woman" : " man") + " in " + NAME_DRAWS + " draws - the bot is not created.");
+		return null;
 	}
 	
 	/**
@@ -296,8 +299,8 @@ public class AiBotManager
 			final int cls = jobs.get(i)[0];
 			ThreadPool.schedule(() ->
 			{
-				final String name = randomName();
-				final String result = spawnBot(name, cls, null);
+				final String name = randomName(cls);
+				final String result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, cls, null);
 				if (gm != null)
 				{
 					gm.sendMessage(result);
@@ -319,8 +322,8 @@ public class AiBotManager
 			final int base = AiCareer.baseOf(target);
 			ThreadPool.schedule(() ->
 			{
-				final String name = randomName();
-				final String result = spawnBot(name, base, null, target);
+				final String name = randomName(base);
+				final String result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, base, null, target);
 				LOGGER.info("AiBotManager: roster - " + result);
 				if (gm != null)
 				{

@@ -6,6 +6,7 @@
 #  3. PRICES - server\game\data\aibots\life.ini: Class Manager fees, the bots' share of the Giran crafters' fee (//aibot reload, no restart).
 #     Market / GM shop prices of the bots are code (B = 2x C, A / S anchors x25) - not here.
 #  Backups: server\backup\rates\. Rates.ini changes also go into the lab backup (14 undo keeps them). Restart the server for 1 and 2.
+#  02.12 (ADR-0011): steps 09 / 10 do not touch these values - a value set here stays after a build or an update (setup\10_rules_keep.ps1).
 $ErrorActionPreference = 'Stop'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Ini     = Join-Path $Root 'server\game\config\Rates.ini'
@@ -41,12 +42,14 @@ $groups = @(
     @('BotProfessionFee1', 'Профа 1 - бот'), @('BotProfessionFee2', 'Профа 2 - бот'), @('BotProfessionFee3', 'Профа 3 - бот')) }
 )
 
-function Get-Val($text, $key) {
+function Get-Val {
+  param($text, $key)
   if ($key -eq 'ADENA') { $m = [regex]::Match($text, '(?m)^\s*DropAmountMultiplierByItemId\s*=.*?(?:^|[=;\s])57,([0-9.]+)') }
   else { $m = [regex]::Match($text, '(?m)^\s*' + [regex]::Escape($key) + '\s*=\s*([^\r\n]*)') }
   if ($m.Success) { return $m.Groups[1].Value.Trim() } else { return $null }
 }
-function Set-Val($text, $key, $val) {
+function Set-Val {
+  param($text, $key, $val)
   if ($key -eq 'ADENA') { return [regex]::Replace($text, '(?m)^(\s*DropAmountMultiplierByItemId\s*=(?:.*?[=;\s])?)57,[0-9.]+', ('${1}57,' + $val)) }
   return [regex]::Replace($text, '(?m)^(\s*' + [regex]::Escape($key) + '\s*=\s*)[^\r\n]*', ('${1}' + $val))
 }
@@ -73,10 +76,10 @@ try {
     }
     if ($changes.Count -gt 0) { $plan += ,@($g.File, $changes) }
   }
-  if ($plan.Count -eq 0) { Log 'Ничего не изменено.'; return }
+  if ($plan.Count -eq 0) { Log 'Ничего не изменено.'; Log "`nSETUP 16 FINISHED - nothing changed."; return }
   Write-Host ''
   foreach ($p in $plan) { foreach ($c in $p[1]) { Write-Host ("  {0}: {1} -> {2}" -f $c[1], $c[2], $c[3]) } }
-  if ((Read-Host 'Записать? (y/n)') -notmatch '^[yYдД]') { Log 'Отменено.'; return }
+  if ((Read-Host 'Записать? (y/n)') -notmatch '^[yYдД]') { Log 'Отменено.'; Log "`nSETUP 16 FINISHED - cancelled, nothing written."; return }
   New-Item -ItemType Directory -Force -Path $BakDir | Out-Null
   $t = Get-Date -Format 'yyyyMMdd_HHmmss'
   foreach ($p in $plan) {
@@ -91,5 +94,11 @@ try {
     }
   }
   Log 'Готово. Сервер и лаборатория - после перезапуска сервера; цены - //aibot reload.'
+  Log "`nSETUP 16 FINISHED - restart the server for the rates; prices: //aibot reload."
 }
-catch { Log "ERROR: $($_.Exception.Message)"; exit 1 }
+catch {
+  Log "ERROR: $($_.Exception.Message)"
+  # 02.12 (quiz): the end line the wizard reads, after the old ERROR line.
+  Log "`nSETUP 16 FAILED: $($_.Exception.Message)"
+  exit 1
+}

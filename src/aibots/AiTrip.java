@@ -86,6 +86,14 @@ final class AiTrip
 	/** Core 08.11: a bag still full after a trip starts no trip for this long. */
 	private static final long FULL_RETRY_MS = 30 * 60_000L;
 	private long _fullIgnoredUntil;
+	/** Core 01.12c: the bag's slots in the debug log at most this often (BAG N/limit, BAG OVER LIMIT). */
+	private static final long BAG_LOG_MS = 10 * 60_000L;
+	private long _lastBagLog;
+	/** Core 01.12c: this trip's unload - the bag's stacks at the start, the stacks sold and stored; the warehouse visited for room before the shop. */
+	private int _bagStart;
+	private int _soldStacks;
+	private int _storedStacks;
+	private boolean _roomTried;
 
 	/** Core 07.11d: Shadow weapons of one coupon held at most (worn + spares; each lasts its minutes of wear, ~3 h for two). */
 	private static final int SHADOW_SPARES = 2;
@@ -325,6 +333,7 @@ final class AiTrip
 			{
 				return false;
 			}
+			bagLog(me, now);
 			if ((me.getKarma() > 0) && !_forced)
 			{
 				// A red name: guards attack in town and gatekeepers refuse (AltKarmaPlayerCanUseGK = False) - burn the karma on monsters first.
@@ -429,7 +438,9 @@ final class AiTrip
 			final boolean cheap = me.isInsideZone(ZoneId.PEACE) || (now < _giftUntil);
 			// R4-fix2b: urgent after AiCoach found "died without potions / shots" or "died undergeared" (and gear is affordable).
 			// Core 28.11b: a burnt piece (enchant) or a bare weapon / body slot - its replacement does not wait for the hourly trip.
-			final boolean urgent = AiClanLife.errandUrgent(_bot) || AiBrain.tripUrgent(snap) || _bot.getHunt().diedWithoutSupplies() || (_bot.getHunt().diedUndergeared() && (AiBrain.gearNeed(snap, plan) != null)) || ((_bot.getEnchant().burntRecently() || AiSocial.bareSlot(me)) && (!whGear.isEmpty() || (AiBrain.gearNeed(snap, plan) != null)));
+			// Core 01.12c (bug report 01.12 #1): a bag at 80 %+ of its slots - the unload does not wait for the hourly pause (AiBag.unloadNow).
+			final boolean bagUrgent = AiBag.unloadNow(AiBag.stacks(me), me.getInventoryLimit(), now, _fullIgnoredUntil);
+			final boolean urgent = bagUrgent || AiClanLife.errandUrgent(_bot) || AiBrain.tripUrgent(snap) || _bot.getHunt().diedWithoutSupplies() || (_bot.getHunt().diedUndergeared() && (AiBrain.gearNeed(snap, plan) != null)) || ((_bot.getEnchant().burntRecently() || AiSocial.bareSlot(me)) && (!whGear.isEmpty() || (AiBrain.gearNeed(snap, plan) != null)));
 			final boolean tooSoon = !plan.isEmpty() && !_forced && !cheap && !urgent && (_lastTripStart > 0) && (sinceLast < TRIP_MIN_INTERVAL_MS);
 			if (tooSoon)
 			{
@@ -469,6 +480,10 @@ final class AiTrip
 			_smithJobs = null;
 			_recoveryTown = -1;
 			_recoveryRead = 0;
+			_bagStart = AiBag.stacks(me);
+			_soldStacks = 0;
+			_storedStacks = 0;
+			_roomTried = false;
 			_tripStarted = now;
 			_lastTripStart = now;
 			_tripStep = TripStep.ESCAPE;
@@ -721,6 +736,7 @@ final class AiTrip
 						}
 						AiSocial.trash(me); // Core 28.11b: obsolete consumables nobody takes (beginner shots).
 						final int n = AiSocial.deposit(me, store, keeper);
+						_storedStacks += n; // Core 01.12c: for the unload line of the trip.
 						if (n > 0)
 						{
 							LOGGER.info("AiBot: " + _bot.getName() + " stored " + n + " item(s) in the warehouse (now " + me.getWarehouse().getSize() + " stacks there).");
@@ -758,15 +774,19 @@ final class AiTrip
 				}
 				// Core 08.11 (08.11: 1 594 trips for "bag full"; Halys went 201 times, the bag stayed at 90% load - nothing a shop or the
 				// warehouse takes): still full after the trip -> the bag does not start a trip for 30 min; the heaviest stacks are logged.
+				unloadLog(me);
 				if (AiSocial.snapshot(me, minutesSinceMarket(), _wish.items()).full())
 				{
 					_fullIgnoredUntil = now + FULL_RETRY_MS;
 					if (dbg())
 					{
-						dbg("TRIP", "bag STILL FULL after the trip - no trip for the bag for " + (FULL_RETRY_MS / 60_000) + " min; heaviest: " + AiSocial.heaviest(me, 6));
+						dbg("TRIP", "bag STILL FULL after the trip (bag " + AiBag.stacks(me) + "/" + me.getInventoryLimit() + " stacks) - no trip for the bag for " + (FULL_RETRY_MS / 60_000) + " min; heaviest: " + AiSocial.heaviest(me, 6));
 					}
 					_bot.event("trip", "сумка всё ещё тяжёлая - сдать и продать нечего, пока охочусь так");
 				}
+				// Core 01.12c: a gift postponed for want of a bag slot (AiRevive mana potions, AiGearGift) - tried again after the unload.
+				AiRevive.manaGiftSpawned(_bot, me);
+				AiGearGift.spawned(_bot, me);
 				_trip = null;
 				_nextTripCheck = now + TRIP_CHECK_MS;
 				_bot.getMove().reset();
@@ -778,6 +798,49 @@ final class AiTrip
 		return true;
 	}
 	
+	/**
+	 * Core 01.12c (bug report 01.12 #1, the user's quiz: the measure in the bots' debug log): the bag's slots once in {@value #BAG_LOG_MS}
+	 * ms - {@code BAG N/limit}, {@code BAG OVER LIMIT N/limit} above the limit (the core drops every new stack then), and why a bag at 80 %+
+	 * waits (the last unload did not bring it below - only kept items).
+	 */
+	private void bagLog(Player me, long now)
+	{
+		if (!dbg() || ((now - _lastBagLog) < BAG_LOG_MS))
+		{
+			return;
+		}
+		_lastBagLog = now;
+		final int stacks = AiBag.stacks(me);
+		final int limit = me.getInventoryLimit();
+		dbg("WH", "BAG " + stacks + "/" + limit);
+		if (stacks > limit)
+		{
+			dbg("WH", "BAG OVER LIMIT " + stacks + "/" + limit);
+		}
+		if (AiBag.mustUnload(stacks, limit) && (now < _fullIgnoredUntil))
+		{
+			dbg("WH", "BAG unload waits " + (((_fullIgnoredUntil - now) / 60_000) + 1) + " min more: the last trip did not bring the bag below " + AiBag.UNLOAD_PCT + "% (" + stacks + "/" + limit + ", the rest is kept)");
+		}
+	}
+
+	/** Core 01.12c: the unload of this trip (a bag at 80 %+ at its start, or anything sold / stored) and what nobody took. */
+	private void unloadLog(Player me)
+	{
+		final int limit = me.getInventoryLimit();
+		if (!dbg() || (!AiBag.mustUnload(_bagStart, limit) && ((_soldStacks + _storedStacks) == 0)))
+		{
+			return;
+		}
+		final int stacks = AiBag.stacks(me);
+		final int market = AiSocial.sortBag(me, AiSocial.profile(me), _wish.items()).get(AiBrain.Use.TRADE).size();
+		dbg("WH", "BAG unloaded: " + _bagStart + " -> " + stacks + " stacks (sold " + _soldStacks + ", stored " + _storedStacks + ", market " + market + ", kept " + (stacks - market) + ")");
+		final List<Item> stuck = AiSocial.stuckInBag(me, _wish.items());
+		if (!stuck.isEmpty())
+		{
+			dbg("WH", "BAG kept, nobody takes it (no merchant, no warehouse slot): " + stuck.size() + " stack(s) - " + stuck.stream().limit(8).map(it -> it.getTemplate().getName() + " x" + it.getCount()).toList());
+		}
+	}
+
 	private static String describe(Map<Integer, Integer> items)
 	{
 		final List<String> names = new ArrayList<>();
@@ -1089,6 +1152,30 @@ final class AiTrip
 			nextStep();
 			return;
 		}
+		// Core 01.12c (bug report 01.12 #1): the list needs more new bag slots than the bag has after the junk is sold - the warehouse first
+		// (AiSocial.makeRoom), then the merchant; no keeper to reach - the purchases without a slot wait (AiBag.roomFor in buyFromNpc).
+		if (!_roomTried)
+		{
+			final int need = AiBag.newSlots(me, _toBuy);
+			final Npc keeper = need > (AiBag.freeSlots(me) + _trip.sellJunk()) ? find(me, Npc::isWarehouse) : null;
+			if ((keeper != null) && !walkTo(me, keeper))
+			{
+				return; // On the way (an unreachable keeper is not found again).
+			}
+			_roomTried = true;
+			if (keeper != null)
+			{
+				final int before = AiBag.stacks(me);
+				final int free = AiSocial.makeRoom(me, keeper, need, _wish.items(), _toBuy.keySet());
+				_storedStacks += Math.max(0, before - AiBag.stacks(me));
+				if (dbg())
+				{
+					dbg("WH", "SHOP: the list needs " + need + " new slot(s), the bag has " + free + " free after the warehouse");
+				}
+				_stepStarted = System.currentTimeMillis();
+				return;
+			}
+		}
 		if (!walkTo(me, target))
 		{
 			return;
@@ -1100,6 +1187,7 @@ final class AiTrip
 		int sold = 0;
 		if (target instanceof Merchant)
 		{
+			final int before = AiBag.stacks(me);
 			for (Item item : AiSocial.junk(me, AiSocial.profile(me)))
 			{
 				if (!_trip.giran() || !AiSocial.canCrystallize(item)) // Going to Giran: D/C junk becomes crystals for shots.
@@ -1107,6 +1195,7 @@ final class AiTrip
 					sold += AiSocial.sellToNpc(me, item, target);
 				}
 			}
+			_soldStacks += Math.max(0, before - AiBag.stacks(me)); // Core 01.12c: for the unload line of the trip.
 		}
 		final int npcId = target.getId();
 		for (Map.Entry<Integer, Integer> e : new ArrayList<>(_toBuy.entrySet()))
@@ -1523,7 +1612,7 @@ final class AiTrip
 			final int lack = e.getValue() - me.getInventory().getInventoryItemCount(e.getKey(), -1, false);
 			if (lack > 0)
 			{
-				AiSocial.withdraw(me, e.getKey(), lack, keeper);
+				AiSocial.withdraw(me, e.getKey(), lack, keeper, true); // Core 01.12c: crafted on this trip - a free slot is enough.
 			}
 		}
 		int fees = 0;
@@ -1715,7 +1804,7 @@ final class AiTrip
 					final int lack = ing[1] - me.getInventory().getInventoryItemCount(ing[0], -1, false);
 					if ((lack > 0) && !_goalBuy.containsKey(ing[0]))
 					{
-						AiSocial.withdraw(me, ing[0], lack, keeper);
+						AiSocial.withdraw(me, ing[0], lack, keeper, true); // Core 01.12c: the goal is crafted on this trip.
 					}
 				}
 				long cost = AiSocial.craftFee(me, r);

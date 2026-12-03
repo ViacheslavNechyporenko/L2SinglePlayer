@@ -264,7 +264,7 @@ public class LiveServer extends Script
 			sb.append("Choose your new profession:<br>");
 			for (PlayerClass next : current.getNextClasses())
 			{
-				sb.append("<button value=\"").append(className(next.getId())).append("\" action=\"bypass -h Script LiveServer class ").append(next.getId()).append("\" width=200 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"><br1>");
+				sb.append("<button value=\"").append(className(next.getId())).append("\" action=\"bypass -h Script LiveServer class ").append(next.getId()).append("\"").append(face(className(next.getId()))).append("><br1>");
 			}
 		}
 		return page("Class Manager", sb.toString());
@@ -320,6 +320,28 @@ public class LiveServer extends Script
 		player.sendSkillList();
 		player.sendPacket(new PlaySound("ItemSound.quest_fanfare_2"));
 		return classPage(player, "Congratulations, you are now " + className(classId) + "!");
+	}
+
+	/**
+	 * Core 30.11b: a button in the size its texture is drawn in (the client never stretches it) - by the length of the label.
+	 * The sizes are measured in the client's L2UI_CH3.utx; the same rule as AiPanel.face of the bot module.
+	 */
+	private static String face(String label)
+	{
+		final int letters = label == null ? 0 : label.trim().length();
+		if (letters <= 3)
+		{
+			return " width=49 height=23 back=\"L2UI_ch3.smallbutton1_over\" fore=\"L2UI_ch3.smallbutton1\"";
+		}
+		if (letters <= 10)
+		{
+			return " width=66 height=21 back=\"L2UI_ch3.smallbutton2_over\" fore=\"L2UI_ch3.smallbutton2\"";
+		}
+		if (letters <= 15)
+		{
+			return " width=96 height=23 back=\"L2UI_ch3.bigbutton_over\" fore=\"L2UI_ch3.bigbutton\"";
+		}
+		return " width=136 height=23 back=\"L2UI_ch3.bigbutton3_over\" fore=\"L2UI_ch3.bigbutton3\"";
 	}
 
 	private static String className(int classId)

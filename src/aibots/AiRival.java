@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
@@ -76,6 +77,11 @@ final class AiRival
 		final int z;
 		final long started = System.currentTimeMillis();
 		volatile boolean over;
+		/** Core 30.11: the deaths of each side in this fight (a fight nobody won - the side with more of them leaves). */
+		final AtomicInteger deathsA = new AtomicInteger();
+		final AtomicInteger deathsB = new AtomicInteger();
+		/** Core 30.11: a fight of revenge - its losers below Lv 70 / A-grade get no round of their own. */
+		volatile boolean revenge;
 
 		Feud(Set<String> a, Set<String> b, AiData.Zone zone, int x, int y, int z)
 		{
@@ -274,6 +280,15 @@ final class AiRival
 		{
 			return;
 		}
+		if (AiConflict.yields(_bot, killer))
+		{
+			return; // Core 30.11 (user quiz 30.11): gave way to that side - no new dispute with it.
+		}
+		if (!AiConflict.freeSide(me) && AiConflict.tired(_bot, killer))
+		{
+			AiConflict.wearOut(me, killer, "спор с " + killer.getName() + " за место тянется слишком долго");
+			return;
+		}
 		final long now = System.currentTimeMillis();
 		final String side = sideKey(killer);
 		if (side.equals(_warned) && ((now - _warnedAt) < HUMAN_WARN_MS))
@@ -383,10 +398,11 @@ final class AiRival
 		final int mine = me.isInParty() ? me.getParty().getMemberCount() : 1;
 		final int theirs = warner.isInParty() ? warner.getParty().getMemberCount() : 1;
 		final double courage = (t.bravery() * 0.6) + (t.aggression() * 0.3) + (("ORC".equals(_bot.getPersona().race()) ? t.honor() : 0) * 0.3) + ((mine - theirs) * 0.12) + ((me.getLevel() - warner.getLevel()) * 0.04);
-		final boolean leaves = courage < 0.45;
+		final boolean gaveWay = AiConflict.yields(_bot, warner); // Core 30.11: already gave way to that side - no fight over it again.
+		final boolean leaves = (courage < 0.45) || gaveWay;
 		if (dbg())
 		{
-			dbg("WARNED by " + warner.getName() + " (we " + mine + ", they " + theirs + "): courage " + String.format("%.2f", courage) + (leaves ? " -> LEAVES the place for an hour" : " -> REFUSES"));
+			dbg("WARNED by " + warner.getName() + " (we " + mine + ", they " + theirs + "): courage " + String.format("%.2f", courage) + (gaveWay ? ", gave way to them before" : "") + (leaves ? " -> LEAVES the place for an hour" : " -> REFUSES"));
 		}
 		if (leaves)
 		{
@@ -425,11 +441,19 @@ final class AiRival
 	 */
 	void attack(Player me, Player target, String why)
 	{
+		attack(me, target, why, false);
+	}
+
+	private void attack(Player me, Player target, String why, boolean revenge)
+	{
 		final AiData.Zone zone = _bot.getHunt().currentZone();
 		final Feud f = new Feud(ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(), zone, me.getX(), me.getY(), me.getZ());
+		f.revenge = revenge;
 		f.a.addAll(sideOf(me));
 		f.b.addAll(sideOf(target));
 		f.b.removeAll(f.a);
+		AiConflict.feudStarted(f.a, target); // Core 30.11: the clock of the conflict of both sides.
+		AiConflict.feudStarted(f.b, me);
 		for (String n : f.a)
 		{
 			FEUDS.put(n, f);
@@ -510,9 +534,14 @@ final class AiRival
 			}
 		}
 		final Feud f = feudOf(me);
-		if ((f != null) && ((now - f.started) > FEUD_MAX_MS))
+		if ((f != null) && ((now - f.started) > FEUD_MAX_MS) && end(f, null))
 		{
-			end(f, null);
+			// Core 30.11 (user quiz 30.11): nobody won - the side with more deaths leaves; equal - a truce, both stay.
+			if (dbg())
+			{
+				dbg("FIGHT OVER THE PLACE timed out: deaths " + f.deathsA.get() + " (" + f.a + ") vs " + f.deathsB.get() + " (" + f.b + ")");
+			}
+			AiConflict.feudTimedOut(f.a, f.b, f.deathsA.get(), f.deathsB.get());
 		}
 		final Loss loss = _loss;
 		if ((loss != null) && !me.isDead() && ((now - loss.at()) > 5000))
@@ -535,8 +564,12 @@ final class AiRival
 					if ((e != null) && !e.isDead() && !e.isInsideZone(ZoneId.PEACE) && (me.calculateDistance3D(e) <= SEE_RANGE) && ((e.getLevel() - me.getLevel()) < LEVEL_GAP))
 					{
 						_revengeOn = null;
+						if (AiConflict.yields(_bot, e))
+						{
+							break; // Core 30.11: gave way to that side meanwhile - the revenge is off.
+						}
 						say(me, pick(e.getName() + ", мы вернулись. Теперь за всё ответишь!", "Помнишь нас, " + e.getName() + "? Расплата пришла!", "Должок за прошлый бой, " + e.getName() + "!"));
-						attack(me, e, "месть за проигранный бой");
+						attack(me, e, "месть за проигранный бой", true);
 						break;
 					}
 				}
@@ -560,6 +593,7 @@ final class AiRival
 			return;
 		}
 		final Set<String> side = f.sideOf(victim.getName());
+		(side == f.a ? f.deathsA : f.deathsB).incrementAndGet(); // Core 30.11: the count of the fight.
 		for (String n : side)
 		{
 			final Player p = World.getPlayer(n);
@@ -571,12 +605,15 @@ final class AiRival
 		end(f, side);
 	}
 
-	/** The fight is over; {@code losers} = the side that fell ({@code null}: nobody won - time out). */
-	private static synchronized void end(Feud f, Set<String> losers)
+	/**
+	 * The fight is over; {@code losers} = the side that fell ({@code null}: nobody won - time out).
+	 * @return {@code true} if this call ended it
+	 */
+	private static synchronized boolean end(Feud f, Set<String> losers)
 	{
 		if (f.over)
 		{
-			return;
+			return false;
 		}
 		f.over = true;
 		for (String n : f.a)
@@ -589,7 +626,7 @@ final class AiRival
 		}
 		if (losers == null)
 		{
-			return;
+			return true;
 		}
 		final Set<String> winners = losers == f.a ? f.b : f.a;
 		for (String n : winners)
@@ -609,6 +646,7 @@ final class AiRival
 				b.getRival()._loss = new Loss(f, winners, System.currentTimeMillis());
 			}
 		}
+		return true;
 	}
 
 	// ---------------------------------------------------------------- after a lost fight: the vote
@@ -622,6 +660,26 @@ final class AiRival
 			return; // The leader holds the vote for the party.
 		}
 		final AiData.Zone zone = loss.feud().zone;
+		// Core 30.11 (user quiz 30.11; bug report 29.11 item 5): below Lv 70 / A-grade (a party - by its weakest) one round of revenge
+		// at most, and none after 2 deaths from that side in half an hour or 20 minutes of the conflict - the place is left for an hour.
+		final Player winner = AiConflict.anyOnline(loss.winners());
+		if ((winner != null) && !AiConflict.freeSide(me) && (loss.feud().revenge || AiConflict.done(me, winner)))
+		{
+			if (dbg())
+			{
+				dbg("LOST the fight over " + (zone == null ? "the place" : zone.name()) + " - not worth going on (" + (loss.feud().revenge ? "the revenge is lost too" : "too many deaths or too long") + "): no vote, leaves for an hour");
+			}
+			if (party)
+			{
+				AiSocial.say(me, ChatType.PARTY, pick("Хватит. Здесь мы только теряем время - уходим качаться в другое место.", "Довольно. Эта вражда нас не кормит - идём туда, где можно расти.", "Отступаем. Вернёмся, когда окрепнем."));
+			}
+			if (zone != null)
+			{
+				_bot.getHunt().avoidPlace(zone.id(), System.currentTimeMillis() + LOSER_AWAY_MS, "проиграли бой за это место, продолжать невыгодно");
+			}
+			AiConflict.giveWaySide(me, winner, "проиграли бой за место, продолжать невыгодно");
+			return;
+		}
 		if (!party)
 		{
 			final boolean revenge = Rnd.nextDouble() < revengeWill(_bot, loss.winners());
@@ -721,6 +779,13 @@ final class AiRival
 			_bot.getHunt().revengeAt(f.zone, f.x, f.y, f.z, _revengeUntil);
 		}
 		_bot.event("pvp", "возвращаюсь отомстить " + String.join(", ", loss.winners()));
+	}
+
+	/** Core 30.11: the revenge is called off (AiConflict - the bot gave way to that side). */
+	void dropRevenge()
+	{
+		_revengeOn = null;
+		_revengeUntil = 0;
 	}
 
 	private void leavePlace(AiData.Zone zone, String why)

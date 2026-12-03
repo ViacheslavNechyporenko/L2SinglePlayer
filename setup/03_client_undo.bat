@@ -9,6 +9,11 @@ if %errorlevel% neq 0 (
   exit /b
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp003_client.ps1" -Remove
-echo.
-echo ==== FINISHED. Tell Claude "gotovo". ====
+if errorlevel 1 (
+  echo.
+  echo ==== FAILED - the reason is at the end of setup\logs\03_client.log ====
+) else (
+  echo.
+  echo ==== FINISHED. Tell Claude "gotovo". ====
+)
 pause

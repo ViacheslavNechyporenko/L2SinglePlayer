@@ -134,4 +134,5 @@ try {
   }
 } catch {
   Log "`nSETUP 13 FAILED: $($_.Exception.Message)"
+  exit 1
 }

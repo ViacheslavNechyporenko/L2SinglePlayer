@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.item.ItemTemplate;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
@@ -131,6 +132,209 @@ final class AiBag
 	static int freeSlots(Player p)
 	{
 		return p.getInventoryLimit() - p.getInventory().getNonQuestSize();
+	}
+
+	// ---------------------------------------------------------------- Core 01.12c: a free slot before every item the module gives
+
+	/**
+	 * Core 01.12c (bug report 01.12 #1, "the bots throw the loot on the ground"): the share of the bag's slots (%) from which the bag is
+	 * unloaded now - the town trip does not wait for the hourly pause (AiTrip), the outgrown gear does not wait for its Market lot in it.
+	 */
+	static final int UNLOAD_PCT = 80;
+
+	/**
+	 * The stacks the core counts against the bag's limit (PlayerInventory#getNonQuestSize - every stack of the bag, the worn ones too;
+	 * PlayerInventory#validateCapacity: stacks + new slots <= Player#getInventoryLimit).
+	 */
+	static int stacks(Player p)
+	{
+		return p.getInventory().getNonQuestSize();
+	}
+
+	/** Core 01.12c: the bag holds {@value #UNLOAD_PCT} % of its slots or more. */
+	static boolean mustUnload(int stacks, int limit)
+	{
+		return (stacks * 100L) >= ((long) limit * UNLOAD_PCT);
+	}
+
+	/**
+	 * Core 01.12c: the bag's unload goes now (no hourly pause of own trips) - {@link #mustUnload}, unless the last trip could not bring the
+	 * bag below it (only kept items) and its retry time ({@code retryUntil}, AiTrip FULL_RETRY_MS after that trip) is not over yet.
+	 */
+	static boolean unloadNow(int stacks, int limit, long now, long retryUntil)
+	{
+		return mustUnload(stacks, limit) && (now >= retryUntil);
+	}
+
+	/**
+	 * Core 01.12c: the new slots an item takes in the bag - a stackable one already there none (the core adds to its stack and never drops
+	 * it, Player#addItem: lastChange MODIFIED), a new stack one, a not stackable item one a piece.
+	 */
+	static int newSlots(boolean stackable, boolean inBag, int count)
+	{
+		if (stackable)
+		{
+			return inBag ? 0 : 1;
+		}
+		return Math.max(1, count);
+	}
+
+	/**
+	 * Core 01.12c: the item fits without the core dropping it - Player#addItem drops a new stack / a not stackable item when the bag has more
+	 * stacks than its limit after the add (PlayerInventory#validateCapacity(0, ...)). {@code freed} - the stacks the same operation takes out of
+	 * the bag first (the item crystallized, the coupon exchanged, the crop sold).
+	 */
+	static boolean roomFor(int newSlots, int stacks, int limit, int freed)
+	{
+		return (newSlots == 0) || (((stacks - freed) + newSlots) <= limit);
+	}
+
+	/** The new slots {@code count} of the item take in this bag now. */
+	static int newSlots(Player p, int itemId, int count)
+	{
+		final ItemTemplate t = ItemData.getInstance().getTemplate(itemId);
+		final boolean stackable = (t != null) && t.isStackable();
+		return newSlots(stackable, stackable && (p.getInventory().getItemByItemId(itemId) != null), count);
+	}
+
+	/** The new slots a list of items (item id -> count) takes in this bag now. */
+	static int newSlots(Player p, Map<Integer, Integer> items)
+	{
+		int n = 0;
+		for (Map.Entry<Integer, Integer> e : items.entrySet())
+		{
+			n += newSlots(p, e.getKey(), e.getValue());
+		}
+		return n;
+	}
+
+	/** Core 01.12c: one more of the item fits the bag now. */
+	static boolean roomFor(Player p, int itemId)
+	{
+		return roomFor(p, itemId, 1, 0, null);
+	}
+
+	/**
+	 * Core 01.12c: {@code count} of the item fit the bag now ({@code freed} stacks taken out by the same operation first). No room and
+	 * {@code what} given - the debug line of the postponed item.
+	 */
+	static boolean roomFor(Player p, int itemId, int count, int freed, String what)
+	{
+		final int stacks = stacks(p);
+		final int limit = p.getInventoryLimit();
+		if (roomFor(newSlots(p, itemId, count), stacks, limit, freed))
+		{
+			return true;
+		}
+		if ((what != null) && AiDebugLog.on(p.getName()))
+		{
+			final ItemTemplate t = ItemData.getInstance().getTemplate(itemId);
+			AiDebugLog.log(p.getName(), "WH", "BAG no slot for " + (t == null ? "item " + itemId : t.getName()) + " (" + what + ") - postponed, bag " + stacks + "/" + limit);
+		}
+		return false;
+	}
+
+	/**
+	 * Core 01.12c: an item out of the warehouse (ItemContainer#transferItem never drops, it fills the bag over its limit - every later new
+	 * stack is dropped then). What is spent at once on this trip (the craft's materials, the adena) needs a real slot only; anything else is
+	 * not taken when the bag would hold {@value #UNLOAD_PCT} % of its slots after it.
+	 */
+	static boolean roomToTake(int newSlots, int stacks, int limit, boolean spendNow)
+	{
+		if (newSlots == 0)
+		{
+			return true;
+		}
+		return roomFor(newSlots, stacks, limit, 0) && (spendNow || !mustUnload(stacks + newSlots, limit));
+	}
+
+	/** Core 01.12c: {@link #roomToTake} for this bag; no room - the debug line of the postponed withdrawal. */
+	static boolean roomToTake(Player p, int itemId, int count, boolean spendNow)
+	{
+		final int stacks = stacks(p);
+		final int limit = p.getInventoryLimit();
+		if (roomToTake(newSlots(p, itemId, count), stacks, limit, spendNow))
+		{
+			return true;
+		}
+		if (AiDebugLog.on(p.getName()))
+		{
+			final ItemTemplate t = ItemData.getInstance().getTemplate(itemId);
+			AiDebugLog.log(p.getName(), "WH", "BAG no slot for " + (t == null ? "item " + itemId : t.getName()) + " (warehouse withdrawal" + (spendNow ? ", spent at once" : ", kept under " + UNLOAD_PCT + "%") + ") - postponed, bag " + stacks + "/" + limit);
+		}
+		return false;
+	}
+
+	/** Core 01.12c: all the items (item id -> count) fit the bag together; no room - one debug line of the postponed items. */
+	static boolean roomForAll(Player p, Map<Integer, Integer> items, String what)
+	{
+		final int stacks = stacks(p);
+		final int limit = p.getInventoryLimit();
+		final int need = newSlots(p, items);
+		if (roomFor(need, stacks, limit, 0))
+		{
+			return true;
+		}
+		if (AiDebugLog.on(p.getName()))
+		{
+			final List<String> names = new ArrayList<>();
+			for (int id : items.keySet())
+			{
+				final ItemTemplate t = ItemData.getInstance().getTemplate(id);
+				names.add(t == null ? "item " + id : t.getName());
+			}
+			AiDebugLog.log(p.getName(), "WH", "BAG no slot for " + String.join(", ", names) + " (" + what + ", " + need + " new slots) - postponed, bag " + stacks + "/" + limit);
+		}
+		return false;
+	}
+
+	/**
+	 * Core 01.12c: outgrown gear waits in the bag for its Market lot (AiBazaarBot.holdForMarket) only while the bag has room
+	 * ({@link #ROOM_HOLD} free slots, or its lot is up) and is not to be unloaded ({@link #mustUnload}) - then it goes to the merchant.
+	 */
+	static boolean mayHold(boolean roomy, boolean listed, boolean unloading)
+	{
+		return !unloading && (roomy || listed);
+	}
+
+	/**
+	 * Core 01.12c (the user's quiz 01.12, bug #1: "junk to the merchant, resources and the good ones to the warehouse; the warehouse full -
+	 * the cheap ones to the merchant, the good ones to the Market; what nobody takes stays"): where an item of the bag goes when the bag is
+	 * unloaded (AiSocial.sortBag, the town trip's SHOP and WAREHOUSE_IN steps):
+	 * <ul>
+	 * <li>SELL - the merchant; one it will not buy - the warehouse while it has a slot for it, else it stays (Core 08.11);</li>
+	 * <li>STORE - a cheap part / recipe (AiBrain.cheapGood) the merchant once the warehouse is (nearly) full (Core 16.11); the rest the
+	 * warehouse while it has a slot for it, else it stays;</li>
+	 * <li>TRADE - the warehouse while it has a slot, else it stays in the bag for the Market (AiBazaarBot lists the bag's TRADE gear);</li>
+	 * <li>KEEP - stays.</li>
+	 * </ul>
+	 * @param sellable a merchant buys it (not a quest item, sellable)
+	 * @param depositable the warehouse takes it
+	 * @param whRoom the warehouse has a slot for it (it adds to a stack there, or a free slot is left after this pass's other items)
+	 * @param whFull the warehouse is nearly full (AiSocial WH_FREE_SLOTS) - for a new stack of it
+	 * @param cheap AiBrain.cheapGood
+	 */
+	static AiBrain.Use unloadTo(AiBrain.Use use, boolean sellable, boolean depositable, boolean whRoom, boolean whFull, boolean cheap)
+	{
+		switch (use)
+		{
+			case SELL:
+			{
+				return sellable ? AiBrain.Use.SELL : (depositable && whRoom) ? AiBrain.Use.STORE : AiBrain.Use.KEEP;
+			}
+			case STORE:
+			{
+				if (cheap && whFull && sellable)
+				{
+					return AiBrain.Use.SELL;
+				}
+				return depositable && whRoom ? AiBrain.Use.STORE : AiBrain.Use.KEEP;
+			}
+			default:
+			{
+				return use;
+			}
+		}
 	}
 
 	static boolean isLifeStone(int itemId)

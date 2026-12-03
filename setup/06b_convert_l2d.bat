@@ -20,6 +20,11 @@ if errorlevel 1 (
 )
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp006_geodata.ps1"
-echo.
-echo ==== FINISHED. Restart the server (close both windows, run start_server.bat), then tell Claude "gotovo". ====
+if errorlevel 1 (
+  echo.
+  echo ==== FAILED - the reason is at the end of setup\logs\06_geodata.log ====
+) else (
+  echo.
+  echo ==== FINISHED. Restart the server - close both windows, run start_server.bat - then tell Claude "gotovo". ====
+)
 pause

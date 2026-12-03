@@ -994,7 +994,8 @@ public final class AiSocial
 			}
 			return new CraftResult(false, false, "Not enough: " + missing + ".");
 		}
-		if (!player.getInventory().validateCapacityByItemId(recipe.product()) || !player.getInventory().validateWeight(0))
+		// Core 01.12c: a real free slot (validateCapacityByItemId let a stack in over the limit - the core then drops it).
+		if (!AiBag.roomFor(player, recipe.product(), recipe.count(), 0, "craft " + recipe.name()) || !player.getInventory().validateWeight(0))
 		{
 			if (dbg(player))
 			{
@@ -1065,6 +1066,10 @@ public final class AiSocial
 		final int crystalId = item.getTemplate().getCrystalItemId();
 		final int crystals = item.getCrystalCount();
 		final String name = item.getTemplate().getName();
+		if (!AiBag.roomFor(player, crystalId, crystals, 1, "crystals of " + name))
+		{
+			return new CraftResult(false, false, "Your inventory is full."); // Core 01.12c: a bag over its limit - the crystals would be dropped.
+		}
 		if (!player.destroyItem(ItemProcessType.CRAFT, item, npc, false) || !player.reduceAdena(ItemProcessType.FEE, fee, npc, false))
 		{
 			return new CraftResult(false, false, "Could not crystallize the item.");
@@ -1107,7 +1112,7 @@ public final class AiSocial
 		{
 			missing = "adena " + adena;
 		}
-		if ((missing == null) && !player.getInventory().validateCapacityByItemId(product))
+		if ((missing == null) && !AiBag.roomFor(player, product, 1, 1, "smith " + what)) // Core 01.12c: the main item goes out first.
 		{
 			missing = "a free inventory slot";
 		}
@@ -1217,7 +1222,7 @@ public final class AiSocial
 	public static boolean buyFromNpc(Player player, int itemId, int count, int unitPrice, WorldObject npc)
 	{
 		final long cost = (long) unitPrice * count;
-		if ((count <= 0) || (cost > player.getAdena()) || !player.getInventory().validateCapacityByItemId(itemId))
+		if ((count <= 0) || (cost > player.getAdena()) || !AiBag.roomFor(player, itemId, count, 0, "buy at " + (npc == null ? "-" : npc.getName()))) // Core 01.12c
 		{
 			if (dbg(player))
 			{
@@ -1298,7 +1303,8 @@ public final class AiSocial
 			return false;
 		}
 		final ItemTemplate t = ItemData.getInstance().getTemplate(productId);
-		if ((t == null) || !player.getInventory().validateCapacityByItemId(productId) || !player.getInventory().validateWeight(t.getWeight()))
+		// Core 01.12c: a real free slot; the last coupon of the stack frees its slot.
+		if ((t == null) || !AiBag.roomFor(player, productId, 1, player.getInventory().getInventoryItemCount(couponId, -1) == 1 ? 1 : 0, "coupon exchange") || !player.getInventory().validateWeight(t.getWeight()))
 		{
 			if (dbg(player))
 			{
@@ -1484,7 +1490,15 @@ public final class AiSocial
 	/** Sorts the bag (unequipped items) by what the bot does with them ({@link AiBrain#use}). */
 	public static Map<AiBrain.Use, List<Item>> sortBag(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish)
 	{
-		return sortBag(player, profile, wish, null);
+		return sortBag(player, profile, wish, null, null);
+	}
+
+	/** Core 01.12c: the bag's items nobody takes now - no merchant buys them, no warehouse slot is left for them (AiBag.unloadTo). */
+	public static List<Item> stuckInBag(Player player, java.util.Set<Integer> wish)
+	{
+		final List<Item> stuck = new ArrayList<>();
+		sortBag(player, profile(player), wish, null, stuck);
+		return stuck;
 	}
 
 	/**
@@ -1494,7 +1508,7 @@ public final class AiSocial
 	public static List<Item> marketGear(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish)
 	{
 		final List<Item> held = new ArrayList<>();
-		sortBag(player, profile, wish, held);
+		sortBag(player, profile, wish, held, null);
 		return held;
 	}
 
@@ -1505,7 +1519,7 @@ public final class AiSocial
 	public static List<Item> tradeGear(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish)
 	{
 		final List<Item> out = new ArrayList<>();
-		for (Item it : sortBag(player, profile, wish, null).get(AiBrain.Use.TRADE))
+		for (Item it : sortBag(player, profile, wish, null, null).get(AiBrain.Use.TRADE))
 		{
 			if (!it.isStackable() && it.isTradeable() && (AiData.getGear(it.getId()) != null))
 			{
@@ -1515,7 +1529,7 @@ public final class AiSocial
 		return out;
 	}
 
-	private static Map<AiBrain.Use, List<Item>> sortBag(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish, List<Item> heldOut)
+	private static Map<AiBrain.Use, List<Item>> sortBag(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish, List<Item> heldOut, List<Item> stuckOut)
 	{
 		final java.util.Set<Integer> listed = AiBazaar.listedObjects(player.getObjectId());
 		long heldWeight = 0;
@@ -1531,6 +1545,10 @@ public final class AiSocial
 		final boolean whFull = player.getWarehouse().getSize() >= (player.getWareHouseLimit() - WH_FREE_SLOTS); // Core 16.11
 		final AiBag.Context bagCtx = AiBag.context(player, profile, whFull); // Core 28.11b: what of the unknown items the bot keeps.
 		final boolean roomy = AiBag.freeSlots(player) >= AiBag.ROOM_HOLD;
+		// Core 01.12c (bug report 01.12 #1): a bag at 80 %+ of its slots holds no gear for the Market; the warehouse's free slots are used up
+		// by the new stacks this pass sends there (AiBag.unloadTo).
+		final boolean unloading = AiBag.mustUnload(AiBag.stacks(player), player.getInventoryLimit());
+		int whLeft = player.getWareHouseLimit() - player.getWarehouse().getSize();
 		for (Item item : player.getInventory().getItems())
 		{
 			if (item.isEquipped() || (item.getId() == 57))
@@ -1567,7 +1585,7 @@ public final class AiSocial
 			// Core 15.11g (user 15.11: "I don't see the bots selling the weapons, armor and jewelry they no longer use"): outgrown gear goes
 			// to the market first - kept in the bag while its lot is up (48 h) or it waits to be listed; then the merchant, as before.
 			// Core 28.11b: a piece not listed yet waits only while the bag has room (AiBag.ROOM_HOLD free slots).
-			if ((use == AiBrain.Use.SELL) && (g != null) && (roomy || listed.contains(item.getObjectId())) && AiBazaarBot.holdForMarket(player, item, listed, heldWeight))
+			if ((use == AiBrain.Use.SELL) && (g != null) && AiBag.mayHold(roomy, listed.contains(item.getObjectId()), unloading) && AiBazaarBot.holdForMarket(player, item, listed, heldWeight))
 			{
 				use = AiBrain.Use.KEEP;
 				heldWeight += (long) item.getTemplate().getWeight() * item.getCount();
@@ -1578,19 +1596,19 @@ public final class AiSocial
 			}
 			// Core 16.11 (user: parts / recipes / resources never to a merchant): only when the warehouse has no free slot for a new stack,
 			// the cheapest parts / recipes (below B, not top - AiBrain.cheapGood) go to the merchant instead of filling the bag.
-			if ((use == AiBrain.Use.STORE) && whFull && AiBrain.cheapGood(item.getId()) && (player.getWarehouse().getItemByItemId(item.getId()) == null))
-			{
-				use = AiBrain.Use.SELL;
-			}
 			// Core 08.11: what an NPC will not buy is not junk (08.11: Halys carried "junk 4" to the shop on every trip, sold 0) -
 			// it goes to the warehouse when the warehouse takes it, else it stays (and is reported when the bag is too heavy).
-			if ((use == AiBrain.Use.SELL) && (item.isQuestItem() || !item.isSellable()))
+			// Core 01.12c: both rules in AiBag.unloadTo, on the warehouse's slots left after this pass's other new stacks.
+			final boolean newWh = !item.isStackable() || (player.getWarehouse().getItemByItemId(item.getId()) == null);
+			final AiBrain.Use wanted = use;
+			use = AiBag.unloadTo(use, !item.isQuestItem() && item.isSellable(), item.isDepositable(true), !newWh || (whLeft > 0), newWh && (whLeft <= WH_FREE_SLOTS), AiBrain.cheapGood(item.getId()));
+			if (newWh && item.isDepositable(true) && (whLeft > 0) && ((use == AiBrain.Use.STORE) || (use == AiBrain.Use.TRADE)))
 			{
-				use = item.isDepositable(true) ? AiBrain.Use.STORE : AiBrain.Use.KEEP;
+				whLeft--;
 			}
-			else if ((use == AiBrain.Use.STORE) && !item.isDepositable(true))
+			if ((stuckOut != null) && (use == AiBrain.Use.KEEP) && ((wanted == AiBrain.Use.SELL) || (wanted == AiBrain.Use.STORE)))
 			{
-				use = AiBrain.Use.KEEP;
+				stuckOut.add(item);
 			}
 			result.get(use).add(item);
 		}
@@ -1678,7 +1696,8 @@ public final class AiSocial
 				tradeables++;
 			}
 		}
-		final boolean full = !player.isInventoryUnder80(false) || (player.getCurrentLoad() > (player.getMaxLoad() * 0.7));
+		// Core 01.12c: the slots by AiBag.mustUnload (80 % and more - before: more than 80 %, Player#isInventoryUnder80).
+		final boolean full = AiBag.mustUnload(AiBag.stacks(player), player.getInventoryLimit()) || (player.getCurrentLoad() > (player.getMaxLoad() * 0.7));
 		// Core 16.11e: the money the bot owes live players (paid for buffs it could not give) is not for its shopping.
 		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), bagCounts(player), wh, lastingScores(player, profile, null), weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), player.isSubClassActive() ? 0 : AiBrain.professionFund(player.getPlayerClass().level(), player.getLevel(), weaponGrade(player)), oreStock(player));
 	}
@@ -1691,6 +1710,7 @@ public final class AiSocial
 	public static int deposit(Player player, List<Item> items, Npc keeper)
 	{
 		int done = 0;
+		int noSlot = 0;
 		for (Item item : items)
 		{
 			if ((item == null) || !item.isDepositable(true) || (player.getInventory().getItemByObjectId(item.getObjectId()) == null))
@@ -1698,7 +1718,12 @@ public final class AiSocial
 				continue;
 			}
 			final boolean newSlot = !item.isStackable() || (player.getWarehouse().getItemByItemId(item.getId()) == null);
-			final String reason = newSlot && !player.getWarehouse().validateCapacity(1) ? "warehouse full" : player.getAdena() < WAREHOUSE_FEE_PER_ITEM ? "adena " + player.getAdena() + " < fee " + WAREHOUSE_FEE_PER_ITEM : null;
+			if (newSlot && !player.getWarehouse().validateCapacity(1))
+			{
+				noSlot++; // Core 01.12c: the warehouse is full - the next stacks may still add to its stacks (before: the deposit stopped here).
+				continue;
+			}
+			final String reason = player.getAdena() < WAREHOUSE_FEE_PER_ITEM ? "adena " + player.getAdena() + " < fee " + WAREHOUSE_FEE_PER_ITEM : null;
 			if ((reason != null) || !player.reduceAdena(ItemProcessType.FEE, WAREHOUSE_FEE_PER_ITEM, keeper, false))
 			{
 				if (dbg(player))
@@ -1723,7 +1748,7 @@ public final class AiSocial
 		}
 		if (dbg(player) && (done < items.size()))
 		{
-			dbg(player, "WH", "deposited " + done + "/" + items.size() + " (warehouse " + player.getWarehouse().getSize() + " stacks, adena " + player.getAdena() + ")");
+			dbg(player, "WH", "deposited " + done + "/" + items.size() + " (warehouse " + player.getWarehouse().getSize() + " stacks" + (noSlot > 0 ? ", full for " + noSlot + " new stack(s)" : "") + ", adena " + player.getAdena() + ")");
 		}
 		return done;
 	}
@@ -1891,6 +1916,15 @@ public final class AiSocial
 	/** Takes up to {@code count} of an item out of the warehouse. @return how many were taken */
 	public static int withdraw(Player player, int itemId, int count, Npc keeper)
 	{
+		return withdraw(player, itemId, count, keeper, itemId == 57); // Core 01.12c: the adena is spent at once.
+	}
+
+	/**
+	 * Core 01.12c (bug report 01.12 #1): {@code spendNow} - the items are spent on this trip (the craft's materials): a real free slot is
+	 * enough; anything else stays in the warehouse when the bag would reach 80 % of its slots (AiBag.roomToTake).
+	 */
+	public static int withdraw(Player player, int itemId, int count, Npc keeper, boolean spendNow)
+	{
 		int taken = 0;
 		for (Item item : new ArrayList<>(player.getWarehouse().getItems()))
 		{
@@ -1898,11 +1932,11 @@ public final class AiSocial
 			{
 				continue;
 			}
-			if (!player.getInventory().validateCapacityByItemId(itemId))
+			final int n = Math.min(item.getCount(), count - taken);
+			if (!AiBag.roomToTake(player, itemId, n, spendNow))
 			{
 				break;
 			}
-			final int n = Math.min(item.getCount(), count - taken);
 			if (player.getWarehouse().transferItem(ItemProcessType.TRANSFER, item.getObjectId(), n, player.getInventory(), player, keeper) != null)
 			{
 				taken += n;

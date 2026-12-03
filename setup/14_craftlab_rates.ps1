@@ -22,13 +22,14 @@ try {
   if ($running) { Log "WARNING: the Game server is running - the new values work after its restart." }
 
   if ($Undo) {
-    if (-not (Test-Path $Backup)) { Log "No backup in $Backup - nothing to put back."; return }
+    if (-not (Test-Path $Backup)) { Log "No backup in $Backup - nothing to put back."; Log "`nSETUP 14 UNDO FINISHED - nothing to put back."; return }
     foreach ($f in $files) {
       $b = Join-Path $Backup (Split-Path $f -Leaf)
       if (Test-Path $b) { Copy-Item $b $f -Force; Log "  restored $(Split-Path $f -Leaf)" } else { Log "  no backup of $(Split-Path $f -Leaf)" }
     }
     Remove-Item $Backup -Recurse -Force
     Log "Done: the normal rates are back (Premium off)."
+    Log "`nSETUP 14 UNDO FINISHED - start the server."
     return
   }
 
@@ -67,8 +68,11 @@ try {
   Log ""
   Log "Done. Start the server, then in the game: //aibot craftlab start (or Alt+B -> Lab -> Start lab)."
   Log "After the test: //aibot craftlab end confirm, stop the server, setup\14_craftlab_rates_undo.bat."
+  Log "`nSETUP 14 FINISHED - start the server."
 }
 catch {
   Log "ERROR: $($_.Exception.Message)"
+  # 02.12 (quiz): the end line the wizard reads, after the old ERROR line.
+  if ($Undo) { Log "`nSETUP 14 UNDO FAILED: $($_.Exception.Message)" } else { Log "`nSETUP 14 FAILED: $($_.Exception.Message)" }
   exit 1
 }
