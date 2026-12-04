@@ -24,12 +24,18 @@
 ```
 L2_Bot_Build/
 ├── CLAUDE.md                     правила работы
+├── VERSION                       номер выпуска ГГГГ.ММ.ДД[.N] (04.12, ADR-0025): пишет только GitHub — после каждого push в dev коммит
+│                                 «version: N» (.github\workflows\version.yml); руками не трогать
+├── .gitattributes                концы строк (04.12, ADR-0024): в репо LF, на диске и в ZIP — CRLF; бинарные — binary
+├── .github/                      CODEOWNERS (автор репо); workflows\version.yml — подъём VERSION на push в dev (windows-latest, tools\version_bump.ps1 -Push)
 ├── start_server.bat              запуск Login + Game (создаётся setup\02)
 ├── docs/
 │   ├── ARCHITECTURE.md           этот файл (меняется редко)
 │   ├── STATUS.md                 прогресс, задачи, проверенные API, решения (меняется каждую сессию)
 │   └── market_mockup.html        Core 15.11f: кликабельный макет нового Рынка (Alt+B); в игре сделан по нему в Core 15.11g
 ├── setup/                        скрипты установки NN_*.bat/.ps1 (запускает пользователь) + logs/
+│   ├── 00_version.ps1            номер VERSION (подключается точкой; 04.12, ADR-0025): разбор первой строки, сравнение четвёркой целых,
+│   │                             следующий номер (сегодня или та же дата с .N), номер из коммита (present / missing / bad / unknown)
 │   ├── 00_wizard.bat / .ps1      мастер установки (окно WinForms, ru / en; до 02.12 — 20_wizard); тексты — 00_wizard_text.json
 │   ├── 00_wizard_steps.ps1       состояние ПК и шаги мастера (подключается точкой; ADR-0004, ADR-0009)
 │   ├── 09_build_record.ps1       запись сборки шага 09 (подключается точкой шагом 09 и мастером; ADR-0016): входы сборки (src\, kb\*.json,
@@ -45,7 +51,11 @@ L2_Bot_Build/
 │   └── logs/                     логи шагов; 23_update_before.txt (точка отката), 23_update_pending.txt (незаконченная операция),
 │                                 23_update.lock и 09_build_bots.lock (замки шагов 23 и 09)
 ├── backup/                       update_<время>\ и undo_<время>\ шага 23: tx.txt, manifest.txt, files\, aside\, aibots_data\ (не в git; чистит пользователь)
-├── tools/                        переносные JDK 27 и Ant (не в git, не трогаем руками)
+├── tools/                        переносные JDK 27 и Ant (не в git, не трогаем руками); харнессы *_test (в git)
+│   ├── version_bump.ps1          подъём VERSION для GitHub (04.12, ADR-0025, CLAUDE.md 8): база — наибольший номер dev до push и сейчас, следующий
+│   │                             номер (дата UTC), коммит «version: N» без рабочего дерева, push без force с повтором; без -Push — сухой прогон
+│   └── setup_test/VersionTest.ps1  номер VERSION: разбор, сравнение, следующий номер; помощник на временных git-репо; version.yml по тексту
+│                                   с порчами; ветка не меняет VERSION
 ├── L2J_Mobius/                   sparse-клон Mobius: ТОЛЬКО L2J_Mobius_CT_0_Interlude/
 │   ├── L2J_Mobius_CT_0_Interlude/
 │   │   ├── java/org/l2jmobius/gameserver/aibots/   КОПИЯ нашего модуля (кладёт setup\09 из src\aibots\, руками не править)
@@ -2994,3 +3004,90 @@ PARTY: «declined X: the old feud of the races (1 in 6)»; java0.log: «AiBotMan
 `tools\party_prof_test\PartyProfTest.java`. Изменены: AiSiegeSmith, AiSiegeDebug, AiBotManager (`deleteBot`, `onPartyInvite`), AiBag, AiSocial (`sortBag`), AiHunt (`loot`,
 `workLevel`), AiReflex (спойл), AiMap, `web\index.html`, `map.js`, `map.css`, AiQuest, AiBrain, AiTactics, AiGroup, AiRaid, AiChronicle, AiPersona, `kb\tools\gen_gmshop.py`,
 `kb\gear.json`, `50100-2.htm`, `50100-3.htm`, `setup\09_build_bots.ps1` (H15), `setup\10_server_rules.ps1` (раздел 13), `tools\bag_test\BagRoomTest.java`.
+
+## 18zz. Core 04.12: проклятое оружие, красные у стражи и сброс кармы, бои за место раундами со сбором своих, пет, SoE не под мобом, бег, закрытые квесты профы (2026-12-04, разбор прогона 03.12 → 04.12 и квиз, 5 раундов)
+
+Повод: разбор прогона 03.12 → 04.12 (проект `claude/run_2026-12-04.md`) и квиз владельца 04.12 («Журнал решений»). Было: долг возврата другу снимался в начале
+встречи; 14 из 22 квестов 2-й профы закрыты для всех (`stalledToAll`), их всё равно брали; 306 из 837 паник стояли до смерти; Akamanah «удалён» дропом с ПК через
+30 мин; красный без дороги к мобам (остров, дороги в обход городов) — часами; бой за место: 1 смерть — уход на час, голосование о мести.
+
+**Проклятое оружие** (`AiCursed`, тело: `CursedWeaponsManager` / `CursedWeapon` — геттеры, `World`, `Item`, `Player#doPickupItem`; бой — `AiCombat.engage`, путь —
+`AiMove` / `AiJourney`). `tick` из `AiBot.tick` после бега от мобов (не в своём бою): раз в 30 с `dispatch`; держатель — `holderTick`; иначе `pickupTick`, `hunterTick`.
+- Держатель: ближайший игрок в `HOLDER_RANGE` 3 000 (не мёртв, не в мирной зоне, не олимпиада, не невидимый ГМ, не `AiCombat.own`, не `isFriendOf`) — `engage`; никого —
+  охота как обычно. `AiCombat.white(me, foe)` = false у держателя (ядро: `onKillUpdatePvPKarma` → `increaseKills`, кармы нет) — `whiteStop` его не останавливает.
+  Карма держателя — оружия: `AiBot.karmaClock` и `AiHunt.guardTick` его не трогают.
+- Волна (`wave`): держатель — бот или живой; подходящие — боты в игре, свободные (`free`: не держатель, не SoE, не осада / РБ / фестиваль / встреча / олимпиада / ивент),
+  не его сторона, `strongEnough` (уровень ≥ держателя − `HUNTER_LEVEL_GAP` 5), без заказа. `waveSize` = ⌈25 %⌉ (≥ 1); группы — пати целиком или одиночка, желание
+  группы — максимум `wish` (0,4 смелость + 0,4 агрессия + 0,2 жадность) + случайное до 0,2; берутся по убыванию, пока не набрано. Заказ `Order(weaponId, holder, until)`,
+  `huntMs` 15–30 мин случайно на группу. `waveDue`: следующая волна — через `WAVE_GAP_MS` 45 мин, новый держатель — через 15.
+- Охотник (`hunterTick`): держатель мёртв / не в игре / сменился на своего / время вышло — заказ снят, `getMove().reset()`; в `FIGHT_RANGE` 2 000 — `engage`; до 6 000 —
+  `bot.go`; дальше — `AiJourney.toPoint` (ГК, SoE), путь не найден — заказ снят. `hunting(bot)` — для чужих проверок занятости (`AiFeudMuster.free`).
+- Меч на земле (`pickupTick`): `isDropped && !isActivated`, бот в `PICKUP_RANGE` 2 500 и ближайший свободный бот к предмету (`nearestFree`) — идёт и `doPickupItem`; ядро
+  активирует (`addItem` → `activate`), бот — держатель. `AiPkDrop` проклятое не пишет в учёт и не удаляет (`scan`, `sweep`).
+
+**Красные** (`AiKarma` — `washReachable(found, walkCost, straight)`: зона найдена, у неё есть дорога, не дальше `WASH_FAR` 20 000; `guardsDue(noWaySince, now)` —
+`GUARD_AFTER_MS` 5 мин; `resetDue(since, now, cursedHolder)` — `KARMA_RESET_MS` 30 мин). `AiHunt.karmaHunt`: нет пути — часы `_noWashSince`; `guardTick` (до охоты):
+бег к страже — `_guardRun`, `AiMove.setRedTownOk(true)` (город не запрещён, стража не обходится, дорога через города), паника выключена, ближайший `Guard` в
+`GUARD_SEARCH` (иначе — к точке ближайшего города) → `go` / `setIntentionAttack`. Карма ушла (`karmaCleared`) — всё назад. `AiBot.karmaClock` (каждый тик): красный с
+`_karmaSince`; `resetDue` — `Player#setKarma(0)`, событие, java0.
+
+**Место смерти и возврат** (`AiPkDrop`). Хозяин после воскрешения идёт к месту смерти с любой дальности: ближе `OWN_JOURNEY_RANGE` 6 000 или красный — пешком,
+дальше — `travelOwn` через `AiJourney` (ГК); `placeChecked` — в `PLACE_CHECKED` 350: поднял, что лежит, или запомнил «подобрали / исчезло». Возврат другу: `Debt.meetingSince`
+— встреча RETURN идёт, долг держится; `AiMeet.end` → `onReturnEnd(finder, owner, success)`: успех — долг закрыт, провал — повтор через `RETRY_MS` 2 мин;
+`stillOwed`: боту `RETURN_BOT_MS` 20 мин, живому `RETURN_PLAYER_MS` 60 мин, потом себе; встреча без итога `MEETING_LOST_MS` 15 мин — как провал.
+
+**Бой за место раундами** (`AiFeud` — раунды и конец, `AiFeudMuster` — сбор своих; логика: геттеры, `World.getPlayer`; действия — методы ботов).
+- Вражда — `AiRival.Feud` (поля Core 04.12: `newcomer` 1 / 2, `maxMs`, `roundStart` (0 — между раундами), `roundDeathsA / B`, `drawSince`, `streakSide / streak`, `rounds`,
+  `aloneSince`, `fallen` — павшие боты, ещё не вернувшиеся, `musterA / musterB`). Реестр — `AiRival.FEUDS` (`register`, `enlist` — соклановец на сторону, `close`).
+- Начало: спор за мобов (`AiRival.attack`: пришедший — сторона забравшего, `maxMs = feudMs(обе 70+ A / S)`) или `AiFeud.onBotKilled` (слушатель смерти
+  `AiBotManager`, до мести клана и `AiConflict`): бот убит игроком в поле — сторона a = `sideOf(жертва)`, b = пати убийцы в `OFFENDER_RANGE` 1 500 + бившие жертву там же;
+  пришедший — убийцы. Нет: уже во вражде (жертва или убийца), своя сторона, осада / РБ / фестиваль / олимпиада / ивент / дуэль, PvP- или осадная зона, вар в обе стороны,
+  держатель меча (любой из двух), красная жертва, лаборатория, пати живого, `AiConflict.yields`. Пати жертвы у места — сразу в бой (`rally` обеих сторон).
+- `watch` (из `AiRival.tick` любого бойца, не чаще раза в секунду, и после каждой смерти): `maxMs` вышло — `finish(0)`. Между раундами: обе стороны стоят у места
+  (`standing`: жив, не в мирной зоне, в `FEUD_RANGE` 3 000) — `startRound` (`rally` обеих); одна стоит, другая не идёт (`coming`: нет сбора и павших) `LEFT_MS` 3 мин —
+  `finish(ушедшая)`. В раунде — `roundLoser(стоятA, стоятB, смертиA, смертиB, ≥ ROUND_MS 5 мин)`: никого у одной — она; обе пусты — по смертям, поровну `GONE` (раунд ждёт);
+  время — больше смертей, поровну `DRAW` (не в счёт, новый раунд). Решён — `streakAfter`; `LOST_IN_A_ROW` 2 — `finish(проигравшая)`; иначе обе стоят — сразу следующий,
+  нет — пауза. `drawOver` (`NO_WINNER_MS` 10 мин боя с `drawSince`) — `finish(0)`.
+- `finish(f, leaver, why)`: `AiRival.close`; 0 — `leaver(потериA, потериB, newcomer)`; уходящие — `AiConflict.giveWay(bot, стоящий, f.zone, why)` (перемирие + зона вражды на
+  час), остающиеся — `AiConflict.truce`, глава биографии; хроника; java0. `AiRival.noAnswer` (белый не ответил) — `finish(молчащая)`.
+- Павший (`AiFeudMuster.tick` из `AiBot.tick` после фестиваля, до встреч): воскрешён у места — снова в бою; вдали и белый — `call`: враги у места (нет — в игре), `revengeAlone`
+  (один и не выше на `SOLO_LEVEL_GAP`+1) — сбор из одного; иначе боты его стороны не у места (вдали или в городе, `free`) + сокланы (`clanHelpers`: врагов + 1 − своих, до
+  `CLAN_HELP_MAX` 4; без пати, не долг клана / встреча / другая вражда, уровень ≥ сильнейший враг − 5, не уступил врагу), сокланы — `enlist`. Один против группы —
+  `finish(своя)`. Сбор `Muster` (точка — где павший, имя места): `nextPhase` GATHER (все в `GATHER_NEAR` 700 или `GATHER_MS` 5 мин) → BUFF (`BUFF_MIN_MS` 20 с без сделок
+  или `BUFF_MAX_MS` 90 с; каждый у точки — `AiBuffs.shopForFight` один раз; баферы пати бафают сами — `AiCombat.partyBuff`) → GO (все сразу, `AiClanDuty.travel`).
+  У места (`ARRIVE` 900) — `arrived`: из сбора и павших, `AiHunt.revengeAt(зона, точка, до конца вражды)`, `fightWhenFree` ближайшего врага. Красный, осада, РБ,
+  фестиваль, олимпиада — выходит из сбора; бой — сбор ждёт. Слова — чат пати / клана.
+- `AiConflict.onKilled`: смерть во вражде (`AiRival.enemies`) — в журнал, но не уход; `AiClanRecruit.onMemberKilled` — отряд мести клана не шлётся. Убраны:
+  `AiRival.FEUD_MAX_MS`, `REVENGE_MS`, `Loss`, `afterLoss` (голосование), `revengeWill`, `goRevenge`, `leavePlace`, `dropRevenge`, `end`; `AiConflict.feudTimedOut / settle /
+  done`. `AiBuffs.shopForFight(p)` — `shop(p, now, true)` при `freeToSell` (член управляемой пати тоже; пати с бафером `shop` пропускает сам).
+
+**Пет** (`AiHunt`): `defendPets` (в охоте, до выбора моба) — моб на пете своём / пати в `PET_GUARD_RANGE` 1 500 (`petThreat`, `hitsPet`) — бой с ним; `watchPetAttackers`
+(каждый тик, любой режим) — игрок (или его пет), бьющий пета, → `AiCombat.petAttackedBy` (свой / лимиты — нет; персона, `decide`); `AiBot.findThreat` (пати в ASSIST) —
+`petThreat` первым.
+
+**SoE / unstuck не под мобом** (`AiBot.startEscape`): мобы на боте — `_clearing` вместо чтения, `clearTick` → `AiHunt.clearChasers(player, runOut)`: `killFirst(сколько,
+HP бота, HP слабейшего, на сколько выше)` — бой; нет — `runFrom`; никого — `beginReading`; после `CLEAR_RUN_MS` 60 с бега бьётся с тем, что на нём, читает — когда никого. `isReadingEscape()` — только само чтение
+(`AiCombat.onDamage`, `AiPet`); свой бой отменяет очистку (`breakEscape`).
+
+**Бег** (`AiHunt.runFrom`): `newFleePoint(есть, до неё, движется, с установки)` — новая точка только если нет, достигнута (< 200) или `FLEE_PATH_WAIT_MS` 3 с без
+движения; тогда `straightPoint` — прямой бег ядром на `STRAIGHT_RUN` 900 / 600 / 350 (`canMoveToTarget`), нет — новая точка. `AiCombat.support` — без хила, пока бежит.
+
+**Квесты профы** (`AiQuest`): `choose` — квест, закрытый для всех ботов (`stalledToAll`), как брошенный: пропуск; `proofPick` — тоже (не держит бота вне пати через
+`professionFocus`); все закрыты — `_profByQuest = false`, покупка.
+
+**Лог.** PVP: «CURSED HOLDER (id, kills K) attacks X», «CURSED HUNT: X holds … - goes for him for N min», «CURSED HUNT over: …», «FEUD STARTED by the death of …», «FEUD
+ROUND N starts: …», «FEUD ROUND N lost by […] (standing …, deaths …) - K in a row», «FEUD ROUND N - a draw …», «FEUD: fell, N enemies … - comes back alone / calls … to …»,
+«FEUD GATHERING at …: all here / time up …», «FEUD GATHERING: sets off …», «FEUD: back at the place …», «FEUD OVER (…): we leave … / the place … is ours …»; ZONE: «GUARD RUN:
+karma …», «KARMA CLOCK: red now …», «KARMA RESET by force: …»; TELEPORT: «wants … but N monster(s) on it - kills / runs off first …», «nobody on it after N s - reads …»;
+java0.log: «AiCursed: X (Lv) picked up …», «AiCursed: … is held by X … - N of M fitting bot(s) go for him: […]», «AiFeud: the feud over … is over (…): […] leave, […] stay; losses
+a:b, rounds N, M min.», «AiBot: X karma K reset by force 30 min after it came».
+
+**Харнесс** `tools\feud_test\FeudTest.java` (пакет модуля; без игры, БД и KB): числа квиза, `roundLoser`, `streakAfter`, `drawOver`, `feudMs`, `leaver`, `revengeAlone`,
+`clanHelpers`, `nextPhase`, `AiCursed.waveSize / strongEnough / huntMs / wish / waveDue`, `AiKarma.washReachable / guardsDue / resetDue`, `AiPkDrop.stillOwed /
+placeChecked`, `AiHunt.killFirst / newFleePoint`. 04.12: ALL OK, 86. `PvpKarmaTest` — `AiFeud.ROUND_MS` вместо `FEUD_MAX_MS`: ALL OK, 43.
+
+**Файлы.** Новые: AiCursed (тело), AiFeud (логика), AiFeudMuster (логика), `tools\feud_test\FeudTest.java`. Изменены: AiRival (`Feud` — раунды, `register`, `enlist`, `close`,
+`rally`; голосование убрано), AiConflict (`giveWay(…, zone, …)`, `onKilled`), AiBuffs (`shopForFight`), AiBotManager (`AiFeud.onBotKilled`), AiClanRecruit (`onMemberKilled`),
+AiCombat (`white`, `petAttackedBy`, `support`, `onDamage`), AiBot (`AiCursed.tick`, `AiFeudMuster.tick`, `karmaClock`, очистка перед SoE, `findThreat`), AiHunt (`guardTick`,
+`runFrom`, `killFirst`, `clearChasers`, `defendPets`, `watchPetAttackers`), AiKarma, AiMove (`setRedTownOk`), AiPkDrop (место смерти, долг до итога встречи, проклятое),
+AiMeet (`end` → `onReturnEnd`), AiPet, AiQuest (`choose`, `proofPick`), `tools\pvp_karma_test\PvpKarmaTest.java`.

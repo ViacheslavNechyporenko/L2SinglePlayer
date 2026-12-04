@@ -390,7 +390,7 @@ final class AiPet
 	 */
 	boolean tick(Player me, boolean fighting)
 	{
-		if ((me == null) || me.isDead() || me.isTeleporting() || me.isCastingNow() || me.isSitting() || _bot.isEscaping())
+		if ((me == null) || me.isDead() || me.isTeleporting() || me.isCastingNow() || me.isSitting() || _bot.isReadingEscape())
 		{
 			return false;
 		}

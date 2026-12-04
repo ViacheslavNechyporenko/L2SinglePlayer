@@ -286,7 +286,7 @@ final class AiCombat
 			return;
 		}
 		final Player enemy = attacker.isPlayable() ? attacker.asPlayer() : null;
-		if ((enemy == null) && attacker.isMonster() && _bot.isEscaping() && !_bot.escapeFirm() && (_enemy == null))
+		if ((enemy == null) && attacker.isMonster() && _bot.isReadingEscape() && !_bot.escapeFirm() && (_enemy == null))
 		{
 			// User 18.11: a monster hits the bot reading SoE / /unstuck with HP to spare - it fights back, the reading is broken.
 			final Creature monster = attacker;
@@ -319,6 +319,40 @@ final class AiCombat
 			ownHit(me, enemy, fresh); // Core 26.11c (user quiz 26.11 "свои"): its own side is never a target - not even hitting it.
 			return;
 		}
+		if ((_enemy == enemy) || ((now - _lastDecide) < DECIDE_GAP_MS))
+		{
+			return;
+		}
+		_lastDecide = now;
+		ThreadPool.execute(() -> decide(me, enemy));
+	}
+
+	/**
+	 * Core 04.12 (user quiz 04.12: "a monster aggroed on the pet and hits it, the whole group stands and watches; the pet runs away - the
+	 * pet, its master and the group must fight back whoever attacks: a monster, a bot or a player"): a player (or his pet) hits this bot's
+	 * pet (AiHunt.defendPets) - it is taken as an attack on the bot: the same decision (fight back or run, the help call, the white rules).
+	 */
+	void petAttackedBy(Player enemy)
+	{
+		final Player me = _bot.getPlayer();
+		if ((me == null) || (enemy == null) || me.isDead() || enemy.isDead() || (enemy == me) || me.isInDuel() || me.isInOlympiadMode() || (me.isOnEvent() && enemy.isOnEvent()))
+		{
+			return;
+		}
+		if (AiLimits.expected(me, enemy) || own(me, enemy))
+		{
+			return; // Its own side / a drainer on request: no fight over the pet.
+		}
+		final boolean enemyIsBot = AiBotManager.getInstance().isBot(enemy);
+		if (_bot.getPersona().onAttackedBy(enemy.getName(), enemyIsBot))
+		{
+			_bot.event("attacked", enemy.getName() + " напал на моего питомца");
+			if (dbg())
+			{
+				dbg("PET ATTACKED by " + enemy.getName() + " Lv" + enemy.getLevel() + (enemyIsBot ? " (bot)" : " (player)") + " - taken as an attack on me, my HP " + me.getCurrentHpPercent() + "%");
+			}
+		}
+		final long now = System.currentTimeMillis();
 		if ((_enemy == enemy) || ((now - _lastDecide) < DECIDE_GAP_MS))
 		{
 			return;
@@ -592,6 +626,10 @@ final class AiCombat
 		if ((me == null) || (foe == null) || foe.isInOlympiadMode() || (me.isInDuel() && foe.isInDuel()) || (me.isOnEvent() && foe.isOnEvent()))
 		{
 			return false;
+		}
+		if (me.isCursedWeaponEquipped())
+		{
+			return false; // Core 04.12: a kill by the holder of a cursed weapon gives no karma (Player#onKillUpdatePvPKarma) - AiCursed.
 		}
 		final boolean war = (me.getClan() != null) && (foe.getClan() != null) && me.getClan().isAtWarWith(foe.getClanId()) && foe.getClan().isAtWarWith(me.getClanId());
 		final boolean zone = me.isInsideZone(ZoneId.PVP) || foe.isInsideZone(ZoneId.PVP) || (me.isInsideZone(ZoneId.SIEGE) && foe.isInsideZone(ZoneId.SIEGE));
@@ -1907,6 +1945,10 @@ final class AiCombat
 			if ((me == null) || me.isDead() || me.isTeleporting() || AiSocial.isSelling(me) || me.isCastingNow() || _bot.isEscaping())
 			{
 				return;
+			}
+			if (_bot.getHunt().isFleeing())
+			{
+				return; // Core 04.12 (04.12 run: Joreth16 cast heals on itself for 37 s of "running" and died on the spot): it runs first.
 			}
 			if (AiSiege.busy(_bot) && AiSiegeWar.sealRun(_bot, me))
 			{

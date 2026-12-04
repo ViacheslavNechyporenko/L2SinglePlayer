@@ -1,7 +1,10 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * Core 03.12 (bug report 29.11 item 3, user quiz 03.12): what falls out of a player at his death (a red name's karma drop) - who picks it
- * up, who gets it back, how long it lies. Body: core calls allowed (World, Item, Player inventory, ThreadPool).
+ * up, who gets it back, how long it lies. Body: core calls allowed (World, Item, Player inventory, ThreadPool, CursedWeaponsManager#isCursed).
+ * Core 04.12 (user quiz 04.12): a cursed weapon is never written down nor removed (the core's CursedWeapon owns it); the owner always
+ * goes to check its death place (no distance limit: walking with a red name, teleports when white); a friend's hand-over is repeated
+ * until it went through ({@value #RETURN_BOT_MS} ms for a bot owner).
  */
 package org.l2jmobius.gameserver.aibots;
 
@@ -21,6 +24,7 @@ import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.managers.CursedWeaponsManager;
 
 /**
  * The drop of a player's death (ARCHITECTURE 18zx):
@@ -31,7 +35,7 @@ import org.l2jmobius.gameserver.entity.item.instance.Item;
  * the module removes it after {@value #KEEP_MS} ms ({@link #sweep}), whatever the server's DestroyPlayerDroppedItem /
  * DestroyEquipableItem (user quiz 03.12: "everything disappears after 30 min"). Monster drops keep the core's timer.</li>
  * <li><b>Picked up</b> - by anybody (AiHunt.loot / AiAct.pickup take free items: owner 0 or the bot, the core's drop protection
- * allowing). The owner itself, back on its feet, walks to the place ({@value #OWN_RANGE} at most) unless its killer stands there; its
+ * allowing). The owner itself, back on its feet, goes to the place from any distance (Core 04.12, {@link #travelOwn}) unless its killer stands there; its
  * party / clan / friends within {@value #FRIEND_RANGE} of the death go for it once the fight there is over ({@value #FRIEND_MS} ms).</li>
  * <li><b>Given back</b> ({@link #onPicked}) - a friend's thing: a live player always gets it back; a bot by the finder's character
  * ({@link #returns}: honor against greed, the clan / party, affinity) - else the finder keeps it. A stranger's thing is the finder's.
@@ -52,16 +56,28 @@ final class AiPkDrop
 	/** Friends of the dead this close to the body go for his things. */
 	static final int FRIEND_RANGE = 2000;
 	static final long FRIEND_MS = 5 * 60_000L;
-	/** The owner goes back for its things from this far at most (straight). */
-	static final int OWN_RANGE = 25_000;
+	/**
+	 * Core 04.12 (user quiz 04.12: "always checks the place"): the owner goes back from any distance; farther than this it travels the
+	 * journey way (teleports when white, walking with a red name - AiJourney without a budget / SoE), nearer it walks.
+	 */
+	static final int OWN_JOURNEY_RANGE = 6000;
 	/** Nobody goes to the things while the killer stands this close to them. */
 	static final int KILLER_NEAR = 2000;
 	private static final int ARRIVE = 250;
+	/** Core 04.12: the owner at this distance from its death place has "checked the place" (things there or not). */
+	static final int PLACE_CHECKED = 350;
 	private static final int PICK_RANGE = 600;
 	private static final long SWEEP_MS = 60_000;
-	/** A finder tries to hand a friend's things over for this long, then keeps them. */
-	static final long RETURN_MS = 60 * 60_000L;
-	private static final long RETRY_MS = 2 * 60_000L;
+	/**
+	 * Core 04.12 (user quiz 04.12: "repeat until it goes through, 20 minutes, then keep it"): a finder tries to hand a friend's things over
+	 * to a bot owner for this long (a meeting that fell through - the owner died on the way - is tried again after {@link #RETRY_MS}).
+	 */
+	static final long RETURN_BOT_MS = 20 * 60_000L;
+	/** A live player always gets his things back (quiz 03.12): the finder tries for this long. */
+	static final long RETURN_PLAYER_MS = 60 * 60_000L;
+	static final long RETRY_MS = 2 * 60_000L;
+	/** A hand-over meeting with no answer from AiMeet for this long is taken for a failed one (a lost callback, a restart of the meeting). */
+	private static final long MEETING_LOST_MS = 15 * 60_000L;
 	/** A live player farther than this: the finder whispers and waits (hunts) until he comes nearer. */
 	private static final int PLAYER_WALK = 20_000;
 	private static final int TRADE_RANGE = 120;
@@ -84,11 +100,29 @@ final class AiPkDrop
 		final long since = System.currentTimeMillis();
 		long nextTry;
 		boolean told;
+		/** Core 04.12: a hand-over meeting runs (AiMeet RETURN) since then; 0 - none. The debt stays until the meeting went through. */
+		long meetingSince;
+		int meetings;
 
 		Debt(String owner)
 		{
 			this.owner = owner;
 		}
+	}
+
+	/**
+	 * Core 04.12 (pure, harness): the hand-over of a friend's things is still tried - a bot owner for {@link #RETURN_BOT_MS}, a live player
+	 * for {@link #RETURN_PLAYER_MS} since the pick-up.
+	 */
+	static boolean stillOwed(long since, long now, boolean livePlayer)
+	{
+		return (now - since) <= (livePlayer ? RETURN_PLAYER_MS : RETURN_BOT_MS);
+	}
+
+	/** Core 04.12 (pure, harness): the owner has checked its death place - it stands this close to it. */
+	static boolean placeChecked(double distance)
+	{
+		return distance <= PLACE_CHECKED;
 	}
 
 	/** Item object id -> the drop (until it is picked up or removed). */
@@ -179,6 +213,10 @@ final class AiPkDrop
 			if (!i.isSpawned() || DROPS.containsKey(i.getObjectId()) || (i.getItemLocation() != ItemLocation.VOID))
 			{
 				continue;
+			}
+			if (CursedWeaponsManager.getInstance().isCursed(i.getId()))
+			{
+				continue; // Core 04.12 (04.12 run: Akamanah of Rylnyr "removed" after 30 min while the core still kept it as dropped): the core owns it.
 			}
 			final int dropper = dropperOf(i);
 			if ((dropper != 0) ? (dropper != victim.getObjectId()) : (Math.abs(i.getDropTime() - at) > DROP_TIME_SLACK_MS))
@@ -282,6 +320,11 @@ final class AiPkDrop
 					DROPS.remove(d.objectId()); // Picked up by somebody (or gone).
 					continue;
 				}
+				if (CursedWeaponsManager.getInstance().isCursed(item.getId()))
+				{
+					DROPS.remove(d.objectId()); // Core 04.12: never removed here - the core's CursedWeapon ends its life itself.
+					continue;
+				}
 				if (expired(d.at(), now))
 				{
 					DROPS.remove(d.objectId());
@@ -294,7 +337,7 @@ final class AiPkDrop
 				LOGGER.info("AiPkDrop: " + removed + " item(s) of players' deaths lay " + (KEEP_MS / 60_000) + " min - removed.");
 			}
 			PICKS.values().removeIf(p -> p.until() < now);
-			DEBTS.entrySet().removeIf(e -> (now - e.getValue().since) > (RETURN_MS + KEEP_MS));
+			DEBTS.entrySet().removeIf(e -> (now - e.getValue().since) > (RETURN_PLAYER_MS + KEEP_MS));
 		}
 		catch (Exception e)
 		{
@@ -372,10 +415,21 @@ final class AiPkDrop
 	private static boolean handOver(AiBot bot, Player me, Debt debt)
 	{
 		final long now = System.currentTimeMillis();
-		if ((now - debt.since) > RETURN_MS)
+		final AiBot ownerBotNow = AiBotManager.getInstance().getBot(debt.owner);
+		if (debt.meetingSince > 0)
+		{
+			if ((now - debt.meetingSince) < MEETING_LOST_MS)
+			{
+				return false; // Core 04.12: the hand-over meeting runs - its end (AiMeet.end -> onReturnEnd) decides.
+			}
+			debt.meetingSince = 0; // No answer for long - taken for a failed one, tried again below.
+		}
+		if (!stillOwed(debt.since, now, ownerBotNow == null))
 		{
 			DEBTS.remove(key(me.getName()));
-			bot.event("loot", "так и не встретил" + bot.getPersona().g("", "а") + " " + debt.owner + " - " + AiMarket.describe(debt.goods) + " оставлю себе");
+			bot.event("loot", "так и не смог" + bot.getPersona().g("", "ла") + " отдать " + debt.owner + " - " + AiMarket.describe(debt.goods) + " оставлю себе");
+			bot.getPersona().remember("пытал" + bot.getPersona().g("ся", "ась") + " вернуть " + debt.owner + " выпавшее при смерти (" + AiMarket.describe(debt.goods) + "), но так и не вышло - оставил" + bot.getPersona().g("", "а") + " себе", debt.owner);
+			dbg(bot.getName(), "PK DROP: gave up handing " + AiMarket.describe(debt.goods) + " over to " + debt.owner + " after " + debt.meetings + " meeting(s) - keeps it");
 			return false;
 		}
 		if (now < debt.nextTry)
@@ -404,8 +458,17 @@ final class AiPkDrop
 				return false;
 			}
 			unequip(me, goods);
-			DEBTS.remove(key(me.getName()));
-			AiMeet.startBring(ownerBot, bot, goods, 0, AiMeet.Bring.RETURN, "вернуть выпавшее при смерти");
+			// Core 04.12 (04.12 run: Torys47 -> Galin35, the owner died on the way, the debt was already gone - the adena stayed): the debt
+			// lives until the meeting went through (onReturnEnd).
+			if (AiMeet.startBring(ownerBot, bot, goods, 0, AiMeet.Bring.RETURN, "вернуть выпавшее при смерти") != null)
+			{
+				debt.meetingSince = now;
+				debt.meetings++;
+			}
+			else
+			{
+				debt.nextTry = now + RETRY_MS;
+			}
 			return false; // The meeting drives both from the next tick.
 		}
 		// A live player: always given back.
@@ -460,6 +523,28 @@ final class AiPkDrop
 		return true;
 	}
 
+	/**
+	 * Core 04.12 (AiMeet.end of a {@link AiMeet.Bring#RETURN} meeting): handed over - the debt is closed; fell through (the owner died on
+	 * the way, left the game) - the finder tries again after {@link #RETRY_MS}, while {@link #stillOwed}.
+	 */
+	static void onReturnEnd(AiBot finder, AiBot owner, boolean success)
+	{
+		final Debt debt = DEBTS.get(key(finder.getName()));
+		if ((debt == null) || !key(debt.owner).equals(key(owner.getName())))
+		{
+			return;
+		}
+		debt.meetingSince = 0;
+		if (success)
+		{
+			DEBTS.remove(key(finder.getName())); // The meeting gave what it carried (its own adena of the same id is not "owed" any more).
+			dbg(finder.getName(), "PK DROP: handed " + debt.owner + " his things over (meeting " + debt.meetings + ")");
+			return;
+		}
+		debt.nextTry = System.currentTimeMillis() + RETRY_MS;
+		dbg(finder.getName(), "PK DROP: the hand-over to " + debt.owner + " fell through (meeting " + debt.meetings + ") - tries again in " + (RETRY_MS / 60_000) + " min (until " + (RETURN_BOT_MS / 60_000) + " min after the pick-up)");
+	}
+
 	/** The owed things the finder still has (worn ones count - they are taken off before the hand-over). */
 	private static Map<Integer, Integer> owedInBag(Player me, Debt debt)
 	{
@@ -488,13 +573,21 @@ final class AiPkDrop
 		}
 	}
 
-	/** The way to dropped things (its own after the death, a friend's after his): walk there, pick them up one by one. */
+	/**
+	 * The way to dropped things (its own after the death, a friend's after his): walk there, pick them up one by one. Core 04.12 (user quiz
+	 * 04.12: "it must check the place of the drop - taken by somebody or gone, but checked"): the owner goes from any distance
+	 * ({@link #travelOwn}) and, with nothing of its own written down any more, still walks to the place and only then knows it is gone.
+	 */
 	private static boolean goPick(AiBot bot, Player me, Pick pick)
 	{
 		final long now = System.currentTimeMillis();
 		if (now > pick.until())
 		{
 			PICKS.remove(key(me.getName()));
+			if (pick.own())
+			{
+				dbg(bot.getName(), "PK DROP: did not get to my death place in " + (KEEP_MS / 60_000) + " min - whatever lay there is gone");
+			}
 			return false;
 		}
 		Drop target = null;
@@ -515,14 +608,18 @@ final class AiPkDrop
 		}
 		if (target == null)
 		{
+			final double toPlace = Math.hypot(pick.x() - me.getX(), pick.y() - me.getY());
+			if (pick.own() && !placeChecked(toPlace))
+			{
+				return travelOwn(bot, me, pick, pick.x(), pick.y(), pick.z(), "идёт проверить место своей смерти");
+			}
 			PICKS.remove(key(me.getName()));
-			dbg(bot.getName(), "PK DROP: nothing of " + pick.owner() + " lies there any more");
-			return false;
-		}
-		if (pick.own() && (best > OWN_RANGE))
-		{
-			PICKS.remove(key(me.getName()));
-			dbg(bot.getName(), "PK DROP: my things lie " + (int) best + " away - too far, left");
+			if (pick.own())
+			{
+				bot.event("loot", "вернул" + bot.getPersona().g("ся", "ась") + " к месту своей смерти - моих вещей там уже нет: кто-то подобрал или они исчезли");
+				bot.getPersona().remember("после смерти вернул" + bot.getPersona().g("ся", "ась") + " за своими вещами - их уже не было: подобрали или исчезли", null);
+			}
+			dbg(bot.getName(), "PK DROP: nothing of " + pick.owner() + " lies there any more" + (pick.own() ? " (checked the place: taken by somebody or gone)" : ""));
 			return false;
 		}
 		final Player k = killer.isEmpty() ? null : World.getPlayer(killer);
@@ -538,8 +635,12 @@ final class AiPkDrop
 		}
 		if (best > PICK_RANGE)
 		{
+			if (pick.own())
+			{
+				return travelOwn(bot, me, pick, target.x(), target.y(), target.z(), "идёт подобрать своё выпавшее");
+			}
 			bot.setHunting(false);
-			final AiMove.Result r = bot.go(target.x(), target.y(), target.z(), ARRIVE, pick.own() ? "идёт подобрать своё выпавшее" : "идёт поднять выпавшее у " + pick.owner());
+			final AiMove.Result r = bot.go(target.x(), target.y(), target.z(), ARRIVE, "идёт поднять выпавшее у " + pick.owner());
 			if (r == AiMove.Result.BLOCKED)
 			{
 				PICKS.remove(key(me.getName()));
@@ -565,6 +666,60 @@ final class AiPkDrop
 		else
 		{
 			DROPS.remove(target.objectId()); // The core refused it (another's drop protection) - not tried again.
+		}
+		return true;
+	}
+
+	/**
+	 * Core 04.12 (user quiz 04.12: "a red one on foot, a white one with the gatekeepers"): the owner's way to its death place - walking when
+	 * near or with a red name (no gatekeeper, no SoE; a red name waits outside a town until the karma is gone, AiMove does not take it in),
+	 * the journey way (AiJourney: walking, teleports, SoE) when white and far.
+	 * @return {@code true} while it drives the bot
+	 */
+	private static boolean travelOwn(AiBot bot, Player me, Pick pick, int x, int y, int z, String why)
+	{
+		final double dist = Math.hypot(x - me.getX(), y - me.getY());
+		final boolean red = me.getKarma() > 0;
+		if (red && AiKarma.inTown(x, y) && !AiKarma.inTown(me.getX(), me.getY()) && !bot.getHunt().guardRun())
+		{
+			return false; // A red name does not walk into a town (the guards); it goes once the karma is gone (the pick lasts KEEP_MS).
+		}
+		bot.setHunting(false);
+		if (red || (dist <= OWN_JOURNEY_RANGE))
+		{
+			final AiMove.Result r = bot.go(x, y, z, ARRIVE, why);
+			if (r == AiMove.Result.BLOCKED)
+			{
+				PICKS.remove(key(me.getName()));
+				dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " (" + (int) dist + " away" + (red ? ", red name - on foot" : "") + ") - left");
+				return false;
+			}
+			return true;
+		}
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena()), bot.escapeArrival()), x, y, z);
+		if (!plan.exists())
+		{
+			PICKS.remove(key(me.getName()));
+			dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " (" + (int) dist + " away) by walking or teleports - left");
+			return false;
+		}
+		if (plan.walkOnly())
+		{
+			final AiMove.Result r = bot.go(x, y, z, ARRIVE, why);
+			if (r == AiMove.Result.BLOCKED)
+			{
+				PICKS.remove(key(me.getName()));
+				dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " - left");
+				return false;
+			}
+			return true;
+		}
+		if (AiJourney.advance(bot, me, plan, why) == AiJourney.Step.FAILED)
+		{
+			PICKS.remove(key(me.getName()));
+			dbg(bot.getName(), "PK DROP: the way back to my death place failed: " + AiJourney.lastFailure(bot) + " - left");
+			return false;
 		}
 		return true;
 	}

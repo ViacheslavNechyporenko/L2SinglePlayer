@@ -737,7 +737,8 @@ try {
   $insideTry = @($setLog10 | Where-Object { $up = $_.Parent; while ($up -and ($up -isnot [System.Management.Automation.Language.TryStatementAst])) { $up = $up.Parent }; $null -ne $up })
   Check '10: the log is written anew inside try (one Set-Content), then exit 1 when it cannot be' (($setLog10.Count -eq 1) -and ($insideTry.Count -eq 1) -and ($setLog10[0].Extent.Text -match '-LiteralPath \$LogFile .*-ErrorAction Stop'))
   $text10 = [IO.File]::ReadAllText($Step10)
-  Check '10: steps 4 / 5 / 6 / 11 call Protect-L2Edit with an edit block (4 calls), no edit without it' (([regex]::Matches($text10, 'Protect-L2Edit \$\S+ [^\r\n]* \$edit(C1|Event|Soe|Epics)').Count -eq 4) -and (@((Get-Ast $Step10).FindAll({ param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -eq 'Protect-L2Edit') }, $true)).Count -eq 4))
+  # 04.12: Core 03.12b added section 13 (DispelRandom registered in EffectMasterHandler, the cancel skills) - two more protected edits.
+  Check '10: steps 4 / 5 / 6 / 11 / 13 call Protect-L2Edit with an edit block (6 calls), no edit without it' (([regex]::Matches($text10, 'Protect-L2Edit \$\S+ [^\r\n]* \$edit(C1|Event|Soe|Epics|Emh|Cancel)').Count -eq 6) -and (@((Get-Ast $Step10).FindAll({ param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -eq 'Protect-L2Edit') }, $true)).Count -eq 6))
   Check '03.12: 09 - the old build record removed before the sources are copied, the new one saved right before SETUP 09 FINISHED' (Test-BuildRecordOrder $text09)
   $removeLine = "try { Remove-Item -LiteralPath `$buildRecord -Force -ErrorAction Stop }"
   $syncLine = "  Sync-L2BotSources (Join-Path `$Root 'src\aibots')"

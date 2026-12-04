@@ -274,6 +274,10 @@ final class AiMeet
 		{
 			m.donor.event(m.sale() ? "trade" : "help", m.sale() ? "сделка с " + m.asker.getName() + " сорвалась: " + why : "не получилось передать " + m.asker.getName() + " адену: " + why);
 		}
+		if (m.bring == Bring.RETURN)
+		{
+			AiPkDrop.onReturnEnd(m.donor, m.asker, success); // Core 04.12: the finder's debt goes only when the things were handed over.
+		}
 	}
 
 	/** This bot's meeting ended: forget the walk, let the hunt take the body back. */

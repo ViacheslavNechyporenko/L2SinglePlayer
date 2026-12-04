@@ -26,8 +26,8 @@ import org.l2jmobius.gameserver.entity.clan.Clan;
  * <li><b>The way out</b> - {@value #DEATHS} deaths from one side within {@value #DEATHS_WINDOW_MS} ms, or a conflict with it longer than
  * {@value #MAX_CONFLICT_MS} ms ({@link Track#tired}): the bot (every bot of its party) gives way - leaves the hunting zone for
  * {@value #AWAY_MS} ms and does not touch that side first for that long ({@link #yields}); it still hits back when hit (AiCombat).</li>
- * <li><b>Fights over a place</b> (AiRival) - one round of revenge at most; a fight nobody won: the side with more deaths leaves, equal -
- * a truce, both stay.</li>
+ * <li><b>Fights over a place</b> (AiRival, AiFeud - Core 04.12) - rounds; the feud decides who leaves, a death in it does not make the
+ * bot give way by itself ({@link #onKilled}).</li>
  * <li><b>Clan wars</b> (AiClanWar) - a war enemy is attacked on sight only with the upper hand ({@link #superior}) and at most once in
  * {@value #WAR_ENGAGE_GAP_MS} ms per enemy; a revenge squad of a weak clan ({@link #weakClan}) at most once in
  * {@value #SQUAD_GAP_MS} ms.</li>
@@ -280,19 +280,6 @@ final class AiConflict
 		return false;
 	}
 
-	/** The bot or a bot of its party is done with the side of {@code other}: gave way already, or it is not worth going on. */
-	static boolean done(Player me, Player other)
-	{
-		for (AiBot b : botsOf(me))
-		{
-			if (yields(b, other) || tired(b, other))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
 	/** The bot itself, or every bot of its party. */
 	private static List<AiBot> botsOf(Player me)
 	{
@@ -345,7 +332,6 @@ final class AiConflict
 		{
 			t.truce(now);
 		}
-		bot.getRival().dropRevenge();
 		bot.getHunt().endRevenge();
 	}
 
@@ -363,9 +349,14 @@ final class AiConflict
 	/** The bot gives way to the side of {@code other}: a truce, and its hunting zone is left for {@value #AWAY_MS} ms. */
 	static void giveWay(AiBot bot, Player other, String why)
 	{
+		giveWay(bot, other, bot.getHunt().currentZone(), why);
+	}
+
+	/** Core 04.12: the same, {@code zone} left (the place of a feud - the bot may be in town gathering to come back). */
+	static void giveWay(AiBot bot, Player other, AiData.Zone zone, String why)
+	{
 		close(bot, other);
 		final AiHunt hunt = bot.getHunt();
-		final AiData.Zone zone = hunt.currentZone();
 		if ((zone != null) && (zone.id() >= 0))
 		{
 			hunt.avoidPlace(zone.id(), System.currentTimeMillis() + AWAY_MS, why); // A manual spot or a quest place (id below 0) is kept.
@@ -432,6 +423,10 @@ final class AiConflict
 			t.death(now);
 			tired |= t.tired(now);
 		}
+		if (AiRival.enemies(me, killer))
+		{
+			return; // Core 04.12 (user quiz 04.12): a death in a fight over a place - its rounds decide who leaves (AiFeud).
+		}
 		if (!tired || freeSide(me))
 		{
 			return;
@@ -449,43 +444,6 @@ final class AiConflict
 		for (String n : side)
 		{
 			contact(AiBotManager.getInstance().getBot(n), other);
-		}
-	}
-
-	/**
-	 * A fight over a place ended with nobody the winner (AiRival, the time limit): the side with more deaths gives way; equal - a truce
-	 * of both, nobody leaves. Free sides are left alone.
-	 */
-	static void feudTimedOut(Set<String> a, Set<String> b, int deathsA, int deathsB)
-	{
-		final Player pa = anyOnline(a);
-		final Player pb = anyOnline(b);
-		if ((pa == null) || (pb == null))
-		{
-			return;
-		}
-		settle(a, pb, deathsA > deathsB, deathsA == deathsB);
-		settle(b, pa, deathsB > deathsA, deathsA == deathsB);
-	}
-
-	private static void settle(Set<String> side, Player other, boolean leaves, boolean truce)
-	{
-		for (String n : side)
-		{
-			final AiBot bot = AiBotManager.getInstance().getBot(n);
-			final Player p = bot == null ? null : bot.getPlayer();
-			if ((p == null) || freeSide(p))
-			{
-				continue;
-			}
-			if (leaves)
-			{
-				giveWay(bot, other, "бой за место затянулся, а потерь у нас больше");
-			}
-			else if (truce)
-			{
-				truce(bot, other, "бой за место затянулся, никто не взял верх");
-			}
 		}
 	}
 

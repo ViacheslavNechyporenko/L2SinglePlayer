@@ -776,8 +776,10 @@ try {
   Check 'server processes: GameServer.jar and LoginServer.jar are picked, other java and an empty CommandLine are not' ((($picked | ForEach-Object { $_.ProcessId }) -join ',') -eq '11,12')
   Check 'server processes: none given - none picked' ((@(& $serverPick $null)).Count -eq 0)
   Check 'server processes: one Game server - one picked' ((@(& $serverPick @($procs[0]))).Count -eq 1)
-  $text09 = [IO.File]::ReadAllText((Join-Path $Root 'setup\09_build_bots.ps1'))
-  $text02 = [IO.File]::ReadAllText($step02)
+  # 04.12: the spoils below look for CRLF text (git on Windows with core.autocrlf gives CRLF; with .gitattributes eol=crlf, ADR-0024,
+  # every checkout and the ZIP too); a working tree with LF is read as CRLF as well, so the checks do not depend on the line endings.
+  $text09 = [IO.File]::ReadAllText((Join-Path $Root 'setup\09_build_bots.ps1')) -replace '\r?\n', "`r`n"
+  $text02 = [IO.File]::ReadAllText($step02) -replace '\r?\n', "`r`n"
   Check 'server processes: the same pattern as step 09 (GameServer\.jar|LoginServer\.jar, java.exe by Get-CimInstance)' ($text09.Contains("-match 'GameServer\.jar|LoginServer\.jar'") -and $text02.Contains("-match 'GameServer\.jar|LoginServer\.jar'") -and $text02.Contains("Get-CimInstance Win32_Process -Filter `"Name='java.exe'`""))
 
   # Get-L2DroppedTables: temporary sql\login and sql\game with the forms of the real files.

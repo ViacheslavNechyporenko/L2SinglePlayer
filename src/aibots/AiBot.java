@@ -738,6 +738,8 @@ public class AiBot
 			}
 			if (p != null)
 			{
+				karmaClock(p); // Core 04.12 (user quiz 04.12): the karma is reset by force 30 min after the bot got it.
+				_hunt.watchPetAttackers(p); // Core 04.12 (user quiz 04.12): a player hitting its pet hits it.
 				_career.watch(p);
 				_group.sample(p);
 				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
@@ -792,6 +794,11 @@ public class AiBot
 				_hunt.panic(p); // R4-fix2b: running away from monsters, then SoE / unstuck - whatever mode the bot is in.
 				return;
 			}
+			if ((p != null) && AiCursed.tick(this, p))
+			{
+				_wdSince = 0; // Core 04.12 (user quiz 04.12): the holder of a cursed weapon hunts players, the hunters go for him, the sword is picked up.
+				return;
+			}
 			if ((p != null) && AiClanLife.tick(this, p))
 			{
 				_wdSince = 0; // A clan duty (siege, raid, peace talks, war hunt, revenge, help, pressure) is progress of its own.
@@ -800,6 +807,11 @@ public class AiBot
 			if ((p != null) && !p.isDead() && AiFestival.tick(this, p))
 			{
 				_wdSince = 0; // Core 19.11b: the Festival of Darkness (the Oracle, the arena) is progress of its own.
+				return;
+			}
+			if ((p != null) && AiFeudMuster.tick(this, p))
+			{
+				_wdSince = 0; // Core 04.12 (user quiz 04.12): the fallen of a fight over a place gather their people, buff and go back.
 				return;
 			}
 			if ((p != null) && !p.isDead() && _meet.tick(p))
@@ -845,6 +857,50 @@ public class AiBot
 			{
 				dbg("SYS", "TICK EXCEPTION " + e);
 			}
+		}
+	}
+
+	/** Core 04.12: since when the bot is red (0 - not red); the karma is reset by force {@link AiKarma#KARMA_RESET_MS} later. */
+	private long _karmaSince;
+
+	/**
+	 * Core 04.12 (user quiz 04.12: "if a bot cannot wash the karma off in 30 minutes - reset it by force", counted from getting it): the
+	 * holder of a cursed weapon is left alone (its karma is the weapon's).
+	 */
+	private void karmaClock(Player p)
+	{
+		if ((p.getKarma() <= 0) || p.isCursedWeaponEquipped())
+		{
+			if ((_karmaSince > 0) && (p.getKarma() <= 0))
+			{
+				_hunt.karmaCleared();
+			}
+			_karmaSince = 0;
+			return;
+		}
+		final long now = System.currentTimeMillis();
+		if (_karmaSince == 0)
+		{
+			_karmaSince = now;
+			if (dbg())
+			{
+				dbg("ZONE", "KARMA CLOCK: red now (karma " + p.getKarma() + ") - reset by force in " + (AiKarma.KARMA_RESET_MS / 60_000) + " min if not washed off");
+			}
+			return;
+		}
+		if (!AiKarma.resetDue(_karmaSince, now, false))
+		{
+			return;
+		}
+		final int was = p.getKarma();
+		p.setKarma(0);
+		_karmaSince = 0;
+		_hunt.karmaCleared();
+		event("karma", "прошло полчаса - карма спала сама (" + was + "), имя снова белое");
+		LOGGER.info("AiBot: " + _name + " karma " + was + " reset by force " + (AiKarma.KARMA_RESET_MS / 60_000) + " min after it came (user quiz 04.12).");
+		if (dbg())
+		{
+			dbg("ZONE", "KARMA RESET by force: " + was + " -> 0 after " + (AiKarma.KARMA_RESET_MS / 60_000) + " min");
 		}
 	}
 
@@ -1732,6 +1788,12 @@ public class AiBot
 				return peel;
 			}
 		}
+		// Core 04.12 (user quiz 04.12: "a monster hits the pet, the group stands and watches"): a monster on a pet of the party is a threat too.
+		final Monster onPet = AiHunt.petThreat(player, THREAT_RANGE);
+		if (onPet != null)
+		{
+			return onPet;
+		}
 		if ((leader.getTarget() instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
 		{
 			return target;
@@ -1891,8 +1953,14 @@ public class AiBot
 		}
 	}
 
-	/** @return {@code true} while the bot reads SoE / casts /unstuck */
+	/** @return {@code true} while the bot reads SoE / casts /unstuck, or clears the monsters off itself to read (Core 04.12) */
 	boolean isEscaping()
+	{
+		return (_escapeUntil > 0) || _clearing;
+	}
+
+	/** Core 04.12: {@code true} only while the bot really reads SoE / casts /unstuck (not while it clears the monsters off itself first). */
+	boolean isReadingEscape()
 	{
 		return _escapeUntil > 0;
 	}
@@ -1900,9 +1968,22 @@ public class AiBot
 	/** "" or what the bot is reading, for the STATE line and the chat persona. */
 	String escapeText()
 	{
+		if (_clearing)
+		{
+			return "сначала отбивается / отрывается от мобов, потом " + (_escapeScroll ? "Scroll of Escape" : "/unstuck");
+		}
 		final long until = _escapeUntil;
 		return until <= 0 ? "" : (_escapeScroll ? "читает Scroll of Escape" : "читает /unstuck") + " (" + Math.max(0, (until - System.currentTimeMillis()) / 1000) + " с)";
 	}
+
+	/**
+	 * Core 04.12 (user quiz 04.12 "by the odds": "a monster hits the bot, it reads /unstuck, runs two steps and reads again"): an escape
+	 * asked with monsters on the bot - it first kills the one it can or runs until they give up ({@link AiHunt#clearChasers}), at most
+	 * {@value #CLEAR_RUN_MS} ms of running (then it fights whatever is on it), and reads with nobody on it. Drowning reads at once.
+	 */
+	private volatile boolean _clearing;
+	private volatile long _clearSince;
+	static final long CLEAR_RUN_MS = 60_000;
 
 	/**
 	 * Starts reading a Scroll of Escape ({@value #SOE_CAST_MS} ms) or /unstuck ({@value #UNSTUCK_CAST_MS} ms): the bot stops and
@@ -1921,6 +2002,30 @@ public class AiBot
 			return true;
 		}
 		if (scroll && !hasEscapeScroll())
+		{
+			return false;
+		}
+		final int on = why.startsWith("drowning") || p.isInsideZone(ZoneId.PEACE) ? 0 : AiHunt.chasers(p);
+		if (on > 0)
+		{
+			_escapeScroll = scroll;
+			_escapeWhy = why;
+			_clearing = true;
+			_clearSince = System.currentTimeMillis();
+			if (dbg())
+			{
+				dbg("TELEPORT", "wants " + (scroll ? "a Scroll of Escape" : "/unstuck") + " (" + why + ") but " + on + " monster(s) on it - kills / runs off first, reads with nobody on it");
+			}
+			return true;
+		}
+		return beginReading(scroll, why);
+	}
+
+	/** Core 04.12: the reading itself ({@link #startEscape} with nobody on the bot). */
+	private boolean beginReading(boolean scroll, String why)
+	{
+		final Player p = _player;
+		if ((p == null) || p.isDead() || p.isTeleporting())
 		{
 			return false;
 		}
@@ -1966,8 +2071,10 @@ public class AiBot
 		{
 			return;
 		}
+		final boolean reading = _escapeUntil > 0;
 		_escapeUntil = 0;
-		if (p != null)
+		_clearing = false; // Core 04.12: a fight of its own (AiCombat) takes over the clearing too.
+		if ((p != null) && reading)
 		{
 			p.broadcastPacket(new org.l2jmobius.gameserver.network.serverpackets.MagicSkillCanceled(p.getObjectId()));
 		}
@@ -1981,6 +2088,11 @@ public class AiBot
 	/** While escaping: stand still; at the end - the scroll is used up and the bot is in town. */
 	private void escapeTick(Player p)
 	{
+		if (_clearing)
+		{
+			clearTick(p);
+			return;
+		}
 		final long until = _escapeUntil;
 		if (until <= 0)
 		{
@@ -2018,6 +2130,31 @@ public class AiBot
 		}
 		teleportToTownNow(why + " (/unstuck)");
 		event("teleport", "/unstuck - перенёсся в ближайший город");
+	}
+
+	/** Core 04.12: one tick of clearing the monsters off the bot before the reading ({@link #startEscape}). */
+	private void clearTick(Player p)
+	{
+		if ((p == null) || p.isDead() || p.isTeleporting())
+		{
+			_clearing = false;
+			return;
+		}
+		final long now = System.currentTimeMillis();
+		final boolean runOut = (now - _clearSince) > CLEAR_RUN_MS;
+		final int left = _hunt.clearChasers(p, runOut);
+		if (left > 0)
+		{
+			return;
+		}
+		_clearing = false;
+		_hunt.setHunting(false);
+		final boolean scroll = _escapeScroll && hasEscapeScroll();
+		if (dbg())
+		{
+			dbg("TELEPORT", "nobody on it after " + ((now - _clearSince) / 1000) + " s - reads " + (scroll ? "a Scroll of Escape" : "/unstuck") + " now (" + _escapeWhy + ")");
+		}
+		beginReading(scroll, _escapeWhy + (scroll || !_escapeScroll ? "" : " - the scroll is gone, /unstuck"));
 	}
 
 	/** Instant teleport to the nearest town (the end of SoE / /unstuck, a revive in town). */

@@ -1251,9 +1251,9 @@ final class AiQuest
 		for (AiQuestPlan.Plan p : proofQuests(player, change))
 		{
 			final QuestState pq = player.getQuestState(p.script());
-			if (!_banned.containsKey(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
+			if (!_banned.containsKey(p.id()) && !stalledToAll(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
 			{
-				return p;
+				return p; // Core 04.12: a quest closed for every bot neither is taken nor keeps the bot out of a party (professionFocus).
 			}
 		}
 		return null;
@@ -1287,12 +1287,14 @@ final class AiQuest
 		if ((change != null) && (level >= (change.level() - PROF_QUEST_BEFORE)) && change.complete() && prefersQuest())
 		{
 			final List<AiQuestPlan.Plan> proofs = proofQuests(player, change);
-			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id())) && (level >= change.level()))
+			// Core 04.12 (user quiz 04.12; 04.12 run: 14 of 22 second-profession quests closed for everybody, the bots still took them, walked
+			// half the map and dropped them at the closed step - 302 times): a quest closed for every bot (stalledToAll) counts as given up.
+			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id()) || stalledToAll(p.id())) && (level >= change.level()))
 			{
-				_profByQuest = false; // Every proof quest failed: buy it now (AiReflex).
+				_profByQuest = false; // Every proof quest failed or is closed: buy it now (AiReflex).
 				if (dbg())
 				{
-					dbg("PROFESSION: every proof quest given up - buys it");
+					dbg("PROFESSION: every proof quest given up or closed for every bot - buys it");
 				}
 				_bot.onLevelUp();
 				return null;
@@ -1300,7 +1302,7 @@ final class AiQuest
 			for (AiQuestPlan.Plan p : proofs)
 			{
 				final QuestState pq = player.getQuestState(p.script());
-				if (!_banned.containsKey(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
+				if (!_banned.containsKey(p.id()) && !stalledToAll(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
 				{
 					if (dbg())
 					{

@@ -1,0 +1,33 @@
+# The number of the release VERSION is raised by GitHub itself (ADR-0025; owner's quiz 04.12): after every push into dev - a direct
+# push or a pull request merged with the button - this action commits the next number on top of dev with tools\version_bump.ps1
+# (the next after the higher of VERSION of dev and VERSION of the commit before the push; the date is today by UTC).
+# The action pushes with GITHUB_TOKEN, and a push made with GITHUB_TOKEN starts no action - it never runs again on its own commit.
+# Do not touch VERSION by hand and do not run the bump on a PC: GitHub writes it.
+name: version
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-dev
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Bump VERSION
+        shell: powershell
+        env:
+          BEFORE: ${{ github.event.before }}
+          PUSHED: ${{ github.sha }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\version_bump.ps1 -Before "$env:BEFORE" -Pushed "$env:PUSHED" -Push

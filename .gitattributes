@@ -1,0 +1,17 @@
+# Line endings (owner's quiz 04.12, ADR-0024): LF in the repository, CRLF in every working tree and in the GitHub ZIP -
+# the same bytes on every PC whatever the git settings of the machine. cmd.exe mis-parses labels and GOTO in LF-only .bat files.
+* text=auto eol=crlf
+
+# Binary
+*.png binary
+*.bmp binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.jar binary
+*.dll binary
+*.exe binary
+*.l2j binary
+*.utx binary
+*.dat binary

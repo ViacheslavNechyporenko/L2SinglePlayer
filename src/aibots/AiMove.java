@@ -123,6 +123,17 @@ final class AiMove
 	private final java.util.Set<Integer> _skipNodes = new java.util.HashSet<>();
 	/** Core 03.12: the last "a red name does not go to town" line. */
 	private long _redTownLog;
+	/**
+	 * Core 04.12 (user quiz 04.12): a red name on its way to the town guards to die (AiHunt.guardTick) - the town is not refused, the guards
+	 * are no circles to walk round, its road may go through the town.
+	 */
+	private volatile boolean _redTownOk;
+
+	/** Core 04.12: see {@link #_redTownOk}. */
+	void setRedTownOk(boolean ok)
+	{
+		_redTownOk = ok;
+	}
 	private int _npcId; // The goal is this NPC (goNpc): the core's "talk to" walk is tried, a give-up bans it for every bot.
 	private Npc _npc;
 	private String _npcName = "";
@@ -386,7 +397,7 @@ final class AiMove
 			return Result.BLOCKED;
 		}
 		final long now = System.currentTimeMillis();
-		if ((player.getKarma() > 0) && AiKarma.inTown(x, y) && !AiKarma.inTown(player.getX(), player.getY()))
+		if ((player.getKarma() > 0) && !_redTownOk && AiKarma.inTown(x, y) && !AiKarma.inTown(player.getX(), player.getY()))
 		{
 			// Core 03.12 (user quiz 03.12): a red name does not walk into a town - the guards kill it there and the gatekeepers, merchants and
 			// the warehouse refuse it. Whoever asked gets BLOCKED and chooses something else.
@@ -908,7 +919,7 @@ final class AiMove
 		{
 			return dangers(player);
 		}
-		return player.getKarma() > 0 ? guards(player) : List.of();
+		return (player.getKarma() > 0) && !_redTownOk ? guards(player) : List.of();
 	}
 
 	/** Core 03.12: a guard's circle for a red name - at least this radius, plus the margin; the weight far above a monster's. */
@@ -968,7 +979,10 @@ final class AiMove
 				m.getObjectId()
 			});
 		}
-		list.addAll(guards(player)); // Core 03.12: a red name walks round the guards too.
+		if (!_redTownOk)
+		{
+			list.addAll(guards(player)); // Core 03.12: a red name walks round the guards too (Core 04.12: not on its way to them).
+		}
 		_dangerCache = list;
 		_dangerAt = now;
 		return list;
@@ -1480,7 +1494,7 @@ final class AiMove
 	{
 		_routeTried = true;
 		_learnedRoad = false;
-		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel(), player.getKarma() > 0); // Core 03.12: a red name's road skips the towns.
+		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel(), (player.getKarma() > 0) && !_redTownOk); // Core 03.12: a red name's road skips the towns (Core 04.12: not on its way to the guards).
 		if (route == null)
 		{
 			_route = null;

@@ -201,6 +201,7 @@ public class AiBotManager
 				}
 				if (isBot(victim))
 				{
+					AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
 					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
 					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.

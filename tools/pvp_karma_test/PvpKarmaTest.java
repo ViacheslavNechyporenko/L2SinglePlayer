@@ -54,7 +54,7 @@ public class PvpKarmaTest
 		check(AiCombat.RED_HUNT_GAP_MS == (30 * MIN), "one hunt on a red name per bot in 30 min");
 
 		// ---- the length of a fight (quiz 03.12: 5 min and 1 death, a conflict 10 min).
-		check(AiRival.FEUD_MAX_MS == (5 * MIN), "a fight over a place - 5 min at most");
+		check(AiFeud.ROUND_MS == (5 * MIN), "a round of a fight over a place - 5 min at most (Core 04.12: rounds, AiFeud - FeudTest)");
 		check(AiConflict.DEATHS == 1, "one death from a side - it gives way");
 		check(AiConflict.MAX_CONFLICT_MS == (10 * MIN), "a conflict - 10 min at most");
 

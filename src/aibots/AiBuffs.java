@@ -2123,6 +2123,28 @@ final class AiBuffs
 		return _deal != null;
 	}
 
+	/**
+	 * Core 04.12 (user quiz 04.12: "the own buffers buff, the missing ones are bought from the buffers"): before coming back to a fight over
+	 * a place - the outing's buy ({@link #shopNow}), a member of a managed party too (its party buffer comes first: {@code shop} skips a
+	 * party with one).
+	 * @return {@code true} while a bot-bot deal of this bot runs
+	 */
+	boolean shopForFight(Player p)
+	{
+		if (_deal != null)
+		{
+			return true;
+		}
+		if ((p == null) || (p.getLevel() < MIN_LEVEL) || !freeToSell(p))
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		_nextShop = now + SHOP_GAP_MS + Rnd.get(0, 30_000);
+		shop(p, now, true);
+		return _deal != null;
+	}
+
 	/** Core 01.12b: deals this bot finished as the buyer (bots and players) - AiSignsDungeon: did it buy anything before the outing. */
 	int boughtCount()
 	{

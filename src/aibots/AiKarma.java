@@ -2,6 +2,8 @@
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * Core 03.12 (user quiz 03.12): the life of a red name - which monsters wash the karma, no town, potions and shots brought by its own.
  * Logic only: no core calls besides Player getters and World.getPlayer; the meeting is AiMeet, the walk AiMove.
+ * Core 04.12 (user quiz 04.12): no way to a wash zone for {@value #GUARD_AFTER_MS} ms - the town guards (AiHunt.guardTick); the karma is
+ * reset by force {@value #KARMA_RESET_MS} ms after the bot got it (AiBot.karmaClock); the holder of a cursed weapon is none of this.
  */
 package org.l2jmobius.gameserver.aibots;
 
@@ -46,6 +48,17 @@ final class AiKarma
 	/** A donor gives at most this share of its own stock of an item it uses itself. */
 	static final double SPARE_SHARE = 0.5;
 
+	/**
+	 * Core 04.12 (user quiz 04.12: "no way to monsters of its level for 5 min - it goes to beat the town guards"): the wash zone has no
+	 * road / is farther than {@value #WASH_FAR} / the bot is on an island this long - it walks to the nearest town guard and attacks it.
+	 * Every death takes a quarter of the karma off (the core: {@code Player#doDie}, below 200 - all of it).
+	 */
+	static final long GUARD_AFTER_MS = 5 * 60_000L;
+	/** Core 04.12: a wash zone farther than this (straight) counts as "no way" for {@link #GUARD_AFTER_MS}. */
+	static final int WASH_FAR = 20_000;
+	/** Core 04.12 (user quiz 04.12: "after 30 minutes the karma is reset by force", counted from the bot getting it). */
+	static final long KARMA_RESET_MS = 30 * 60_000L;
+
 	/** Lower-case red name -> the next ask not before. */
 	private static final Map<String, Long> NEXT_ASK = new ConcurrentHashMap<>();
 
@@ -79,6 +92,27 @@ final class AiKarma
 	static boolean washZone(int lvlMedian, int lvlMin, int level, int wash)
 	{
 		return (lvlMedian >= (wash - 3)) && (lvlMedian <= (wash + 2)) && (lvlMin <= (wash + 3)) && (lvlMedian > (level - GREY_LEVELS));
+	}
+
+	/**
+	 * Core 04.12 (pure): a wash zone the red name can get to - one was found, it has a road (walking cost known) and lies within
+	 * {@value #WASH_FAR}. Otherwise the "no way" clock runs ({@link #guardsDue}).
+	 */
+	static boolean washReachable(boolean found, double walkCost, double straight)
+	{
+		return found && (walkCost < Double.MAX_VALUE) && (straight <= WASH_FAR);
+	}
+
+	/** Core 04.12 (pure): no way to wash since {@code noWaySince} (0 - there is one) - the guards now. */
+	static boolean guardsDue(long noWaySince, long now)
+	{
+		return (noWaySince > 0) && ((now - noWaySince) >= GUARD_AFTER_MS);
+	}
+
+	/** Core 04.12 (pure): red since {@code since} (0 - not red) - the karma is reset by force now; never the holder of a cursed weapon. */
+	static boolean resetDue(long since, long now, boolean cursedHolder)
+	{
+		return !cursedHolder && (since > 0) && ((now - since) >= KARMA_RESET_MS);
 	}
 
 	/** (x, y) within {@value #TOWN_RADIUS} of a town point. */

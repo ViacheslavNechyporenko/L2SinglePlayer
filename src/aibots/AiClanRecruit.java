@@ -764,6 +764,10 @@ final class AiClanRecruit
 		{
 			return; // A war death - the war's own count; a siege - the siege.
 		}
+		if (AiRival.enemies(vp, killer))
+		{
+			return; // Core 04.12 (user quiz 04.12): a fight over a place - the fallen calls its free clanmates itself (AiFeud).
+		}
 		// Core 30.11 (user quiz 30.11): a clan mostly below Lv 70 / A-grade sends a revenge squad at most once an hour.
 		final long squadNow = System.currentTimeMillis();
 		if (AiConflict.weakClan(clan) && ((squadNow - s.num(SQUAD_AT, 0)) < AiConflict.SQUAD_GAP_MS))
