@@ -281,6 +281,12 @@ public final class AiGoals
 		_trip.checkTripSoon();
 	}
 
+	/** Core 05.12: a party member short of consumables left the party for town - the trip goes now, whatever the hourly limit. */
+	void forceTrip()
+	{
+		_trip.force();
+	}
+
 	/** Core 27.11e: drops a running town trip (a siege duty). */
 	void dropTrip(String why)
 	{
@@ -794,7 +800,14 @@ public final class AiGoals
 			}
 			final Creature found = _bot.findThreat(leader);
 			// Phase 2: a buffer / healer of a party the bots made heals and buffs from the spot; it hits only what attacks it.
-			final Creature threat = (found != null) && _bot.getGroup().supportOnly() && !AiBot.onMe(found, me) ? null : found;
+			Creature threat = (found != null) && _bot.getGroup().supportOnly() && !AiBot.onMe(found, me) ? null : found;
+			// Core 07.12b (user quiz 07.12): a resting member, or a mystic out of mana free to sit (AiMana.Step.SIT), keeps sitting while the
+			// party's fighters hold the monsters - only one it must fight (AiMana.mustFight: on it, its pet, an unheld mystic, a fighter low
+			// and alone) gets it up. The fighters pull to the camp meanwhile (AiPull) and the sitter gets the exp.
+			if ((threat != null) && (_assistResting || (_bot.getHunt().manaStep(me) == AiMana.Step.SIT)) && !_bot.getHunt().mustFight(me))
+			{
+				threat = null;
+			}
 			if (threat != null)
 			{
 				if (_assistResting)
@@ -918,7 +931,7 @@ public final class AiGoals
 		if (_assistResting)
 		{
 			final boolean rested = AiHunt.partyRested(me);
-			if (rested || _bot.isUnderAttack() || (leaderDistance > (ASSIST_LEASH * 2)))
+			if (rested || _bot.isUnderAttack() || _bot.getHunt().mustFight(me) || (leaderDistance > (ASSIST_LEASH * 2)))
 			{
 				_assistResting = false;
 				_bot.stand();
@@ -934,10 +947,13 @@ public final class AiGoals
 			}
 			return true;
 		}
-		if (!AiHunt.partyTired(me) || me.isInCombat() || _bot.isUnderAttack() || (leaderDistance > ASSIST_LEASH))
+		// Core 07.12b (user quiz 07.12): a mystic out of mana free to sit (AiMana.Step.SIT) sits right after its fight (the combat stance);
+		// nobody sits while a monster it must fight is there (AiMana.mustFight).
+		if (!AiHunt.partyTired(me) || (me.isInCombat() && (_bot.getHunt().manaStep(me) != AiMana.Step.SIT)) || _bot.isUnderAttack() || _bot.getHunt().mustFight(me) || (leaderDistance > ASSIST_LEASH))
 		{
 			return false;
 		}
+		_bot.getMana().sitDown(); // Core 07.12b: the stand threshold of this rest (AiMana.STAND_MIN-STAND_MAX).
 		_assistResting = true;
 		_bot.getMove().reset();
 		_bot.sit();

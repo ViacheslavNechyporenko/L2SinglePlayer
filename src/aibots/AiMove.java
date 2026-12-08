@@ -1165,6 +1165,7 @@ final class AiMove
 		_frozenSince = now;
 		_frozenCount = (now - _lastFrozenAt) < 90_000 ? _frozenCount + 1 : 1;
 		_lastFrozenAt = now;
+		AiWorldHealth.frozen(_bot.getName(), now); // Core 07.12 (user quiz 07.12): many bots frozen at once = a sick world.
 		final org.l2jmobius.gameserver.entity.actor.instance.Door door = AiPath.closedDoorNear(player.getX(), player.getY(), player.getZ(), 80, player.getInstanceId());
 		if (dbg())
 		{

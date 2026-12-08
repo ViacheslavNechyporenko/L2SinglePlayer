@@ -225,6 +225,10 @@ final class AiMap
 				case "/api/edits/delete" -> deleteEdit(body);
 				case "/api/learned/delete" -> deleteLearned(body);
 				case "/api/problems/delete" -> deleteProblem(body);
+				case "/api/disputed" -> AiDisputed.json(); // Core 07.12 (user quiz 07.12): traps and dead ends noted in a sick world.
+				case "/api/disputed/confirm" -> AiDisputed.confirm(body);
+				case "/api/disputed/delete" -> AiDisputed.delete(body);
+				case "/api/traps/delete" -> AiDisputed.deleteTraps(body); // Core 07.12: a real trap deleted (the road graph is built again).
 				case "/api/gm/teleport" -> teleportGm(body);
 				case "/api/keepitems" -> post ? AiBag.saveKeep(body) : AiBag.keepJson(); // Core 03.12: the dear items (never to a merchant).
 				default -> null;

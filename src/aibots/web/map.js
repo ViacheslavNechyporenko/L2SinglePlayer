@@ -122,6 +122,8 @@
 		zones: [],
 		learned: { routes: [], traps: [] },
 		problems: [],
+		disputed: { sick: {}, dropped: 0, traps: [], problems: [] },
+		dispSel: new Set(),
 		doors: [],
 		edits: [],
 		bots: [],
@@ -143,6 +145,7 @@
 		{ id: 'learned', name: 'Выученные пути', on: true },
 		{ id: 'traps', name: 'Ловушки (бот не выбрался)', on: true },
 		{ id: 'problems', name: 'Тупики ботов (не дошёл)', on: true },
+		{ id: 'disputed', name: 'Спорные (больной мир)', on: true },
 		{ id: 'doors', name: 'Двери', on: true, minZoom: -2 },
 		{ id: 'siege', name: 'Осада (ворота, флаги, отряды)', on: true },
 		{ id: 'bots', name: 'Боты', on: true },
@@ -473,6 +476,99 @@
 		setCount('problems', S.problems.length);
 	}
 
+	// Core 07.12 (user quiz 07.12): traps and dead ends noted while the world was sick - the bots do not use them until confirmed.
+	async function loadDisputed() {
+		S.disputed = await api('api/disputed');
+		G.disputed.clearLayers();
+		const ids = new Set();
+		for (const t of S.disputed.traps) {
+			ids.add(t.id);
+			const m = L.marker(ll(t.x, t.y), { icon: L.divIcon({ className: 'trap disputed', html: '✕', iconSize: null }), bubblingMouseEvents: false });
+			m.bindTooltip('Спорная ловушка #' + t.id + ' (' + t.why + ', x' + t.n + ')', { className: 'lbl', direction: 'top', offset: [0, -8] });
+			m.on('click', (ev) => pick(ev, () => selectDisputed(t)));
+			G.disputed.addLayer(m);
+		}
+		for (const p of S.disputed.problems) {
+			ids.add(p.id);
+			const m = L.marker(ll(p.x, p.y), { icon: L.divIcon({ className: 'prob disputed', html: '?', iconSize: null }), bubblingMouseEvents: false });
+			m.bindTooltip('Спорный тупик #' + p.id + ': ' + (p.bot || '?') + ' - ' + (p.target || ''), { className: 'lbl', direction: 'top', offset: [0, -8] });
+			m.on('click', (ev) => pick(ev, () => selectDisputed(p)));
+			G.disputed.addLayer(m);
+		}
+		for (const id of [...S.dispSel]) if (!ids.has(id)) S.dispSel.delete(id);
+		setCount('disputed', S.disputed.traps.length + S.disputed.problems.length);
+		renderDisputed();
+	}
+
+	function disputedAll() {
+		return [...S.disputed.traps, ...S.disputed.problems];
+	}
+
+	function renderDisputed() {
+		const box = $('#dispList');
+		if (!box) return;
+		const sick = S.disputed.sick || {};
+		$('#dispState').textContent = sick.now ? 'Мир: БОЛЕН (' + sick.why + ', с ' + when(sick.since) + ') - новые ловушки и тупики пишутся спорными' : 'Мир: здоров - новые ловушки и тупики сразу настоящие';
+		$('#dispState').classList.toggle('err', !!sick.now);
+		$('#dispDropped').textContent = S.disputed.dropped > 0 ? 'Не записано (список полон): ' + S.disputed.dropped : '';
+		const all = disputedAll();
+		if (!all.length) {
+			box.replaceChildren(h('div', { class: 'item' }, h('div', { class: 's' }, 'Спорных записей нет.')));
+			return;
+		}
+		box.replaceChildren(...all.map((d) => {
+			const cb = h('input', { type: 'checkbox', checked: S.dispSel.has(d.id) });
+			cb.addEventListener('change', () => {
+				if (cb.checked) S.dispSel.add(d.id);
+				else S.dispSel.delete(d.id);
+			});
+			const trap = d.target === undefined;
+			const title = (trap ? 'Ловушка #' : 'Тупик #') + d.id + ' - ' + (d.bot || '?') + (trap ? '' : ': ' + (d.target || ''));
+			const sub = d.x + ', ' + d.y + ', ' + d.z + ' - ' + d.why + ', x' + d.n + ' - ' + when(d.time);
+			const row = h('div', { class: 'item' }, h('label', { class: 'chk' }, cb, h('span', { class: 't' }, title)), h('div', { class: 's' }, sub));
+			row.addEventListener('click', (ev) => {
+				if (ev.target === cb || ev.target.tagName === 'LABEL' || ev.target.parentNode.tagName === 'LABEL') return;
+				map.setView(ll(d.x, d.y), Math.max(map.getZoom(), -2));
+				selectDisputed(d);
+			});
+			return row;
+		}));
+	}
+
+	async function disputedAct(action, ids) {
+		if (!ids.length) throw new Error('Ничего не выбрано');
+		const r = await api('api/disputed/' + action, { ids });
+		if (action === 'confirm') toast('Подтверждено ' + r.confirmed + (r.skipped ? ', уже настоящих ' + r.skipped : '') + (r.missing.length ? ', не найдено ' + r.missing.length : ''));
+		else toast('Удалено ' + r.deleted + (r.missing.length ? ', не найдено ' + r.missing.length : ''));
+		for (const id of ids) S.dispSel.delete(id);
+		closeCard();
+		await loadDisputed();
+		if (action === 'confirm') await Promise.all([loadLearned(), loadProblems(), loadGraph()]);
+	}
+
+	function selectDisputed(d) {
+		closeCard();
+		S.sel = { kind: 'disputed', d };
+		const trap = d.target === undefined;
+		if (!trap) {
+			const walked = (d.path || []).map((q) => ll(q[0], q[1]));
+			if (walked.length > 1) highlight(walked, '#38bdf8', 3);
+		}
+		card((trap ? 'Спорная ловушка #' : 'Спорный тупик #') + d.id, [
+			['bot', d.bot],
+			trap ? null : ['target', d.target],
+			['where', d.x + ', ' + d.y + ', ' + d.z],
+			['why disputed', d.why],
+			['times', d.n],
+			['first', when(d.time)],
+			d.last ? ['last', when(d.last)] : null,
+		], [
+			btn('Подтвердить', () => disputedAct('confirm', [d.id]), 'primary'),
+			btn('Удалить', () => disputedAct('delete', [d.id]), '', 'Удалить?'),
+			...gmButtons([['GM here', d.x, d.y, d.z]]),
+		]);
+	}
+
 	async function loadDoors() {
 		S.doors = await api('api/doors');
 		G.doors.clearLayers();
@@ -719,7 +815,17 @@
 		card('Ловушка', [
 			['где', t[0] + ', ' + t[1] + ', ' + t[2]],
 			['что это', 'бот здесь застрял и не выбрался; дороги рядом помечены и обходятся'],
-		], gmButtons([['GM сюда', t[0], t[1], t[2]]]));
+		], [
+			// Core 07.12 (user quiz 07.12): a false trap (a sick world) is deleted; the server builds the road graph again.
+			btn('Удалить ловушку', async () => {
+				const x = await api('api/traps/delete', { x: t[0], y: t[1], z: t[2] });
+				if (!x.deleted) throw new Error('Ловушка уже удалена');
+				toast('Ловушка удалена');
+				closeCard();
+				await Promise.all([loadLearned(), loadGraph()]);
+			}, '', 'Удалить ловушку?'),
+			...gmButtons([['GM сюда', t[0], t[1], t[2]]]),
+		]);
 	}
 
 	function selectProblem(p) {
@@ -1551,6 +1657,7 @@
 			refreshPosts();
 		}
 		if (id === 'keep') loadKeep().catch((e) => toast(e.message, true));
+		if (id === 'disputed') loadDisputed().catch((e) => toast(e.message, true));
 	}
 
 	// Core 03.12: the dear items (never sold to a merchant) - data\aibots\keep_items.json through /api/keepitems.
@@ -1576,6 +1683,17 @@
 		if ($('#keepSave')) {
 			$('#keepSave').addEventListener('click', () => saveKeep().catch((e) => toast(e.message, true)));
 			$('#keepReload').addEventListener('click', () => loadKeep().catch((e) => toast(e.message, true)));
+		}
+		if ($('#dispList')) {
+			const selected = () => disputedAll().map((d) => d.id).filter((id) => S.dispSel.has(id));
+			const all = () => disputedAll().map((d) => d.id); // Every id the page shows: the server has no "all" flag.
+			$('#dispButtons').replaceChildren(
+				btn('Подтвердить выбранные', () => disputedAct('confirm', selected()), 'primary'),
+				btn('Удалить выбранные', () => disputedAct('delete', selected()), '', 'Удалить выбранные?'),
+				btn('Подтвердить все', () => disputedAct('confirm', all()), '', 'Подтвердить все?'),
+				btn('Удалить все', () => disputedAct('delete', all()), '', 'Удалить все?'),
+				btn('Обновить', () => loadDisputed()),
+			);
 		}
 		for (const b of document.querySelectorAll('#modes button')) {
 			b.addEventListener('click', () => {
@@ -1656,7 +1774,7 @@
 		$('#graphInfo').textContent = S.meta.graph;
 		fillGm();
 		await loadTps(); // first: the town nodes are named by their gatekeepers
-		await Promise.all([loadGraph(), loadZones(), loadLearned(), loadProblems(), loadDoors(), loadEdits()]);
+		await Promise.all([loadGraph(), loadZones(), loadLearned(), loadProblems(), loadDisputed(), loadDoors(), loadEdits()]);
 		restack();
 		await refreshBots();
 		status('готово · правок ' + S.edits.length + ' · выученных путей ' + S.learned.routes.length + ' · тупиков ' + S.problems.length);
@@ -1690,6 +1808,7 @@
 			$('#spCastle').addEventListener('change', () => store.set('spCastle', $('#spCastle').value));
 		}
 		setInterval(refreshMeta, 20000);
+		setInterval(() => loadDisputed().catch(() => {}), 30000); // Core 07.12: the world's state and new disputed records.
 	}
 
 	window.aimap = { S, G, get map() {

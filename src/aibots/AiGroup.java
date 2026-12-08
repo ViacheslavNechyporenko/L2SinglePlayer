@@ -818,6 +818,7 @@ final class AiGroup
 		final Player human = p.isInParty() ? humanIn(p.getParty()) : null;
 		if (human != null)
 		{
+			askSupplies(p); // Core 05.12: with a live player it never leaves for town - it asks for what runs out.
 			humanPartyTick(p, human, now);
 			return;
 		}
@@ -1143,21 +1144,71 @@ final class AiGroup
 
 	// ---------------------------------------------------------------- contract: stay, ask, leave
 
-	/** What makes the bot leave now whatever the benefit (null = nothing). */
+	/** Core 05.12: the party / clan are asked for a consumable at most this often. */
+	private static final long ASK_SUPPLY_MS = 10 * 60_000L;
+	private long _supplyAskedAt;
+	/** Core 05.12: this leave is for supplies - the trip is forced when the bot is out of the party. */
+	private boolean _supplyRun;
+
+	/**
+	 * What makes the bot leave now whatever the benefit (null = nothing). Core 05.12 (user quiz 05.12, round 2): short of a consumable
+	 * that may start a trip (AiSupply.needed - shots / arrows, HP potions, the pet's supplies, attack reagents below their trip threshold)
+	 * it asks the party and the clan to sell it at the reference price or give it; nobody - it goes to town by SoE when the party is not in
+	 * serious danger (a decision point: the code goes; in danger - it stays for now), and comes back (the ticket of {@link #leave}).
+	 */
 	private String urgentAffairs(Player p)
 	{
-		final boolean noPotions = (p.getInventory().getItemByItemId(1060) == null) && (p.getInventory().getItemByItemId(1061) == null) && (p.getInventory().getItemByItemId(1539) == null);
-		final int shot = AiBrain.shotFor(AiSocial.profile(p), AiSocial.weaponGrade(p));
-		final boolean noShots = (shot > 0) && (p.getInventory().getItemByItemId(shot) == null);
-		if (noPotions && noShots)
+		final AiSupply.Rates rates = _bot.getSupply().rates();
+		AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
+		AiSupply.Line low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
+		if (low != null)
 		{
-			return "кончились банки и сосы - надо в город";
+			final long now = System.currentTimeMillis();
+			if ((now - _supplyAskedAt) >= ASK_SUPPLY_MS)
+			{
+				_supplyAskedAt = now;
+				if (AiSupplyShare.askShare(_bot, p, low) > 0)
+				{
+					s = AiSocial.snapshot(p, 0, Set.of());
+					low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
+				}
+			}
+		}
+		if ((low != null) && p.isInParty() && (humanIn(p.getParty()) == null)) // Core 05.12: with a live player (it helps him) - asking only.
+		{
+			final boolean danger = AiSupplyShare.partyInDanger(_bot, p);
+			final int pick = AiSupply.decide(_bot, new AiSupply.Decision(_bot.getName(), "party short", List.of("сбегать в город по SoE и вернуться в группу", "дотянуть с группой без них"), danger ? 1 : 0, AiSupply.words(low) + (danger ? ", the party is in serious danger" : "")));
+			if ((pick == 0) && !danger)
+			{
+				_supplyRun = true;
+				return "кончаются " + AiSupply.name(low.itemId()) + " - сбегаю в город и вернусь";
+			}
 		}
 		if (p.getCurrentLoad() > (p.getMaxLoad() * 0.85))
 		{
 			return "перегруз - надо в город";
 		}
 		return null;
+	}
+
+	/**
+	 * Core 05.12: in a party with a live player the bot never leaves for town (it helps the player) - short of a consumable it asks the
+	 * party and the clan (at most once in {@value #ASK_SUPPLY_MS} ms).
+	 */
+	private void askSupplies(Player p)
+	{
+		final long now = System.currentTimeMillis();
+		if ((now - _supplyAskedAt) < ASK_SUPPLY_MS)
+		{
+			return;
+		}
+		final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
+		final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
+		if (low != null)
+		{
+			_supplyAskedAt = now;
+			AiSupplyShare.askShare(_bot, p, low);
+		}
 	}
 
 	/** Party XP against solo XP before the party (support classes of 45+ count solo as poor). */
@@ -1683,7 +1734,7 @@ final class AiGroup
 		{
 			if (p.isInParty())
 			{
-				AiSocial.say(p, ChatType.PARTY, pick("я пошёл, спасибо за пати", "всё, я ливаю, удачи", "мне пора, спс"));
+				AiSocial.say(p, ChatType.PARTY, supplies && _supplyRun ? pick("кончаются припасы - сбегаю в город, скоро вернусь", "метнусь в город за припасами и назад", "ща закуплюсь и вернусь, не теряйте") : pick("я пошёл, спасибо за пати", "всё, я ливаю, удачи", "мне пора, спс"));
 			}
 			if (p.isInParty())
 			{
@@ -1694,11 +1745,16 @@ final class AiGroup
 		if (supplies && (leader != null) && !leader.equalsIgnoreCase(_bot.getName()))
 		{
 			_rejoin = leader;
-			_rejoinUntil = System.currentTimeMillis() + 1_200_000;
+			_rejoinUntil = System.currentTimeMillis() + 1_800_000; // Core 05.12: 30 min - SoE, the shops and the road back.
 		}
 		if ((party != null) && (party.getMemberCount() > 1))
 		{
 			fixLeader(party);
+		}
+		if (_supplyRun)
+		{
+			_supplyRun = false;
+			_bot.getGoals().forceTrip(); // Core 05.12: out of the party for supplies - the trip now (SoE, the shops), then the ticket back.
 		}
 	}
 

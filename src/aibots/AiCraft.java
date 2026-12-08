@@ -25,7 +25,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * piece of the bot's armor type (kb\special_abilities.json unseal).</li>
  * <li><b>Which piece first</b>: the one whose missing items all have a source the bot can use now (spoil / drop in a zone of its
  * level, a resource quest of its level, a merchant or the GM shop, the Resource Crafter, another bot's surplus), then the least
- * missing value + fee. The goal sticks until it is made or another piece needs fewer unobtainable items.</li>
+ * missing value + fee. The goal sticks until it is made or another piece needs fewer unobtainable items. Core 06.12c (owner quiz 06.12):
+ * the missing items are the leaves of the Resource Crafter chain ({@link AiCraftChain#expand}); the jewels are goals too, of the grade
+ * the bot can afford ({@link #jewelTarget}), never an epic.</li>
  * <li><b>Blacksmith</b>: a crafted Sealed piece is unsealed; a C / B weapon gets the special ability of the role (the soul crystal from
  * the GM shop, the gemstones from a merchant, the fee) when the bot can afford it after its gear.</li>
  * <li>Core 26.11b (user quiz 26.11, ARCHITECTURE 18zk): <b>the set first</b> - every slot of the set reaches a grade before any slot goes
@@ -39,11 +41,6 @@ final class AiCraft
 {
 	/** Craft goals start at this grade (B): below it the GM shop sells the gear. */
 	static final int MIN_GRADE = 3;
-	/** A zone counts as a source of an item when the item's zone score (sum of drop / spoil % x monsters; AiData keeps it x100) is at least this. */
-	private static final double ZONE_SCORE_MIN = 1.0;
-	/** A zone fits the bot's level from this far below to this far above. */
-	private static final int ZONE_BELOW = 10;
-	private static final int ZONE_ABOVE = 3;
 	/** Candidates looked at per slot (plan order: the role's best items first). */
 	private static final int PER_SLOT = 4;
 	/** SA: adena the bot keeps after paying for it (life goes on: shots, potions, teleports). */
@@ -59,8 +56,28 @@ final class AiCraft
 		"shield"
 	};
 
-	/** One craft candidate: the item worn ({@code item}), the item crafted ({@code crafted}: itself or its Sealed piece). */
-	record Target(int item, int crafted, AiData.Recipe recipe, String slot, Map<Integer, Integer> missing, List<Integer> blockers, long missingValue, int fee, String name)
+	/**
+	 * Core 06.12c (owner quiz 06.12): the jewel slots of a goal, after the armor - with their places on the paperdoll (neck 1, ear 2, finger 2,
+	 * AiBrain.SLOTS).
+	 */
+	private static final String[] JEWELS =
+	{
+		"neck",
+		"ear",
+		"finger"
+	};
+	/**
+	 * Core 06.12c (owner quiz 06.12: "the jewels by the means"): a jewel set of a grade is within the bot's means when it costs no more than
+	 * the adena + the bank + this many hours of its income.
+	 */
+	static final int MEANS_HOURS = 10;
+
+	/**
+	 * One craft candidate: the item worn ({@code item}), the item crafted ({@code crafted}: itself or its Sealed piece). Core 06.12c:
+	 * {@code missing} - the leaves of the chain (AiCraftChain.expand), {@code make} - the intermediates the Resource Crafter makes for it,
+	 * {@code blockers} - the leaves without a source at the bot's level, {@code missingValue} - the leaves and the Resource Crafter fees.
+	 */
+	record Target(int item, int crafted, AiData.Recipe recipe, String slot, Map<Integer, Integer> missing, Map<Integer, Integer> make, List<Integer> blockers, long missingValue, int fee, String name)
 	{
 		boolean unseal()
 		{
@@ -275,6 +292,12 @@ final class AiCraft
 		return armor == weapon ? gradeName(armor) : gradeName(armor) + ", weapon " + gradeName(weapon);
 	}
 
+	/** Core 06.12c: the grades in words with the jewels - "B, weapon A, jewels A" (no jewels word when they are of the armor's grade or none). */
+	static String gradeWords(int armor, int weapon, int jewels)
+	{
+		return gradeWords(armor, weapon) + ((jewels >= MIN_GRADE) && (jewels != armor) ? ", jewels " + gradeName(jewels) : "");
+	}
+
 	/** Core 26.11c: why the grades are what they are (the journal): the B path, a skip over B, finishing B with an A weapon. */
 	static String gradeReason(AiBrain.Snapshot s, String bot)
 	{
@@ -359,7 +382,8 @@ final class AiCraft
 
 	/**
 	 * Core 26.11b: the Sealed piece a blacksmith unseals into this item - B gloves / boots at a town blacksmith (AiData.unsealTo, multisell
-	 * 1002), A / S armor and A jewels at the Blacksmith of Mammon for Ancient Adena (AiSignsTrade: 311262506 / 311262504 / 311262507).
+	 * 1002), A / S armor and A / S jewels at the Blacksmith of Mammon for Ancient Adena (AiSignsTrade: 311262506 / 311262504 / 311262507;
+	 * Core 06.12c - the S jewels, Tateossian, 311262505).
 	 * {@code null} = none (before 26.11b only the B list was known - no A / S armor goal ever came up).
 	 */
 	static AiData.Gear sealedOf(int id)
@@ -393,15 +417,28 @@ final class AiCraft
 	 */
 	static AiBrain.Wish wish(AiBrain.Snapshot s, String bot)
 	{
+		return wish(s, bot, -1);
+	}
+
+	/**
+	 * Core 06.12c (owner quiz 06.12): the goal and the plan - the best target of every place of the plan (armor, shield, weapon, neck, the
+	 * ears and the fingers below the jewel grade), expanded through the Resource Crafter on one copy of the stocks, the goal first:
+	 * {@code make} - the plan's intermediates (the goal's first), {@code plan} - what the plan takes from the stocks (kept by count),
+	 * {@code missing} - the goal's leaves.
+	 * @param income the bot's income per hour (below 0 - not known: 0), for the jewel grade ({@link #jewelTarget})
+	 */
+	static AiBrain.Wish wish(AiBrain.Snapshot s, String bot, double income)
+	{
 		final Set<Integer> keep = new LinkedHashSet<>();
 		final Map<Integer, Integer> stock = stock(s, bot, keep);
-		final List<Target> all = candidates(s, bot);
+		final int jewels = jewelTarget(s, bot, income);
+		final List<Target> all = candidatesAt(s, bot, jewels);
 		if (all.isEmpty())
 		{
 			if (bot != null)
 			{
 				STICKY.remove(bot);
-				journal(bot, s, null, false);
+				journal(bot, s, null, false, jewels);
 			}
 			return new AiBrain.Wish(Map.of(), List.of(), 0, 0, Set.copyOf(keep), stock);
 		}
@@ -430,7 +467,7 @@ final class AiCraft
 		if (bot != null)
 		{
 			STICKY.put(bot, best.item());
-			journal(bot, s, best, replaced);
+			journal(bot, s, best, replaced, jewels);
 		}
 		for (int[] ing : best.recipe().ingredients())
 		{
@@ -439,8 +476,65 @@ final class AiCraft
 		keep.add(best.crafted());
 		final List<String> targets = new ArrayList<>();
 		final boolean mammon = best.unseal() && (AiData.unsealTo(best.item()) == null);
-		targets.add(best.name() + " (" + best.recipe().rate() + "%" + (best.unseal() ? (mammon ? ", Sealed -> Blacksmith of Mammon, Ancient Adena" : ", Sealed -> blacksmith") : "") + (best.blockers().isEmpty() ? "" : ", no source yet: " + names(best.blockers())) + ")");
-		return new AiBrain.Wish(best.missing(), targets, best.recipe().id(), best.item(), Set.copyOf(keep), stock);
+		targets.add(best.name() + " (" + best.recipe().rate() + "%" + (best.unseal() ? (mammon ? ", Sealed -> Blacksmith of Mammon, Ancient Adena" : ", Sealed -> blacksmith") : "") + (best.blockers().isEmpty() ? "" : ", no source yet: " + AiCraftChain.names(best.blockers())) + ")");
+		// Core 06.12c: the goal first, then the rest of the plan - on one copy of the stocks.
+		final Map<Integer, Integer> held = AiCraftChain.holdings(s);
+		final AiCraftChain.Bom goal = AiCraftChain.expand(AiCraftChain.needOf(best.recipe(), 1), held, s.level());
+		final Map<Integer, Integer> make = new LinkedHashMap<>(goal.make());
+		final Map<Integer, Integer> plan = new LinkedHashMap<>(goal.used());
+		for (Map.Entry<Target, Integer> e : planTargets(all, best, s, jewels).entrySet())
+		{
+			final AiCraftChain.Bom more = AiCraftChain.expand(AiCraftChain.needOf(e.getKey().recipe(), e.getValue()), held, s.level());
+			more.make().forEach((k, v) -> make.merge(k, v, Integer::sum));
+			more.used().forEach((k, v) -> plan.merge(k, v, Integer::sum));
+		}
+		return new AiBrain.Wish(goal.leaves(), targets, best.recipe().id(), best.item(), Set.copyOf(keep), stock, make, plan);
+	}
+
+	/**
+	 * Core 06.12c: the rest of the plan besides the goal - the best target ({@link #better}) of every other slot, and of the goal's slot for its
+	 * other places (the second ear / finger below the jewel grade) the goal again -> the crafts it takes.
+	 */
+	private static Map<Target, Integer> planTargets(List<Target> all, Target goal, AiBrain.Snapshot s, int jewels)
+	{
+		final Map<String, Target> bySlot = new LinkedHashMap<>();
+		for (Target t : all)
+		{
+			final Target known = bySlot.get(t.slot());
+			if ((known == null) || better(t, known))
+			{
+				bySlot.put(t.slot(), t);
+			}
+		}
+		bySlot.put(goal.slot(), goal);
+		final Map<Target, Integer> out = new LinkedHashMap<>();
+		for (Target t : bySlot.values())
+		{
+			final int places = places(s, t.slot(), jewels) - (t == goal ? 1 : 0);
+			if (places > 0)
+			{
+				out.put(t, places);
+			}
+		}
+		return out;
+	}
+
+	/** Core 06.12c: the places of a slot the plan fills - 1, and for the ears / fingers those worn below the jewel grade. */
+	private static int places(AiBrain.Snapshot s, String slot, int jewels)
+	{
+		if (!slot.equals("ear") && !slot.equals("finger"))
+		{
+			return 1;
+		}
+		int n = 0;
+		for (int i = 0; i < AiBrain.SLOTS.length; i++)
+		{
+			if (AiBrain.SLOTS[i].equals(slot) && ((s.worn()[i] / 1_000_000_000L) < jewels))
+			{
+				n++;
+			}
+		}
+		return n;
 	}
 
 	private static boolean better(Target a, Target b)
@@ -462,8 +556,20 @@ final class AiCraft
 	 * Every piece of the role's plan the bot could craft now. Core 26.11b: all of one grade ({@link #craftGrade} - the set is finished
 	 * before the next grade), the armor of one set ({@link #chosenSet}; the other set only for a slot the chosen one cannot craft).
 	 * Core 26.11c: the armor by {@link #armorTarget}, the weapon by {@link #weaponTarget} ({@code bot} - the B path; {@code null} = not).
+	 * Core 06.12c: the jewels by {@link #jewelTarget} (the income not known).
 	 */
 	static List<Target> candidates(AiBrain.Snapshot s, String bot)
+	{
+		return candidates(s, bot, -1);
+	}
+
+	/** Core 06.12c: the candidates with the jewels of the bot's means ({@code income} per hour, below 0 - not known). */
+	static List<Target> candidates(AiBrain.Snapshot s, String bot, double income)
+	{
+		return candidatesAt(s, bot, jewelTarget(s, bot, income));
+	}
+
+	private static List<Target> candidatesAt(AiBrain.Snapshot s, String bot, int jewels)
 	{
 		final List<Target> out = new ArrayList<>();
 		final AiBrain.Profile p = s.profile();
@@ -525,7 +631,135 @@ final class AiCraft
 				}
 			}
 		}
+		// Core 06.12c (owner quiz 06.12: "the jewels by the means"): neck, ears, fingers - like the armor, never an epic (a dream: the Market).
+		final AiData.GearPlan jewelPlan = jewels < MIN_GRADE ? null : AiData.gearPlan(p.role(), jewels);
+		if (jewelPlan != null)
+		{
+			for (String slot : JEWELS)
+			{
+				final int si = AiBrain.worstSlot(slot, s.worn());
+				if (si < 0)
+				{
+					continue;
+				}
+				final long worn = s.worn()[si];
+				if ((worn > 0) && ((worn / 1_000_000_000L) >= jewels))
+				{
+					continue; // The worst of this slot has the grade already.
+				}
+				addSlot(out, s, p, slot, worn, jewelsOf(jewelPlan, slot));
+			}
+		}
 		return out;
+	}
+
+	/** Core 06.12c: the plan's jewels of a gear.json slot, no epic (AiGearGift.EPIC). */
+	private static List<Integer> jewelsOf(AiData.GearPlan plan, String slot)
+	{
+		final List<Integer> ids = new ArrayList<>();
+		for (int id : plan.jewels())
+		{
+			final AiData.Gear gear = AiData.getGear(id);
+			if ((gear != null) && gear.slot().equals(slot) && !AiGearGift.EPIC.contains(id))
+			{
+				ids.add(id);
+			}
+		}
+		return ids;
+	}
+
+	/**
+	 * Core 06.12c (owner quiz 06.12: "the jewels by the means"): the grade of the jewels the bot crafts - from the grade of its level down to B,
+	 * the first whose set costs no more than its means: adena + bank + {@value #MEANS_HOURS} h of its income (below 0 - not known: 0). The
+	 * set of a grade - for every place (neck 1, ear 2, finger 2) worn below it, the cheapest craftable non-epic jewel of the plan (the leaves
+	 * at the reference value, the Resource Crafter fees, the bot's fee). Nothing affordable - B; 0 below B (the GM shop sells those).
+	 */
+	static int jewelTarget(AiBrain.Snapshot s, String bot, double income)
+	{
+		final int levelGrade = AiBrain.gradeForLevel(s.level());
+		final AiBrain.Profile p = s.profile();
+		if ((levelGrade < MIN_GRADE) || (p == null) || p.role().isEmpty())
+		{
+			return 0;
+		}
+		final double means = (double) s.adena() + s.bank() + (Math.max(0, income) * MEANS_HOURS);
+		for (int g = levelGrade; g > MIN_GRADE; g--)
+		{
+			final long cost = jewelSetCost(s, g);
+			if ((cost >= 0) && (cost <= means))
+			{
+				return g;
+			}
+		}
+		return MIN_GRADE;
+	}
+
+	/**
+	 * Core 06.12c: what the jewels of grade {@code g} still cost the bot (one copy of its stocks for the grade): every place worn below
+	 * {@code g} - a held jewel of the plan of that grade, else the cheapest craft. -1 = no plan of the grade.
+	 */
+	static long jewelSetCost(AiBrain.Snapshot s, int g)
+	{
+		final AiData.GearPlan plan = (s.profile() == null) || s.profile().role().isEmpty() ? null : AiData.gearPlan(s.profile().role(), g);
+		if (plan == null)
+		{
+			return -1;
+		}
+		Map<Integer, Integer> held = AiCraftChain.holdings(s);
+		long total = 0;
+		for (int i = 0; i < AiBrain.SLOTS.length; i++)
+		{
+			final String slot = AiBrain.SLOTS[i];
+			if ((!slot.equals("neck") && !slot.equals("ear") && !slot.equals("finger")) || ((s.worn()[i] / 1_000_000_000L) >= g))
+			{
+				continue;
+			}
+			final List<Integer> ids = jewelsOf(plan, slot);
+			int spare = 0;
+			for (int id : ids)
+			{
+				if (held.getOrDefault(id, 0) > 0)
+				{
+					spare = id;
+					break;
+				}
+			}
+			if (spare > 0)
+			{
+				held.merge(spare, -1, Integer::sum); // A jewel of the grade lies in the bag / the warehouse.
+				continue;
+			}
+			long cheapest = Long.MAX_VALUE;
+			Map<Integer, Integer> after = null;
+			for (int id : ids)
+			{
+				final AiData.Gear gear = AiData.getGear(id);
+				final AiData.Gear sealed = gear == null || !gear.recipes().isEmpty() ? null : sealedOf(id);
+				final List<Integer> recipes = gear == null ? List.of() : sealed != null ? sealed.recipes() : gear.recipes();
+				for (int rid : recipes)
+				{
+					final AiData.Recipe r = AiData.getRecipe(rid);
+					if (r == null)
+					{
+						continue;
+					}
+					final Map<Integer, Integer> trial = new HashMap<>(held);
+					final AiCraftChain.Bom bom = AiCraftChain.expand(AiCraftChain.needOf(r, 1), trial, -1);
+					final long cost = bom.value() + bom.fees() + AiSocial.botCraftFee(r.fee());
+					if (cost < cheapest)
+					{
+						cheapest = cost;
+						after = trial;
+					}
+				}
+			}
+			if (after != null)
+			{
+				total += cheapest;
+				held = after;
+			}
+		}
+		return total;
 	}
 
 	/** The best recipe variant of up to {@value #PER_SLOT} pieces of the list (plan order) the bot does not hold and would wear. */
@@ -650,7 +884,7 @@ final class AiCraft
 				long v = 0;
 				for (int[] ing : r.ingredients())
 				{
-					v += (long) Math.max(0, ing[1] - s.have(ing[0])) * unitValue(ing[0]);
+					v += (long) Math.max(0, ing[1] - s.have(ing[0])) * AiCraftChain.unitValue(ing[0]);
 				}
 				if (v < cost)
 				{
@@ -685,7 +919,7 @@ final class AiCraft
 	 * Core 26.11b (user 26.11: "watch for every bot whether its craft priorities changed"): one journal line per change of the goal -
 	 * the grade, the set, the piece, and why (first goal, the piece is made, the grade changed, an easier piece, no goal).
 	 */
-	private static void journal(String bot, AiBrain.Snapshot s, Target best, boolean replaced)
+	private static void journal(String bot, AiBrain.Snapshot s, Target best, boolean replaced, int jewels)
 	{
 		final int grade = armorTarget(s, bot);
 		final int weapon = weaponTarget(s, bot);
@@ -697,10 +931,11 @@ final class AiCraft
 			grade + "/" + weapon,
 			best == null ? "0" : String.valueOf(best.item()),
 			set,
-			best == null ? "-" : best.name() + " (" + gradeName(made != null ? made.grade() : grade) + ", " + best.recipe().rate() + "%" + (best.blockers().isEmpty() ? "" : ", no source: " + names(best.blockers())) + ")"
+			best == null ? "-" : best.name() + " (" + gradeName(made != null ? made.grade() : grade) + ", " + best.recipe().rate() + "%" + (best.blockers().isEmpty() ? "" : ", no source: " + AiCraftChain.names(best.blockers())) + ")",
+			String.valueOf(jewels) // Core 06.12c: the jewel grade - its change is a change of the grade too.
 		};
 		final String[] was = LAST.put(bot, now);
-		if ((was != null) && was[1].equals(now[1]) && was[0].equals(now[0]))
+		if ((was != null) && was[1].equals(now[1]) && was[0].equals(now[0]) && was[4].equals(now[4]))
 		{
 			return;
 		}
@@ -708,17 +943,17 @@ final class AiCraft
 		if (was == null)
 		{
 			final String reason = gradeReason(s, bot);
-			why = "first goal (" + gradeWords(grade, weapon) + (reason.isEmpty() ? "" : "; " + reason) + ")";
+			why = "first goal (" + gradeWords(grade, weapon, jewels) + (reason.isEmpty() ? "" : "; " + reason) + ")";
 		}
 		else if (best == null)
 		{
 			why = AiBrain.gradeForLevel(s.level()) < MIN_GRADE ? "below B" : "the set of " + gradeName(setGrade(s)) + " is complete for Lv " + s.level();
 		}
-		else if (!was[0].equals(now[0]))
+		else if (!was[0].equals(now[0]) || !was[4].equals(now[4]))
 		{
 			final String[] g = was[0].split("/");
 			final String reason = gradeReason(s, bot);
-			why = "grade " + (g.length == 2 ? gradeWords(Integer.parseInt(g[0]), Integer.parseInt(g[1])) : was[0]) + " -> " + gradeWords(grade, weapon) + " (Lv " + s.level() + ", set grade " + gradeName(setGrade(s)) + (reason.isEmpty() ? "" : "; " + reason) + ")";
+			why = "grade " + (g.length == 2 ? gradeWords(Integer.parseInt(g[0]), Integer.parseInt(g[1]), Integer.parseInt(was[4])) : was[0]) + " -> " + gradeWords(grade, weapon, jewels) + " (Lv " + s.level() + ", set grade " + gradeName(setGrade(s)) + (reason.isEmpty() ? "" : "; " + reason) + ")";
 		}
 		else if (!was[2].equals(now[2]))
 		{
@@ -737,124 +972,23 @@ final class AiCraft
 		AiCraftLab.onPriority(bot, s.level(), line);
 	}
 
+	/**
+	 * Core 06.12c (owner quiz 06.12: "the resources down to the base"): one candidate through the chain of the Resource Crafter on a copy of
+	 * the bag + the warehouse - the missing leaves, the intermediates to make, the leaves without a source at the bot's level (blockers),
+	 * their value with the Resource Crafter fees.
+	 */
 	private static Target target(AiBrain.Snapshot s, int item, int crafted, AiData.Recipe r, String slot, String name)
 	{
-		final Map<Integer, Integer> missing = new LinkedHashMap<>();
+		final AiCraftChain.Bom bom = AiCraftChain.expand(AiCraftChain.needOf(r, 1), AiCraftChain.holdings(s), s.level());
 		final List<Integer> blockers = new ArrayList<>();
-		long value = 0;
-		for (int[] ing : r.ingredients())
+		for (int leaf : bom.leaves().keySet())
 		{
-			final int lack = ing[1] - s.have(ing[0]);
-			if (lack <= 0)
+			if (AiCraftChain.source(leaf, s.level()) == null)
 			{
-				continue;
-			}
-			missing.put(ing[0], lack);
-			value += (long) lack * unitValue(ing[0]);
-			if (source(ing[0], s.level()) == null)
-			{
-				blockers.add(ing[0]);
+				blockers.add(leaf);
 			}
 		}
-		return new Target(item, crafted, r, slot, missing, blockers, value, AiSocial.botCraftFee(r.fee()), name);
-	}
-
-	/** Reference value of one unit (trade goods value, the merchant's price, or 1000). */
-	static int unitValue(int itemId)
-	{
-		final AiData.Good good = AiData.getGood(itemId);
-		if ((good != null) && (good.value() > 0))
-		{
-			return good.value();
-		}
-		final AiData.Supply sup = AiData.getSupply(itemId);
-		return sup != null ? Math.max(1, sup.price()) : 1000;
-	}
-
-	/**
-	 * Where a bot of this level gets the item now, in words for the log, or {@code null} (no source yet): a merchant / the GM shop,
-	 * the Resource Crafter, a resource quest of its level, a zone of its level where it drops or is spoiled, another bot's surplus.
-	 */
-	static String source(int itemId, int level)
-	{
-		final AiData.Supply sup = AiData.getSupply(itemId);
-		if ((sup != null) && !sup.sellers().isEmpty())
-		{
-			return sup.sellers().contains(50100) ? "GM shop" : "shop";
-		}
-		if (AiBrain.resourceRecipe(itemId) != null)
-		{
-			return "Resource Crafter";
-		}
-		for (AiData.CraftQuest q : AiData.getCraftQuests())
-		{
-			final AiQuestPlan.Plan plan = AiQuestPlan.get(q.id());
-			if ((plan == null) || (level < plan.min()) || ((plan.max() > 0) && (level > (plan.max() + 5))))
-			{
-				continue;
-			}
-			for (AiData.QuestOption o : q.options())
-			{
-				if (o.item() == itemId)
-				{
-					return "quest " + q.id();
-				}
-			}
-		}
-		final AiData.Good good = AiData.getGood(itemId);
-		if (good != null)
-		{
-			for (int[] z : good.zones())
-			{
-				final AiData.Zone zone = AiData.getZone(z[0]);
-				if ((zone != null) && (z.length > 1) && (z[1] >= (int) (ZONE_SCORE_MIN * 100)) && (zone.lvlMin() <= (level + ZONE_ABOVE)) && (zone.lvlMax() >= (level - ZONE_BELOW)))
-				{
-					return "zone #" + z[0];
-				}
-			}
-		}
-		if (AiMarket.offered(itemId) > 0)
-		{
-			return "bots";
-		}
-		return null;
-	}
-
-	static String names(java.util.Collection<Integer> ids)
-	{
-		final List<String> out = new ArrayList<>();
-		for (int id : ids)
-		{
-			final AiData.Good g = AiData.getGood(id);
-			out.add(g != null ? g.name() : String.valueOf(id));
-		}
-		return String.join(", ", out);
-	}
-
-	/**
-	 * Core 14.11: is the goal ready to be crafted on a trip - everything but the merchant / GM shop items is in the bag or the
-	 * warehouse, and the adena (bag + bank) pays for those and the bot's fee?
-	 * @return the adena the craft needs in hand (shop items + fee), or -1 if not ready
-	 */
-	static int readyCost(AiBrain.Snapshot s, AiBrain.Wish wish)
-	{
-		final AiData.Recipe r = wish.recipe() > 0 ? AiData.getRecipe(wish.recipe()) : null;
-		if (r == null)
-		{
-			return -1;
-		}
-		long cost = AiSocial.botCraftFee(r.fee());
-		for (Map.Entry<Integer, Integer> e : wish.missing().entrySet())
-		{
-			final AiData.Supply sup = AiData.getSupply(e.getKey());
-			if ((sup == null) || sup.sellers().isEmpty())
-			{
-				return -1;
-			}
-			cost += (long) AiBrain.botPrice(e.getKey(), sup.price()) * e.getValue();
-		}
-		final long money = s.adena() + s.wh().getOrDefault(57, 0);
-		return cost <= (money - s.travelReserve()) ? (int) cost : -1;
+		return new Target(item, crafted, r, slot, bom.leaves(), bom.make(), blockers, bom.value() + bom.fees(), AiSocial.botCraftFee(r.fee()), name);
 	}
 
 	// ---------------------------------------------------------------- the blacksmith

@@ -242,10 +242,12 @@ for f in glob.glob(dp + '/buylists/*.xml'):
             sellers[i].add(npc)
             p = int(it.get('price') or 0)
             buy_price[i] = p if p > 0 else price(i)
-# R4-fix2b: the GM shop (NPC 50100) sells shots No grade - C at these prices (keep equal to SHOTS in gen_gmshop.py);
-# where no vanilla merchant sells them (D / C) its price is the price.
+# R4-fix2b: the GM shop (NPC 50100) sells shots; Core 05.12 (user quiz 05.12: no discounts, one price for everybody): every grade of
+# the shots and arrows, the pets' shots, the ore, the potions at the reference price (keep equal to SHOTS_ARROWS / ORE_POTIONS in
+# gen_gmshop.py and to AiBrain.GM_CONSUMABLES); where no vanilla merchant sells them its price is the price.
 GM_SHOP = 50100
-GM_SHOTS = {1835: 7, 1463: 18, 1464: 30, 2509: 15, 2510: 35, 2511: 60, 3947: 35, 3948: 80, 3949: 140}
+GM_SHOTS = {i: price(i) for i in (1835, 1463, 1464, 1465, 1466, 1467, 2509, 2510, 2511, 2512, 2513, 2514, 3947, 3948, 3949, 3950, 3951, 3952,
+                                   17, 1341, 1342, 1343, 1344, 1345, 1785, 3031, 1539, 2131) if i in sellers}
 for i, p in GM_SHOTS.items():
     if not sellers[i]:
         buy_price[i] = p
@@ -254,7 +256,7 @@ for i, p in GM_SHOTS.items():
 # merchant sells them - kb/tools/gen_gmshop.py page "Crystals") and the soul crystals of every colour and stage (gen_sa.py).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_sa
-GM_CRYSTALS = {1458: price(1458), 1459: price(1459), 1460: price(1460)}
+GM_CRYSTALS = {i: price(i) for i in (1458, 1459, 1460, 1461, 1462) if i in sellers}  # Core 05.12: A / S too (the summons of 79, Quiver of Arrow)
 for i, p in GM_CRYSTALS.items():
     buy_price[i] = p
     sellers[i].add(GM_SHOP)

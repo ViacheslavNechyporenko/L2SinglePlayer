@@ -1989,7 +1989,7 @@ final class AiRaid
 			final List<Integer> loot = new ArrayList<>();
 			for (Item i : b.getPlayer().getInventory().getItems())
 			{
-				if (mine && !before.containsKey(i.getObjectId()) && !gaveAway.contains(n + "#" + i.getObjectId()) && (i.getId() != AiClanCore.ADENA) && !i.isEquipped() && !AiBrain.isFreeShot(i.getId()) && (i.getId() != RES_SCROLL) && ((AiData.getGear(i.getId()) != null) || isEgg(i.getId()) || (i.getTemplate().getReferencePrice() >= 10_000)))
+				if (mine && !before.containsKey(i.getObjectId()) && !gaveAway.contains(n + "#" + i.getObjectId()) && (i.getId() != AiClanCore.ADENA) && !i.isEquipped() && !AiBrain.isShot(i.getId()) && (i.getId() != RES_SCROLL) && ((AiData.getGear(i.getId()) != null) || isEgg(i.getId()) || (i.getTemplate().getReferencePrice() >= 10_000)))
 				{
 					loot.add(i.getObjectId());
 				}
@@ -2073,7 +2073,7 @@ final class AiRaid
 			final Map<Integer, Integer> before = r.before.getOrDefault(n, Map.of());
 			for (Item i : b.getPlayer().getInventory().getItems())
 			{
-				if (before.containsKey(i.getObjectId()) || (i.getId() == AiClanCore.ADENA) || i.isEquipped() || AiBrain.isFreeShot(i.getId()) || (i.getId() == RES_SCROLL) || ((AiData.getGear(i.getId()) == null) && !isEgg(i.getId()) && (i.getTemplate().getReferencePrice() < 10_000)))
+				if (before.containsKey(i.getObjectId()) || (i.getId() == AiClanCore.ADENA) || i.isEquipped() || AiBrain.isShot(i.getId()) || (i.getId() == RES_SCROLL) || ((AiData.getGear(i.getId()) == null) && !isEgg(i.getId()) && (i.getTemplate().getReferencePrice() < 10_000)))
 				{
 					continue;
 				}
@@ -2686,6 +2686,12 @@ final class AiRaid
 		}
 		if (worst == null)
 		{
+			// Core 07.12b (user quiz 07.12): nobody to heal - an Elder / Oracle fills the MP of the raid's healer, then the nukers (Recharge,
+			// AiMana.rechargeTarget; the core walks into the cast range).
+			if (bot.getCombat().recharge(me, party, true))
+			{
+				return;
+			}
 			if (me.calculateDistance3D(boss) < keep)
 			{
 				if (bi.aoe())

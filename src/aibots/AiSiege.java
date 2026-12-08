@@ -507,7 +507,7 @@ final class AiSiege
 				{
 					AiClanDuty.end(b, "осада");
 					b.setHunting(false);
-					AiRevive.siegeScrolls(b, b.getPlayer()); // Core 27.11e (user quiz 27.11 12:11): 50 Blessed, free, any siege.
+					// Core 06.12 (user quiz 06.12): no Blessed Scrolls of Resurrection for a siege (were 50 - free, then bought); the plain ones of the preparation.
 					b.dropTrip("осада"); // Core 27.11e: no shop / warehouse trip hangs over a siege duty.
 					b.event("siege", "осада замка " + c.getName() + ": " + (siege.checkIsAttacker(clan) ? "штурм" : "защита"));
 				}
@@ -619,7 +619,7 @@ final class AiSiege
 			{
 				return true;
 			}
-			AiSiegeWar.prepEngines(bot, me); // Core 26.11: a dwarf's golem / cannon crystals in a town (free for bots).
+			AiSiegeWar.prepEngines(bot, me); // Core 26.11: a dwarf's golem / cannon crystals in a town - Core 05.12: bought (the clan's treasury helps).
 			// Core 26.11 (user quiz 26.11 #2, "march"): the core sends everyone but the owner out of the battlefield at the start - the
 			// attackers (and an owner's allies) wait at the rally point outside it; the owner's men take their posts inside.
 			final AiSiegePlan.Plan plan = AiSiegePlan.of(c);
@@ -1673,10 +1673,15 @@ final class AiSiege
 		}
 		if (gems < 300)
 		{
-			// Core 27.11 (the test of 27.11: no leader had the 300 Gemstone C - no flag, the dead went to the town): Gemstone C is free for
-			// bots in the GM shop (AiBrain.isGmFree) - the leader has it for the flag.
-			me.addItem(ItemProcessType.BUY, AiBrain.GEMSTONE_C, (int) (300 - gems), null, false);
-			AiSiegeDebug.log(c, "штаб: " + me.getName() + " взял " + (300 - gems) + " Gemstone C для флага (ГМ-шоп ботов)");
+			// Core 27.11 (the test of 27.11: no leader had the 300 Gemstone C - no flag, the dead went to the town): the leader has them for the
+			// flag - Core 05.12 (user quiz 05.12: "everything paid"): bought at the reference price, the clan's treasury pays what the bag does not.
+			final int got = AiSiegeWar.buyForSiege(bot, me, AiBrain.GEMSTONE_C, (int) (300 - gems));
+			AiSiegeDebug.log(c, "штаб: " + me.getName() + (got >= (300 - gems) ? " купил " + got + " Gemstone C для флага" : " не потянул Gemstone C для флага (" + got + " из " + (300 - gems) + ") - пока без флага"));
+			if (got < (300 - gems))
+			{
+				HQ_TRIED.put(clan.getId(), now + 1_800_000L);
+				return false;
+			}
 		}
 		// Core 26.11: the core lets Build Headquarters only inside an HQ zone - the plan's HQ spot is the first such point before the front.
 		final int[] p = (plan != null) && plan.ready && (plan.hq != null) ? new int[]

@@ -113,6 +113,10 @@ label.chk { display: flex; align-items: center; gap: 6px; margin: 4px 0; cursor:
 .door.closed { background: #ef4444; }
 .trap { color: #f43f5e; font-weight: 900; font-size: 16px; line-height: 16px; width: 16px; height: 16px; margin: -8px 0 0 -8px; text-align: center; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 .prob { width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #f59e0b; color: #111; font-weight: 900; text-align: center; line-height: 18px; border: 2px solid #111; }
+/* Core 07.12: disputed traps and dead ends (noted in a sick world) - blue, not used by the bots. */
+.trap.disputed { color: #38bdf8; }
+.prob.disputed { background: #38bdf8; }
+#dispState.err { color: #f87171; font-weight: 600; }
 .leaflet-tooltip.lbl { background: rgba(17, 24, 39, .85); color: #e5e7eb; border: none; box-shadow: none; padding: 1px 5px; font-size: 11px; }
 .leaflet-tooltip.lbl::before { display: none; }
 .leaflet-container { font: inherit; }

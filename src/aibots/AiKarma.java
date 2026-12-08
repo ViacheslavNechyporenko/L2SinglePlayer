@@ -136,26 +136,18 @@ final class AiKarma
 
 	// ---------------------------------------------------------------- supplies
 
-	/** Potions / shots / arrows the red name runs out of: item id -> how many it would like. Empty - nothing runs out. */
+	/**
+	 * Potions / shots / arrows the red name runs out of: item id -> how many it would like (Core 05.12: AiSupply - what may start a
+	 * trip, below its trip threshold; the stock less what it has). Empty - nothing runs out.
+	 */
 	static Map<Integer, Integer> lacking(AiBrain.Snapshot s)
 	{
 		final Map<Integer, Integer> out = new LinkedHashMap<>();
-		final int potion = AiBrain.potionFor(s.level());
-		final int potions = potion == AiBrain.GHP ? s.bag().getOrDefault(AiBrain.GHP, 0) : s.bag().getOrDefault(1060, 0) + s.bag().getOrDefault(1061, 0);
-		if (potions < (potion == AiBrain.GHP ? AiBrain.GHP_URGENT : AiBrain.NEED_POTIONS))
+		for (AiSupply.Line l : AiSupply.lines(s, AiSupply.Rates.NONE))
 		{
-			out.put(potion, potion == AiBrain.GHP ? 300 : 50);
-		}
-		if (AiBrain.shotsHeld(s.bag(), s.profile(), s.weaponGrade()) < AiBrain.SHOT_REFILL_AT)
-		{
-			out.put(AiBrain.shotFor(s.profile(), s.weaponGrade()), 3000);
-		}
-		if (s.bow())
-		{
-			final int arrow = AiBrain.arrowFor(s.weaponGrade());
-			if (s.bag().getOrDefault(arrow, 0) < 300)
+			if ((l.group() == AiSupply.Group.HP || l.group() == AiSupply.Group.MAIN) && (l.have() < l.tripBelow()))
 			{
-				out.put(arrow, 2000);
+				out.put(l.itemId(), l.target() - l.have());
 			}
 		}
 		return out;
@@ -167,13 +159,9 @@ final class AiKarma
 		return !lacking(s).isEmpty();
 	}
 
-	/** The bot price of {@code n} of an item (free GM shop things - 0). */
+	/** The bot price of {@code n} of an item (Core 05.12: the GM shop's reference price, else the merchant's). */
 	private static long price(int itemId, int n)
 	{
-		if (AiBrain.isGmFree(itemId))
-		{
-			return 0;
-		}
 		if (AiBrain.isGmShopItem(itemId))
 		{
 			return (long) AiBrain.gmBotPrice(itemId) * n;

@@ -46,7 +46,7 @@
    `AiGroup.java` (Фаза 2: группы ботов, доска LFG, контракт и торг) и `AiBuffs.java` (Фаза 2: рынок бафов, сделки с игроками) ядро не вызывают — геттеры Player/Party/Skill/BuffInfo
    (Core 02.12: замер эффектов `watchEffects` — только чтение `World.getVisibleObjectsInRange` и геттеры Creature, строки debug `EFFECT`);
    пати через `AiSocial` (`acceptPartyInvite`, `leaveParty`, `setLeader`, `giveAdena`, `giveItem`), касты через `AiCombat.castBuff`, дорога через `AiErrand`. Цены, торг, подбор — только код (модель — слова).
-   Бафы 2 ч — `EnableModifySkillDuration`/`SkillDurationList` в Player.ini (`10_server_rules` шаг 7), XML скиллов не править; Core 15.11f — и сонги / денсы, пророчества, Victory / Magnus (125 скиллов).
+   Бафы 2 ч — `EnableModifySkillDuration`/`SkillDurationList` в Player.ini (`10_server_rules` шаг 7), XML скиллов не править; Core 15.11f — и сонги / денсы, пророчества, Victory / Magnus (125 скиллов); Core 07.12b — и бафы саммонов 4699 / 4700 / 4702 / 4703 (129).
    Живой игрок — баффер идёт к нему сам (`AiBuffs.freeForPlayer` / `wayTo` / `PlayerDeal.comeTo`), спот-офферов нет.
    Core 16.11e: живой игрок платит после бафа (PAY), неотработанные деньги сделки — долги `data/aibots/debts.json` (`AiBuffs.Debt`, `close` → `settle`); вопрос «1) верну 2) набафаю»
    при входе — из слушателя `AiBazaar.onLogin`; выплата при вайпе — `AiSocial.payOut` (`Player#transferItem`). Слова игрока о деньгах в сделке — код (`moneyWord`), не модель.
@@ -72,6 +72,33 @@
    `CursedWeapon` — геттеры, `World`, `Item`, `Player#doPickupItem`); `AiFeud.java` (бой за место раундами: начало по смерти в поле, раунды, ничья, конец, кто уходит) и
    `AiFeudMuster.java` (павший собирает пати и сокланов, бафы, путь назад) — логика, ядро не вызывают: геттеры, `World.getPlayer`, методы ботов (`AiClanDuty.travel`,
    `AiBuffs.shopForFight`, `AiRival.fightWhenFree`, `AiConflict.giveWay / truce`). ARCHITECTURE 18zz.
+   Core 04.12b: крючки H16 (`CursedWeapon#activate`: вспышка левел-апа `SocialAction.LEVEL_UP` вместо 17 — эффект подъёма меча ронял клиент без него) и H17a–b
+   (`AutoPlayTaskManager`, новая цель автоплея; Core 04.12c — «розетка»: поле ядра `AIBOTS_TARGET`, модуль вставляет `AiBotManager.autoPlayTarget` рефлексией в
+   `AiBotManager.init` → `AiHunt.autoPlayTarget` — у бота сначала мобы, бьющие его, его пета и пати). Выбор цели ботом — `AiHunt.pressing / pressTarget` (тело);
+   выбор цели автоплея ядра без H17 не менять. ARCHITECTURE 7, 18zz «Core 04.12b», «Core 04.12c».
+   Core 05.12: `AiSupply.java` (расходники: каталог, счётчик расхода и дохода на бота, запас 2–12 ч, пороги «заодно» 1/3 и «поход» 1/8, бюджет ≤ 50 % сумки, просьба в
+   пати / клане, лоты Рынка, точка решения `Decision` с полем `director` для модели) — логика, ядро не вызывает: геттеры Player, `Snapshot`, цены `AiKb` / `AiData`;
+   сделки — `AiSocial.giveItem / giveAdena / say`, `AiBazaar.take`. Бесплатных расходников ботам нет (квиз 05.12) — новое «даром» только по слову владельца. ARCHITECTURE 18zza.
+   Core 06.12: `AiSupplyShare.java` (расходники между ботами: просьба в пати / клане, излишек донора, опасность пати, лоты Рынка — вынесено из `AiSupply` по лимиту
+   строк) — логика, ядро не вызывает: геттеры Player; сделки — `AiSocial`, `AiBazaar.take`. Счётчик `AiSupply.Meter` считает только часы боя (тик из `AiBot`). ARCHITECTURE 18zzb.
+   Core 06.12c: `AiCraftChain.java` (цепочка Ресурсного крафтера до базовых: состав, крафты похода, излишек по счёту плана, источники и цены листьев) — логика, ядро не
+   вызывает: только KB (`AiData`, `AiQuestPlan`), `AiMarket.offered`, `AiSocial.botCraftFee`. Разлом между мирами для ботов закрыт **временно** (`TEMPORARY (owner quiz 06.12)`
+   в `AiSignsRules`, `AiAct`, `AiTools`, `AiSignsDungeon.riftTick`) — снять при реализации Разлома. ARCHITECTURE 18zzc.
+   Core 07.12: `AiWorldHealth.java` («болен ли мир»: дедлок потоков JVM — `ThreadMXBean` раз в 30 с своим потоком-демоном, застыли ≥ 20 % ботов в мире и ≥ 10 за
+   5 мин, выключение сервера — shutdown hook JVM и поставщик от `AiBotManager`, который рефлексией читает `Shutdown._shutdownMode`) и `AiDisputed.java` (спорные
+   ловушки и тупики `data\aibots\route_disputed.json`: записи больного мира, боты их не учитывают; редактор карты подтверждает и удаляет) — логика, ядро не
+   вызывают (только JDK и методы модуля). `AiLearned.addTrap / reportProblem` в больном мире пишут в спорные; настоящими запись делает только
+   `AiLearned.confirmTrap / confirmProblem` (редактор карты). Крючки H16a (`CursedWeapon#activate`: параметр `player` вместо поля `_player`) и H18
+   (`WorldRegion#setActive`: `switchAI` вне замка региона, по очереди на мониторе `_visibleObjects`) — модуль их не зовёт. Банки HP — одна линия запаса
+   (`AiSupply.HP_POTIONS`, замена `hpStandIn`); за предметом, которого нет в городе, бот летит к продавцу (`AiTrip.travelForSupplies`), некупленное 2 ч не
+   поднимает свою поездку (`AiSupply.Meter.unsold`); обмен расходниками — случайные 10–30 % запаса донора, пауза 30 мин (`AiSupplyShare`). ARCHITECTURE 18zzd.
+   Core 07.12b: `AiMana.java` (мана мистиков: рука только в крайнем случае, сесть при 15 % или когда не хватает на скилл, встать на случайных 50–70 %, банка маны,
+   кого заливать Recharge) — логика, ядро не вызывает: геттеры Player / Party / Skill, `AiBot.victimOf`; действия — `AiBot.sit / stand`, `AiRaid.drinkMana`,
+   `AiCombat.recharge` (→ `castBuff`), набор действий автоплея — `AiHunt.syncHand`. «Мистик» — только `AiGroup.isMystic`; на Олимпиаде правило не действует.
+   `AiPetBuffs.java` (бафы бафающего саммона — Feline Queen / Unicorn Seraphim, смена «боец → баффер → баф → боец», заряды пета по типу саммона) — тело, ядро
+   разрешено (`Summon#useMagic / unSummon`, параметры шаблона NPC, авто-заряды); `AiBuffs` бафы саммона кастует только через `AiPet.buffs().deal`. Основной
+   саммон — всегда боец (`AiPet.mainOrder`). Рейты: `RatePartyXp / RatePartySp / PetXpRate` в ядре — множители ПОВЕРХ `RateXp / RateSp`; шаг 10 ставит 1, шаг 16
+   спрашивает итоговый рейт и пишет отношение. Квест 344 закрыт ботам **временно** (`TEMPORARY (owner quiz 07.12)` в `kb_quest_plan.py`). ARCHITECTURE 18zze.
    Core 30.11c: `AiNames.java` (имена ботов по народу и полу: слоги, срединный слог вместо цифр, пол вместе с именем) — данные и логика, ядро не вызывает; свободно ли имя,
    проверяет `AiBotManager.randomName(baseClassId)`. Харнесс `tools\names_test\NamesTest.java` (хватает классов модуля; 30.11: ALL OK, 77).
    Core 18.11: `AiDossier.java` (досье — прошлое бота из `kb\bio_library.json`, родня, память по кускам) ядро не вызывает — только данные персон;
@@ -135,6 +162,13 @@
 3. Стиль кода — как в соседних файлах Mobius (табы, расстановка скобок, именование).
 4. Реализации полные, без заглушек и `TODO` вместо логики. Если часть не делается сейчас —
    её нет в коде, а она записана в STATUS как следующая задача.
+5. **Новый крючок не называет классы модуля** (с H17; решение владельца 05.12, Core 04.12c). Шаг 09 крючки только добавляет и не убирает (долг #17, общий фикс —
+   задача в STATUS): после сборки `dev` и перехода на `main` / `stage` в ядре остаётся крючок новой версии, а модуль — старый; крючок, который зовёт метод модуля,
+   ломает сборку ядра. Поэтому крючок — «розетка»: в классе ядра `public static volatile` поле функционального типа JDK (`java.util.function.*`) с типами ядра,
+   вызов — только когда поле не `null` (иначе поведение ядра); модуль заполняет поле при старте рефлексией (`getField(...).set(null, ...)`, как `AiSigns` с H9), без
+   поля — предупреждение в java0 и работа без крючка. Сменился текст крючка — новый номер (`H17` → `H17a–b`) и в шаге 09 вынуть старую строку перед вставкой.
+   H1–H15 не трогать: они зовут методы модуля, которые есть во всех ветках. H16 заменён H16a (Core 07.12: шаг 09 возвращает строку H16 к строке
+   ядра и ставит H16a; номер начинается с «H16» — шаг 09 старой ветки читает его как «already present»); H16a и H18 модуль не зовёт.
 
 ## 4а. Секреты и аккаунты
 
@@ -315,6 +349,11 @@
   `AiChronicle.feud / FEUD_REFUSAL / FEUD_RULE`, `AiQuest.PROF_QUEST_BEFORE`, `AiHunt.PROF_LATE_LEVELS`, `AiBrain.professionFund`. 03.12: ALL OK, 20.
 - Проверка правил 04.12 без игры: харнесс `tools\feud_test\FeudTest.java` (пакет модуля) — раунды и конец вражды (`AiFeud`), сбор своих (`AiFeudMuster`), проклятое
   оружие (`AiCursed`), стража и сброс кармы (`AiKarma`), возврат и место смерти (`AiPkDrop`), бег и «добить или бежать» (`AiHunt`). Классы модуля и ядра в classpath. 04.12: ALL OK, 86.
+- Проверка «сначала бьющие» без игры (Core 04.12b): харнесс `tools\press_test\PressTest.java` (пакет модуля) — `AiHunt.choosePress` (лидер, одиночка, член пати, ряды),
+  `AiHunt.pressStuck`, числа квиза; запуск как у `FeudTest`. 04.12: ALL OK, 22. Крючки ядра проверять так: застейджить `L2J_Mobius\.git\objects\pack\*`, достать
+  исходник коммита a4c31517, наложить регэксп шага 09 (в Python `${1}` → `\g<1>`) и собрать файл вместе с модулем против GameServer.jar (71 → 65).
+- Клиент без игры (04.12b): `client\system\engine.dll` — экспорты (`pefile`) и код (`capstone`, x86-32) для разбора вылетов по «History» клиента; пакеты `*.u`
+  (`Lineage2Ver111`) — XOR 0xAC после 28 байт заголовка, имена классов видны строками.
 - Проверка правил PvP, красных и дропа с ПК без игры (Core 03.12): харнесс `tools\pvp_karma_test\PvpKarmaTest.java` (пакет модуля) — `AiCombat.losing / white`,
   `AiKarma.washLevel / washZone / spare`, `AiPkDrop.returns / expired`, числа квиза 03.12. Классы модуля и ядра в classpath (как `ConflictTest`). 03.12: ALL OK, 43.
 - Проверка правил конфликта без игры (Core 30.11): харнесс `tools\conflict_test\ConflictTest.java` (пакет модуля) — `AiConflict.Track` на своих часах (2 смерти за 30 мин,
@@ -374,12 +413,22 @@
 - Проверка замера эффектов без игры (Core 02.12): харнесс `tools\effect_watch_test\EffectWatchTest.java` (пакет модуля) — чистые `AiBuffs.stripped` /
   `newMobDebuffs` на снимках `AiBuffs.Fx` (истёк сам / снят / тоггл / замена тем же слотом / дебаф моба и игрока); без БД, KB и датапака, запуск как у `ConflictTest`.
   02.12: ALL OK, 28.
+- Проверка цепочки ресурсов и бижи без игры (Core 06.12c): харнесс `tools\craft_chain_test\CraftChainTest.java` (пакет модуля) — `AiCraftChain.expand / make / afterCrafts /
+  crafts / tripBudget / readyCost / unitCost / source / surplus`, `AiCraft.jewelTarget / candidates / wish`, эпики в `AiBrain.score`, `AiSignsTrade.sealedOf` S-бижи. KB — `data\aibots\kb`,
+  мультиселлы Маммоны — `data\multisell` папки запуска (обе есть в `server\game` — запуск оттуда); модуль — против `server\libs\*` (JDK 27). 06.12: ALL OK, 100.
+  Разлом между мирами (Core 06.12c, временно): `tools\rift_test\RiftTest.java` — короб и зал, команды входа как их режет `AiAct.choose`, id NPC; без БД и KB. 06.12: ALL OK, 99.
 - Проверка обменов на Рынке с настоящей БД (Core 16.11d): харнесс `Core1611dTest` в пакете модуля. MariaDB как в Core 15.11e (порт 3307, `--skip-grant-tables`, база `l2test`); `git archive` по
   частичным пакам падает (нет объектов чужих хроник) — нужные поддеревья (`dist/db_installer/sql/game`, `dist/game/config`, `dist/game/data/stats`, `data/xsd`, `data/*.xml`) достаются
   `git ls-tree -r HEAD <путь>` + `git cat-file blob`; в `config/Database.ini` URL на 127.0.0.1:3307/l2test; KB — `data/aibots/kb`; запуск из `dist/game`. Персонажи — `Player.create` +
   `World.addObject` + `setOnlineStatus(true, false)`; вещи — `getInventory()/getWarehouse().addItem(ItemProcessType.NONE, ...)`. Проверяет: offer / acceptOffer / declineOffer (вещи в обе стороны,
   суммы предметов до и после равны, заточка сохраняется, свитки по id), пустое предложение, поштучный лот, `AiBazaarBot.compose`, страницы Alt+B с предложениями (правила 4б, 620 и 950),
   квесты на рецепты в KB (craft_quests 358 / 617 / 619 / 623, план 617 / 619).
+- Проверка Core 07.12b без игры: `tools\mana_rest_test\ManaRestTest.java` (запуск из `server\game`; `AiMana.hand / out / rested / step / mustFight / rechargeTarget`,
+  линия банок маны — ALL OK, 82), `tools\pet_buffs_test\PetBuffsTest.java` (из `server\game`; тип саммона, основной призыв, проверка до отзыва бойца, выбор бафа из
+  пары, машина смены на поддельных фазах, заряды — ALL OK, 106; живой Player и шаблоны NPC не грузятся), `powershell -NoProfile -ExecutionPolicy Bypass -File
+  tools\setup_test\RatesTest.ps1` (итоговые рейты шага 16 разбором AST, текст шага 10 — ALL OK, 60). Java в PowerShell запускать через `cmd /c`: аргумент
+  `-Dstdout.encoding=UTF-8` при прямом вызове уезжает в имя класса.
+- Проверка Core 07.12 без игры: `tools\supply_test\SupplyTest.java` (запуск из `server\game` — KB; банки HP одной линией, замена, пауза 2 ч, обмен 10–30 % — ALL OK, 147), `tools\trip_seller_test\TripSellerTest.java` (`AiTrip.sellerTown`, `flightItems` — ALL OK, 19), `tools\world_health_test\WorldHealthTest.java` (запуск из ПУСТОЙ папки — пишет `data\aibots`; пороги «больного мира», настоящий дедлок двух потоков, `AiBotManager.coreStopping` на классе `Shutdown` из `server\libs`, хранилище спорных — ALL OK, 74). Компилировать только JDK 27 (`tools\jdk-27+35`; в `tools` есть и более старый JDK — им `GameServer.jar` не читается). Крючки без сборки ядра: блок шага 09 (`Apply-Hook` + строки H16a / H18) выполнить на копиях файлов из `git -C L2J_Mobius show HEAD:<путь>` и собрать их против `server\libs\*`.
 
 ## 8. Версии и концы строк (обязательно; 04.12, ADR-0024, ADR-0025)
 

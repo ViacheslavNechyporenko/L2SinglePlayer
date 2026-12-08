@@ -5,35 +5,35 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="96" count="1" /> <!-- Scythe -->
 	</item>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="298" count="1" /> <!-- Orcish Glaive -->
 	</item>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="302" count="1" /> <!-- Body Slasher -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="94" count="1" /> <!-- Bec de Corbin -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="95" count="1" /> <!-- Poleaxe -->
 	</item>
 	<item>
-		<ingredient id="57" count="2390000" />
+		<ingredient id="57" count="4780000" />
 		<production id="301" count="1" /> <!-- Scorpion -->
 	</item>
 	<item>
-		<ingredient id="57" count="2390000" />
+		<ingredient id="57" count="4780000" />
 		<production id="303" count="1" /> <!-- Widow Maker -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="299" count="1" /> <!-- Orcish Poleaxe -->
 	</item>
 </list>

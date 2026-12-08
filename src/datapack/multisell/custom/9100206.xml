@@ -5,31 +5,31 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="274" count="1" /> <!-- Reinforced Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="275" count="1" /> <!-- Long Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="276" count="1" /> <!-- Elven Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="277" count="1" /> <!-- Dark Elven Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="278" count="1" /> <!-- Gastraphetes -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="279" count="1" /> <!-- Reinforced Long Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="280" count="1" /> <!-- Light Crossbow -->
 	</item>
 </list>

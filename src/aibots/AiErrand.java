@@ -386,7 +386,7 @@ final class AiErrand
 		{
 			return Status.RUNNING;
 		}
-		final int price = gm ? Math.max(1, AiBrain.gmBotPrice(_itemId)) : AiBrain.botPrice(_itemId, Math.max(1, AiKb.shopPrice(seller.getId(), _itemId))); // Core 15.11b: ore - 1 adena for bots.
+		final int price = gm ? Math.max(1, AiBrain.gmBotPrice(_itemId)) : AiBrain.botPrice(_itemId, Math.max(1, AiKb.shopPrice(seller.getId(), _itemId))); // Core 05.12: the GM shop's reference price or the merchant's - no bot discount.
 		final int want = Math.max(1, _count);
 		final int n = Math.min(want, me.getAdena() / price);
 		if (n <= 0)

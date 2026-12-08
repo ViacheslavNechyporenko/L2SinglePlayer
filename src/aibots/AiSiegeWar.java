@@ -3921,25 +3921,28 @@ final class AiSiegeWar
 		return (p != null) && p.isCastingNow() && (p.getLastSkillCast() != null) && big(p.getLastSkillCast().getId());
 	}
 
-	/** Before a siege, in a town: the crystals and gemstones of the dwarf's siege summons (user quiz 26.11 #11: free for bots). */
+	/**
+	 * Before a siege, in a town: the crystals and gemstones of the dwarf's siege summons. Core 05.12 (user quiz 05.12: "everything paid";
+	 * was user quiz 26.11 #11 - free for bots): bought at the reference price - the bag's share first, the clan's treasury the rest.
+	 */
 	static void prepEngines(AiBot bot, Player me)
 	{
 		if (me.isInsideZone(ZoneId.PEACE))
 		{
-			giveEngines(bot, me, "бот-шоп, бесплатно", 20);
+			giveEngines(bot, me, "куплено, доля клана из казны", 20, true);
 		}
 	}
 
 	/**
 	 * The GM's test siege (user quiz 27.11: "the crystals and gemstones for the golem when a test siege begins, and for its upkeep through
-	 * the siege"): two calls of each machine and the gemstones for {@code minutes}.
+	 * the siege"): two calls of each machine and the gemstones for {@code minutes}. Core 05.12: a GM test tool like the TP start - free.
 	 */
 	static void prepEnginesHere(AiBot bot, Player me, int minutes)
 	{
-		giveEngines(bot, me, "тестовая осада", minutes);
+		giveEngines(bot, me, "тестовая осада ГМа", minutes, false);
 	}
 
-	private static void giveEngines(AiBot bot, Player me, String where, int minutes)
+	private static void giveEngines(AiBot bot, Player me, String where, int minutes, boolean paid)
 	{
 		boolean gave = false;
 		for (int[] e : ENGINES)
@@ -3956,19 +3959,45 @@ final class AiSiegeWar
 			// Core 01.12c: only into a free bag slot - else the next prep (the town, the test siege) gives them.
 			if ((crystals < wantCrystals) && AiBag.roomFor(me, e[1], (int) (wantCrystals - crystals), 0, "siege engine crystals"))
 			{
-				me.addItem(ItemProcessType.BUY, e[1], (int) (wantCrystals - crystals), null, false);
-				gave = true;
+				gave |= paid ? buyForSiege(bot, me, e[1], (int) (wantCrystals - crystals)) > 0 : me.addItem(ItemProcessType.BUY, e[1], (int) (wantCrystals - crystals), null, false) != null;
 			}
 			if ((gems < wantGems) && AiBag.roomFor(me, e[3], (int) (wantGems - gems), 0, "siege engine gemstones"))
 			{
-				me.addItem(ItemProcessType.BUY, e[3], (int) (wantGems - gems), null, false);
-				gave = true;
+				gave |= paid ? buyForSiege(bot, me, e[3], (int) (wantGems - gems)) > 0 : me.addItem(ItemProcessType.BUY, e[3], (int) (wantGems - gems), null, false) != null;
 			}
 		}
 		if (gave)
 		{
 			bot.event("prep", "перед осадой взял" + bot.getPersona().g("", "а") + " кристаллы и камни для осадных машин (" + where + ", на " + minutes + " мин)");
 		}
+	}
+
+	/**
+	 * Core 05.12 (user quiz 05.12: "everything paid"): {@code n} pieces of a siege item (engine crystals and gemstones, Gemstone C of the
+	 * headquarters) at the reference price - the bag pays up to its SupplySharePercent %, the clan's treasury the rest; the treasury short -
+	 * as many as the bag's share pays. @return pieces bought
+	 */
+	static int buyForSiege(AiBot bot, Player me, int itemId, int n)
+	{
+		if (n <= 0)
+		{
+			return 0;
+		}
+		final int price = AiSupply.price(itemId);
+		final long bagShare = ((long) Math.max(0, me.getAdena() - AiBuffs.owedBy(me.getName())) * AiLife.supplySharePercent()) / 100;
+		final long cost = (long) price * n;
+		if ((cost > bagShare) && (me.getClan() != null) && ((cost - bagShare) <= Integer.MAX_VALUE) && (bagShare <= me.getAdena()))
+		{
+			final int fromClan = (int) (cost - bagShare);
+			// Core 06.12b: all checks (slot, weight, both purses) before any adena moves - the bag pays first, the treasury after it.
+			if (AiSocial.buyFromNpc(me, itemId, n, price, null, me.getClan(), fromClan))
+			{
+				bot.event("prep", "купил" + bot.getPersona().g("", "а") + " " + AiSupply.name(itemId) + " x" + n + " за " + cost + " (из казны клана " + fromClan + ")");
+				return n;
+			}
+		}
+		final int k = (int) Math.min(n, bagShare / Math.max(1, price));
+		return (k > 0) && AiSocial.buyFromNpc(me, itemId, k, price, null) ? k : 0;
 	}
 
 	// ---------------------------------------------------------------- the owner and his gates (outside a siege)

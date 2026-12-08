@@ -279,6 +279,12 @@ final class AiBuffs
 		add(276, "Dance of Concentration", For.MAGE, 2, true, false, Kind.DANCE, false);
 		add(365, "Siren's Dance", For.MAGE, 2, true, false, Kind.DANCE, false);
 		add(277, "Dance of Light", For.FIGHTER, 1, true, false, Kind.DANCE, false);
+		// Core 07.12b (user quiz 07.12): the buffs of a summoner's buffer (Feline Queen / Unicorn Seraphim; party, 2 h by setup\10) - cast
+		// by the summon, not the seller (AiPetBuffs); Blessing and Gift of one summon replace each other (one abnormal type).
+		add(AiPetBuffs.BLESSING_OF_QUEEN, "Blessing of Queen", For.FIGHTER, 2, true, false, Kind.BUFF, false);
+		add(AiPetBuffs.GIFT_OF_QUEEN, "Gift of Queen", For.FIGHTER, 2, true, false, Kind.BUFF, false);
+		add(AiPetBuffs.BLESSING_OF_SERAPHIM, "Blessing of Seraphim", For.MAGE, 2, true, false, Kind.BUFF, false);
+		add(AiPetBuffs.GIFT_OF_SERAPHIM, "Gift of Seraphim", For.MAGE, 2, true, false, Kind.BUFF, false);
 	}
 
 	private static void add(int id, String name, For who, int prio, boolean party, boolean shield, Kind kind, boolean consent)
@@ -348,7 +354,12 @@ final class AiBuffs
 		SONG_MEDITATION(363),
 		SONG_RENEWAL(349),
 		SONG_LIFE(265),
-		SONG_VENGEANCE(305);
+		SONG_VENGEANCE(305),
+		// Core 07.12b: the summon buffs - one slot each, so a profession's order picks one of the pair (the plan keeps one per abnormal type).
+		QUEEN_CRIT(AiPetBuffs.BLESSING_OF_QUEEN),
+		QUEEN_ATK(AiPetBuffs.GIFT_OF_QUEEN),
+		SERAPHIM_MP(AiPetBuffs.BLESSING_OF_SERAPHIM),
+		SERAPHIM_REUSE(AiPetBuffs.GIFT_OF_SERAPHIM);
 
 		final int[] ids;
 
@@ -398,8 +409,8 @@ final class AiBuffs
 	{
 	}
 
-	private static final Set<Slot> MAGE_SLOTS = EnumSet.of(Slot.ACUMEN, Slot.EMPOWER, Slot.WILD_MAGIC, Slot.CONCENTRATION, Slot.CLARITY, Slot.MAGNUS, Slot.DANCE_MYSTIC, Slot.DANCE_CONCENTRATION, Slot.DANCE_SIREN, Slot.SONG_MEDITATION, Slot.SONG_RENEWAL);
-	private static final Set<Slot> FIGHTER_SLOTS = EnumSet.of(Slot.P_ATK, Slot.GREATER_MIGHT, Slot.HASTE, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.VAMPIRIC, Slot.EVASION, Slot.SHIELD_RATE, Slot.BLOCK, Slot.HOLY_WEAPON, Slot.VICTORY, Slot.PROPHECY_WIND, Slot.DANCE_WARRIOR, Slot.DANCE_FURY, Slot.DANCE_FIRE, Slot.DANCE_INSPIRATION, Slot.DANCE_VAMPIRE, Slot.DANCE_LIGHT, Slot.SONG_HUNTER, Slot.SONG_CHAMPION);
+	private static final Set<Slot> MAGE_SLOTS = EnumSet.of(Slot.ACUMEN, Slot.EMPOWER, Slot.WILD_MAGIC, Slot.CONCENTRATION, Slot.CLARITY, Slot.MAGNUS, Slot.DANCE_MYSTIC, Slot.DANCE_CONCENTRATION, Slot.DANCE_SIREN, Slot.SONG_MEDITATION, Slot.SONG_RENEWAL, Slot.SERAPHIM_MP, Slot.SERAPHIM_REUSE);
+	private static final Set<Slot> FIGHTER_SLOTS = EnumSet.of(Slot.P_ATK, Slot.GREATER_MIGHT, Slot.HASTE, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.VAMPIRIC, Slot.EVASION, Slot.SHIELD_RATE, Slot.BLOCK, Slot.HOLY_WEAPON, Slot.VICTORY, Slot.PROPHECY_WIND, Slot.DANCE_WARRIOR, Slot.DANCE_FURY, Slot.DANCE_FIRE, Slot.DANCE_INSPIRATION, Slot.DANCE_VAMPIRE, Slot.DANCE_LIGHT, Slot.SONG_HUNTER, Slot.SONG_CHAMPION, Slot.QUEEN_CRIT, Slot.QUEEN_ATK);
 	private static final List<Slot> DANCES_FIGHTER = List.of(Slot.DANCE_WARRIOR, Slot.DANCE_FURY, Slot.DANCE_FIRE, Slot.DANCE_INSPIRATION, Slot.DANCE_VAMPIRE, Slot.DANCE_LIGHT);
 	private static final List<Slot> DANCES_ARCHER = List.of(Slot.DANCE_WARRIOR, Slot.DANCE_FURY, Slot.DANCE_FIRE, Slot.DANCE_INSPIRATION, Slot.DANCE_LIGHT);
 	private static final List<Slot> SONGS_FIGHTER = List.of(Slot.SONG_HUNTER, Slot.SONG_EARTH, Slot.SONG_WARDING, Slot.SONG_WIND, Slot.SONG_VITALITY, Slot.SONG_CHAMPION);
@@ -408,25 +419,29 @@ final class AiBuffs
 	private static final List<Slot> SONGS_MAGE = List.of(Slot.SONG_WARDING, Slot.SONG_WATER, Slot.SONG_MEDITATION, Slot.SONG_RENEWAL, Slot.SONG_VITALITY, Slot.SONG_WIND);
 
 	/** Melee damage dealers (Duelist, Titan, Grand Khavatari, Fortune Seeker and their lines; the base fighters). */
-	static final Profile DD = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.VAMPIRIC, Slot.BERSERKER, Slot.VICTORY);
+	static final Profile DD = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.VAMPIRIC, Slot.BERSERKER, Slot.VICTORY, Slot.QUEEN_ATK, Slot.QUEEN_CRIT);
 	/** Dreadnought / Warlord (the sheet: no Berserker). */
-	static final Profile POLEARM = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.VAMPIRIC, Slot.VICTORY);
+	static final Profile POLEARM = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.VAMPIRIC, Slot.VICTORY, Slot.QUEEN_ATK, Slot.QUEEN_CRIT);
 	/** Sword Muse / Spectral Dancer and their lines (the sheet: a physical DD with Mental Shield instead of Berserker). */
-	static final Profile DANCER = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.MENTAL_SHIELD, Slot.VAMPIRIC, Slot.VICTORY);
+	static final Profile DANCER = profile("воина", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.MENTAL_SHIELD, Slot.VAMPIRIC, Slot.VICTORY, Slot.QUEEN_ATK, Slot.QUEEN_CRIT);
 	/** Phoenix / Hell Knight, Eva's / Shillien Templar, Maestro and their lines (Greater Shield, Mental Shield; never Berserker). */
-	static final Profile TANK = profile("танка", false, banned(MAGE_SLOTS, Slot.GREATER_MIGHT, Slot.BERSERKER, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_SHIELD, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MENTAL_SHIELD, Slot.VICTORY);
+	static final Profile TANK = profile("танка", false, banned(MAGE_SLOTS, Slot.GREATER_MIGHT, Slot.BERSERKER, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.SHIELD, Slot.GREATER_SHIELD, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.MENTAL_SHIELD, Slot.VICTORY, Slot.QUEEN_ATK, Slot.QUEEN_CRIT);
 	/** Adventurer, Wind Rider, Ghost Hunter and their lines (accuracy, evasion, crits; Prophecy of Wind). */
-	static final Profile DAGGER = profile("даггера", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.EVASION, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.BERSERKER, Slot.PROPHECY_WIND, Slot.VICTORY);
+	static final Profile DAGGER = profile("даггера", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.BLESSED_SOUL), DANCES_FIGHTER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.GUIDANCE, Slot.EVASION, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.BERSERKER, Slot.PROPHECY_WIND, Slot.VICTORY, Slot.QUEEN_CRIT, Slot.QUEEN_ATK);
 	/** Sagittarius, Moonlight / Ghost Sentinel and their lines (Guidance first; never vampirism). */
-	static final Profile ARCHER = profile("лучника", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.VAMPIRIC, Slot.DANCE_VAMPIRE), DANCES_ARCHER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.GUIDANCE, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.VICTORY);
+	static final Profile ARCHER = profile("лучника", false, banned(MAGE_SLOTS, Slot.GREATER_SHIELD, Slot.VAMPIRIC, Slot.DANCE_VAMPIRE), DANCES_ARCHER, SONGS_FIGHTER, Slot.P_ATK, Slot.HASTE, Slot.WIND_WALK, Slot.GUIDANCE, Slot.FOCUS, Slot.DEATH_WHISPER, Slot.SHIELD, Slot.GREATER_MIGHT, Slot.MAGIC_BARRIER, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.VICTORY, Slot.QUEEN_CRIT, Slot.QUEEN_ATK);
 	/** Archmage, Soultaker, Mystic Muse, Storm Screamer and their lines; the base mages. */
-	static final Profile MAGE = profile("мага", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS);
-	/** Arcana Lord, Elemental / Spectral Master and their lines (the sheet: the mage set; the servitor's buffs are not sold here). */
-	static final Profile SUMMONER = profile("саммонера", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS);
+	static final Profile MAGE = profile("мага", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS, Slot.SERAPHIM_MP, Slot.SERAPHIM_REUSE);
+	/**
+	 * Arcana Lord, Elemental / Spectral Master and their lines (the sheet: the mage set for themselves). Core 07.12b (user quiz 07.12): their
+	 * servitor gets the set of its type (petSlots: a fighter's, a mage's, none for the buffer); a summoner with Feline Queen / Unicorn
+	 * Seraphim sells its buffs (AiPetBuffs: the buffer is called for the sale and sent away).
+	 */
+	static final Profile SUMMONER = profile("саммонера", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS, Slot.SERAPHIM_MP, Slot.SERAPHIM_REUSE);
 	/** Cardinal, Eva's / Shillien Saint and their lines (casting speed, MP, Clarity). */
-	static final Profile HEALER = profile("хилера", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.WIND_WALK, Slot.CONCENTRATION, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.BLESSED_SOUL, Slot.CLARITY, Slot.BLESSED_BODY, Slot.MENTAL_SHIELD, Slot.EMPOWER, Slot.BERSERKER, Slot.MAGNUS);
+	static final Profile HEALER = profile("хилера", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.WIND_WALK, Slot.CONCENTRATION, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.BLESSED_SOUL, Slot.CLARITY, Slot.BLESSED_BODY, Slot.MENTAL_SHIELD, Slot.EMPOWER, Slot.BERSERKER, Slot.MAGNUS, Slot.SERAPHIM_MP, Slot.SERAPHIM_REUSE);
 	/** Hierophant, Dominator, Doomcryer and their lines (the mage set). */
-	static final Profile SUPPORT = profile("саппорта", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS);
+	static final Profile SUPPORT = profile("саппорта", true, FIGHTER_SLOTS, DANCES_MAGE, SONGS_MAGE, Slot.ACUMEN, Slot.EMPOWER, Slot.WIND_WALK, Slot.SHIELD, Slot.MAGIC_BARRIER, Slot.CONCENTRATION, Slot.WILD_MAGIC, Slot.BLESSED_BODY, Slot.BLESSED_SOUL, Slot.MENTAL_SHIELD, Slot.BERSERKER, Slot.MAGNUS, Slot.SERAPHIM_MP, Slot.SERAPHIM_REUSE);
 
 	private static final Map<Integer, Profile> PROFILES = new java.util.HashMap<>();
 	static
@@ -530,7 +545,11 @@ final class AiBuffs
 		Skill best = null;
 		for (int id : ids)
 		{
-			final Skill s = seller.getKnownSkill(id);
+			Skill s = seller.getKnownSkill(id);
+			if (s == null)
+			{
+				s = AiPetBuffs.offered(seller, id); // Core 07.12b: a buff of the summoner's buffer (its template's level), if the swap may run now.
+			}
 			if ((s == null) || (needsParty(s) && !partyOk))
 			{
 				continue;
@@ -666,8 +685,7 @@ final class AiBuffs
 			return out;
 		}
 		final Set<AbnormalType> taken = new HashSet<>();
-		final List<Slot> slots = new ArrayList<>(magicPet(pet) ? PET_MAGIC_SLOTS : PET_SLOTS);
-		for (Slot slot : slots)
+		for (Slot slot : petSlots(pet))
 		{
 			final Skill s = bestOf(seller, slot, false, null);
 			if ((s == null) || (!s.getAbnormalType().isNone() && !taken.add(s.getAbnormalType())) || petCovered(pet, s, fresh) || ((seller.getCurrentMp() < (s.getMpConsume() + s.getMpInitialConsume())) && !fresh))
@@ -679,17 +697,17 @@ final class AiBuffs
 		return out;
 	}
 
-	/** Core 19.11: a servitor that hits with magic (Unicorn Merrow's water, the mage cats) - it has a magic damage skill. */
+	/** Core 19.11: a servitor that hits with magic (Unicorn Merrow's water, the mage cats) - Core 07.12b: its type by AiPet (a magic damage skill). */
 	static boolean magicPet(org.l2jmobius.gameserver.entity.actor.Summon pet)
 	{
-		for (Skill k : pet.getAllSkills())
-		{
-			if (k.isActive() && k.isMagic() && k.isDamage())
-			{
-				return true;
-			}
-		}
-		return false;
+		return AiPet.typeOf(pet) == AiPet.Type.MAGE;
+	}
+
+	/** Core 07.12b: the buffs a servitor wants by its type - a fighter's, a mage's; none for the buffer (it is out only for its own buffs). */
+	static List<Slot> petSlots(org.l2jmobius.gameserver.entity.actor.Summon pet)
+	{
+		final AiPet.Type type = AiPet.typeOf(pet);
+		return type == AiPet.Type.BUFFER ? List.of() : type == AiPet.Type.MAGE ? PET_MAGIC_SLOTS : PET_SLOTS;
 	}
 
 	/** Core 15.11e: the pet has this buff (or a stronger one of its effect) with most of its time left ({@code fresh}: a sale). */
@@ -785,7 +803,7 @@ final class AiBuffs
 					{
 						blocked.add(slot.title());
 					}
-					else if ((pass == 0) && !dancer && !b.songOrDance() && !hasSlot(buyer, slot) && !missing.contains(slot))
+					else if ((pass == 0) && !dancer && !b.songOrDance() && !AiPetBuffs.isSummonBuff(b.id()) && !hasSlot(buyer, slot) && !missing.contains(slot)) // Core 07.12b: a summon buff only a summoner has - no news.
 					{
 						missing.add(slot);
 					}
@@ -1356,9 +1374,9 @@ final class AiBuffs
 	 */
 	static boolean sellsBuffs(Player p)
 	{
-		if (AiGroup.isBuffer(p) || isDancer(p))
+		if (AiGroup.isBuffer(p) || isDancer(p) || AiPetBuffs.sellsSummonBuffs(p))
 		{
-			return true;
+			return true; // Core 07.12b: a summoner with a buffer summon sells its buffs.
 		}
 		int n = 0;
 		for (Buff b : CATALOG.values())
@@ -1388,9 +1406,9 @@ final class AiBuffs
 		for (Slot slot : pr.wants())
 		{
 			final Buff b = slot.buff();
-			if ((b == null) || b.songOrDance() || b.consent() || !allowed(pr, slot, p))
+			if ((b == null) || b.songOrDance() || b.consent() || AiPetBuffs.isSummonBuff(b.id()) || !allowed(pr, slot, p))
 			{
-				continue;
+				continue; // Core 07.12b: a summon buff comes with a deal, it does not make the bot look for a seller.
 			}
 			if (!hasSlot(p, slot))
 			{
@@ -1514,8 +1532,8 @@ final class AiBuffs
 				ore += s.getItemConsumeCount();
 			}
 		}
-		// Core 15.11b: the ore costs a bot 1 adena (was the merchants' 400 - Chant of Victory alone added 16 000 to the set).
-		return setPrice(prios, short2min, sellerLevel, greed) + (ore * AiBrain.BOT_ORE_PRICE);
+		// Core 05.12 (user quiz 05.12: no discounts): the ore of the set at its price (Core 15.11b - 1 adena for the bots).
+		return setPrice(prios, short2min, sellerLevel, greed) + (ore * AiSupply.price(AiBrain.SPIRIT_ORE));
 	}
 
 	/** The list price on plain facts (the harness tests it): base by priority, x(1 + level/20), x greed 0.7..1.5. */
@@ -2168,7 +2186,7 @@ final class AiBuffs
 		final org.l2jmobius.gameserver.entity.actor.Summon myPet = petOf(p);
 		if (myPet != null)
 		{
-			value += 2 * (magicPet(myPet) ? PET_MAGIC_SLOTS : PET_SLOTS).stream().filter(sl -> !hasPetSlot(myPet, sl)).count(); // Core 15.11e: the pet's buffs count too.
+			value += 2 * petSlots(myPet).stream().filter(sl -> !hasPetSlot(myPet, sl)).count(); // Core 15.11e: the pet's buffs count too.
 		}
 		if (!outing && (value < 4))
 		{
@@ -2268,13 +2286,14 @@ final class AiBuffs
 			return;
 		}
 		final Haggle h = haggle(names(bestSkills), ask, greedOf(best), greedOf(_bot), budget, freeBuffs);
+		final Deal deal; // Core 07.12: the debug line below reads this, not _deal - halt() may end the deal and null the field (NPE 04.12, 07.12).
 		synchronized (AiBuffs.class)
 		{
 			if (!best.getBuffs().free(s) || !free(p))
 			{
 				return;
 			}
-			final Deal deal = new Deal(best, _bot, bestSkills, h, best.getGoals().getMode() == AiGoals.Mode.HUNT, true);
+			deal = new Deal(best, _bot, bestSkills, h, best.getGoals().getMode() == AiGoals.Mode.HUNT, true);
 			deal.petSkills.addAll(petSkills);
 			deal.ad = bestByAd;
 			_deal = deal;
@@ -2288,7 +2307,7 @@ final class AiBuffs
 		_bot.halt();
 		if (dbg())
 		{
-			dbg("deal start: " + _deal.describe() + ", ask " + ask + ", budget " + budget + ", d=" + (int) p.calculateDistance3D(s));
+			dbg("deal start: " + deal.describe() + ", ask " + ask + ", budget " + budget + ", d=" + (int) p.calculateDistance3D(s));
 		}
 	}
 
@@ -2472,6 +2491,19 @@ final class AiBuffs
 						return; // The cast just started.
 					}
 					final Skill k = d.skills.get(d.cast);
+					if (AiPetBuffs.isSummonBuff(k.getId()))
+					{
+						// Core 07.12b: a summon buff - the swap of the seller's pet casts it; no tries are spent while it runs.
+						final AiPetBuffs.Step st = needsParty(k) && (!b.isInParty() || (b.getParty() != s.getParty())) ? AiPetBuffs.Step.FAILED : d.seller.getPet().buffs().deal(s, k, b, now);
+						if (st != AiPetBuffs.Step.WORKING)
+						{
+							d.failed += st == AiPetBuffs.Step.LANDED ? 0 : 1;
+							d.cast++;
+							d.tries = 0;
+							d.castAt = 0;
+						}
+						return;
+					}
 					if ((d.tries > 0) && covered(b, k, true))
 					{
 						d.cast++; // Landed.
@@ -2722,7 +2754,8 @@ final class AiBuffs
 		_nextAdvert = now + AD_GAP_MS + Rnd.get(0, 300_000);
 		final int fighter = setPriceFor(p, false);
 		final int mage = setPriceFor(p, true);
-		if ((fighter <= 0) && (mage <= 0))
+		final Skill summonBuff = AiPetBuffs.advertised(p); // Core 07.12b: a summoner sells the buff of his buffer.
+		if ((fighter <= 0) && (mage <= 0) && (summonBuff == null))
 		{
 			return;
 		}
@@ -2733,7 +2766,13 @@ final class AiBuffs
 		{
 			return;
 		}
-		final String what = isDancer(p) ? (p.getPlayerClass().getId() == 21 || p.getPlayerClass().getId() == 100 ? "сонги" : "денсы") + " (2 ч, через пати)" : "фулл баф";
+		if ((fighter <= 0) && (mage <= 0))
+		{
+			AiSocial.say(p, org.l2jmobius.gameserver.network.enums.ChatType.TRADE, "WTS баф: " + whoAmI(p) + ", " + AiPetBuffs.advertWords(summonBuff) + " (2 ч, через пати) " + listPrice(List.of(summonBuff), p.getLevel(), greedOf(_bot)) + " адены" + (where.isEmpty() ? "" : (inTown ? " - я в " : " - я у ") + where) + pick(", прилечу к тебе сам, пм", ", приду сам - пишите в пм", ", сам прилечу, пм"));
+			_bot.event("buffs", "дал" + _bot.getPersona().g("", "а") + " объявление о бафе саммона в торговый чат");
+			return;
+		}
+		final String what = (isDancer(p) ? (p.getPlayerClass().getId() == 21 || p.getPlayerClass().getId() == 100 ? "сонги" : "денсы") + " (2 ч, через пати)" : "фулл баф") + (summonBuff == null ? "" : " + " + AiPetBuffs.advertWords(summonBuff));
 		AiSocial.say(p, org.l2jmobius.gameserver.network.enums.ChatType.TRADE, "WTS баф: " + whoAmI(p) + ", " + what + (fighter > 0 ? " воину " + fighter : "") + (mage > 0 ? (fighter > 0 ? ", " : " ") + "магу " + mage : "") + " адены" + (where.isEmpty() ? "" : (inTown ? " - я в " : " - я у ") + where) + pick(", прилечу к тебе сам, пм", ", приду сам - пишите в пм", ", сам прилечу, пм")); // Core 15.11f: he comes.
 		_bot.event("buffs", "дал" + _bot.getPersona().g("", "а") + " объявление о бафах в торговый чат");
 	}
@@ -4975,6 +5014,22 @@ final class AiBuffs
 						return;
 					}
 					final Skill k = skills.get(cast);
+					if (AiPetBuffs.isSummonBuff(k.getId()))
+					{
+						// Core 07.12b: a summon buff - the swap of the bot's pet casts it; no tries are spent while it runs.
+						final AiPetBuffs.Step st = needsParty(k) && (!me.isInParty() || (me.getParty() != p.getParty())) ? AiPetBuffs.Step.FAILED : _bot.getPet().buffs().deal(me, k, p, now);
+						if (st != AiPetBuffs.Step.WORKING)
+						{
+							if ((st == AiPetBuffs.Step.LANDED) && !extra.contains(k.getId()))
+							{
+								landed++;
+							}
+							cast++;
+							tries = 0;
+							castAt = 0;
+						}
+						return;
+					}
 					if ((tries > 0) && covered(p, k, true))
 					{
 						if (!extra.contains(k.getId()))

@@ -5,51 +5,51 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="51500" />
+		<ingredient id="57" count="103000" />
 		<production id="883" count="1" /> <!-- Aquastone Ring -->
 	</item>
 	<item>
-		<ingredient id="57" count="65000" />
+		<ingredient id="57" count="130000" />
 		<production id="884" count="1" /> <!-- Ring of Protection -->
 	</item>
 	<item>
-		<ingredient id="57" count="77500" />
+		<ingredient id="57" count="155000" />
 		<production id="852" count="1" /> <!-- Moonstone Earring -->
 	</item>
 	<item>
-		<ingredient id="57" count="98000" />
+		<ingredient id="57" count="196000" />
 		<production id="853" count="1" /> <!-- Earring of Protection -->
 	</item>
 	<item>
-		<ingredient id="57" count="98000" />
+		<ingredient id="57" count="196000" />
 		<production id="885" count="1" /> <!-- Ring of Ages -->
 	</item>
 	<item>
-		<ingredient id="57" count="103500" />
+		<ingredient id="57" count="207000" />
 		<production id="915" count="1" /> <!-- Aquastone Necklace -->
 	</item>
 	<item>
-		<ingredient id="57" count="130500" />
+		<ingredient id="57" count="261000" />
 		<production id="916" count="1" /> <!-- Necklace of Protection -->
 	</item>
 	<item>
-		<ingredient id="57" count="141000" />
+		<ingredient id="57" count="282000" />
 		<production id="886" count="1" /> <!-- Ring of Seal -->
 	</item>
 	<item>
-		<ingredient id="57" count="147500" />
+		<ingredient id="57" count="295000" />
 		<production id="854" count="1" /> <!-- Earring of Seal -->
 	</item>
 	<item>
-		<ingredient id="57" count="196500" />
+		<ingredient id="57" count="393000" />
 		<production id="917" count="1" /> <!-- Necklace of Mermaid -->
 	</item>
 	<item>
-		<ingredient id="57" count="212000" />
+		<ingredient id="57" count="424000" />
 		<production id="855" count="1" /> <!-- Nassen's Earring -->
 	</item>
 	<item>
-		<ingredient id="57" count="282500" />
+		<ingredient id="57" count="565000" />
 		<production id="119" count="1" /> <!-- Necklace of Seal -->
 	</item>
 </list>

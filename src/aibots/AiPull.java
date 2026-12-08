@@ -86,7 +86,7 @@ final class AiPull
 		return (me != null) && !me.isDead() && !AiGroup.isHealer(me) && !AiGroup.isBuffer(me) && (me.getCurrentHp() > (me.getMaxHp() * FIT_HP)) && (me.getCurrentMp() > (me.getMaxMp() * FIT_MP));
 	}
 
-	/** The sitting party members near the bot (a bot-led managed party), or an empty list. */
+	/** The sitting party members near the bot (a bot-led managed party), or an empty list (Core 07.12b: a mystic sits up to its rest's AiMana.standAt). */
 	private static List<Player> sitters(AiBot bot, Player me)
 	{
 		final List<Player> list = new ArrayList<>();
@@ -210,9 +210,12 @@ final class AiPull
 		final long now = System.currentTimeMillis();
 		if (st == null)
 		{
-			if (!fit(me) || !World.getVisibleObjectsInRange(me, Monster.class, 700, m -> AiBot.onMe(m, me)).isEmpty())
+			// Core 07.12b (user quiz 07.12): was "a monster on it or on any party mate" (Core 04.12b pressed) - the second pull never started
+			// while the first monster was on a mate. Now: a monster on it, or one it must fight (AiMana.mustFight: its pet, an unheld mystic,
+			// a fighter low and alone).
+			if (!fit(me) || bot.isUnderAttack() || bot.getHunt().mustFight(me))
 			{
-				return false; // Tired, or a monster is on it already (the party's own fight logic).
+				return false; // Tired, or a monster it must fight first (the party's own fight logic).
 			}
 			final boolean careful = careful(me, sitters);
 			Monster best = null;

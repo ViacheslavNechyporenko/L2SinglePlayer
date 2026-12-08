@@ -10,7 +10,12 @@
 #     craft lab only - AiBotManager.questItemBonus), H13a-b (Core 27.11d: doors go to the client as gates - DoorInfo 0x4C, AiDoorPacket;
 #     //aibot doorpacket mobius switches back), H14 (Core 27.11e: siege resurrection by the Interlude rule - a defender while a control tower
 #     stands, an attacker while his flag stands), H15 (Core 03.12: an augmented item never drops at a player's death, whatever
-#     AltAllowAugmentTrade says - user quiz 03.12) - marked // AIBOTS-HOOK Hn, idempotent;
+#     AltAllowAugmentTrade says - user quiz 03.12), H16a (Core 04.12b: a cursed weapon picked up - the plain level-up flash, not the
+#     sword's own effect that crashed a client; Core 07.12: the lambda takes the player who picked it up, not the holder field that is
+#     null 300 ms later - the first H16 line is put back to the core's first), H18 (Core 07.12: a region switches its AI outside its
+#     own lock - two regions teleporting monsters home into each other deadlocked the world), H17a-b (Core 04.12b/c: the autoplay's new target of a bot - a monster on it, its pet or a
+#     party mate first; a socket of the core the module plugs into, so an older branch's module still builds; the first H17 line is taken
+#     out) - marked // AIBOTS-HOOK Hn, idempotent;
 #  4. configs (repo dist + server): EnableAutoPlay/AssistLeader = True, GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
@@ -225,6 +230,56 @@ try {
   # H15 (Core 03.12, user 03.12: "an augmented weapon must not drop from a PK, bot or human"): Player#onDieDropItem skips an augmented item
   # (Item#isDropable lets it drop when AltAllowAugmentTrade = True - the Market's setting; the death drop does not depend on it any more).
   Apply-Hook $pl 'H15' '(\t+)(itemDrop\.isTimeLimitedItem\(\) \|\| // do not drop Time Limited Items)' "`${1}`$2`r`n`${1}itemDrop.isAugmented() || // AIBOTS-HOOK H15 (no augmented item at a death)"
+  # H16 (Core 04.12b; 04.12 a player's client fell with "General protection fault" in APawn::SpawnNTransientEffect when a bot picked up
+  # Akamanah near him): CursedWeapon#activate sends SocialAction 17, the client loads the sword's own pickup effect for it
+  # (LineageEffect.e_u540_levelup - Akamanah, LineageEffect.it_zariche_levelup - Zariche; engine.dll OnSocialAction 17 -> effect 20005) and a
+  # client without it crashes. User quiz 04.12b: the plain level-up flash (SocialAction 15) instead - every client has it; the aura stays.
+  $cwep = Join-Path $Chron 'java\org\l2jmobius\gameserver\entity\actor\holders\player\CursedWeapon.java'
+  # H16a (Core 07.12; java0 07.12 23:05:58 NullPointerException in CursedWeapon.lambda$activate$0: the lambda read the field _player
+  # 300 ms later - the holder had died by then, endOfLife had set it to null; the core's own line has the same defect): the lambda takes
+  # the parameter of activate() - the player who picked the sword up. The text of H16 changed - a new number (CLAUDE.md 4.5): the first
+  # H16 line, if there, is put back to the core's line first. The number starts with "H16" on purpose: step 09 of an older branch looks
+  # for "AIBOTS-HOOK H16" and reads H16a as present.
+  if (Test-Path $cwep) {
+    $cwepText = [IO.File]::ReadAllText($cwep)
+    $cwepOld = 'ThreadPool\.schedule\(\(\) -> _player\.broadcastPacket\(new SocialAction\(_player\.getObjectId\(\), SocialAction\.LEVEL_UP\)\), 300\); // AIBOTS-HOOK H16(?!a)[^\r\n]*'
+    if ($cwepText -match $cwepOld) {
+      $cwepText = [regex]::Replace($cwepText, $cwepOld, 'ThreadPool.schedule(() -> _player.broadcastPacket(new SocialAction(_player.getObjectId(), 17)), 300);', 1)
+      [IO.File]::WriteAllText($cwep, $cwepText, $Utf8NoBom)
+      Log "  [H16] the first H16 (it read the holder field, null 300 ms later) taken out of CursedWeapon.java - H16a instead"
+    }
+  }
+  Apply-Hook $cwep 'H16a' 'ThreadPool\.schedule\(\(\) -> _player\.broadcastPacket\(new SocialAction\(_player\.getObjectId\(\), 17\)\), 300\);' 'ThreadPool.schedule(() -> player.broadcastPacket(new SocialAction(player.getObjectId(), SocialAction.LEVEL_UP)), 300); // AIBOTS-HOOK H16a (the level-up flash, not 17: a client without the sword effect crashes; the player who picked it up - the holder field may be null by then)'
+  # H17a-b (Core 04.12b, user 04.12: "bots hold a pack of monsters on them and walk on to hit the next one"; quiz 04.12b): the autoplay's new
+  # target (every 700 ms the core takes the nearest monster, a party member the leader's target) - a bot takes a monster that fights it,
+  # its pet or a party mate first (AiHunt.autoPlayTarget); everyone else keeps the core's choice.
+  # Core 04.12c (user quiz 05.12; colleague 04.12: the first H17 named AiBotManager.autoPlayTarget - after building dev and switching to main /
+  # stage, whose module has no such method, the core did not compile, because this step only adds hooks - debt #17): the hook is a socket of
+  # the core - the field AIBOTS_TARGET (H17a), called only when set (H17b); the module plugs itself in at start (AiBotManager.init, by
+  # reflection), a module without it leaves it empty and the core still builds. The first H17 line, if there, is taken out first.
+  # Rule (CLAUDE.md 4.5): a new hook never names a module class.
+  $apt = Join-Path $Chron 'java\org\l2jmobius\gameserver\taskmanagers\AutoPlayTaskManager.java'
+  if (Test-Path $apt) {
+    $aptText = [IO.File]::ReadAllText($apt)
+    $aptOld = '\t+creature = org\.l2jmobius\.gameserver\.aibots\.AiBotManager\.autoPlayTarget\(player, creature\); // AIBOTS-HOOK H17\r?\n\t*\r?\n'
+    if ($aptText -match $aptOld) {
+      $aptText = [regex]::Replace($aptText, $aptOld, '', 1)
+      [IO.File]::WriteAllText($apt, $aptText, $Utf8NoBom)
+      Log "  [H17] the first H17 (a direct call of the module) taken out of AutoPlayTaskManager.java - H17a-b instead"
+    }
+  }
+  Apply-Hook $apt 'H17a' '(\tprivate static final Integer AUTO_ATTACK_ACTION = 2;)' "`$1`r`n`t`r`n`t/** The bots' choice of the autoplay's new target (null - the core's choice); set by the bot module at start. */`r`n`tpublic static volatile java.util.function.BiFunction<Player, Creature, Creature> AIBOTS_TARGET; // AIBOTS-HOOK H17a"
+  Apply-Hook $apt 'H17b' '(\t+)(// New target was assigned\.)' "`${1}final java.util.function.BiFunction<Player, Creature, Creature> aibotsTarget = AIBOTS_TARGET; // AIBOTS-HOOK H17b`r`n`${1}creature = (aibotsTarget == null) ? creature : aibotsTarget.apply(player, creature); // AIBOTS-HOOK H17b`r`n`${1}`r`n`${1}`$2"
+  # H18 (Core 07.12; the night of 07.12 the world froze at 01:03, 1 234 deadlock reports): WorldRegion#setActive is synchronized and ran
+  # switchAI under the region's lock - a monster teleported home (switchAI(false), farther than MaxDriftRange) enters the region of its
+  # spawn and takes that region's lock; two regions switching off at once = a deadlock, then MovementTaskManager waits for
+  # removeVisibleObject and nobody moves. The switch runs on the pool, outside the region's lock (the order of the core's steps for a
+  # monster is kept). Two switches of one region (off, then on at once) must not run together or the wrong way round: they take turns
+  # on the region's own set of objects - a monitor nothing else uses, and a thread that holds a region's lock never waits for it - and
+  # each applies the state the region has then (_active), so the last one always leaves the region as it is.
+  # Names no module class (CLAUDE.md 4.5). The insurance is RestartOnDeadlock = True (step 10).
+  $wreg = Join-Path $Chron 'java\org\l2jmobius\gameserver\entity\WorldRegion.java'
+  Apply-Hook $wreg 'H18' '(\t+)switchAI\(value\);' '${1}ThreadPool.execute(() -> { synchronized (_visibleObjects) { switchAI(_active); } }); // AIBOTS-HOOK H18 (outside the region lock: a monster teleported home takes the lock of another region - deadlock 07.12)'
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

@@ -5,59 +5,59 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="191" count="1" /> <!-- Heavy Doom Hammer -->
 	</item>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="192" count="1" /> <!-- Crystal Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="194" count="1" /> <!-- Heavy Doom Axe -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="195" count="1" /> <!-- Cursed Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="2147795" />
+		<ingredient id="57" count="4295590" />
 		<production id="7898" count="1" /> <!-- Karik Horn -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="197" count="1" /> <!-- Paradia Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="198" count="1" /> <!-- Inferno Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="199" count="1" /> <!-- Pa'agrian Hammer -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="200" count="1" /> <!-- Sage's Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="2390000" />
+		<ingredient id="57" count="4780000" />
 		<production id="203" count="1" /> <!-- Pa'agrian Axe -->
 	</item>
 	<item>
-		<ingredient id="57" count="3063775" />
+		<ingredient id="57" count="6127550" />
 		<production id="7897" count="1" /> <!-- Dwarven Hammer -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="204" count="1" /> <!-- Deadman's Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="205" count="1" /> <!-- Ghoul's Staff -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="206" count="1" /> <!-- Demon's Staff -->
 	</item>
 </list>

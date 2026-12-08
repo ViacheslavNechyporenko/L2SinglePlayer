@@ -5,143 +5,143 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="980000" />
+		<ingredient id="57" count="1960000" />
 		<production id="2523" count="1" /> <!-- Saber*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="980000" />
+		<ingredient id="57" count="1960000" />
 		<production id="2551" count="1" /> <!-- Crimson Sword*Crimson Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="980000" />
+		<ingredient id="57" count="1960000" />
 		<production id="2552" count="1" /> <!-- Crimson Sword*Elven Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="980000" />
+		<ingredient id="57" count="1960000" />
 		<production id="2555" count="1" /> <!-- Elven Sword*Elven Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1060000" />
+		<ingredient id="57" count="2120000" />
 		<production id="2531" count="1" /> <!-- Bastard Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1060000" />
+		<ingredient id="57" count="2120000" />
 		<production id="2538" count="1" /> <!-- Spinebone Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1060000" />
+		<ingredient id="57" count="2120000" />
 		<production id="2544" count="1" /> <!-- Artisan's Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1060000" />
+		<ingredient id="57" count="2120000" />
 		<production id="2549" count="1" /> <!-- Knight's Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="2524" count="1" /> <!-- Saber*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2532" count="1" /> <!-- Bastard Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2539" count="1" /> <!-- Spinebone Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2545" count="1" /> <!-- Artisan's Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2550" count="1" /> <!-- Knight's Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2553" count="1" /> <!-- Crimson Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1235000" />
+		<ingredient id="57" count="2470000" />
 		<production id="2556" count="1" /> <!-- Elven Sword*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="2554" count="1" /> <!-- Crimson Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="2557" count="1" /> <!-- Elven Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="2558" count="1" /> <!-- Sword of Revolution*Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="1670000" />
+		<ingredient id="57" count="3340000" />
 		<production id="2559" count="1" /> <!-- Sword of Revolution*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="1910000" />
+		<ingredient id="57" count="3820000" />
 		<production id="2560" count="1" /> <!-- Elven Long Sword*Elven Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="2390000" />
+		<ingredient id="57" count="4780000" />
 		<production id="2561" count="1" /> <!-- Stormbringer*Stormbringer -->
 	</item>
 	<item>
-		<ingredient id="57" count="2640000" />
+		<ingredient id="57" count="5280000" />
 		<production id="2562" count="1" /> <!-- Stormbringer*Shamshir -->
 	</item>
 	<item>
-		<ingredient id="57" count="2640000" />
+		<ingredient id="57" count="5280000" />
 		<production id="2563" count="1" /> <!-- Stormbringer*Katana -->
 	</item>
 	<item>
-		<ingredient id="57" count="2640000" />
+		<ingredient id="57" count="5280000" />
 		<production id="2564" count="1" /> <!-- Stormbringer*Spirit Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="2640000" />
+		<ingredient id="57" count="5280000" />
 		<production id="2565" count="1" /> <!-- Stormbringer*Raid Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2572" count="1" /> <!-- Shamshir*Shamshir -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2573" count="1" /> <!-- Shamshir*Katana -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2574" count="1" /> <!-- Shamshir*Spirit Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2575" count="1" /> <!-- Shamshir*Raid Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2582" count="1" /> <!-- Katana*Katana -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2583" count="1" /> <!-- Katana*Spirit Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2584" count="1" /> <!-- Katana*Raid Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2591" count="1" /> <!-- Spirit Sword*Spirit Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2592" count="1" /> <!-- Spirit Sword*Raid Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="2599" count="1" /> <!-- Raid Sword*Raid Sword -->
 	</item>
 </list>

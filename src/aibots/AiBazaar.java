@@ -724,10 +724,6 @@ public final class AiBazaar
 					}
 					continue;
 				}
-				if (AiBrain.isGmFree(l.itemId) && AiBotManager.getInstance().isBot(owner))
-				{
-					return Result.fail(t.getName() + ": free from the GM shop - not for sale."); // Core 26.11c (user quiz 26.11).
-				}
 				if (l.objectId > 0)
 				{
 					final Item it = find(owner, l.objectId);

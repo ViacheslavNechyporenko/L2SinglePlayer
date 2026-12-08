@@ -23,6 +23,7 @@
 			<button data-tab="bots">Боты <span id="botCount" class="badge"></span></button>
 			<button data-tab="siege">Осада</button>
 			<button data-tab="keep">Дорогие</button>
+			<button data-tab="disputed">Спорные</button>
 			<button data-tab="help">?</button>
 		</nav>
 
@@ -120,6 +121,14 @@
 			</label>
 			<div class="btns"><button id="keepSave" class="primary">Сохранить</button><button id="keepReload">Обновить</button></div>
 			<div id="keepList" class="list"></div>
+		</section>
+
+		<section id="tab-disputed" class="tab">
+			<p class="muted">Спорные ловушки и тупики: записаны, пока мир был «болен» (дедлок сервера, разом застыло много ботов, выключение). Боты их не учитывают. «Подтвердить» делает запись настоящей, «Удалить» убирает её (файл <code>data\aibots\route_disputed.json</code>).</p>
+			<div id="dispState" class="out"></div>
+			<div id="dispDropped" class="muted"></div>
+			<div id="dispButtons" class="btns"></div>
+			<div id="dispList" class="list"></div>
 		</section>
 
 		<section id="tab-help" class="tab help">

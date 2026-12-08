@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.entity.clan.Clan;
 import org.l2jmobius.gameserver.entity.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.entity.groups.Party;
 import org.l2jmobius.gameserver.entity.groups.PartyDistributionType;
@@ -1250,7 +1251,93 @@ public final class AiSocial
 		}
 		return true;
 	}
-	
+
+	/**
+	 * Core 06.12b: an NPC purchase the clan's treasury co-pays - {@code fromClan} adena of the clan warehouse, the rest from the bag. Every check
+	 * (count, bag slot, weight, the bag's adena, the treasury's adena) comes before any adena moves; the bag pays first, then the treasury - the
+	 * treasury refused, the bag's share comes back and nothing is bought. {@code clan == null} or {@code fromClan <= 0} - the plain purchase.
+	 * @return bought
+	 */
+	public static boolean buyFromNpc(Player player, int itemId, int count, int unitPrice, WorldObject npc, Clan clan, int fromClan)
+	{
+		if ((clan == null) || (fromClan <= 0))
+		{
+			return buyFromNpc(player, itemId, count, unitPrice, npc);
+		}
+		final long cost = (long) unitPrice * count;
+		final long bagPart = cost - fromClan;
+		final String at = npc == null ? "-" : npc.getName();
+		final long inTreasury = AiClanCore.treasury(clan); // The clan system is read through AiClanCore only (CLAUDE.md 2.3).
+		final ItemTemplate t = ItemData.getInstance().getTemplate(itemId);
+		final String why;
+		if (count <= 0)
+		{
+			why = "count 0";
+		}
+		else if (bagPart < 0)
+		{
+			why = "clan share " + fromClan + " > cost " + cost;
+		}
+		else if (bagPart > player.getAdena())
+		{
+			why = "adena " + player.getAdena() + " < bag share " + bagPart;
+		}
+		else if (inTreasury < fromClan)
+		{
+			why = "clan adena " + inTreasury + " < clan share " + fromClan;
+		}
+		else if (!AiBag.roomFor(player, itemId, count, 0, "buy at " + at)) // Core 01.12c
+		{
+			why = "no inventory slot";
+		}
+		else if (t == null)
+		{
+			why = "unknown item";
+		}
+		else if (!player.getInventory().validateWeight((long) t.getWeight() * count))
+		{
+			why = "too heavy";
+		}
+		else
+		{
+			why = null;
+		}
+		if (why != null)
+		{
+			if (dbg(player))
+			{
+				dbg(player, "SHOP", "CANNOT buy " + itemName(itemId) + " x" + count + " for " + cost + " (clan pays " + fromClan + ") at " + at + ": " + why);
+			}
+			return false;
+		}
+		if ((bagPart > 0) && !player.reduceAdena(ItemProcessType.BUY, (int) bagPart, npc, false))
+		{
+			if (dbg(player))
+			{
+				dbg(player, "SHOP", "CANNOT buy " + itemName(itemId) + " x" + count + " at " + at + ": bag share " + bagPart + " not taken");
+			}
+			return false;
+		}
+		if (AiClanCore.transferOut(clan, fromClan) != fromClan)
+		{
+			if (bagPart > 0)
+			{
+				player.addAdena(ItemProcessType.REFUND, (int) bagPart, npc, false);
+			}
+			if (dbg(player))
+			{
+				dbg(player, "SHOP", "CANNOT buy " + itemName(itemId) + " x" + count + " at " + at + ": clan share " + fromClan + " not taken, bag share " + bagPart + " refunded");
+			}
+			return false;
+		}
+		player.addItem(ItemProcessType.BUY, itemId, count, npc, false);
+		if (dbg(player))
+		{
+			dbg(player, "SHOP", "bought " + itemName(itemId) + " x" + count + " for " + cost + " (" + unitPrice + " each, clan paid " + fromClan + ") at " + at + ", adena left " + player.getAdena());
+		}
+		return true;
+	}
+
 	// ---------------------------------------------------------------- Core 07.11d: exchange coupons
 
 	/**
@@ -1541,7 +1628,7 @@ public final class AiSocial
 		{
 			result.put(u, new ArrayList<>());
 		}
-		final java.util.Set<Integer> petKeep = AiPet.stock(player).keySet(); // Core 15.11e: the summoner's crystals / pet shots stay in the bag.
+		final java.util.Set<Integer> petKeep = reagents(player).keySet(); // Core 15.11e: the summoner's crystals / pet shots stay in the bag; Core 05.12: every reagent of its skills too.
 		final boolean whFull = player.getWarehouse().getSize() >= (player.getWareHouseLimit() - WH_FREE_SLOTS); // Core 16.11
 		final AiBag.Context bagCtx = AiBag.context(player, profile, whFull); // Core 28.11b: what of the unknown items the bot keeps.
 		final boolean roomy = AiBag.freeSlots(player) >= AiBag.ROOM_HOLD;
@@ -1659,36 +1746,60 @@ public final class AiSocial
 		return counts;
 	}
 	
-		/**
-	 * Core 15.11b (user 15.11: "Soul Ore and Spirit Ore 500 each"; "Spellsinger and others have important attack skills on them - a
-	 * couple of thousand"): the ore the bot's own skills burn -> the stock it keeps. An ore of a fight skill (active, instant, not on
-	 * itself: Aura Flash, Major Heal, Turn Undead, Banish Undead / Seraph, Erase...) - {@link AiBrain#COMBAT_ORE_STOCK}; of buffs only
-	 * (Greater Might / Shield, Clarity, chants, Mana Regeneration, prophecies) - {@link AiBrain#ORE_STOCK}. Instant skills the bots never
-	 * cast (Summon Cursed Bones / Summon CP Potion on itself, 40-160 a cast; Erase, Betray, Mass Surrender on enemy summons) do not count.
+	/**
+	 * Core 05.12 (user quiz 05.12; was oreStock of Core 15.11b - Soul / Spirit Ore only): what the bot's own skills and its pet burn -> the
+	 * group and the use per hour before the meter knows the bot (AiSupply.skillUse): a buff (continuous) - BUFF, an attack / a heal - FIGHT
+	 * (Cursed Bone of Death Spike / Mass Gloom, Energy Stone of Sonic / Force, the ore of Aura Flash, Major Heal, Banish Undead, the Holy
+	 * Water of Cleanse...); the pet's crystals and shots - PET (AiPet.stock). Not counted - what the bots never cast: item makers on
+	 * itself (Summon Cursed Bones, Summon CP Potion, Quiver of Arrow, Summon Treasure Key), Erase / Betray / Mass Surrender on enemy
+	 * summons, Unlock, the ground skills of 80 (the symbols); the summons themselves are the pet's (AiPet).
 	 */
-	static Map<Integer, Integer> oreStock(Player player)
+	static Map<Integer, AiSupply.Use> reagents(Player player)
 	{
-		final Map<Integer, Integer> stock = new HashMap<>();
+		final Map<Integer, AiSupply.Use> out = new HashMap<>();
 		for (org.l2jmobius.gameserver.mechanics.skill.Skill s : player.getAllSkills())
 		{
-			if (!AiBrain.isOre(s.getItemConsumeId()) || (s.getItemConsumeCount() <= 0) || !s.isActive() || s.isToggle())
+			final int item = s.getItemConsumeId();
+			if ((item <= 0) || (item == 57) || (s.getItemConsumeCount() <= 0) || !s.isActive() || s.isToggle() || AiPet.isPetSkill(s))
 			{
 				continue;
 			}
 			final org.l2jmobius.gameserver.mechanics.skill.targets.TargetType t = s.getTargetType();
-			if ((t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.ENEMY_SUMMON) || (t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.AREA_SUMMON) || (!s.isContinuous() && (t != org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.ONE) && (t != org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.AURA) && (t != org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.PARTY)))
+			if ((t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.ENEMY_SUMMON) || (t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.AREA_SUMMON) || (t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.UNLOCKABLE) || (t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.GROUND) || (!s.isContinuous() && (t == org.l2jmobius.gameserver.mechanics.skill.targets.TargetType.SELF)))
 			{
-				continue; // Item makers on itself, Erase / Betray / Mass Surrender on enemy summons: the bots never cast them.
+				continue;
 			}
-			final int keep = s.isContinuous() ? AiBrain.ORE_STOCK : AiBrain.COMBAT_ORE_STOCK;
-			stock.merge(s.getItemConsumeId(), keep, Math::max);
+			// Core 06.12: a summon (a necromancer's corpse servant, a mass cubic) is cast when its servant dies, not every minute of a fight.
+			final boolean summon = summons(s);
+			final boolean buff = !summon && s.isContinuous();
+			out.merge(item, new AiSupply.Use(buff ? AiSupply.Group.BUFF : AiSupply.Group.FIGHT, summon ? AiSupply.summonUse(s.getItemConsumeCount()) : AiSupply.skillUse(s.getItemConsumeCount(), buff, s.getReuseDelay())), AiSupply::stronger);
 		}
-		// Core 15.11e (user): a summoner's crystals and its pet's shots - AiPet.stock (Core 16.11: 2 000 crystals, free for bots in the GM shop).
-		AiPet.stock(player).forEach((k, v) -> stock.merge(k, v, Math::max));
-		return stock;
+		AiPet.stock(player).forEach((k, v) -> out.merge(k, v, AiSupply::stronger));
+		return out;
 	}
 
-/** Everything the planner needs, read from the live character. */
+	/** Core 06.12: a skill that summons (servitor, NPC, pet, cubic) - its reagent goes once per summon. */
+	static boolean summons(org.l2jmobius.gameserver.mechanics.skill.Skill s)
+	{
+		if (s.hasEffectType(org.l2jmobius.gameserver.mechanics.effects.EffectType.SUMMON, org.l2jmobius.gameserver.mechanics.effects.EffectType.SUMMON_NPC, org.l2jmobius.gameserver.mechanics.effects.EffectType.SUMMON_PET))
+		{
+			return true;
+		}
+		final List<org.l2jmobius.gameserver.mechanics.effects.AbstractEffect> effects = s.getEffects(org.l2jmobius.gameserver.mechanics.skill.EffectScope.GENERAL);
+		if (effects != null)
+		{
+			for (org.l2jmobius.gameserver.mechanics.effects.AbstractEffect e : effects)
+			{
+				if (e.getClass().getSimpleName().startsWith("Summon")) // SummonCubic has no effect type of its own.
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Everything the planner needs, read from the live character. */
 	public static AiBrain.Snapshot snapshot(Player player, long minutesSinceMarket, java.util.Set<Integer> wish)
 	{
 		final AiBrain.Profile profile = profile(player);
@@ -1705,7 +1816,7 @@ public final class AiSocial
 		// Core 01.12c: the slots by AiBag.mustUnload (80 % and more - before: more than 80 %, Player#isInventoryUnder80).
 		final boolean full = AiBag.mustUnload(AiBag.stacks(player), player.getInventoryLimit()) || (player.getCurrentLoad() > (player.getMaxLoad() * 0.7));
 		// Core 16.11e: the money the bot owes live players (paid for buffs it could not give) is not for its shopping.
-		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), bagCounts(player), wh, lastingScores(player, profile, null), weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), player.isSubClassActive() ? 0 : AiBrain.professionFund(player.getPlayerClass().level(), player.getLevel(), weaponGrade(player)), oreStock(player));
+		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), bagCounts(player), wh, lastingScores(player, profile, null), weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), player.isSubClassActive() ? 0 : AiBrain.professionFund(player.getPlayerClass().level(), player.getLevel(), weaponGrade(player)), reagents(player));
 	}
 	
 	// ---------------------------------------------------------------- warehouse (same rules as the client packets)

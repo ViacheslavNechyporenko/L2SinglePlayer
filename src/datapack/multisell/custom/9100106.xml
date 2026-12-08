@@ -5,23 +5,23 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="384" />
+		<ingredient id="57" count="768" />
 		<production id="13" count="1" /> <!-- Short Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="6250" />
+		<ingredient id="57" count="12500" />
 		<production id="14" count="1" /> <!-- Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="27050" />
+		<ingredient id="57" count="54100" />
 		<production id="271" count="1" /> <!-- Hunting Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="68000" />
+		<ingredient id="57" count="136000" />
 		<production id="272" count="1" /> <!-- Forest Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="122000" />
+		<ingredient id="57" count="244000" />
 		<production id="273" count="1" /> <!-- Composite Bow -->
 	</item>
 </list>

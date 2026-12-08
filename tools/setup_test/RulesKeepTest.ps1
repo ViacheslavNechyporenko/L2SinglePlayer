@@ -514,7 +514,7 @@ try {
   $playerText = Read-TestFile (Join-Path $p1 'server\game\config\Player.ini')
   Check 'S8: SkillDurationList - 3 stock lines -> one, no tails, NextKey and the commented example kept' (($playerText.Contains("SkillDurationList = $Durations`r`nNextKey = 1`r`n")) -and (-not $playerText.Contains('265,3600')) -and $playerText.Contains("# SkillDurationList = 1,1;\`r`n#`t2,2`r`n"))
   Check 'S8: Player.ini - every line ends with CRLF' (-not ($playerText -match "(?<!`r)`n"))
-  Check 'S7: life.ini of the defaults - "already", the record has them' (($log -match 'PkPlayers already any') -and ($mem1 -match "(?m)^ini`tgame\\data\\aibots\\life\.ini`tProfessionFee3`t1000000000`r$"))
+  Check 'S7: life.ini of the defaults - "already", the record has them' (($log -match 'PkPlayers already any') -and ($mem1 -match "(?m)^ini`tgame\\data\\aibots\\life\.ini`tProfessionFee3`t500000000`r$"))
 
   "== B. S2 second run"
   $hashServer = Get-TreeHash (Join-Path $p1 'server')
@@ -548,8 +548,9 @@ try {
 
   "== B. S5 the record deleted"
   Remove-Memory $p1
-  Edit-ProjectStep $p1 "'RatePartyXp' = '25'" "'RatePartyXp' = '40'"
-  Edit-ProjectStep $p1 "'PetXpRate' = '10'" "'PetXpRate' = '10'; 'TestNewKey' = '7'"
+  # Core 07.12b: the project's RatePartyXp / PetXpRate are 1 (multipliers on top of RateXp); the edit changes one, the other gets a new key.
+  Edit-ProjectStep $p1 "'RatePartyXp' = '1'" "'RatePartyXp' = '40'"
+  Edit-ProjectStep $p1 "'PetXpRate' = '1'" "'PetXpRate' = '1'; 'TestNewKey' = '7'"
   $log = Invoke-Step $p1
   Check 'S5: FINISHED, the header in the log' ((Test-Finished $log) -and ($log -match 'No record of earlier runs \(server\\setup_state\\rules_written\.txt\): a value that differs from the core tree''s copy is taken as yours\.'))
   Check 'S5: the edit kept (RateXp 5, AutoLearnSkills False), the changed RatePartyXp 40 and the new stock key TestNewKey 7 set' (((Get-SrvValue $p1 'game\config\Rates.ini' 'RateXp') -eq '5') -and ((Get-SrvValue $p1 'game\config\Player.ini' 'AutoLearnSkills') -eq 'False') -and ((Get-SrvValue $p1 'game\config\Rates.ini' 'RatePartyXp') -eq '40') -and ((Get-SrvValue $p1 'game\config\Rates.ini' 'TestNewKey') -eq '7'))
@@ -614,7 +615,7 @@ try {
   Check 'S7: life.ini PkPlayers grudge without a record - kept, "nothing to compare with"' ((Test-Finished $log) -and ($log -match "  PkPlayers: your value grudge is kept \(nothing to compare with; the project's is any\)"))
   Check 'S7: no fee keys in life.ini - the file byte for byte untouched, nothing in the record for them' (((Get-TestBytes $lifeFile) -ceq $lifeBytes) -and -not ((Get-Memory $p2) -match 'ProfessionFee'))
   $p2Player = Read-TestFile (Join-Path $p2 'server\game\config\Player.ini')
-  Check 'S8: the user''s own multi-line SkillDurationList kept as it is' ($p2Player.Contains($ownList + 'NextKey = 1') -and ($log -match "  SkillDurationList: your value is kept \(the project's is 125 buffs, songs and dances x 7200 s\)"))
+  Check 'S8: the user''s own multi-line SkillDurationList kept as it is' ($p2Player.Contains($ownList + 'NextKey = 1') -and ($log -match "  SkillDurationList: your value is kept \(the project's is 129 buffs, songs and dances x 7200 s\)"))
   Check 'P2: the stock keys set (server = core copy before)' ((Get-SrvValue $p2 'game\config\Rates.ini' 'RateXp') -eq '25')
 
   "== B. S9 a changed overlay file and a kb file"
@@ -769,7 +770,7 @@ try {
   Check '10_server_rules.bat passes its arguments (%*)' (([IO.File]::ReadAllText((Join-Path $SetupDir '10_server_rules.bat'))) -match '10_server_rules\.ps1" %\*')
   $lifeRules = @($Rules10 | Where-Object { $_.Rel -eq 'game\data\aibots\life.ini' })
   $lifeWrong = @($lifeRules | Where-Object { ($null -eq $_.Value) -or ($LifeDefaults[$_.Key] -cne $_.Value) })
-  Check "S17: the $($lifeRules.Count) life.ini values of step 10 = AiLife.DEFAULT_CONFIG ($(($lifeWrong | ForEach-Object { $_.Key }) -join ', '))" (($lifeRules.Count -eq 7) -and ($lifeWrong.Count -eq 0))
+  Check "S17: the $($lifeRules.Count) life.ini values of step 10 = AiLife.DEFAULT_CONFIG ($(($lifeWrong | ForEach-Object { $_.Key }) -join ', '))" (($lifeRules.Count -eq 8) -and ($lifeWrong.Count -eq 0))
   foreach ($pair in @(@($Step09, $KeepFile), @($Step10, $KeepFile), @($PSCommandPath, $KeepFile), @($Step09, $RecordFile), @($PSCommandPath, $RecordFile))) {
     $clash = @(Get-NameClash $pair)
     Check "variable names differ in more than case: $([IO.Path]::GetFileName($pair[0])) + $([IO.Path]::GetFileName($pair[1])) ($($clash -join ', '))" ($clash.Count -eq 0)

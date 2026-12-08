@@ -69,15 +69,24 @@ final class AiLife
 		"PvpPerHour = 0.25", //
 		"# Core 07.11b (user 07.11): Class Manager fees for the 1st (Lv 20), 2nd (Lv 40) and 3rd (Lv 76) profession. ProfessionFee* - players", //
 		"# at NPC 50101, BotProfessionFee* - the bots. Changes work after //aibot reload (no rebuild).", //
+		"# Core 07.12b (user quiz 07.12): the 2nd and the 3rd profession half the price for everybody (players and bots).", //
 		"ProfessionFee1 = 50000", //
-		"ProfessionFee2 = 500000", //
-		"ProfessionFee3 = 1000000000", //
+		"ProfessionFee2 = 250000", //
+		"ProfessionFee3 = 500000000", //
 		"BotProfessionFee1 = 50000", //
-		"BotProfessionFee2 = 100000", //
-		"BotProfessionFee3 = 5000000", //
-		"# Core 14.11: the bots pay this share (%) of the Giran crafters' fee (players always pay 100%): a B weapon costs 3.9 kk and a", //
-		"# B set ~3 kk at the crafters, a bot of 55-65 earns 60-250 k an hour. 100 = the same fee as players.", //
-		"BotCraftFeePercent = 25", //
+		"# Core 05.12 (user quiz 05.12: no discounts for the bots): the 1st and 2nd as for the players; the 3rd - 25 000 000 while the bots", //
+		"# cannot do the Saga quests (the players' 500 000 000 would keep them on the 2nd profession for ever).", //
+		"BotProfessionFee2 = 250000", //
+		"BotProfessionFee3 = 25000000", //
+		"# Core 14.11: the bots pay this share (%) of the Giran crafters' fee. Core 05.12 (user quiz 05.12): 100 - the same fee as players.", //
+		"BotCraftFeePercent = 100", //
+		"# Core 05.12 (user quiz 05.12): consumables (shots, arrows, the pet's supplies, ore, Cursed Bone, Energy Stone, potions) - the stock", //
+		"# is hours of the bot's own measured use: SupplyHoursBase x income / cost of the consumables an hour, between SupplyHoursMin and", //
+		"# SupplyHoursMax; a trip spends at most SupplySharePercent % of the bag on them (the first hour of shots / potions may take the bank).", //
+		"SupplyHoursMin = 2", //
+		"SupplyHoursBase = 4", //
+		"SupplyHoursMax = 12", //
+		"SupplySharePercent = 50", //
 		"# U4: the route map editor in the browser - http://127.0.0.1:<port>/ on this computer only (0 = off). Changes need a restart.", //
 		"MapPort = 8787", //
 		"# Core 07.11f: width of the GM panel (Alt+B) in pixels: 950 - the big board of setup\\13_board_window.bat (HTML area 987 px),", //
@@ -158,12 +167,38 @@ final class AiLife
 	{
 		return _clanAnnounce;
 	}
-	/** Core 14.11: share (%) of the Giran crafters' fee the bots pay (life.ini BotCraftFeePercent). */
-	private static volatile int _botCraftFeePercent = 25;
+	/** Core 14.11: share (%) of the Giran crafters' fee the bots pay (life.ini BotCraftFeePercent; Core 05.12 - 100, no discount). */
+	private static volatile int _botCraftFeePercent = 100;
 
 	static int botCraftFeePercent()
 	{
 		return _botCraftFeePercent;
+	}
+
+	/** Core 05.12: hours of stock of the consumables (AiSupply.hours) and the share (%) of the bag a trip may spend on them. */
+	private static volatile double _supplyHoursMin = 2;
+	private static volatile double _supplyHoursBase = 4;
+	private static volatile double _supplyHoursMax = 12;
+	private static volatile int _supplySharePercent = 50;
+
+	static double supplyHoursMin()
+	{
+		return _supplyHoursMin;
+	}
+
+	static double supplyHoursBase()
+	{
+		return _supplyHoursBase;
+	}
+
+	static double supplyHoursMax()
+	{
+		return _supplyHoursMax;
+	}
+
+	static int supplySharePercent()
+	{
+		return _supplySharePercent;
 	}
 	/** U4: port of the map editor (AiMap), 0 = off. */
 	private static volatile int _mapPort = 8787;
@@ -248,7 +283,11 @@ final class AiLife
 					case "chatlanejobs" -> _chatLaneJobs = jobSet(value);
 					case "chatjobsperminute" -> _chatJobsPerMinute = Math.max(1, Math.min(20, (int) num(value, 3)));
 					case "chatjobquietseconds" -> _chatJobQuietMs = (long) (Math.max(0, Math.min(600, num(value, 60))) * 1000);
-					case "botcraftfeepercent" -> _botCraftFeePercent = Math.max(0, Math.min(100, (int) num(value, 25)));
+					case "botcraftfeepercent" -> _botCraftFeePercent = Math.max(0, Math.min(100, (int) num(value, 100)));
+					case "supplyhoursmin" -> _supplyHoursMin = Math.max(0.5, Math.min(48, num(value, 2)));
+					case "supplyhoursbase" -> _supplyHoursBase = Math.max(0.5, Math.min(48, num(value, 4)));
+					case "supplyhoursmax" -> _supplyHoursMax = Math.max(0.5, Math.min(72, num(value, 12)));
+					case "supplysharepercent" -> _supplySharePercent = Math.max(0, Math.min(100, (int) num(value, 50)));
 					case "mapport" -> _mapPort = Math.max(0, Math.min(65535, (int) num(value, 8787)));
 					case "clancrests" -> _clanCrests = !value.equalsIgnoreCase("false");
 					case "clanchatminutes" -> _clanChatMs = (long) (Math.max(0, num(value, 18)) * 60_000);
@@ -265,7 +304,7 @@ final class AiLife
 		{
 			LOGGER.log(Level.WARNING, "AiLife: cannot read " + CONFIG.toAbsolutePath() + ": " + e.getMessage());
 		}
-		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ".");
+		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, consumables " + _supplyHoursMin + " / " + _supplyHoursBase + " / " + _supplyHoursMax + " h, at most " + _supplySharePercent + "% of the bag a trip, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ".");
 	}
 
 	/** Core 28.11: "DEATH ANALYSIS, MEMORY" -> {DEATH ANALYSIS, MEMORY} (upper case); empty -> none. */

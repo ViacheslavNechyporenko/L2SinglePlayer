@@ -1417,7 +1417,7 @@ final class AiQuest
 		final int wished = Math.min(o.count(), wish.missing().getOrDefault(o.item(), 0) + wish.stock().getOrDefault(o.item(), 0));
 		// Core 16.11d: at the market's price (an A / S recipe is worth millions to the bots and the players - kb/market_prices.json).
 		final long market = AiBazaarBot.value(o.item());
-		final long unit = market > 0 ? market : AiCraft.unitValue(o.item());
+		final long unit = market > 0 ? market : AiCraftChain.unitValue(o.item());
 		return o.adena() + (long) ((wished * unit * WISHED_WEIGHT) + ((o.count() - wished) * unit * SPARE_WEIGHT));
 	}
 
@@ -1552,9 +1552,9 @@ final class AiQuest
 			final boolean random = "random".equals(q.mode());
 			if (dbg())
 			{
-				dbg("QUEST #" + plan.id() + " " + plan.name() + ": reward " + (random ? "random (" + q.options().size() + " kinds)" : AiCraft.names(List.of(o.item())) + " x" + o.count()) + " (" + (o.cost() > 0 ? o.cost() : q.need()) + " of " + have + " quest items, value " + bestValue + ")");
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": reward " + (random ? "random (" + q.options().size() + " kinds)" : AiCraftChain.names(List.of(o.item())) + " x" + o.count()) + " (" + (o.cost() > 0 ? o.cost() : q.need()) + " of " + have + " quest items, value " + bestValue + ")");
 			}
-			_bot.event("quest", "сдал" + _bot.getPersona().g("", "а") + " добытое по квесту «" + plan.name() + "»" + (random ? " - награда наугад" : ": " + AiCraft.names(List.of(o.item())) + " x" + o.count()));
+			_bot.event("quest", "сдал" + _bot.getPersona().g("", "а") + " добытое по квесту «" + plan.name() + "»" + (random ? " - награда наугад" : ": " + AiCraftChain.names(List.of(o.item())) + " x" + o.count()));
 			return best;
 		}
 		for (String e : others)

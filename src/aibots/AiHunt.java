@@ -80,9 +80,8 @@ final class AiHunt
 	private static final long EMPTY_ZONE_MS = 90_000;
 	/** Ticks the core reports "moving" while the bot stands still before the move order is dropped (Zarard: 14 min). */
 	private static final int FROZEN_TICKS = 3;
-	/** Casters without MP sit down like players and stand up at {@value #REST_UNTIL_MP}% MP. */
-	private static final double REST_BELOW_MP = 0.25; // R4-fix2: was 0.12 (casters ran dry in the middle of a fight).
-	private static final double REST_UNTIL_MP = 0.7;
+	// Core 07.12b (user quiz 07.12): the field rest of the mystics for MP - AiMana (REST_AT 0.15, stand at a random 0.50-0.70); was
+	// REST_BELOW_MP 0.25 / REST_UNTIL_MP 0.7 here (R4-fix2: 0.12 before that).
 	/** R4-fix P3: rest like a player - before the road and after a revive up to 80% HP (MP for casters), in the field below 40% HP. */
 	private static final double ROAD_REST_UNTIL = 0.8;
 	private static final double FIELD_REST_BELOW_HP = 0.55; // R4-fix2: was 0.4 - the next monster at 40% HP killed the bot.
@@ -187,6 +186,10 @@ final class AiHunt
 	 */
 	private volatile long _townReplanUntil;
 	private boolean _townReplanUnstuck;
+	/** Core 07.12b: this re-plan has already taken the bot away by a Scroll of Escape / unstuck - no second one, the rest is on foot. */
+	private boolean _townReplanEscaped;
+	/** Core 07.12b: where the re-plan's escape was started, {x, y}; null - not started yet. */
+	private int[] _townReplanFrom;
 	private String _townReplanWhy = "";
 	private static final long TOWN_REPLAN_MS = 10 * 60_000L;
 	/** N1: a fallback spot (not a player's "hunt here") is kept at most this long, then the bot re-plans from town. */
@@ -787,41 +790,301 @@ final class AiHunt
 	}
 
 	/**
-	 * R4-fix2: a monster that attacks the bot (or runs after it, within {@value #CHASE_RANGE}) is fought first (30.10: bots let a
-	 * monster hit them while the autoplay took another one, or walked off to a quest monster - then 2-3 monsters killed them;
-	 * on the road a monster that aggroed while the bot ran past was ignored and the bot collected a train). The attacker with the
-	 * least HP is taken.
-	 * @return {@code true} if the target was changed to an attacker
+	 * R4-fix2: a monster that attacks the bot (or runs after it) is fought first (30.10: bots let a monster hit them while the autoplay
+	 * took another one, or walked off to a quest monster - then 2-3 monsters killed them; on the road a monster that aggroed while the bot
+	 * ran past was ignored and the bot collected a train). Core 28.11: a monster on its pet too. Core 04.12b (user 04.12: "bots hold a
+	 * pack on them and walk on to hit the next one - finish everyone who hits them, party mates included"; quiz 04.12b): every monster that
+	 * presses the bot ({@link #pressing}: on it, its pet, a party mate near, a mate's pet) - the choice {@link #pressTarget}.
+	 * @return {@code true} if the target was changed to one of them
 	 */
 	boolean focusAttacker(Player player)
 	{
-		if ((player.getTarget() instanceof Monster current) && AiBot.onMe(current, player))
-		{
-			petsAt(player, current); // Core 28.11: the pet fights it too.
-			return false; // Already fighting one that fights back.
-		}
-		Monster best = null;
-		final Creature pet = player.getSummon(); // Core 28.11 (user): a monster that hits the pet is killed too.
-		for (Monster m : World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE, m -> AiBot.onMe(m, player) || ((pet != null) && !pet.isDead() && (AiBot.victimOf(m) == pet))))
-		{
-			if ((best == null) || ((m.getCurrentHp() / Math.max(1, m.getMaxHp())) < (best.getCurrentHp() / Math.max(1, best.getMaxHp()))))
-			{
-				best = m;
-			}
-		}
-		if (best == null)
+		return focusPress(player, pressing(player));
+	}
+
+	/** Core 04.12b: {@link #focusAttacker} on a list already made. */
+	private boolean focusPress(Player player, List<Monster> press)
+	{
+		if (press.isEmpty())
 		{
 			return false;
 		}
 		final WorldObject was = player.getTarget();
+		final Monster best = pressTarget(player, press, was);
+		if (best == null)
+		{
+			return false;
+		}
+		if (was == best)
+		{
+			petsAt(player, best); // Core 28.11: the pet fights it too.
+			return false; // Already fighting one of them.
+		}
 		player.setTarget(best);
 		petsAt(player, best); // Core 28.11
 		_bot.getMove().reset(); // Stop running on: turn round and fight it here, before more monsters join.
 		if (dbg())
 		{
-			dbg("COMBAT", "fights the attacker first: " + AiBot.describeObject(player, best) + " (was " + (was == null ? "none" : AiBot.describeObject(player, was)) + ")");
+			dbg("COMBAT", "fights the attacker first: " + AiBot.describeObject(player, best) + " on " + AiBot.victimName(best) + " (was " + (was == null ? "none" : AiBot.describeObject(player, was)) + "; " + press.size() + " on me / the party)");
 		}
 		return true;
+	}
+
+	// ---------------------------------------------------------------- Core 04.12b: the monsters on us first
+
+	/** Core 04.12b: a monster within this of the bot that fights it, its pet, a party mate or a mate's pet presses the bot. */
+	static final int PRESS_RANGE = 1500;
+	/** Core 04.12b: a party mate (or his pet) within this of the bot counts - the monsters on him press the bot too. */
+	static final int PRESS_MATE_RANGE = 1500;
+	/** Core 04.12b (user quiz 04.12b): the same pressing target this long with its HP not lower than when it was taken - out of reach ... */
+	static final long PRESS_STUCK_MS = 30_000;
+	/** ... so it is not counted this long (an archer on a rock, a monster behind a wall; the bot fights the others, then hunts on). */
+	static final long PRESS_IGNORE_MS = 120_000;
+	/** Core 04.12b: whom a pressing monster fights - the order of a party member's own choice. */
+	static final int TIER_ME = 0;
+	static final int TIER_MY_PET = 1;
+	static final int TIER_SUPPORT = 2;
+	static final int TIER_MATE = 3;
+	static final int TIER_MATE_PET = 4;
+
+	/** Core 04.12b: the monsters ignored as out of reach (object id -> until), the target kept and how it went. */
+	private final Map<Integer, Long> _pressIgnore = new ConcurrentHashMap<>();
+	private volatile int _pressFocusId;
+	private volatile long _pressFocusSince;
+	private volatile double _pressFocusHp;
+	private volatile long _pressLogged;
+
+	/** Core 04.12b: one pressing monster as the choice sees it (pure, harness): object id, HP share 0..1, tier, distance to the bot. */
+	record Press(int id, double hp, int tier, double dist)
+	{
+	}
+
+	/**
+	 * Core 04.12b (user quiz 04.12b, pure): which pressing monster the bot fights. A party member: the leader's target when it is one of
+	 * them (the party hits one together), else the one it fights already, else by tier (on itself, its pet, a healer / mage, the others,
+	 * their pets) and the lowest HP share. The leader and a solo bot: the one it fights already, else the lowest HP share. Ties - the nearest.
+	 * @return the object id, or -1 if {@code press} is empty
+	 */
+	static int choosePress(List<Press> press, int keepId, int leaderTargetId, boolean member)
+	{
+		if (press.isEmpty())
+		{
+			return -1;
+		}
+		if (member && (leaderTargetId > 0))
+		{
+			for (Press p : press)
+			{
+				if (p.id() == leaderTargetId)
+				{
+					return leaderTargetId;
+				}
+			}
+		}
+		if (keepId > 0)
+		{
+			for (Press p : press)
+			{
+				if (p.id() == keepId)
+				{
+					return keepId;
+				}
+			}
+		}
+		Press best = null;
+		for (Press p : press)
+		{
+			if ((best == null) || pressBefore(p, best, member))
+			{
+				best = p;
+			}
+		}
+		return best.id();
+	}
+
+	/** Core 04.12b (pure): {@code a} goes before {@code b} - a member by tier first; then the lower HP share; then the nearer. */
+	private static boolean pressBefore(Press a, Press b, boolean member)
+	{
+		if (member && (a.tier() != b.tier()))
+		{
+			return a.tier() < b.tier();
+		}
+		if (Math.abs(a.hp() - b.hp()) > 0.001)
+		{
+			return a.hp() < b.hp();
+		}
+		return a.dist() < b.dist();
+	}
+
+	/** Core 04.12b (pure): no progress - the same target kept {@value #PRESS_STUCK_MS} ms and its HP not lower than when it was taken. */
+	static boolean pressStuck(long since, long now, double hpAtStart, double hpNow)
+	{
+		return (since > 0) && ((now - since) >= PRESS_STUCK_MS) && (hpNow >= hpAtStart);
+	}
+
+	/**
+	 * Core 04.12b: whom {@code victim} is for {@code me}: {@link #TIER_ME} .. {@link #TIER_MATE_PET}, or -1 - not its side, a mate farther
+	 * than {@value #PRESS_MATE_RANGE}, or {@code ownOnly} (a healer / buffer of a bot party - user quiz 04.12b: it hits only what hits it).
+	 */
+	static int pressTier(Player me, Creature victim, boolean ownOnly)
+	{
+		if ((me == null) || (victim == null) || victim.isDead())
+		{
+			return -1;
+		}
+		if (victim == me)
+		{
+			return TIER_ME;
+		}
+		final org.l2jmobius.gameserver.entity.actor.Summon own = me.getSummon();
+		if ((own != null) && (victim == own))
+		{
+			return TIER_MY_PET;
+		}
+		if (ownOnly || !me.isInParty())
+		{
+			return -1;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party party = me.getParty();
+		if (victim instanceof Player p)
+		{
+			if (!party.containsPlayer(p) || (me.calculateDistance2D(p) > PRESS_MATE_RANGE))
+			{
+				return -1;
+			}
+			return AiGroup.isSupport(p) || AiGroup.isMystic(p) ? TIER_SUPPORT : TIER_MATE;
+		}
+		if ((victim instanceof org.l2jmobius.gameserver.entity.actor.Summon s) && (s.getOwner() != null) && party.containsPlayer(s.getOwner()) && (me.calculateDistance2D(s) <= PRESS_MATE_RANGE))
+		{
+			return TIER_MATE_PET;
+		}
+		return -1;
+	}
+
+	/**
+	 * Core 04.12b (user 04.12, quiz 04.12b): the live monsters within {@value #PRESS_RANGE} that fight the bot, its pet, a party mate near
+	 * it or a mate's pet - while any is left the bot takes no new monster and walks to none. Not counted: raid bosses and their minions (the
+	 * raid logic), monsters in a peace zone, the ones it may not attack, the ones ignored as out of reach. A healer / buffer of a bot party -
+	 * only those on itself and its pet.
+	 */
+	List<Monster> pressing(Player me)
+	{
+		final List<Monster> list = new ArrayList<>();
+		if ((me == null) || me.isDead())
+		{
+			return list;
+		}
+		final boolean ownOnly = _bot.getGroup().supportOnly();
+		final long now = System.currentTimeMillis();
+		if (!_pressIgnore.isEmpty())
+		{
+			_pressIgnore.values().removeIf(until -> until < now);
+		}
+		for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, PRESS_RANGE))
+		{
+			if (m.isAlikeDead() || m.isRaid() || m.isRaidMinion() || !m.isTargetable() || m.isInsideZone(ZoneId.PEACE) || _pressIgnore.containsKey(m.getObjectId()) || (pressTier(me, AiBot.victimOf(m), ownOnly) < 0) || !m.isAutoAttackable(me))
+			{
+				continue;
+			}
+			list.add(m);
+		}
+		return list;
+	}
+
+	/** Core 04.12b: a monster presses the bot or its party ({@link #pressing}). */
+	boolean pressed(Player me)
+	{
+		return !pressing(me).isEmpty();
+	}
+
+	/**
+	 * Core 04.12b: the pressing monster the bot fights now ({@link #choosePress}; the leader - its party's leader). A target kept
+	 * {@value #PRESS_STUCK_MS} ms that lost no HP is out of reach: not counted for {@value #PRESS_IGNORE_MS} ms, the next one is taken.
+	 * @param keep what the bot fights now (kept if it is one of them)
+	 * @return the monster, or {@code null} if none presses
+	 */
+	Monster pressTarget(Player me, List<Monster> press, WorldObject keep)
+	{
+		final Player leader = me.isInParty() ? me.getParty().getLeader() : null;
+		final boolean member = (leader != null) && (leader != me);
+		final WorldObject leaderTarget = member ? leader.getTarget() : null;
+		final boolean ownOnly = _bot.getGroup().supportOnly();
+		final long now = System.currentTimeMillis();
+		final List<Monster> left = new ArrayList<>(press);
+		while (!left.isEmpty())
+		{
+			final List<Press> view = new ArrayList<>(left.size());
+			for (Monster m : left)
+			{
+				view.add(new Press(m.getObjectId(), m.getCurrentHp() / Math.max(1, m.getMaxHp()), Math.max(0, pressTier(me, AiBot.victimOf(m), ownOnly)), me.calculateDistance2D(m)));
+			}
+			final int id = choosePress(view, keep == null ? -1 : keep.getObjectId(), leaderTarget == null ? -1 : leaderTarget.getObjectId(), member);
+			Monster pick = null;
+			for (Monster m : left)
+			{
+				if (m.getObjectId() == id)
+				{
+					pick = m;
+					break;
+				}
+			}
+			if (pick == null)
+			{
+				return null;
+			}
+			if (pick.getObjectId() != _pressFocusId)
+			{
+				_pressFocusId = pick.getObjectId();
+				_pressFocusSince = now;
+				_pressFocusHp = pick.getCurrentHp();
+				return pick;
+			}
+			if (!pressStuck(_pressFocusSince, now, _pressFocusHp, pick.getCurrentHp()))
+			{
+				return pick;
+			}
+			_pressIgnore.put(pick.getObjectId(), now + PRESS_IGNORE_MS);
+			_pressFocusId = 0;
+			_pressFocusSince = 0;
+			if (dbg())
+			{
+				dbg("COMBAT", "PRESS: " + AiBot.describeObject(me, pick) + " on " + AiBot.victimName(pick) + " lost no HP in " + (PRESS_STUCK_MS / 1000) + " s (out of reach?) - not counted for " + (PRESS_IGNORE_MS / 60_000) + " min");
+			}
+			left.remove(pick);
+		}
+		return null;
+	}
+
+	/**
+	 * Core 04.12b, core hook H17 (AutoPlayTaskManager, the autoplay's new target - every 700 ms the core takes the nearest monster, a party
+	 * member the leader's target; the bot's own tick is every 3 s, so after a kill the core walked to the next monster with the pack still
+	 * on the bot - user 04.12): while monsters press the bot or its party, one of them ({@link #pressTarget}). A player picked (PvP) and
+	 * the holder of a cursed weapon keep the core's choice.
+	 * @return the target the autoplay takes
+	 */
+	Creature autoPlayTarget(Player me, Creature picked)
+	{
+		if ((me == null) || me.isDead() || me.isCursedWeaponEquipped() || ((picked != null) && !picked.isMonster()))
+		{
+			return picked;
+		}
+		final List<Monster> press = pressing(me);
+		if (press.isEmpty())
+		{
+			return picked;
+		}
+		final Monster best = pressTarget(me, press, me.getTarget());
+		if ((best == null) || (best == picked))
+		{
+			return picked;
+		}
+		final long now = System.currentTimeMillis();
+		if (dbg() && ((now - _pressLogged) > 5000))
+		{
+			_pressLogged = now;
+			dbg("COMBAT", "PRESS: the autoplay picked " + (picked == null ? "none" : AiBot.describeObject(me, picked)) + " - takes " + AiBot.describeObject(me, best) + " on " + AiBot.victimName(best) + " (" + press.size() + " on me / the party)");
+		}
+		return best;
 	}
 
 	/** Core 04.12: the pets watched for attackers this close to the bot. */
@@ -843,7 +1106,9 @@ final class AiHunt
 		{
 			pets.add(own);
 		}
-		if (player.isInParty())
+		// Core 07.12b (review 07.12): a mystic out of mana (AiMana.lowOnMana) does not defend a party mate's pet - the same rule as
+		// AiMana.mustFight (a mate's pet is no reason to stand); its own pet - yes.
+		if (player.isInParty() && !AiMana.lowOnMana(player))
 		{
 			for (Player m : player.getParty().getMembers())
 			{
@@ -1022,15 +1287,8 @@ final class AiHunt
 		settings.setRespectfulHunting(true);
 
 		final AutoUseSettingsHolder use = player.getAutoUseSettings();
-		if ((AiTactics.role(player) == AiTactics.Role.SUMMONER) && player.hasServitor())
-		{
-			use.getAutoActions().remove(Integer.valueOf(AUTO_ATTACK_ACTION)); // Core 19.11 (user): the pet fights, the summoner stays back.
-		}
-		else if (!use.getAutoActions().contains(AUTO_ATTACK_ACTION))
-		{
-			use.getAutoActions().add(AUTO_ATTACK_ACTION);
-		}
 		AiReflex.refreshAutoSkills(player);
+		syncHand(player); // Core 07.12b: was "the summoner with a pet - no hand" (Core 19.11); now every mystic (AiMana.hand).
 		AiReflex.refreshAutoBuffs(player); // Core 06.11b: also drops heals put into auto buffs by older builds.
 
 		if (AiSiege.busy(_bot))
@@ -1081,6 +1339,126 @@ final class AiHunt
 		{
 			stopHunting();
 		}
+		if (hunting && !player.isDead())
+		{
+			manaFight(player); // Core 07.12b: every fighting tick - the ladder of a mystic low on mana and the hand gate.
+		}
+	}
+
+	// ---------------------------------------------------------------- Core 07.12b: the mana of the mystics (AiMana)
+
+	/** Core 07.12b: may the bot hit monsters by hand now (AiMana.hand; read by AiBot.attack). */
+	boolean handAllowed(Player player)
+	{
+		return _bot.getMana().hand(player, AiMana.armed(player));
+	}
+
+	/** An aggressive monster of about its level (within 10) within 500 - nobody sits in its face (the field rest). */
+	private static boolean aggroNear(Player player)
+	{
+		return World.getNearestVisibleObjectInRange(player, Monster.class, 500, m -> !m.isAlikeDead() && m.isAggressive() && (Math.abs(m.getLevel() - player.getLevel()) < 10)) != null;
+	}
+
+	/**
+	 * Core 07.12b (review 07.12): the field rest is allowed here and now - no "rest does not heal" pause, not under the limits, not in a
+	 * siege, no aggressive monster close (the same refusals as {@link #rest}). False: "must sit but may not" - AiMana.step drinks / hits.
+	 */
+	private boolean canSit(Player player)
+	{
+		return (System.currentTimeMillis() >= _noRestUntil) && !AiLimits.underLimits(player) && !player.isInsideZone(ZoneId.SIEGE) && !aggroNear(player);
+	}
+
+	/**
+	 * Core 07.12b (user quiz 07.12): the auto attack action of the autoplay follows AiMana.hand - without it the core treats the bot as
+	 * a caster (AutoPlayTaskManager.isMageCaster: it walks into range and never hits). The collection is live, the next autoplay tick
+	 * sees it. A gate just closed drops a melee attack on a monster in progress (casts are another intention).
+	 */
+	void syncHand(Player player)
+	{
+		final java.util.Collection<Integer> actions = player.getAutoUseSettings().getAutoActions();
+		if (handAllowed(player))
+		{
+			if (!actions.contains(AUTO_ATTACK_ACTION))
+			{
+				actions.add(AUTO_ATTACK_ACTION);
+			}
+			return;
+		}
+		actions.remove(Integer.valueOf(AUTO_ATTACK_ACTION));
+		if (player.isAutoPlaying() && (player.getAI().getIntention() == Intention.ATTACK) && (player.getAI().getAttackTarget() instanceof Monster))
+		{
+			player.getAI().setIntentionActive();
+		}
+	}
+
+	/**
+	 * Core 07.12b (user quiz 07.12): must the bot fight - AiMana.mustFight over the monsters pressing it and its party ({@link #pressing}).
+	 * Only for the rest of mana / fatigue (AiHunt.rest, AiGoals.assistRest, AiPull start); the PRESS choice of a target keeps {@link #pressed}.
+	 */
+	boolean mustFight(Player me)
+	{
+		final List<Monster> press = pressing(me);
+		if (press.isEmpty())
+		{
+			return false;
+		}
+		final List<AiMana.Hit> hits = new ArrayList<>(press.size());
+		for (Monster m : press)
+		{
+			hits.add(AiMana.hit(me, m));
+		}
+		return AiMana.mustFight(hits);
+	}
+
+	/**
+	 * Core 07.12b: the ladder step of the bot now (AiMana.step); HUNT at once for a fighter or a mystic not out of mana (AiMana.out: MP above
+	 * AiMana.REST_AT and enough for one of its attack skills - review 07.12). {@code canSit} - {@link #canSit}.
+	 */
+	AiMana.Step manaStep(Player player)
+	{
+		final boolean mystic = AiGroup.isMystic(player);
+		final double mp = AiMana.share(player.getCurrentMp(), player.getMaxMp());
+		final int cost = AiMana.cheapestCast(player);
+		final boolean armed = cost >= 0;
+		final boolean canCast = armed && (player.getCurrentMp() >= cost);
+		if (!AiMana.out(mystic, mp, armed, canCast))
+		{
+			return AiMana.Step.HUNT;
+		}
+		final boolean target = (player.getTarget() instanceof Creature c) && !c.isAlikeDead() && c.isMonster();
+		final boolean petAlive = (AiTactics.role(player) == AiTactics.Role.SUMMONER) && player.hasServitor() && (player.getSummon() != null) && !player.getSummon().isDead();
+		final long potions = player.getInventory().getInventoryItemCount(AiBrain.MANA_POTION, -1);
+		return AiMana.step(true, mp, armed, canCast, target, mustFight(player), canSit(player), petAlive, potions, _bot.getMana().potionsUsed());
+	}
+
+	/**
+	 * Core 07.12b (user quiz 07.12): a fighting tick of a mystic low on mana - a mana potion while it must fight and has no MP for a skill
+	 * (at most AiMana.POTIONS_PER_FIGHT a fight; AiRaid.drinkMana), the hand as the last resort; then the hand gate of the autoplay.
+	 */
+	private void manaFight(Player player)
+	{
+		final AiMana mana = _bot.getMana();
+		final AiMana.Step step = manaStep(player);
+		// Core 07.12b (review 07.12): the fight's potions end with the fight - nothing it must fight and the core's combat stance gone.
+		final boolean fightOver = (mana.potionsUsed() > 0) && !player.isInCombat() && !mustFight(player);
+		final AiMana.Step was = mana.update(step, fightOver);
+		if ((step == AiMana.Step.POTION) && AiRaid.drinkMana(player))
+		{
+			mana.drank();
+			if (was != AiMana.Step.POTION)
+			{
+				_bot.event("rest", "мана кончилась, а сесть нельзя - пью банку маны (" + mana.potionsUsed() + " из " + AiMana.POTIONS_PER_FIGHT + " на бой)");
+			}
+		}
+		else if ((step == AiMana.Step.HAND) && (was != AiMana.Step.HAND))
+		{
+			_bot.event("rest", "мана кончилась, банок нет - добиваю рукой, потом сяду");
+		}
+		if (dbg() && (step != was) && (step != AiMana.Step.HUNT))
+		{
+			dbg("HUNT", "MANA " + step + " (MP " + (int) player.getCurrentMp() + "/" + player.getMaxMp() + ", potions drunk " + mana.potionsUsed() + ")");
+		}
+		syncHand(player);
 	}
 
 	// ---------------------------------------------------------------- HUNT tick
@@ -1128,7 +1506,16 @@ final class AiHunt
 				{
 					dbg("HUNT", "in a party: autoplay assists the leader " + AiBot.describeObject(player, player.getParty().getLeader()));
 				}
+				// Core 07.12b (user quiz 07.12): a mystic out of mana in somebody's party (a living player's too) sits and regenerates like on
+				// its own hunt - without this it stood with a target and neither cast nor hit (no hand for the mystics). A monster it must
+				// fight keeps it up (rest() refuses and stands it up), the rest of the time it sits until AiMana's stand threshold.
+				if (AiGroup.isMystic(player) && (_resting || lowOnMana(player)) && rest(player, false))
+				{
+					_idleTicks = 0;
+					return;
+				}
 				setHunting(true);
+				focusAttacker(player); // Core 04.12b: the monsters on it and its mates first (the leader's target if it is one of them).
 				_idleTicks = 0;
 				return;
 			}
@@ -1303,7 +1690,7 @@ final class AiHunt
 			return false; // At a spot: the hunt.
 		}
 		_inZone = false;
-		if (_bot.isUnderAttack())
+		if (_bot.isUnderAttack() || pressed(player)) // Core 04.12b: a monster on a party mate too.
 		{
 			setHunting(true); // Fight back, like on the way to a zone.
 			focusAttacker(player);
@@ -1627,7 +2014,7 @@ final class AiHunt
 			dbg("ZONE", "left zone #" + zone.id() + " " + zone.name() + " at " + AiBot.pos(player));
 		}
 		_inZone = false;
-		if (_bot.isUnderAttack())
+		if (_bot.isUnderAttack() || pressed(player)) // Core 04.12b: a monster on a party mate too.
 		{
 			if (dbg() && !player.isAutoPlaying())
 			{
@@ -1808,6 +2195,8 @@ final class AiHunt
 		}
 		_townReplanUntil = System.currentTimeMillis() + TOWN_REPLAN_MS;
 		_townReplanUnstuck = false;
+		_townReplanEscaped = false;
+		_townReplanFrom = null;
 		_townReplanWhy = why;
 		_manualZone = null;
 		_zone = null;
@@ -2130,7 +2519,7 @@ final class AiHunt
 			karmaHunt(player, why); // Core 16.11: became a red name on the way to town.
 			return;
 		}
-		if (_bot.isUnderAttack())
+		if (_bot.isUnderAttack() || pressed(player)) // Core 04.12b: a monster on a party mate too.
 		{
 			setHunting(true);
 			focusAttacker(player);
@@ -2153,7 +2542,10 @@ final class AiHunt
 		}
 		final AiData.Town town = AiData.getTowns().get(t);
 		final double d = Math.hypot(town.x() - player.getX(), town.y() - player.getY());
-		if (d <= 900)
+		// Core 07.12b (players' report, the log of 04.12: 685 repeats): a Scroll of Escape / unstuck lands 3 000-5 000 from the gatekeeper
+		// (Dion, Aden) - inside the town, but "not there" by the distance alone, so the scroll was read again and again for 10 minutes.
+		// The town's peace zone is the town.
+		if ((d <= 900) || player.isInsideZone(ZoneId.PEACE))
 		{
 			_townReplanUntil = 0;
 			_bot.getMove().reset();
@@ -2170,9 +2562,23 @@ final class AiHunt
 			_bot.event("teleport", "так и не " + _bot.getPersona().g("дошёл", "дошла") + " до города - /unstuck");
 			return;
 		}
-		if (d > 2500)
+		if ((d > 2500) && !_townReplanEscaped)
 		{
 			// Core 06.11b (user): to town by SoE (10 s), without one by /unstuck (20 s) - not on foot.
+			// Core 07.12b: once per re-plan (a broken cast counts once the bot has moved 2 500) - after it the bot walks.
+			if (_townReplanFrom == null)
+			{
+				_townReplanFrom = new int[]
+				{
+					player.getX(),
+					player.getY()
+				};
+			}
+			else if (Math.hypot(_townReplanFrom[0] - player.getX(), _townReplanFrom[1] - player.getY()) > 2500)
+			{
+				_townReplanEscaped = true;
+				return;
+			}
 			if (!_bot.useEscapeScroll("N1: re-plan the hunt from town (" + _townReplanWhy + ")"))
 			{
 				_bot.teleportToTown("N1: re-plan the hunt from town (" + _townReplanWhy + "), no Scroll of Escape - /unstuck");
@@ -2319,10 +2725,20 @@ final class AiHunt
 		final int level = player.getLevel();
 		final WorldObject target = player.getTarget();
 		final Set<Integer> questMobs = zone == _questZone ? _questMobs : Set.of();
-		if (focusAttacker(player) || (attackers(player) >= 2))
+		final List<Monster> press = pressing(player);
+		if (!press.isEmpty())
 		{
+			// R4-fix P3 / R4-fix2: the monsters on the bot first, no new target. Core 04.12b (user 04.12, quiz 04.12b): on its pet and its
+			// party mates too - no new monster, no walk to one, no wander, until every one of them is dead (or out of reach, pressTarget).
+			focusPress(player, press);
 			_idleTicks = 0;
-			return; // R4-fix P3 / R4-fix2: the monsters on the bot first, no new target.
+			final long now = System.currentTimeMillis();
+			if (dbg() && ((now - _pressLogged) > 10_000))
+			{
+				_pressLogged = now;
+				dbg("HUNT", "PRESS: " + press.size() + " monster(s) on me / the party - no new target until they are dead (fights " + AiBot.describeObject(player, player.getTarget()) + ")");
+			}
+			return;
 		}
 		if ((target instanceof Monster m) && !m.isAlikeDead() && !engaged(player, m) && (m.getLevel() < (level - GREY_LEVELS)) && !questMobs.contains(m.getId()))
 		{
@@ -2514,6 +2930,7 @@ final class AiHunt
 			return false;
 		}
 		_frozenTicks = 0;
+		AiWorldHealth.frozen(_bot.getName(), System.currentTimeMillis()); // Core 07.12 (user quiz 07.12): many bots frozen at once = a sick world.
 		if (dbg())
 		{
 			dbg("STUCK", "FROZEN: core says moving to " + player.getXdestination() + "," + player.getYdestination() + "," + player.getZdestination() + " but the bot stands at " + AiBot.pos(player) + " for " + FROZEN_TICKS + " ticks - order dropped");
@@ -2529,8 +2946,9 @@ final class AiHunt
 	 * <ul>
 	 * <li>Before the road ({@code road}): below {@value #ROAD_REST_UNTIL} of HP (casters: also of MP) - up to it. A revived bot
 	 * walks out of town through this too.</li>
-	 * <li>In the field: below {@value #FIELD_REST_BELOW_HP} of HP, or a caster below {@value #REST_BELOW_MP} of MP, with no
-	 * monster on it and no aggressive one close - up to {@value #ROAD_REST_UNTIL} of HP / {@value #REST_UNTIL_MP} of MP.</li>
+	 * <li>In the field: below {@value #FIELD_REST_BELOW_HP} of HP, or a mystic at {@value AiMana#REST_AT} of MP or below, with no
+	 * monster it must fight (AiMana.mustFight) and no aggressive one close - up to {@value #ROAD_REST_UNTIL} of HP / the rest's random
+	 * {@value AiMana#STAND_MIN}-{@value AiMana#STAND_MAX} of MP (Core 07.12b, user quiz 07.12).</li>
 	 * <li>The lesson "rest more" (AiPersona lever "rest") raises the thresholds.</li>
 	 * </ul>
 	 * @return {@code true} while resting
@@ -2544,7 +2962,8 @@ final class AiHunt
 
 	private boolean rest(Player player, boolean road)
 	{
-		final boolean caster = AiSocial.profile(player).mage();
+		final boolean caster = AiSocial.profile(player).mage(); // The road rest (unchanged).
+		final boolean mystic = AiGroup.isMystic(player); // Core 07.12b: the field rest for MP (AiMana).
 		final boolean lesson = "1".equals(_bot.getPersona().career("lever.rest", ""));
 		final double until = lesson ? LESSON_REST_UNTIL : ROAD_REST_UNTIL;
 		final double hp = player.getCurrentHp() / Math.max(1, player.getMaxHp());
@@ -2556,13 +2975,17 @@ final class AiHunt
 		if (_resting)
 		{
 			final Player waitsFor = (System.currentTimeMillis() - _restStartedAt) < PARTY_WAIT_MS ? tiredMember(player) : null;
-			final boolean rested = (hp >= until) && (!caster || (mp >= (_roadRest ? until : REST_UNTIL_MP))) && (waitsFor == null);
+			// Core 07.12b (review 07.12): the field rest of a mystic ends at its stand threshold AND with MP for one of its attack skills.
+			final boolean manaOk = _roadRest ? (!caster || (mp >= until)) : AiMana.manaRested(player);
+			final boolean rested = (hp >= until) && manaOk && (waitsFor == null);
 			if (!_roadRest && (waitsFor != null) && AiPull.fit(player) && !_bot.isUnderAttack() && AiPull.tick(_bot, player))
 			{
 				_resting = false; // Core 18.11e (user quiz): only waiting for a member and fit - pulls to the camp instead of sitting.
 				return true;
 			}
-			if (rested || _bot.isUnderAttack())
+			// Core 04.12b: a monster on a party mate - up and fight. Core 07.12b (user quiz 07.12): the field rest - only a monster it must
+			// fight (AiMana.mustFight: on it, its pet, an unheld mystic, a fighter low and alone); a fighter with its own monster is no reason.
+			if (rested || _bot.isUnderAttack() || (_roadRest ? pressed(player) : mustFight(player)))
 			{
 				_resting = false;
 				_bot.stand();
@@ -2600,11 +3023,16 @@ final class AiHunt
 		{
 			return false; // Core 26.11c: under the limits on purpose (Frenzy / Guts / Zealot on) - fights, does not sit.
 		}
-		if ((player.getTarget() instanceof Creature c) && !c.isAlikeDead() && c.isMonster())
+		// Core 07.12b (user quiz 07.12): a mystic at AiMana.REST_AT of MP that may sit (AiMana.Step.SIT: no monster it must fight, no MP to
+		// finish its own one that somebody else holds) leaves its target and sits even right after a fight (the combat stance).
+		final boolean manaSit = !road && (manaStep(player) == AiMana.Step.SIT);
+		if (!manaSit && (player.getTarget() instanceof Creature c) && !c.isAlikeDead() && c.isMonster())
 		{
 			return false;
 		}
-		if (player.isInCombat() || _bot.isUnderAttack() || player.isInsideZone(ZoneId.SIEGE))
+		// Core 04.12b: not while a monster is on a party mate (the leader sat to wait for the one being beaten). Core 07.12b (user quiz
+		// 07.12): the field rest - only while a monster it must fight is there (AiMana.mustFight); the road rest - as before.
+		if ((!manaSit && player.isInCombat()) || _bot.isUnderAttack() || player.isInsideZone(ZoneId.SIEGE) || (road ? pressed(player) : mustFight(player)))
 		{
 			return false;
 		}
@@ -2618,49 +3046,55 @@ final class AiHunt
 		else
 		{
 			final double below = lesson ? LESSON_FIELD_REST_BELOW_HP : FIELD_REST_BELOW_HP;
+			final boolean lowMp = AiMana.lowOnMana(player); // Core 07.12b (review 07.12): out of mana - also no MP for any attack skill.
 			final Player member = tiredMember(player);
-			if ((member != null) && (hp >= below) && !(caster && (mp < REST_BELOW_MP)) && AiPull.fit(player) && AiPull.tick(_bot, player))
+			if ((member != null) && (hp >= below) && !lowMp && AiPull.fit(player) && AiPull.tick(_bot, player))
 			{
 				return true; // Core 18.11e (user quiz): a member sits - the fit leader pulls 1-2 monsters to the camp instead of waiting.
 			}
-			tired = (hp < below) || (caster && (mp < REST_BELOW_MP)) || (member != null);
-			why = hp < below ? "мало здоровья - сел отдохнуть" : (caster && (mp < REST_BELOW_MP)) ? "кончилась мана - сел отдохнуть" : member != null ? "жду " + member.getName() + " - пусть отдохнёт, без него дальше не тяну" : "";
+			tired = (hp < below) || lowMp || (member != null);
+			why = hp < below ? "мало здоровья - сел отдохнуть" : lowMp ? "кончилась мана - сел отдохнуть" : member != null ? "жду " + member.getName() + " - пусть отдохнёт, без него дальше не тяну" : "";
 		}
-		if (!tired || (World.getNearestVisibleObjectInRange(player, Monster.class, 500, m -> !m.isAlikeDead() && m.isAggressive() && (Math.abs(m.getLevel() - player.getLevel()) < 10)) != null))
+		if (!tired || aggroNear(player))
 		{
-			return false; // Rested enough, or an aggressive monster stands close: fight / walk on instead of sitting in its face.
+			return false; // Rested enough, or an aggressive monster stands close: fight / walk on instead of sitting in its face (Core 07.12b: a mystic out of mana - AiMana.step drinks / hits, canSit).
 		}
 		_resting = true;
 		_restStartedAt = System.currentTimeMillis();
 		_restStartHp = player.getCurrentHp();
 		_roadRest = road;
+		if (manaSit && (player.getTarget() != null))
+		{
+			player.setTarget(null); // Core 07.12b: its monster is held by the party - the autoplay must not walk back to it.
+		}
+		_bot.getMana().sitDown(); // Core 07.12b: the stand threshold of this rest (AiMana.STAND_MIN-STAND_MAX).
 		setHunting(false);
 		_bot.getMove().reset();
 		_bot.sit();
 		_bot.event("rest", why);
 		if (dbg())
 		{
-			dbg("HUNT", (road ? "ROAD REST" : "FIELD REST") + " at " + AiBot.pos(player) + ": HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", MP " + (int) player.getCurrentMp() + "/" + player.getMaxMp() + " - sits until " + (int) (until * 100) + "%" + (lesson ? " (lesson: rest more)" : ""));
+			dbg("HUNT", (road ? "ROAD REST" : "FIELD REST") + " at " + AiBot.pos(player) + ": HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", MP " + (int) player.getCurrentMp() + "/" + player.getMaxMp() + " - sits until " + (int) (until * 100) + "%" + (!road && mystic ? " HP, " + (int) (_bot.getMana().standAt() * 100) + "% MP" : "") + (lesson ? " (lesson: rest more)" : ""));
 		}
 		return true;
 	}
 
-	/** Core 17.11: a caster below the field rest MP share (the same test for a hunting bot and an ASSIST member, AiGoals). */
+	/** Core 17.11: a mystic low on MP (the same test for a hunting bot and an ASSIST member, AiGoals). Core 07.12b: AiMana.lowOnMana. */
 	static boolean lowOnMana(Player p)
 	{
-		return AiSocial.profile(p).mage() && ((p.getCurrentMp() / Math.max(1, p.getMaxMp())) < REST_BELOW_MP);
+		return AiMana.lowOnMana(p);
 	}
 
-	/** Core 17.11: low on HP, or a caster low on MP - time to sit down (field thresholds). */
+	/** Core 17.11: low on HP, or a mystic low on MP - time to sit down (field thresholds). */
 	static boolean partyTired(Player p)
 	{
 		return !p.isDead() && (((p.getCurrentHp() / Math.max(1, p.getMaxHp())) < FIELD_REST_BELOW_HP) || lowOnMana(p));
 	}
 
-	/** Core 17.11: rested enough to go on (the road thresholds: 80% HP, casters 70% MP). */
+	/** Core 17.11: rested enough to go on (80% HP; Core 07.12b: a mystic at its rest's stand threshold, AiMana.manaRested). */
 	static boolean partyRested(Player p)
 	{
-		return p.isDead() || (((p.getCurrentHp() / Math.max(1, p.getMaxHp())) >= ROAD_REST_UNTIL) && (!AiSocial.profile(p).mage() || ((p.getCurrentMp() / Math.max(1, p.getMaxMp())) >= REST_UNTIL_MP)));
+		return p.isDead() || (((p.getCurrentHp() / Math.max(1, p.getMaxHp())) >= ROAD_REST_UNTIL) && AiMana.manaRested(p));
 	}
 
 	/**
@@ -2688,12 +3122,6 @@ final class AiHunt
 			}
 		}
 		return null;
-	}
-
-	/** Monsters attacking the bot right now. */
-	private static int attackers(Player player)
-	{
-		return World.getVisibleObjectsInRange(player, Monster.class, 700, m -> AiBot.onMe(m, player)).size();
 	}
 
 	/**

@@ -87,8 +87,11 @@ public final class AiData
 	 */
 	public record Gear(int id, String name, int grade, String slot, boolean full, String kind, String atype, int price, boolean gmShop, List<Integer> recipes, boolean sealed, int coupon, int temp)
 	{
-		/** R4-fix2b (user): the GM shop sells No grade - C gear at half the reference price (multisells by kb\tools\gen_gmshop.py). */
-		public static final double GM_PRICE_FACTOR = 0.5;
+		/**
+		 * R4-fix2b (user): the GM shop sells No grade - C gear (multisells by kb\tools\gen_gmshop.py) - Core 05.12 (user quiz 05.12: "remove
+		 * every discount of the GM shop"): at the reference price, for the bots and the players (was half of it).
+		 */
+		public static final double GM_PRICE_FACTOR = 1.0;
 
 		/** Price in the GM shop (what the bot pays there); {@link #price} stays the value for scoring and selling. */
 		public int gmPrice()

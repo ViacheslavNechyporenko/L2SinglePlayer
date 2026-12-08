@@ -57,7 +57,9 @@ import org.l2jmobius.gameserver.mechanics.skill.targets.TargetType;
  * and eats more every 4 min). A corpse summon (Reanimated / Corrupted / Cursed Man) is cast on a fresh corpse within 600.</li>
  * <li><b>Care</b>: Servitor Heal below 55 % of its HP in a fight (80 % out of it), Servitor Recharge below 30 % MP for a pet that
  * casts; the servitor buffs (Servitor Haste / Shield / Magic Shield / Wind Walk / Bright / Mighty Servitor...) kept on it out of a
- * fight; cubics kept up to the bot's cubic count; Beast Soulshot / Blessed Beast Spiritshot on auto use while the bag has them.</li>
+ * fight; cubics kept up to the bot's cubic count; Core 07.12b - the pet's shots by its type (AiPetBuffs: a fighter Beast Soulshot, a mage
+ * Blessed Beast Spiritshot, the buffer none); the buffer (Feline Queen, Unicorn Seraphim) is never the main summon - it is called only for
+ * its buffs (AiPetBuffs).</li>
  * <li><b>Control</b>: the core's auto play sends the pet at the bot's target (AutoPlayTaskManager); a pet left behind (> 2000) is
  * called back.</li>
  * </ul>
@@ -70,15 +72,17 @@ final class AiPet
 	static final int BEAST_SPIRITSHOT = 6646;
 	static final int BLESSED_BEAST_SPIRITSHOT = 6647;
 	/**
-	 * Crystals of the summon skills kept in the bag (Feline Queen eats 3 C every 4 min - ~45 an hour, Kat the Cat 6 D). Core 16.11 (user:
-	 * "a couple of thousand, free for them"; the 16.11 run: Zarys, Corix, Toran, Galka, Silan, Oleos had 0 for 30-45 min): 2 000, free
-	 * for the bots in the GM shop.
+	 * Core 05.12 (user quiz 05.12): the pet's supplies are paid and kept in hours of use (AiSupply group PET; was Core 16.11: 2 000
+	 * crystals free in the GM shop). Use per hour before the meter knows the bot - measured, java1.log 03.12 22:24 - 04.12 12:12: Crystal D
+	 * 84 (cubics, Kat / Shadow), Crystal C 39 (Feline Queen eats 3 C every 4 min - ~45), Beast Soulshot 1 005; estimate - Blessed Beast
+	 * Spiritshot 400, other crystals (A for the summons of 79) 10. Core 07.12b: the shot rates are of Kai / Merrow (3-4 soul, 2 spirit a hit) -
+	 * scaled by the main fighter's template (AiPetBuffs.soulPerHour / spiritPerHour).
 	 */
-	static final int CRYSTAL_STOCK = 2_000;
-	/** The crystals of a summoner start an urgent town trip below this (the pet is its weapon; a summon costs up to ~60). */
-	static final int CRYSTAL_REFILL_AT = 300;
-	static final int PET_SOULSHOT_STOCK = 10_000;
-	static final int PET_SPIRITSHOT_STOCK = 3_000;
+	static final double CRYSTAL_D_PER_HOUR = 85;
+	static final double CRYSTAL_C_PER_HOUR = 40;
+	static final double CRYSTAL_OTHER_PER_HOUR = 10;
+	static final double PET_SOULSHOTS_PER_HOUR = 1_000;
+	static final double PET_SPIRITSHOTS_PER_HOUR = 400;
 	/** HP share of the pet below which it is healed in a fight / out of it. */
 	private static final double HEAL_FIGHT = 0.55;
 	private static final double HEAL_CALM = 0.80;
@@ -100,16 +104,29 @@ final class AiPet
 		CUBIC
 	}
 
-	/** One summon skill: the NPC (servitor) or the cubic, the score of a servitor, whether it needs a corpse. */
-	record Info(Kind kind, int id, double score, boolean corpse, double exp, int upkeepItem)
+	/**
+	 * Core 07.12b (user quiz 07.12): what a servitor is for, by its NPC template - a buffer (the template has the parameter Buff1: Feline
+	 * Queen, Unicorn Seraphim - called only for its buffs, AiPetBuffs), a mage (an active magic damage skill: Merrow, Magnus...), else a fighter.
+	 */
+	enum Type
+	{
+		FIGHTER,
+		MAGE,
+		BUFFER
+	}
+
+	/** One summon skill: the NPC (servitor) or the cubic, the score of a servitor, whether it needs a corpse, its type (null for a cubic). */
+	record Info(Kind kind, int id, double score, boolean corpse, double exp, int upkeepItem, Type type)
 	{
 	}
 
 	/** skill id * 1000 + level -> what it summons (null value = not a summon skill). */
 	private static final Map<Integer, Info> INFO = new ConcurrentHashMap<>();
-	private static final Info NONE = new Info(null, 0, 0, false, 0, 0);
+	private static final Info NONE = new Info(null, 0, 0, false, 0, 0, null);
 
 	private final AiBot _bot;
+	/** Core 07.12b: the buffer summon swap and the shots by type. */
+	private final AiPetBuffs _buffs;
 	private long _summonBlockedUntil;
 	/** Since when the best (corpse) summon waits for a corpse - after {@value #CORPSE_WAIT_MS} ms the next servitor is taken. */
 	private long _corpseWaitSince;
@@ -129,6 +146,12 @@ final class AiPet
 	AiPet(AiBot bot)
 	{
 		_bot = bot;
+		_buffs = new AiPetBuffs(this, bot);
+	}
+
+	AiPetBuffs buffs()
+	{
+		return _buffs;
 	}
 
 	private boolean dbg()
@@ -179,20 +202,54 @@ final class AiPet
 				// expMultiplier = the share of the experience the OWNER keeps (Mew the Cat 0.1 - "consumes 90% of one's Exp", Kat 0.7,
 				// Feline Queen 0.95): a pet that eats the bot's levels is a poor pick however hard it hits.
 				final double keep = Math.max(0, Math.min(1, floatField(e, "_expMultiplier")));
-				final double hit = ((double) t.getBasePAtk() * t.getBasePAtkSpd()) + (((double) t.getBaseMAtk() * t.getBaseMAtkSpd()) / 3);
 				final TargetType tt = s.getTargetType();
 				final boolean corpse = (tt == TargetType.CORPSE_MOB) || (tt == TargetType.CORPSE);
-				// The necromancer's own dead (Reanimated / Corrupted / Cursed Man) a little before the cats he learned as a wizard.
-				final double score = hit * (0.25 + (0.75 * keep)) * (corpse ? 1.15 : 1);
-				return new Info(Kind.SERVITOR, npcId, score, corpse, keep, holderId(e, "_consumeItem"));
+				final double score = score(t.getBasePAtk(), t.getBasePAtkSpd(), t.getBaseMAtk(), t.getBaseMAtkSpd(), keep, corpse);
+				return new Info(Kind.SERVITOR, npcId, score, corpse, keep, holderId(e, "_consumeItem"), typeOf(t));
 			}
 			if ("SummonCubic".equals(name))
 			{
 				final int cubicId = intField(e, "_cubicId");
-				return cubicId < 0 ? NONE : new Info(Kind.CUBIC, cubicId, s.getMagicLevel(), false, 0, 0);
+				return cubicId < 0 ? NONE : new Info(Kind.CUBIC, cubicId, s.getMagicLevel(), false, 0, 0, null);
 			}
 		}
 		return NONE;
+	}
+
+	/**
+	 * The score of a servitor: P. Atk x attack speed (+ a third of the magic) x (0.25 + 0.75 x the share of the experience the owner keeps);
+	 * the necromancer's own dead (Reanimated / Corrupted / Cursed Man) a little before the cats he learned as a wizard.
+	 */
+	static double score(double pAtk, int pAtkSpd, double mAtk, int mAtkSpd, double keep, boolean corpse)
+	{
+		final double hit = (pAtk * pAtkSpd) + ((mAtk * mAtkSpd) / 3);
+		return hit * (0.25 + (0.75 * keep)) * (corpse ? 1.15 : 1);
+	}
+
+	/** Core 07.12b: the type of a servitor by its template (see {@link Type}). */
+	static Type typeOf(NpcTemplate t)
+	{
+		if (t == null)
+		{
+			return Type.FIGHTER;
+		}
+		boolean magic = false;
+		for (Skill k : t.getSkills().values())
+		{
+			magic |= k.isActive() && k.isMagic() && k.isDamage();
+		}
+		return typeOf((t.getParameters() != null) && (t.getParameters().getSkillHolder("Buff1") != null), magic);
+	}
+
+	static Type typeOf(boolean buff1, boolean magicDamage)
+	{
+		return buff1 ? Type.BUFFER : magicDamage ? Type.MAGE : Type.FIGHTER;
+	}
+
+	/** Core 07.12b: the type of a live summon (null for none). */
+	static Type typeOf(Summon pet)
+	{
+		return pet == null ? null : typeOf(pet.getTemplate());
 	}
 
 	private static int intField(Object o, String field)
@@ -258,16 +315,37 @@ final class AiPet
 
 	static List<Skill> servitorSkills(Player p)
 	{
-		final List<Skill> out = new ArrayList<>();
+		final List<Skill> all = new ArrayList<>();
+		final List<Info> infos = new ArrayList<>();
 		for (Skill s : p.getAllSkills())
 		{
 			final Info i = info(s);
 			if ((i != null) && (i.kind() == Kind.SERVITOR) && !outgrown(p, s) && !SIEGE_MACHINES.contains(s.getId()))
 			{
-				out.add(s);
+				all.add(s);
+				infos.add(i);
 			}
 		}
-		out.sort(Comparator.comparingDouble((Skill s) -> info(s).score()).reversed());
+		final List<Skill> out = new ArrayList<>();
+		for (int k : mainOrder(infos))
+		{
+			out.add(all.get(k));
+		}
+		return out;
+	}
+
+	/** Core 07.12b (user quiz 07.12): the main summons - never the buffer - the best score first (with 79 Feline King / Magnus / Spectral Lord). */
+	static List<Integer> mainOrder(List<Info> infos)
+	{
+		final List<Integer> out = new ArrayList<>();
+		for (int k = 0; k < infos.size(); k++)
+		{
+			if (infos.get(k).type() != Type.BUFFER)
+			{
+				out.add(k);
+			}
+		}
+		out.sort(Comparator.comparingDouble((Integer k) -> infos.get(k).score()).reversed());
 		return out;
 	}
 
@@ -331,26 +409,22 @@ final class AiPet
 		return (effects == null) || effects.isEmpty() ? "" : effects.get(0).getClass().getSimpleName();
 	}
 
-	// ---------------------------------------------------------------- supplies (AiSocial.oreStock, AiBrain.planTrip)
+	// ---------------------------------------------------------------- supplies (AiSocial.reagents, AiSupply)
 
 	/**
-	 * The stock of pet supplies of the bot: the crystals its summon skills burn (at cast and while the pet lives), the Beast Soulshot
-	 * for every servitor and the Blessed Beast Spiritshot for a servitor that casts. Empty for a bot without pet skills.
+	 * The pet supplies of the bot (Core 05.12: their group and use per hour, AiSupply): the crystals its summon skills burn (at cast and
+	 * while the pet lives); Core 07.12b - only the shot line of the main fighter's type (Beast Soulshot / Blessed Beast Spiritshot, by the
+	 * shots a hit of its template) and the small crystal line of the buffer swap (AiPetBuffs.supplies). Empty for a bot without pet skills.
 	 */
-	static Map<Integer, Integer> stock(Player p)
+	static Map<Integer, AiSupply.Use> stock(Player p)
 	{
-		final Map<Integer, Integer> out = new HashMap<>();
-		boolean servitor = false;
+		final Map<Integer, AiSupply.Use> out = new HashMap<>();
 		for (Skill s : p.getAllSkills())
 		{
 			final Info i = info(s);
 			if (i == null)
 			{
 				continue;
-			}
-			if (i.kind() == Kind.SERVITOR)
-			{
-				servitor = true;
 			}
 			for (int id : new int[]
 			{
@@ -360,16 +434,18 @@ final class AiPet
 			{
 				if (isPetCrystal(id))
 				{
-					out.merge(id, CRYSTAL_STOCK, Math::max);
+					out.merge(id, new AiSupply.Use(AiSupply.Group.PET, id == CRYSTAL_D ? CRYSTAL_D_PER_HOUR : id == CRYSTAL_C ? CRYSTAL_C_PER_HOUR : CRYSTAL_OTHER_PER_HOUR), (a, b) -> a);
 				}
 			}
 		}
-		if (servitor)
-		{
-			out.put(BEAST_SOULSHOT, PET_SOULSHOT_STOCK);
-			out.put(BLESSED_BEAST_SPIRITSHOT, PET_SPIRITSHOT_STOCK);
-		}
+		AiPetBuffs.supplies(p, out);
 		return out;
+	}
+
+	/** Core 05.12: a summon / cubic skill - its crystals are the pet's supplies (AiSocial.reagents leaves them to {@link #stock}). */
+	static boolean isPetSkill(Skill s)
+	{
+		return info(s) != null;
 	}
 
 	static boolean isPetShot(int itemId)
@@ -377,9 +453,10 @@ final class AiPet
 		return (itemId == BEAST_SOULSHOT) || (itemId == BEAST_SPIRITSHOT) || (itemId == BLESSED_BEAST_SPIRITSHOT);
 	}
 
+	/** A grade crystal D - S (Core 05.12: the summons of 79 burn A, Wild Hog Cannon B - were D / C only). */
 	static boolean isPetCrystal(int itemId)
 	{
-		return (itemId == CRYSTAL_D) || (itemId == CRYSTAL_C);
+		return (itemId >= CRYSTAL_D) && (itemId <= 1462);
 	}
 
 	// ---------------------------------------------------------------- the reflex (AiCombat.support, every second)
@@ -399,6 +476,16 @@ final class AiPet
 		{
 			return false; // The previous order is still starting.
 		}
+		if (_buffs.busy())
+		{
+			// Core 07.12b: the buffer swap runs (the fighter is away meanwhile); review 07.12b - a fight drops it, and this very tick goes on
+			// (heal, the main summon when the fight allows it).
+			final boolean acted = _buffs.step(me, now, fighting);
+			if (acted || _buffs.busy())
+			{
+				return acted;
+			}
+		}
 		final Summon pet = me.getSummon();
 		final boolean alive = (pet != null) && !pet.isDead();
 		if (alive && (me.calculateDistance3D(pet) <= 900))
@@ -417,7 +504,14 @@ final class AiPet
 		{
 			return false;
 		}
-		shots(me);
+		AiPetBuffs.shots(me); // Core 07.12b: by the type of the live summon.
+		if (alive && (typeOf(pet) == Type.BUFFER) && !me.isInCombat() && !_bot.isUnderAttack() && AiPetBuffs.mayDismiss(pet))
+		{
+			// Core 07.12b: a buffer left out (restored after a restart, a swap given up) - only its buffs call it; review 07.12b - out of a
+			// fight only (in a fight a weak summon beats none).
+			pet.unSummon(me);
+			return true;
+		}
 		// Core 27.11g (user 27.11 16:50: "why does the crafter call the ordinary small golem on its reuse? we agreed how the crafter acts"):
 		// on a siege duty a dwarf with a siege machine calls no ordinary servitor (no Mechanic Golem) - only AiSiegeWar.engine calls, the
 		// machines.
@@ -434,7 +528,7 @@ final class AiPet
 		{
 			return false;
 		}
-		if (cubics(me))
+		if (cubics(me) || _buffs.startSelf(me, now))
 		{
 			return true;
 		}
@@ -519,7 +613,8 @@ final class AiPet
 		return best;
 	}
 
-	private boolean cast(Player me, WorldObject target, Skill s, String why)
+	/** Core 07.12b: package-private - AiPetBuffs calls the buffer with it. */
+	boolean cast(Player me, WorldObject target, Skill s, String why)
 	{
 		if ((s == null) || me.isSkillDisabled(s) || ((s.getMpConsume() + s.getMpInitialConsume()) > me.getCurrentMp()))
 		{
@@ -734,23 +829,6 @@ final class AiPet
 			}
 		}
 		return best;
-	}
-
-	/** Beast Soulshot / Blessed Beast Spiritshot on the auto shot list while the bag has them (the pet fires them, not the bot). */
-	private static void shots(Player me)
-	{
-		for (int id : new int[]
-		{
-			BEAST_SOULSHOT,
-			BLESSED_BEAST_SPIRITSHOT,
-			BEAST_SPIRITSHOT
-		})
-		{
-			if (!me.getAutoSoulShot().contains(id) && (me.getInventory().getItemByItemId(id) != null))
-			{
-				me.addAutoSoulShot(id);
-			}
-		}
 	}
 
 	/** For the chat persona and the panel: the pet now. */

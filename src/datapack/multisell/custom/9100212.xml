@@ -5,55 +5,55 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="19550" />
+		<ingredient id="57" count="39100" />
 		<production id="465" count="1" /> <!-- Cursed Stockings -->
 	</item>
 	<item>
-		<ingredient id="57" count="31250" />
+		<ingredient id="57" count="62500" />
 		<production id="467" count="1" /> <!-- Dark Stockings -->
 	</item>
 	<item>
-		<ingredient id="57" count="31250" />
+		<ingredient id="57" count="62500" />
 		<production id="468" count="1" /> <!-- Mystic's Stockings -->
 	</item>
 	<item>
-		<ingredient id="57" count="31300" />
+		<ingredient id="57" count="62600" />
 		<production id="432" count="1" /> <!-- Cursed Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="47600" />
+		<ingredient id="57" count="95200" />
 		<production id="469" count="1" /> <!-- Stockings of Knowledge -->
 	</item>
 	<item>
-		<ingredient id="57" count="49950" />
+		<ingredient id="57" count="99900" />
 		<production id="434" count="1" /> <!-- White Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="49950" />
+		<ingredient id="57" count="99900" />
 		<production id="435" count="1" /> <!-- Mystic's Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="70000" />
+		<ingredient id="57" count="140000" />
 		<production id="470" count="1" /> <!-- Mithril Stockings -->
 	</item>
 	<item>
-		<ingredient id="57" count="70000" />
+		<ingredient id="57" count="140000" />
 		<production id="2401" count="1" /> <!-- Elven Mithril Stockings -->
 	</item>
 	<item>
-		<ingredient id="57" count="76000" />
+		<ingredient id="57" count="152000" />
 		<production id="436" count="1" /> <!-- Tunic of Knowledge -->
 	</item>
 	<item>
-		<ingredient id="57" count="112000" />
+		<ingredient id="57" count="224000" />
 		<production id="437" count="1" /> <!-- Mithril Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="112000" />
+		<ingredient id="57" count="224000" />
 		<production id="2396" count="1" /> <!-- Elven Mithril Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="214500" />
+		<ingredient id="57" count="429000" />
 		<production id="438" count="1" /> <!-- Sage's Rag -->
 	</item>
 </list>

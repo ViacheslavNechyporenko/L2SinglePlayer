@@ -7,6 +7,11 @@
 #     Market / GM shop prices of the bots are code (B = 2x C, A / S anchors x25) - not here.
 #  Backups: server\backup\rates\. Rates.ini changes also go into the lab backup (14 undo keeps them). Restart the server for 1 and 2.
 #  02.12 (ADR-0011): steps 09 / 10 do not touch these values - a value set here stays after a build or an update (setup\10_rules_keep.ps1).
+#  Core 07.12b (user quiz 07.12): RatePartyXp / RatePartySp / PetXpRate are multipliers ON TOP of RateXp / RateSp in the core (Party.java:
+#     a party of 2+, Pet.java: the owner's share that already has RateXp). They are shown and typed as the TOTAL rate - "5" = exactly x5
+#     in a party, not 5 x the main rate; the ini gets total / base (the base typed in this same run counts). Enter keeps the total.
+#     Review 07.12b: a base of 0 (legal - in the ini or typed in this run) - its total items are shown as "0 (main rate 0)" and skipped,
+#     their multipliers stay; a base typed over a 0 of the ini - the totals over the new base (the base items come first in the list).
 $ErrorActionPreference = 'Stop'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Ini     = Join-Path $Root 'server\game\config\Rates.ini'
@@ -19,9 +24,11 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
 Set-Content -Path $LogFile -Value "16_rates $(Get-Date)" -Encoding UTF8
 
+# An item: @(key, name) or, Core 07.12b (user quiz 07.12), @(key, name, base key) - a total rate (shown and typed as ini x base).
 $groups = @(
   @{ Title = '1. СЕРВЕР - все игроки и боты (Rates.ini, нужен перезапуск)'; File = $Ini; List = @(
-    @('RateXp', 'Опыт с мобов'), @('RateSp', 'SP с мобов'), @('RatePartyXp', 'Опыт в группе'), @('RatePartySp', 'SP в группе'),
+    @('RateXp', 'Опыт с мобов'), @('RateSp', 'SP с мобов'),
+    @('RatePartyXp', 'Опыт в группе', 'RateXp'), @('RatePartySp', 'SP в группе', 'RateSp'), @('PetXpRate', 'Опыт питомца', 'RateXp'),
     @('ADENA', 'Адена: количество с моба'),
     @('DeathDropChanceMultiplier', 'Дроп: шанс'), @('DeathDropAmountMultiplier', 'Дроп: количество'),
     @('SpoilDropChanceMultiplier', 'Спойл: шанс'), @('SpoilDropAmountMultiplier', 'Спойл: количество'),
@@ -54,6 +61,58 @@ function Set-Val {
   return [regex]::Replace($text, '(?m)^(\s*' + [regex]::Escape($key) + '\s*=\s*)[^\r\n]*', ('${1}' + $val))
 }
 
+# Core 07.12b (user quiz 07.12): the total rates. A number of the ini or of the user (a comma = a point), the invariant culture;
+# $null - not a number.
+function ConvertTo-L2RateNumber {
+  param([string]$rateText)
+  $clean = "$rateText".Trim().Replace(',', '.')
+  if ($clean -notmatch '^[0-9]+(\.[0-9]+)?$') { return $null }
+  return [double]::Parse($clean, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture)
+}
+# A rate as the ini and the screen show it: a point, at most 4 decimals, no trailing zeros ("1", "1.6667").
+function Format-L2Rate {
+  param([double]$rateValue)
+  $rounded = [Math]::Round($rateValue, 4, [MidpointRounding]::AwayFromZero)
+  return $rounded.ToString('0.####', [Globalization.CultureInfo]::InvariantCulture)
+}
+# The base rate (RateXp / RateSp) as a number above 0; otherwise a clear error - the step stops before anything is written.
+function Get-L2RateBase {
+  param([string]$baseText, [string]$baseName)
+  if ("$baseText".Trim() -eq '') { throw "базового рейта $baseName нет в файле - итоговый рейт не посчитать; ничего не записано" }
+  $baseNum = ConvertTo-L2RateNumber $baseText
+  if ($null -eq $baseNum) { throw "базовый рейт $baseName = '$baseText' - не число; итоговый рейт не посчитать, ничего не записано" }
+  if ($baseNum -le 0) { throw "базовый рейт $baseName = $baseText - от нуля итоговый рейт не посчитать (задай $baseName больше 0); ничего не записано" }
+  return $baseNum
+}
+# The total rate shown to the user: the multiplier of the ini x the base.
+function Get-L2RateShown {
+  param([string]$storedText, [string]$baseText, [string]$rateKey, [string]$baseName)
+  $storedNum = ConvertTo-L2RateNumber $storedText
+  if ($null -eq $storedNum) { throw "$rateKey = '$storedText' в файле - не число; ничего не записано" }
+  return (Format-L2Rate ($storedNum * (Get-L2RateBase $baseText $baseName)))
+}
+# Review 07.12b: a total item before its question - @{ Skip; Shown }. The base now (typed in this run, else the ini) is 0: shown
+# "0 (основной рейт 0)" and skipped, the multiplier of the ini stays. The ini base is 0 and another one was typed: the total over the
+# typed one. Otherwise the total over the ini base (an empty / not a number base - the error of Get-L2RateBase).
+function Get-L2TotalItem {
+  param([string]$storedText, [string]$baseOldText, [string]$baseTypedText, [string]$rateKey, [string]$baseName)
+  $baseNow = $baseOldText
+  if ("$baseTypedText" -ne '') { $baseNow = $baseTypedText }
+  $baseNum = ConvertTo-L2RateNumber $baseNow
+  if (($null -ne $baseNum) -and ($baseNum -eq 0)) { return @{ Skip = $true; Shown = '0 (основной рейт 0)' } }
+  $baseShow = $baseOldText
+  $oldNum = ConvertTo-L2RateNumber $baseOldText
+  if (($null -ne $oldNum) -and ($oldNum -eq 0)) { $baseShow = $baseNow }
+  return @{ Skip = $false; Shown = (Get-L2RateShown $storedText $baseShow $rateKey $baseName) }
+}
+# The multiplier written to the ini for a total rate: total / base.
+function Get-L2RateStored {
+  param([string]$totalText, [string]$baseText, [string]$rateKey, [string]$baseName)
+  $totalNum = ConvertTo-L2RateNumber $totalText
+  if ($null -eq $totalNum) { throw "итоговый рейт '$totalText' для $rateKey - не число; ничего не записано" }
+  return (Format-L2Rate ($totalNum / (Get-L2RateBase $baseText $baseName)))
+}
+
 try {
   Write-Host ''
   Write-Host 'Введи число (например 25 или 1.5), Enter - оставить как есть.' -ForegroundColor Cyan
@@ -63,33 +122,74 @@ try {
     if (-not (Test-Path $g.File)) { Write-Host "  нет файла $($g.File) - пропуск"; continue }
     $text = [IO.File]::ReadAllText($g.File, $Utf8NoBom)
     if ($g.File -eq $Prem -and (Get-Val $text 'EnablePremiumSystem') -ne 'True') { Write-Host '  Premium выключен: значения лаборатории заработают после setup\14_craftlab_rates.bat (потом снова этот батник).' -ForegroundColor Yellow }
+    # A change: @(key, name, shown before, shown after, ini before, ini after, base key or ''). Core 07.12b: for a total rate the
+    # shown values are totals and the ini ones multipliers; $typed - the values typed in this run (a new base counts for the totals).
     $changes = @()
+    $typed = @{}
+    $totalsSaid = $false
     foreach ($r in $g.List) {
       $key = $r[0]; $name = $r[1]; $cur = Get-Val $text $key
-      if ($null -eq $cur) { Write-Host ("  {0,-44} нет в файле - пропуск" -f $name); continue }
+      $baseKey = ''
+      if ($r.Count -gt 2) { $baseKey = $r[2] }
+      $label = $name
+      if ($baseKey) { $label = "$name (итоговый рейт)" }
+      if ($null -eq $cur) { Write-Host ("  {0,-44} нет в файле - пропуск" -f $label); continue }
+      $shown = $cur
+      $baseOld = $null
+      if ($baseKey) {
+        if (-not $totalsSaid) { Write-Host '  Дальше вводится итоговый рейт: 5 = ровно x5 в группе, а не 5 x основной.' -ForegroundColor Cyan; $totalsSaid = $true }
+        $baseOld = Get-Val $text $baseKey
+        $baseTyped = ''
+        if ($typed.ContainsKey($baseKey)) { $baseTyped = $typed[$baseKey] }
+        $item = Get-L2TotalItem $cur $baseOld $baseTyped $key $baseKey
+        if ($item.Skip) { Write-Host ("  {0,-44} {1} - пропуск" -f $label, $item.Shown); continue }
+        $shown = $item.Shown
+      }
+      $in = ''
       while ($true) {
-        $in = (Read-Host ("  {0,-44} [{1}]" -f $name, $cur)).Trim().Replace(',', '.')
+        $in = (Read-Host ("  {0,-44} [{1}]" -f $label, $shown)).Trim().Replace(',', '.')
         if ($in -eq '') { break }
-        if ($in -match '^[0-9]+(\.[0-9]+)?$') { if ($in -ne $cur) { $changes += ,@($key, $name, $cur, $in) }; break }
+        if ($in -match '^[0-9]+(\.[0-9]+)?$') { break }
         Write-Host '    нужно число' -ForegroundColor Yellow
       }
+      if (-not $baseKey) {
+        if (($in -ne '') -and ($in -ne $cur)) { $changes += ,@($key, $name, $cur, $in, $cur, $in, ''); $typed[$key] = $in }
+        continue
+      }
+      $baseNew = $baseOld
+      if ($typed.ContainsKey($baseKey)) { $baseNew = $typed[$baseKey] }
+      $total = $shown
+      if ($in -ne '') { $total = Format-L2Rate (ConvertTo-L2RateNumber $in) }
+      # The same total over the same base - nothing to write (no rounding noise in the ini).
+      if (($total -eq $shown) -and -not $typed.ContainsKey($baseKey)) { continue }
+      $stored = Get-L2RateStored $total $baseNew $key $baseKey
+      if ($stored -ne (Format-L2Rate (ConvertTo-L2RateNumber $cur))) { $changes += ,@($key, $name, $shown, $total, $cur, $stored, $baseKey) }
     }
     if ($changes.Count -gt 0) { $plan += ,@($g.File, $changes) }
   }
   if ($plan.Count -eq 0) { Log 'Ничего не изменено.'; Log "`nSETUP 16 FINISHED - nothing changed."; return }
   Write-Host ''
-  foreach ($p in $plan) { foreach ($c in $p[1]) { Write-Host ("  {0}: {1} -> {2}" -f $c[1], $c[2], $c[3]) } }
+  foreach ($p in $plan) {
+    foreach ($c in $p[1]) {
+      if ($c[6]) { Write-Host ("  {0}: {1} -> {2} ({3} в ini: {4} -> {5})" -f $c[1], $c[2], $c[3], $c[0], $c[4], $c[5]) }
+      else { Write-Host ("  {0}: {1} -> {2}" -f $c[1], $c[2], $c[3]) }
+    }
+  }
   if ((Read-Host 'Записать? (y/n)') -notmatch '^[yYдД]') { Log 'Отменено.'; Log "`nSETUP 16 FINISHED - cancelled, nothing written."; return }
   New-Item -ItemType Directory -Force -Path $BakDir | Out-Null
   $t = Get-Date -Format 'yyyyMMdd_HHmmss'
   foreach ($p in $plan) {
     $file = $p[0]; $text = [IO.File]::ReadAllText($file, $Utf8NoBom)
     $bak = Join-Path $BakDir ([IO.Path]::GetFileNameWithoutExtension($file) + "_$t.ini"); Copy-Item $file $bak; Log "backup: $bak"
-    foreach ($c in $p[1]) { $text = Set-Val $text $c[0] $c[3]; Log ("  {0} ({1}): {2} -> {3}" -f $c[1], $c[0], $c[2], $c[3]) }
+    foreach ($c in $p[1]) {
+      $text = Set-Val $text $c[0] $c[5]
+      if ($c[6]) { Log ("  {0}: {1} -> {2} ({3} в ini: {4} -> {5})" -f $c[1], $c[2], $c[3], $c[0], $c[4], $c[5]) }
+      else { Log ("  {0} ({1}): {2} -> {3}" -f $c[1], $c[0], $c[2], $c[3]) }
+    }
     [IO.File]::WriteAllText($file, $text, $Utf8NoBom); Log "written: $file"
     if ($file -eq $Ini -and (Test-Path $LabBak)) {
       $lab = [IO.File]::ReadAllText($LabBak, $Utf8NoBom)
-      foreach ($c in $p[1]) { if ($c[0] -ne 'DropMaxOccurrencesNormal') { $lab = Set-Val $lab $c[0] $c[3] } }
+      foreach ($c in $p[1]) { if ($c[0] -ne 'DropMaxOccurrencesNormal') { $lab = Set-Val $lab $c[0] $c[5] } }
       [IO.File]::WriteAllText($LabBak, $lab, $Utf8NoBom); Log "also in the lab backup (14 undo keeps them): $LabBak"
     }
   }

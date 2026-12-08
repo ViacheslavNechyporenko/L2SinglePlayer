@@ -36,7 +36,10 @@ import org.l2jmobius.gameserver.entity.actor.Player;
  */
 final class AiShots
 {
-	/** A bot keeps at least this many of its own shots (it takes a new stock free in the GM shop below AiBrain.SHOT_REFILL_AT). */
+	/**
+	 * A bot keeps at least this many of its own shots. Core 05.12 (user quiz 05.12): the shots are paid - it keeps the base stock of its
+	 * use too (AiSupply.reserve: 4 h of ~1 350 soulshots / ~800 spiritshots an hour), whichever is more.
+	 */
 	static final int KEEP = 2000;
 	static final long TALK_TTL_MS = 900_000;
 	static final int MARKET_OFFERS = 2;
@@ -166,10 +169,12 @@ final class AiShots
 		};
 	}
 
-	/** Shots of this item the bot can sell now (its stock minus what it keeps). */
+	/** Shots of this item the bot can sell now (its stock minus what it keeps - Core 05.12: at least the base stock of its use). */
 	static int spare(Player bot, int itemId)
 	{
-		return (int) Math.max(0, bot.getInventory().getInventoryItemCount(itemId, -1, false) - KEEP);
+		final boolean spirit = (itemId >= 3947) && (itemId <= 3952);
+		final int keep = Math.max(KEEP, AiSupply.reserve(itemId, spirit ? AiSupply.SPIRITSHOTS_PER_HOUR : AiSupply.SOULSHOTS_PER_HOUR));
+		return (int) Math.max(0, bot.getInventory().getInventoryItemCount(itemId, -1, false) - keep);
 	}
 
 	/**

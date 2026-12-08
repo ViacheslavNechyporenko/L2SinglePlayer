@@ -1,6 +1,8 @@
 # Step 10: server rules of the "living server" (configs + datapack overlay). Safe to run again (idempotent).
 #  1. refuses to run while Login/Game server is running;
 #  2. configs (server\game\config + repo dist copy): rates x25 (see docs\STATUS.md, server rules), auto-learn skills without books,
+#     Core 07.12b (user quiz 07.12): RatePartyXp / RatePartySp / PetXpRate 1 - multipliers on top of RateXp / RateSp, so a party and
+#     a pet get the main rate (25 / 25 / 10 made x625 in a party and x250 to a pet);
 #     MaxFreeTeleportLevel = 0 (user 07.11: teleports cost the same at every level - towns free, other places 1000, datapack overlay);
 #  3. copies src\datapack\* over server\game\data\ (GM Shop / Class / Event managers, 12 Giran crafters, multisells, event schedules,
 #     teleporters\** with the fees of user 07.11 - kb\tools\teleport_fees.py)
@@ -15,9 +17,12 @@
 #     other buff cast on others: Prophecy of Water / Fire / Wind, Chant of Victory, Magnus' Chant, Victories / Emblem / Fist of Pa'agrio,
 #     Warrior / Wizard / Assassin / Final Servitor (5 min) -> 7200 s; 125 skills. Not: heals over time, seeds, invincibility
 #     (Celestial Shield, Flames of Invincibility, Mystic Immunity), Salvation, short self skills (Ultimate Defense, Dash...);
+#     Core 07.12b (user quiz 07.12): the summoners' servitor buffs Blessing of Queen 4699, Gift of Queen 4700, Blessing of Seraphim
+#     4702, Gift of Seraphim 4703 too - 129 skills;
 #  8. bots' life.ini (user 06.11, phase 2b): PkPlayers = any - evil (predator) bots may PK any player, not only the hated ones
-#     (DuelPerHour / PvpPerHour are added by the server itself on start); profession prices (user 07.11): players 50 000 /
-#     500 000 / 1 000 000 000, bots 50 000 / 100 000 / 5 000 000 (keys a missing file gets from the server with these values);
+#     (DuelPerHour / PvpPerHour are added by the server itself on start); profession prices (user 07.11; Core 07.12b, user quiz
+#     07.12 - the 2nd and the 3rd half the price): players 50 000 / 250 000 / 500 000 000, bots 50 000 / 250 000 / 25 000 000
+#     (keys a missing file gets from the server with these values);
 #  9. admin command //aibot listed in AdminCommands.xml (access 100, no confirmDlg): Mobius auto-adds an unlisted admin command
 #     WITH the "Are you sure?" popup - it came after every click in //aibot panel (user 06.11).
 # 10. clans (user quizzes 18.11, Core 18.11c): levels 6/7/8 need 15/25/35 members; joining, leaving, creating a clan or an alliance
@@ -64,12 +69,26 @@ try {
   # 2. Configs: the core tree's copy always gets the project's value; the server's only when it is still the one the project wrote.
   Log "`n== 2. Configs =="
   # The project's earlier values of a key (key -> @('old', ...)): a server value equal to one of them counts as the project's when there
-  # is no record (a value changed by the project after the core tree was cloned again). Empty now. Used by steps 2, 7, 8 and 10.
+  # is no record (a value changed by the project after the core tree was cloned again). Core 05.12: three life.ini keys below. Used by steps 2, 7, 8 and 10.
   $rulesWas = @{}
+  # Core 05.12 (user quiz 05.12: no bot discounts): the project's earlier life.ini values - a server that still has them gets the new ones.
+  # Core 07.12b (user quiz 07.12): the 2nd and the 3rd profession half the price for everybody - 500 000 / 1 000 000 000 (players) and
+  # 500 000 / 50 000 000 (bots) of Core 05.12 are the project's earlier values too.
+  $rulesWas['ProfessionFee2'] = @('500000')
+  $rulesWas['ProfessionFee3'] = @('1000000000')
+  $rulesWas['BotProfessionFee2'] = @('100000', '500000')
+  $rulesWas['BotProfessionFee3'] = @('5000000', '50000000')
+  $rulesWas['BotCraftFeePercent'] = @('25')
+  # Core 07.12b (user quiz 07.12: "x3 solo and x5 in a party are exactly 3 and 5, not 3 x 5; the pet the same"): RatePartyXp / RatePartySp
+  # multiply ON TOP of RateXp / RateSp (Party.java, a party of 2+) and PetXpRate on top of the owner's share that already has RateXp
+  # (Pet.java) - the project's 25 / 25 / 10 gave x625 in a party and x250 to a pet. Now 1: the party and the pet get the main rate.
+  $rulesWas['RatePartyXp'] = @('25')
+  $rulesWas['RatePartySp'] = @('25')
+  $rulesWas['PetXpRate'] = @('10')
   $labRates = Join-Path $Server 'backup\craftlab\Rates.ini'   # step 14's copy of Rates.ini (its undo puts it back) gets the same value
   $epic = '6656,1;6657,1;6658,1;6659,1;6660,1;6661,1;6662,1;8191,1'   # epic boss jewels stay x1
   $rates = [ordered]@{
-    'RateXp' = '25'; 'RateSp' = '25'; 'RatePartyXp' = '25'; 'RatePartySp' = '25'
+    'RateXp' = '25'; 'RateSp' = '25'; 'RatePartyXp' = '1'; 'RatePartySp' = '1'   # Core 07.12b: party = the main rate (multiplier on top of RateXp / RateSp)
     'DeathDropChanceMultiplier' = '3'; 'DeathDropAmountMultiplier' = '2'
     'SpoilDropChanceMultiplier' = '3'; 'SpoilDropAmountMultiplier' = '2'
     'RaidDropChanceMultiplier' = '2'; 'RaidDropAmountMultiplier' = '1'
@@ -79,7 +98,7 @@ try {
     'RateDropManor' = '3'
     'QuestItemDropAmountMultiplier' = '3'
     'RateQuestRewardXP' = '2'; 'RateQuestRewardSP' = '2'; 'RateQuestRewardAdena' = '2'; 'RateQuestReward' = '1'   # quest rates x2 (user 30.10)
-    'PetXpRate' = '10'
+    'PetXpRate' = '1'   # Core 07.12b: pet = the main rate (multiplier on top of the owner's share with RateXp)
   }
   Log " Rates.ini"
   foreach ($k in $rates.Keys) {
@@ -98,6 +117,10 @@ try {
   $null = Set-L2Rule 'game\config\Player.ini' 'AutoLearnSkills' 'True' -Must -Was $rulesWas['AutoLearnSkills']                         # all class skills on level up / login
   $null = Set-L2Rule 'game\config\Player.ini' 'AutoLearnSkillsWithoutItems' 'True' -Must -Was $rulesWas['AutoLearnSkillsWithoutItems'] # spellbooks not needed
   $null = Set-L2Rule 'game\config\Player.ini' 'MaxFreeTeleportLevel' '0' -Must -Was $rulesWas['MaxFreeTeleportLevel']                 # user 07.11: the fees apply at every level (bots pay them too)
+  # Core 07.12 (user quiz 07.12; the night of 07.12: two world regions deadlocked at 01:03, the world stood frozen for 7 h until the
+  # planned restart): a deadlock the watcher finds restarts the server instead of leaving it frozen. The cause of that one is hook H18.
+  Log " Server.ini"
+  $null = Set-L2Rule 'game\config\Server.ini' 'RestartOnDeadlock' 'True' -Must -Was $rulesWas['RestartOnDeadlock']
 
   # 3. Datapack overlay (02.12, ADR-0011: a file the user changed is saved to server\backup\user_edits_<time> before it is replaced;
   #    the original of a file is still saved once to data_backup_l2bot)
@@ -175,10 +198,13 @@ try {
 
   # 7. Buffs 2 hours (user 06.11; songs / dances / prophecies too - user 15.11): the core's own option - no skill XML is touched. Enchanted buffs: +7200 on top of the enchant.
   Log "`n== 7. Buffs 2 hours =="
-  $durations = '72,7200;77,7200;86,7200;91,7200;99,7200;112,7200;123,7200;230,7200;264,7200;265,7200;266,7200;267,7200;268,7200;269,7200;270,7200;271,7200;272,7200;273,7200;274,7200;275,7200;276,7200;277,7200;303,7200;304,7200;305,7200;306,7200;307,7200;308,7200;309,7200;310,7200;311,7200;349,7200;363,7200;364,7200;365,7200;366,7200;415,7200;416,7200;1002,7200;1003,7200;1004,7200;1005,7200;1006,7200;1007,7200;1008,7200;1009,7200;1010,7200;1032,7200;1033,7200;1035,7200;1036,7200;1040,7200;1043,7200;1044,7200;1045,7200;1047,7200;1048,7200;1059,7200;1062,7200;1068,7200;1073,7200;1077,7200;1078,7200;1085,7200;1086,7200;1087,7200;1139,7200;1140,7200;1141,7200;1144,7200;1145,7200;1146,7200;1182,7200;1189,7200;1191,7200;1204,7200;1232,7200;1238,7200;1240,7200;1242,7200;1243,7200;1249,7200;1250,7200;1251,7200;1252,7200;1253,7200;1257,7200;1259,7200;1260,7200;1261,7200;1268,7200;1282,7200;1284,7200;1303,7200;1304,7200;1307,7200;1308,7200;1309,7200;1310,7200;1311,7200;1346,7200;1347,7200;1348,7200;1349,7200;1352,7200;1353,7200;1354,7200;1355,7200;1356,7200;1357,7200;1362,7200;1363,7200;1364,7200;1365,7200;1388,7200;1389,7200;1390,7200;1391,7200;1392,7200;1393,7200;1397,7200;1413,7200;1414,7200;1415,7200;1416,7200'
+  $durations = '72,7200;77,7200;86,7200;91,7200;99,7200;112,7200;123,7200;230,7200;264,7200;265,7200;266,7200;267,7200;268,7200;269,7200;270,7200;271,7200;272,7200;273,7200;274,7200;275,7200;276,7200;277,7200;303,7200;304,7200;305,7200;306,7200;307,7200;308,7200;309,7200;310,7200;311,7200;349,7200;363,7200;364,7200;365,7200;366,7200;415,7200;416,7200;1002,7200;1003,7200;1004,7200;1005,7200;1006,7200;1007,7200;1008,7200;1009,7200;1010,7200;1032,7200;1033,7200;1035,7200;1036,7200;1040,7200;1043,7200;1044,7200;1045,7200;1047,7200;1048,7200;1059,7200;1062,7200;1068,7200;1073,7200;1077,7200;1078,7200;1085,7200;1086,7200;1087,7200;1139,7200;1140,7200;1141,7200;1144,7200;1145,7200;1146,7200;1182,7200;1189,7200;1191,7200;1204,7200;1232,7200;1238,7200;1240,7200;1242,7200;1243,7200;1249,7200;1250,7200;1251,7200;1252,7200;1253,7200;1257,7200;1259,7200;1260,7200;1261,7200;1268,7200;1282,7200;1284,7200;1303,7200;1304,7200;1307,7200;1308,7200;1309,7200;1310,7200;1311,7200;1346,7200;1347,7200;1348,7200;1349,7200;1352,7200;1353,7200;1354,7200;1355,7200;1356,7200;1357,7200;1362,7200;1363,7200;1364,7200;1365,7200;1388,7200;1389,7200;1390,7200;1391,7200;1392,7200;1393,7200;1397,7200;1413,7200;1414,7200;1415,7200;1416,7200;4699,7200;4700,7200;4702,7200;4703,7200'
+  # Core 07.12b (user quiz 07.12): the summoners' servitor buffs Blessing of Queen (4699), Gift of Queen (4700), Blessing of Seraphim (4702)
+  # and Gift of Seraphim (4703) last 2 hours too - 129 skills. The project's earlier list (125, user 15.11) counts as the project's.
+  $rulesWas['SkillDurationList'] = @('72,7200;77,7200;86,7200;91,7200;99,7200;112,7200;123,7200;230,7200;264,7200;265,7200;266,7200;267,7200;268,7200;269,7200;270,7200;271,7200;272,7200;273,7200;274,7200;275,7200;276,7200;277,7200;303,7200;304,7200;305,7200;306,7200;307,7200;308,7200;309,7200;310,7200;311,7200;349,7200;363,7200;364,7200;365,7200;366,7200;415,7200;416,7200;1002,7200;1003,7200;1004,7200;1005,7200;1006,7200;1007,7200;1008,7200;1009,7200;1010,7200;1032,7200;1033,7200;1035,7200;1036,7200;1040,7200;1043,7200;1044,7200;1045,7200;1047,7200;1048,7200;1059,7200;1062,7200;1068,7200;1073,7200;1077,7200;1078,7200;1085,7200;1086,7200;1087,7200;1139,7200;1140,7200;1141,7200;1144,7200;1145,7200;1146,7200;1182,7200;1189,7200;1191,7200;1204,7200;1232,7200;1238,7200;1240,7200;1242,7200;1243,7200;1249,7200;1250,7200;1251,7200;1252,7200;1253,7200;1257,7200;1259,7200;1260,7200;1261,7200;1268,7200;1282,7200;1284,7200;1303,7200;1304,7200;1307,7200;1308,7200;1309,7200;1310,7200;1311,7200;1346,7200;1347,7200;1348,7200;1349,7200;1352,7200;1353,7200;1354,7200;1355,7200;1356,7200;1357,7200;1362,7200;1363,7200;1364,7200;1365,7200;1388,7200;1389,7200;1390,7200;1391,7200;1392,7200;1393,7200;1397,7200;1413,7200;1414,7200;1415,7200;1416,7200')
   # The value may run over several lines ending with a backslash: all of them are replaced by one line (Set-L2IniValue).
   $null = Set-L2Rule 'game\config\Player.ini' 'EnableModifySkillDuration' 'True' -Must -Was $rulesWas['EnableModifySkillDuration']
-  $null = Set-L2Rule 'game\config\Player.ini' 'SkillDurationList' $durations -Must -Show '125 buffs, songs and dances x 7200 s' -Was $rulesWas['SkillDurationList']
+  $null = Set-L2Rule 'game\config\Player.ini' 'SkillDurationList' $durations -Must -Show '129 buffs, songs and dances x 7200 s' -Was $rulesWas['SkillDurationList']
 
   # 8. life.ini of the bots: PkPlayers = any (the file is written by the server on its first start; missing = defaults, already "any").
   #    No copy in the core tree; a key the file does not have yet is skipped (the server adds it on start with the same value).
@@ -188,10 +214,21 @@ try {
   $life = Join-Path $Data 'aibots\life.ini'
   if (Test-Path $life) {
     $null = Set-L2Rule 'game\data\aibots\life.ini' 'PkPlayers' 'any' -ServerOnly -Was $rulesWas['PkPlayers']
-    # Profession prices (user 07.11).
-    $fees = [ordered]@{ 'ProfessionFee1' = '50000'; 'ProfessionFee2' = '500000'; 'ProfessionFee3' = '1000000000'; 'BotProfessionFee1' = '50000'; 'BotProfessionFee2' = '100000'; 'BotProfessionFee3' = '5000000' }
+    # Profession prices (user 07.11; Core 05.12 - the bots pay the 1st / 2nd like the players, the 3rd less while they cannot do the Saga
+    # quests) and the crafters' fee share of the bots (Core 05.12: 100 - no discount).
+    # Core 07.12b (user quiz 07.12): the 2nd and the 3rd half the price for everybody - 250 000 / 500 000 000, bots 250 000 / 25 000 000.
+    $fees = [ordered]@{ 'ProfessionFee1' = '50000'; 'ProfessionFee2' = '250000'; 'ProfessionFee3' = '500000000'; 'BotProfessionFee1' = '50000'; 'BotProfessionFee2' = '250000'; 'BotProfessionFee3' = '25000000' }
     foreach ($k in $fees.Keys) { $null = Set-L2Rule 'game\data\aibots\life.ini' $k $fees[$k] -ServerOnly -Was $rulesWas[$k] }
-  } else { Log "  life.ini not there yet - the server writes it with PkPlayers = any and the profession prices of user 07.11" }
+    $null = Set-L2Rule 'game\data\aibots\life.ini' 'BotCraftFeePercent' '100' -ServerOnly -Was $rulesWas['BotCraftFeePercent']
+  } else { Log "  life.ini not there yet - the server writes it with PkPlayers = any and the profession prices of Core 07.12b" }
+  # Core 07.12 (user quiz 07.12): the bots' debug log keeps 40 files of 50 MB (was 10: 67 minutes of the night of 07.12). The server
+  # writes debug.ini once, so the new default of AiDebugLog.DEFAULT_CONFIG never reaches a file that exists - a file that still has
+  # the project's old 10 gets 40 here; a value of the user's own stays.
+  $rulesWas['MaxFiles'] = @('10')
+  $debugIni = Join-Path $Data 'aibots\debug.ini'
+  if (Test-Path $debugIni) {
+    $null = Set-L2Rule 'game\data\aibots\debug.ini' 'MaxFiles' '40' -ServerOnly -Was $rulesWas['MaxFiles']
+  } else { Log "  debug.ini not there yet - the server writes it with MaxFiles = 40" }
 
   # 9. //aibot without the confirmation popup (user 06.11): an admin command missing from AdminCommands.xml is auto-added by Mobius
   #    (AdminData.hasAccess) with confirmDlg = true - so every button of //aibot panel asked "Are you sure?".

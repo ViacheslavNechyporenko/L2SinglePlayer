@@ -5,207 +5,207 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="62" count="1" /> <!-- Reinforced Mithril Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2429" count="1" /> <!-- Chain Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2430" count="1" /> <!-- Karmian Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2431" count="1" /> <!-- Plated Leather Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2432" count="1" /> <!-- Dwarven Chain Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2433" count="1" /> <!-- Boots of Seal -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2452" count="1" /> <!-- Reinforced Mithril Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2453" count="1" /> <!-- Chain Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="63000" />
+		<ingredient id="57" count="126000" />
 		<production id="2454" count="1" /> <!-- Karmian Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="73500" />
+		<ingredient id="57" count="147000" />
 		<production id="497" count="1" /> <!-- Chain Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="74500" />
+		<ingredient id="57" count="149000" />
 		<production id="2455" count="1" /> <!-- Plated Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="1120" count="1" /> <!-- Pa'agrian Hand -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="1126" count="1" /> <!-- Crimson Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="2434" count="1" /> <!-- Rind Leather Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="2456" count="1" /> <!-- Dwarven Chain Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="2457" count="1" /> <!-- Gloves of Seal -->
 	</item>
 	<item>
-		<ingredient id="57" count="80500" />
+		<ingredient id="57" count="161000" />
 		<production id="2458" count="1" /> <!-- Rind Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="94500" />
+		<ingredient id="57" count="189000" />
 		<production id="2413" count="1" /> <!-- Chain Hood -->
 	</item>
 	<item>
-		<ingredient id="57" count="103000" />
+		<ingredient id="57" count="206000" />
 		<production id="498" count="1" /> <!-- Steel Plate Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="121000" />
+		<ingredient id="57" count="242000" />
 		<production id="500" count="1" /> <!-- Great Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="122500" />
+		<ingredient id="57" count="245000" />
 		<production id="64" count="1" /> <!-- Composite Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="122500" />
+		<ingredient id="57" count="245000" />
 		<production id="608" count="1" /> <!-- Mithril Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="122500" />
+		<ingredient id="57" count="245000" />
 		<production id="1127" count="1" /> <!-- Forgotten Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="122500" />
+		<ingredient id="57" count="245000" />
 		<production id="2435" count="1" /> <!-- Demon's Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="122500" />
+		<ingredient id="57" count="245000" />
 		<production id="2459" count="1" /> <!-- Demon's Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="137500" />
+		<ingredient id="57" count="275000" />
 		<production id="2436" count="1" /> <!-- Theca Leather Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="137500" />
+		<ingredient id="57" count="275000" />
 		<production id="2460" count="1" /> <!-- Theca Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="603" count="1" /> <!-- Divine Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="609" count="1" /> <!-- Gauntlets of Ghost -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="1128" count="1" /> <!-- Adamantite Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2437" count="1" /> <!-- Drake Leather Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2438" count="1" /> <!-- Full Plate Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2461" count="1" /> <!-- Drake Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2462" count="1" /> <!-- Full Plate Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2463" count="1" /> <!-- Divine Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="179000" />
+		<ingredient id="57" count="358000" />
 		<production id="2468" count="1" /> <!-- Blessed Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="184000" />
+		<ingredient id="57" count="368000" />
 		<production id="517" count="1" /> <!-- Composite Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="184000" />
+		<ingredient id="57" count="368000" />
 		<production id="1149" count="1" /> <!-- Shining Circlet -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="499" count="1" /> <!-- Mithril Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="529" count="1" /> <!-- Cap of Mana -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="531" count="1" /> <!-- Paradia Hood -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="533" count="1" /> <!-- Hood of Solar Eclipse -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="535" count="1" /> <!-- Hood of Summoning -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="537" count="1" /> <!-- Elemental Hood -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="539" count="1" /> <!-- Hood of Grace -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="541" count="1" /> <!-- Phoenix Hood -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="543" count="1" /> <!-- Hood of Aid -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="545" count="1" /> <!-- Flame Helm -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="549" count="1" /> <!-- Helm of Avadon -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="551" count="1" /> <!-- Helmet of Pledge -->
 	</item>
 	<item>
-		<ingredient id="57" count="268000" />
+		<ingredient id="57" count="536000" />
 		<production id="2414" count="1" /> <!-- Full Plate Helmet -->
 	</item>
 </list>
