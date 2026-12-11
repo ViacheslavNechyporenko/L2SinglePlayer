@@ -678,6 +678,10 @@ public class AiBot
 			{
 				return;
 			}
+			if (_hunt.sweeping())
+			{
+				return; // Owner report 11.12 (quiz 11.12): the sweep walks and casts - no deal, behaviour or walk of another goal meanwhile.
+			}
 			if (_buffs.pump(p))
 			{
 				_move.pump(p); // Phase 2: a buff deal (talk, walk, pay, casts) runs at the pump's pace.
@@ -842,6 +846,12 @@ public class AiBot
 			if ((p != null) && !p.isDead() && _hunt.isFleeing())
 			{
 				_hunt.panic(p); // R4-fix2b: running away from monsters, then SoE / unstuck - whatever mode the bot is in.
+				return;
+			}
+			if ((p != null) && !p.isDead() && _hunt.sweeping())
+			{
+				// Owner report 11.12 (quiz 11.12): a spoiled corpse is swept before anything else leads the bot away (the follow of the leader,
+				// a new spot, a quest walk, a clan duty) - a few seconds; the sweep queue lets go by itself (AiReflex).
 				return;
 			}
 			if ((p != null) && AiCompanion.serving(this))
@@ -2116,6 +2126,10 @@ public class AiBot
 		{
 			return true;
 		}
+		if (!AiAct.canUseItems(p))
+		{
+			return false; // Owner report 11.12: no scroll and no /unstuck while stunned / asleep / paralyzed - like a player; the next tick asks again.
+		}
 		if (scroll && !hasEscapeScroll())
 		{
 			return false;
@@ -2493,7 +2507,7 @@ public class AiBot
 	int useRecoveryScrolls()
 	{
 		final Player player = _player;
-		if ((player == null) || player.isDead() || player.isInCombat() || (player.getDeathPenaltyBuffLevel() <= 0))
+		if ((player == null) || player.isDead() || player.isInCombat() || (player.getDeathPenaltyBuffLevel() <= 0) || !AiAct.canUseItems(player))
 		{
 			return 0;
 		}
@@ -2653,12 +2667,21 @@ public class AiBot
 		_hunt.focusAttacker(player);
 	}
 
-	/** A monster this bot killed (AiBotManager): journal, Sweeper after own Spoil - see {@link AiHunt#onKill}. */
+	/** A monster this bot killed (AiBotManager): the kill journal and counters - see {@link AiHunt#onKill}. */
 	void onKill(Attackable mob)
 	{
 		_hunt.onKill(mob);
 		_group.onKill(mob);
 		AiManor.onKill(this, _player, mob); // Core 19.11b: the Harvester on a monster it sowed; the seeds it buys are for these monsters.
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): a monster this bot spoiled died - killed by it, a party mate, a pet or a summon (AiBotManager); the
+	 * corpse goes into the sweep queue ({@link AiHunt#onSpoiledCorpse}).
+	 */
+	void onSpoiledCorpse(Attackable mob, String killer)
+	{
+		_hunt.onSpoiledCorpse(mob, killer);
 	}
 	
 	/** Hunting zone will be chosen again (e.g. the craft wish list changed). */

@@ -1623,13 +1623,17 @@ public final class AiSocial
 		return chain;
 	}
 	
-	/** @return item id -> count of the items in the bag that are NOT equipped */
+	/**
+	 * @return item id -> count of the items in the bag that are NOT equipped; an equipped stack counts (owner report 11.12: the core
+	 *         puts the arrows of a worn bow into the left hand, the stack was "equipped" and the supplies read "0 arrows left" - an archer
+	 *         bought arrows on every trip, 883 000 in a day)
+	 */
 	public static Map<Integer, Integer> bagCounts(Player player)
 	{
 		final Map<Integer, Integer> counts = new HashMap<>();
 		for (Item item : player.getInventory().getItems())
 		{
-			if (!item.isEquipped())
+			if (!item.isEquipped() || item.isStackable())
 			{
 				counts.merge(item.getId(), item.getCount(), Integer::sum);
 			}
@@ -2214,18 +2218,22 @@ public final class AiSocial
 		list.clear();
 		list.setPackaged(false);
 		int listed = 0;
+		// Owner report 11.12 (quiz 11.12): the store asks under the GM shop's price by the bot's greed (AiBrain.askPrice).
+		final AiBot owner = AiBotManager.getInstance().getBot(player.getName());
+		final double greed = owner == null ? 0.5 : AiBuffs.greedOf(owner);
 		for (Item item : goods)
 		{
 			if ((listed >= player.getPrivateSellStoreLimit()) || !item.isTradeable() || item.isEquipped())
 			{
 				continue;
 			}
-			if (list.addItem(item.getObjectId(), item.getCount(), AiBrain.askPrice(item.getId())) != null)
+			final int price = AiBrain.askPrice(item.getId(), greed);
+			if (list.addItem(item.getObjectId(), item.getCount(), price) != null)
 			{
 				listed++;
 				if (dbg(player))
 				{
-					dbg(player, "MARKET", "  store item " + item.getTemplate().getName() + "(" + item.getId() + ") x" + item.getCount() + " at " + AiBrain.askPrice(item.getId()) + " each");
+					dbg(player, "MARKET", "  store item " + item.getTemplate().getName() + "(" + item.getId() + ") x" + item.getCount() + " at " + price + " each" + AiBazaar.gmNote(item.getId(), AiBrain.storePrice(item.getId()), price));
 				}
 			}
 		}

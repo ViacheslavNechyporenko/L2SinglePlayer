@@ -3462,7 +3462,7 @@ final class AiSiegeWar
 			return true;
 		}
 		final IItemHandler h = ItemHandler.getInstance().getHandler(scroll.getEtcItem());
-		if (h != null)
+		if ((h != null) && AiAct.canUseItems(me))
 		{
 			me.setTarget(dead);
 			h.onItemUse(me, scroll, false);

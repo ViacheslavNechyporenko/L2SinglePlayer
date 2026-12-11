@@ -933,8 +933,23 @@ public final class AiBrain
 		return true;
 	}
 	
-	/** Asking price in the bot's private store. */
+	/** Asking price in the bot's private store (the bot's greed unknown - the middle greed 0.5 for the GM shop cap). */
 	public static int askPrice(int itemId)
+	{
+		return askPrice(itemId, 0.5);
+	}
+
+	/**
+	 * Asking price in the bot's private store. Owner report 11.12 (quiz 11.12): an item the GM shop sells - under the live GM shop price
+	 * by the bot's {@code greed} (AiBazaar.gmCapped: 75 % at greed 0 .. 95 % at greed 1); a lower price stays.
+	 */
+	public static int askPrice(int itemId, double greed)
+	{
+		return (int) AiBazaar.gmCapped(itemId, 0, storePrice(itemId), greed);
+	}
+
+	/** The private store's price rule before the GM shop cap (goods: value x 1.2, at least 100; gear: 80 % sealed / 90 %; unknown 1 000). */
+	public static int storePrice(int itemId)
 	{
 		final AiData.Good good = AiData.getGood(itemId);
 		if (good != null)
@@ -944,13 +959,16 @@ public final class AiBrain
 		final AiData.Gear gear = AiData.getGear(itemId);
 		return gear == null ? 1000 : (int) (gear.price() * (gear.sealed() ? 0.8 : 0.9));
 	}
-	
-	/** Highest price the bot pays for an item it needs (others' stores). */
+
+	/**
+	 * Highest price the bot pays for an item it needs (others' stores). Owner report 11.12 (quiz 11.12), assumption of the lead: an item the
+	 * GM shop sells - under the live GM shop price (the cap at greed 1, 95 %; the cap of +0 also for an enchanted piece).
+	 */
 	public static int maxBuyPrice(int itemId)
 	{
 		final AiData.Good good = AiData.getGood(itemId);
 		final int value = good != null ? good.value() : AiData.getGear(itemId) != null ? AiData.getGear(itemId).price() : 0;
-		return (int) Math.min(Integer.MAX_VALUE, value * 1.6);
+		return (int) AiBazaar.gmCapped(itemId, 0, Math.min(Integer.MAX_VALUE, (long) (value * 1.6)), 1.0);
 	}
 	
 	// ---------------------------------------------------------------- craft goals (top B-S gear)

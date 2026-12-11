@@ -244,9 +244,12 @@ final class AiMarket
 		final Player seller = o.seller().getPlayer();
 		final double sg = AiBuffs.greedOf(o.seller());
 		final double bg = AiBuffs.greedOf(buyer);
-		final long ask = round(o.value() * (1.1 + (0.3 * sg)));
-		final long offer = round(o.value() * (1.0 - (0.2 * bg)));
-		final long price = Math.min(round(o.value() * MAX_PRICE), round((ask + offer) / 2.0));
+		// Owner report 11.12 (quiz 11.12): goods the GM shop sells - the seller asks under the GM shop's price by its greed, the buyer pays at
+		// most the cap of greed 1 (95 %); the ceilings come after the rounding to 100, so the rounding never lifts a price over them.
+		final long ask = Math.min(round(o.value() * (1.1 + (0.3 * sg))), gmCeiling(o.goods(), sg, 1.1 + (0.3 * sg)));
+		final long bid = round(o.value() * (1.0 - (0.2 * bg)));
+		final long price = Math.min(Math.min(round(o.value() * MAX_PRICE), round((ask + bid) / 2.0)), Math.min(ask, gmCeiling(o.goods(), 1.0, MAX_PRICE)));
+		final long offer = Math.min(bid, price);
 		final String list = describe(o.goods());
 		if ((me != null) && (seller != null))
 		{
@@ -256,6 +259,24 @@ final class AiMarket
 			AiSocial.whisper(seller, me, pick(price + " и иду", "ладно, " + price + ". где ты?", "сойдёмся на " + price));
 		}
 		return (int) Math.min(Integer.MAX_VALUE, price);
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): the most a bot deal may cost for these goods - an item the GM shop sells at its GM shop cap
+	 * (AiBazaar.gmCap by {@code greed}), any other item at its value x {@code plainMult} (the deal's own rule); no item of the GM shop -
+	 * no ceiling ({@link Long#MAX_VALUE}: the deal's price stays exactly as before).
+	 */
+	private static long gmCeiling(Map<Integer, Integer> goods, double greed, double plainMult)
+	{
+		double sum = 0;
+		boolean any = false;
+		for (Map.Entry<Integer, Integer> e : goods.entrySet())
+		{
+			final long gm = AiMultisell.gmPrice(e.getKey());
+			any |= gm >= 0;
+			sum += (gm >= 0 ? AiBazaar.gmCap(gm, greed, 0) : AiCraftChain.unitValue(e.getKey()) * plainMult) * e.getValue();
+		}
+		return any ? Math.max(1, (long) Math.floor(sum)) : Long.MAX_VALUE;
 	}
 
 	private static long round(double v)

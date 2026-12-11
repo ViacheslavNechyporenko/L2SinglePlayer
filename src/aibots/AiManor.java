@@ -332,7 +332,7 @@ final class AiManor
 
 	private static boolean use(Player me, Item it)
 	{
-		if ((it == null) || (it.getEtcItem() == null))
+		if ((it == null) || (it.getEtcItem() == null) || !AiAct.canUseItems(me))
 		{
 			return false;
 		}

@@ -15,6 +15,8 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Attackable;
@@ -32,8 +34,9 @@ import org.l2jmobius.gameserver.mechanics.skill.targets.TargetType;
  * What a player does "by hand" between the decisions:
  * <ul>
  * <li>spoil like a spoiler ({@link #spoilReflex}, every {@value #REFLEX_MS} ms while the autoplay hunts): Spoil is the first
- * action on a new target, repeated (its reuse is 10 s) while the monster has more than {@value #SPOIL_MIN_HP}% HP; Sweeper after
- * the kill ({@link #onKill});</li>
+ * action on a new target, repeated (its reuse is 10 s) while the monster has more than {@value #SPOIL_MIN_HP}% HP; the sweep of
+ * every spoiled corpse of the bot, whoever killed it, until it is swept or gone ({@link #onSpoiledCorpse}, {@link #sweepStep}; owner
+ * report 11.12);</li>
  * <li>newbie buffs from the Newbie Guide of the starting village (level 8-25) before going out ({@link #newbieBuffs});</li>
  * <li>level-up: skills without books, the paid profession at 20 / 40, auto skills and self-buffs ({@link #onLevelUp}).</li>
  * </ul>
@@ -277,6 +280,10 @@ final class AiReflex
 			{
 				return;
 			}
+			if (sweeping())
+			{
+				return; // Owner report 11.12 (quiz 11.12): the sweep first - no kiting / backstab step, sowing or Spoil on another target meanwhile.
+			}
 			if (AiTacticsFight.pveTick(_bot, player))
 			{
 				return; // Core 19.11: kiting, the point-blank skill, a backstab, a healer out of the melee.
@@ -353,7 +360,7 @@ final class AiReflex
 		}
 	}
 	
-	/** A monster this bot killed: sweep it if the bot spoiled it (the spoil goes to the bag, like a player's Sweeper). */
+	/** A monster this bot killed: the kill journal and counters (the sweep of a spoiled corpse - {@link #onSpoiledCorpse}, whoever killed it). */
 	void onKill(Attackable mob)
 	{
 		final Player player = _bot.getPlayer();
@@ -369,31 +376,475 @@ final class AiReflex
 			_spoiledKills++;
 		}
 		_bot.event("kill", "убил мобов: " + _kills + " (последний " + mob.getName() + ", ур. " + mob.getLevel() + ")");
-		if ((player == null) || player.isDead() || !mob.isSpoiled() || (mob.getSpoilerObjectId() != player.getObjectId()))
+		// Owner report 11.12 (quiz 11.12): the Sweeper is no longer ordered here - AiBotManager hands every spoiled corpse of this bot, whoever
+		// killed it, to the sweep queue (onSpoiledCorpse), which works until the corpse is swept or gone.
+	}
+
+	// ---------------------------------------------------------------- the sweep queue (owner report 11.12, quiz 11.12)
+
+	/** What the sweep step does with the corpse in work ({@link #sweepStep}). */
+	enum SweepStep
+	{
+		/** Keep the corpse and hold the bot: the cast is on, the rewards are not counted yet, the bot is stunned, the order pause. */
+		WAIT,
+		/** Walk to the corpse (out of the Sweeper range). */
+		WALK,
+		/** Target the corpse and cast Sweeper (in range, nothing cast now). */
+		ORDER,
+		/** Keep the corpse, let the bot fight / flee first (it may still be lying there afterwards). */
+		LATER,
+		/** Out of the queue without a sweep (the reason is logged). */
+		DROP,
+		/** Swept after our order(s). */
+		DONE
+	}
+
+	/** The verdict of {@link #sweepStep}: the step and the reason (debug log). */
+	record SweepVerdict(SweepStep step, String reason)
+	{
+	}
+
+	/**
+	 * The numbers the sweep step decides on (no core objects: the harness builds them).
+	 * @param botDead the bot is dead or out of the world
+	 * @param corpseGone the corpse is gone (decayed, respawned, not dead)
+	 * @param sweepActive the corpse still holds its spoil ({@code Attackable#isSweepActive})
+	 * @param corpseOld too little time left before the decay for a corpse skill ({@code Attackable#isOldCorpse})
+	 * @param ageMs since the corpse came into the queue
+	 * @param distance 2D distance bot - corpse
+	 * @param reach the Sweeper cast range plus both collision radii
+	 * @param lowRoom fewer free bag slots than the reserve ({@code AiBag.lowRoom})
+	 * @param mpShort not enough MP for Sweeper
+	 * @param orders Sweeper orders given on this corpse
+	 * @param sinceOrderMs since the last order (any big number before the first)
+	 * @param busy the bot flees or AiCombat fights (PvP, a partner's fight)
+	 * @param hpRatio current HP / max HP of the bot
+	 * @param underAttack a monster fights the bot
+	 * @param canAct not stunned / paralyzed / asleep / control blocked ({@code AiAct.canUseItems})
+	 * @param rooted the bot cannot move
+	 * @param castBusy a cast is on, a skill is queued or Sweeper is in its reuse
+	 * @param walkMs time walked to this corpse so far
+	 * @param stallMs time walked without getting {@value #SWEEP_PROGRESS} closer
+	 */
+	record SweepFacts(boolean botDead, boolean corpseGone, boolean sweepActive, boolean corpseOld, long ageMs, double distance, double reach, boolean lowRoom, boolean mpShort, int orders, long sinceOrderMs, boolean busy, double hpRatio, boolean underAttack, boolean canAct, boolean rooted, boolean castBusy, long walkMs, long stallMs)
+	{
+	}
+
+	/** Sweep step period. */
+	static final long SWEEP_STEP_MS = 300;
+	/**
+	 * The spoil of a corpse is counted after the death event (Creature#doDie notifies OnCreatureDeath before calculateRewards): until this
+	 * age "nothing to sweep" means "not counted yet".
+	 */
+	static final long SWEEP_GRACE_MS = 700;
+	/** Hard ceiling of a queue entry (a corpse lies ~8-17 s; no entry holds the bot longer). */
+	static final long SWEEP_MAX_MS = 20_000;
+	/** A corpse farther than this is not walked to. */
+	static final int SWEEP_MAX_RANGE = 1500;
+	/** Pause between two Sweeper orders on one corpse (hit time 500 ms + the reuse; no order every step). */
+	static final long SWEEP_ORDER_MS = 1200;
+	/** Sweeper orders per corpse; after the last one and its pause without a sweep - dropped (weight, a failed condition). */
+	static final int SWEEP_MAX_ORDERS = 4;
+	/** Walking time per corpse at most. */
+	static final long SWEEP_WALK_MS = 10_000;
+	/** Walking without getting {@value #SWEEP_PROGRESS} closer this long - no way to the corpse. */
+	static final long SWEEP_STALL_MS = 2500;
+	/** Game units: "closer" for the stall check. */
+	static final int SWEEP_PROGRESS = 20;
+	/** A walk order is renewed after this even while the bot moves (the autoplay's pick-up may have turned it). */
+	static final long SWEEP_WALK_RENEW_MS = 1000;
+	/** {@link #sweeping} stays true this long after the last step that held the bot (lets go by itself if the task stopped). */
+	static final long SWEEP_HOLD_MS = 1000;
+	/**
+	 * Owner report 11.12 (quiz 11.12): monsters on the bot do not stop the sweep - it is the first thing after the kill; only below this share
+	 * of HP with a monster on it the bot fights back first, the sweep comes after if the corpse still lies there.
+	 */
+	static final double SWEEP_FIGHT_HP = 0.4;
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): the decision of one sweep step on the corpse in work - pure (numbers in, a verdict out). The order: the
+	 * bot or the corpse gone, the ceiling, swept / nothing to sweep, the corpse too old or too far, the bag, MP, the orders spent; then what
+	 * keeps the corpse (flee / fight, low HP under a monster, stunned, a cast on); then the order in range or the walk out of it.
+	 */
+	static SweepVerdict sweepStep(SweepFacts f)
+	{
+		if (f.botDead())
+		{
+			return new SweepVerdict(SweepStep.DROP, "the bot is dead / out of the world");
+		}
+		if (f.corpseGone())
+		{
+			return new SweepVerdict(SweepStep.DROP, "the corpse is gone");
+		}
+		if (!f.sweepActive())
+		{
+			if (f.orders() > 0)
+			{
+				return new SweepVerdict(SweepStep.DONE, "swept");
+			}
+			if (f.ageMs() < SWEEP_GRACE_MS)
+			{
+				return new SweepVerdict(SweepStep.WAIT, "the spoil is not counted yet");
+			}
+			return new SweepVerdict(SweepStep.DROP, "nothing to sweep (an empty spoil or swept by a party mate)");
+		}
+		if (f.ageMs() > SWEEP_MAX_MS)
+		{
+			return new SweepVerdict(SweepStep.DROP, "in the queue over " + (SWEEP_MAX_MS / 1000) + " s");
+		}
+		if (f.corpseOld())
+		{
+			return new SweepVerdict(SweepStep.DROP, "the corpse is too old (about to decay)");
+		}
+		if (f.distance() > SWEEP_MAX_RANGE)
+		{
+			return new SweepVerdict(SweepStep.DROP, "the corpse is too far (" + (int) f.distance() + ")");
+		}
+		if (f.lowRoom())
+		{
+			return new SweepVerdict(SweepStep.DROP, "low on bag room");
+		}
+		if (f.mpShort())
+		{
+			return new SweepVerdict(SweepStep.DROP, "not enough MP for Sweeper");
+		}
+		if ((f.orders() >= SWEEP_MAX_ORDERS) && (f.sinceOrderMs() >= SWEEP_ORDER_MS))
+		{
+			return new SweepVerdict(SweepStep.DROP, f.orders() + " order(s) without a sweep");
+		}
+		if (f.busy())
+		{
+			return new SweepVerdict(SweepStep.LATER, "fleeing / fighting");
+		}
+		if ((f.hpRatio() < SWEEP_FIGHT_HP) && f.underAttack())
+		{
+			return new SweepVerdict(SweepStep.LATER, "HP below " + (int) (SWEEP_FIGHT_HP * 100) + "% with a monster on me - fights back first");
+		}
+		if (!f.canAct())
+		{
+			return new SweepVerdict(SweepStep.WAIT, "cannot act (stun / sleep / paralysis)");
+		}
+		if (f.castBusy())
+		{
+			return new SweepVerdict(SweepStep.WAIT, "a cast is on");
+		}
+		if (f.distance() <= f.reach())
+		{
+			if (f.sinceOrderMs() < SWEEP_ORDER_MS)
+			{
+				return new SweepVerdict(SweepStep.WAIT, "the order pause");
+			}
+			return new SweepVerdict(SweepStep.ORDER, "in range");
+		}
+		if (f.walkMs() > SWEEP_WALK_MS)
+		{
+			return new SweepVerdict(SweepStep.DROP, "no way to the corpse (walked " + (f.walkMs() / 1000) + " s)");
+		}
+		if (f.stallMs() > SWEEP_STALL_MS)
+		{
+			return new SweepVerdict(SweepStep.DROP, "no way to the corpse (no progress for " + (f.stallMs() / 1000) + " s)");
+		}
+		if (f.rooted())
+		{
+			return new SweepVerdict(SweepStep.WAIT, "cannot move");
+		}
+		return new SweepVerdict(SweepStep.WALK, "out of range (" + (int) f.distance() + " > " + (int) f.reach() + ")");
+	}
+
+	/** A spoiled corpse of this bot waiting for the sweep. */
+	private static final class Corpse
+	{
+		final Attackable mob;
+		final int objectId;
+		final String name;
+		final String killer;
+		final long since;
+		int orders;
+		long orderAt;
+		long walkMs;
+		long walkTickAt; // 0 - not walking at the last step.
+		long walkOrderAt;
+		boolean walked; // A walk to it was ordered once (the move reset, the log line).
+		double bestDistance = Double.MAX_VALUE;
+		long progressAt;
+		boolean laterLogged;
+
+		Corpse(Attackable mob, String killer, long now)
+		{
+			this.mob = mob;
+			objectId = mob.getObjectId();
+			name = mob.getName();
+			this.killer = killer;
+			since = now;
+			progressAt = now;
+		}
+	}
+
+	/** Spoiled corpses of this bot not swept yet (guarded by this). */
+	private final List<Corpse> _corpses = new ArrayList<>();
+	/** The corpse in work (one of {@link #_corpses}), {@code null} - the nearest is taken next (guarded by this). */
+	private Corpse _corpse;
+	/** The sweep step task: runs while {@link #_corpses} is not empty, with or without the autoplay (guarded by this). */
+	private ScheduledFuture<?> _sweepTask;
+	/** {@link #sweeping} is true until this moment. */
+	private volatile long _sweepHoldUntil;
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): a monster this bot spoiled died - by its hand, a party mate's, a pet's or a summon's (AiBotManager). The
+	 * corpse joins the queue; the sweep step ({@link #sweepTick}) runs every {@value #SWEEP_STEP_MS} ms until the queue is empty.
+	 */
+	void onSpoiledCorpse(Attackable mob, String killer)
+	{
+		final Player player = _bot.getPlayer();
+		if ((player == null) || player.isDead())
 		{
 			return;
 		}
-		final Skill sweeper = player.getKnownSkill(SWEEPER);
-		if (sweeper == null)
+		if (player.getKnownSkill(SWEEPER) == null)
 		{
 			if (dbg())
 			{
-				dbg("KILL", "spoiled but has NO Sweeper skill");
+				dbg("KILL", "spoiled " + mob.getName() + "#" + mob.getObjectId() + " died (killer " + killer + ") but I have NO Sweeper skill");
 			}
 			return;
 		}
-		ThreadPool.schedule(() ->
+		final int queued;
+		synchronized (this)
 		{
-			if (!player.isDead() && mob.isDead() && mob.isSpoiled())
+			for (Corpse c : _corpses)
 			{
-				if (dbg())
+				if (c.objectId == mob.getObjectId())
 				{
-					dbg("KILL", "Sweeper on " + mob.getName() + "#" + mob.getObjectId());
+					return;
 				}
-				player.setTarget(mob);
-				player.useMagic(sweeper, false, false);
 			}
-		}, 700);
+			_corpses.add(new Corpse(mob, killer, System.currentTimeMillis()));
+			queued = _corpses.size();
+			if ((_sweepTask == null) || _sweepTask.isDone())
+			{
+				_sweepTask = ThreadPool.scheduleAtFixedRate(this::sweepTick, SWEEP_STEP_MS, SWEEP_STEP_MS);
+			}
+		}
+		_sweepHoldUntil = System.currentTimeMillis() + SWEEP_HOLD_MS; // Hold from the death on: nothing walks the bot off before the first step.
+		if (dbg())
+		{
+			dbg("KILL", "SWEEP queued " + mob.getName() + "#" + mob.getObjectId() + " (killer " + killer + ") at " + AiBot.pos(mob) + ", " + (int) player.calculateDistance2D(mob) + " away, queue " + queued);
+		}
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): a spoiled corpse is being swept - walked to, cast at, or waited for (a cast on, the rewards not counted
+	 * yet); false while the sweep waits for a fight (below {@link #SWEEP_FIGHT_HP} HP with a monster on the bot, a flee) and with no corpse.
+	 */
+	boolean sweeping()
+	{
+		return System.currentTimeMillis() < _sweepHoldUntil;
+	}
+
+	/** One sweep step: the corpse in work is decided on ({@link #sweepStep}); dropped / done corpses leave the queue, the next is taken at once. */
+	private void sweepTick()
+	{
+		try
+		{
+			final Player player = _bot.getPlayer();
+			for (int guard = 0; guard < 16; guard++)
+			{
+				final Corpse c;
+				synchronized (this)
+				{
+					if (_corpses.isEmpty())
+					{
+						_corpse = null;
+						_sweepHoldUntil = 0;
+						if (_sweepTask != null)
+						{
+							_sweepTask.cancel(false);
+							_sweepTask = null;
+						}
+						return;
+					}
+					if ((_corpse == null) || !_corpses.contains(_corpse))
+					{
+						_corpse = nearest(player);
+					}
+					c = _corpse;
+				}
+				final long now = System.currentTimeMillis();
+				final SweepFacts facts = facts(player, c, now);
+				final SweepVerdict verdict = sweepStep(facts);
+				switch (verdict.step())
+				{
+					case DONE:
+					case DROP:
+					{
+						synchronized (this)
+						{
+							_corpses.remove(c);
+							_corpse = null;
+						}
+						if (dbg())
+						{
+							if (verdict.step() == SweepStep.DONE)
+							{
+								dbg("KILL", "SWEPT " + c.name + "#" + c.objectId + " after " + c.orders + " order(s), " + (now - c.since) + " ms (killer " + c.killer + ")");
+							}
+							else
+							{
+								dbg("KILL", "SWEEP dropped: " + verdict.reason() + " - " + c.name + "#" + c.objectId + " (killer " + c.killer + "), " + c.orders + " order(s), " + (now - c.since) + " ms");
+							}
+						}
+						continue; // The next corpse at once.
+					}
+					case LATER:
+					{
+						_sweepHoldUntil = 0;
+						stillWalking(c, now, false);
+						if (dbg() && !c.laterLogged)
+						{
+							c.laterLogged = true;
+							dbg("KILL", "SWEEP later: " + verdict.reason() + " - " + c.name + "#" + c.objectId + ", my HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp());
+						}
+						return;
+					}
+					case WAIT:
+					{
+						_sweepHoldUntil = now + SWEEP_HOLD_MS;
+						stillWalking(c, now, false);
+						return;
+					}
+					case WALK:
+					{
+						_sweepHoldUntil = now + SWEEP_HOLD_MS;
+						walkTo(player, c, now);
+						return;
+					}
+					case ORDER:
+					{
+						_sweepHoldUntil = now + SWEEP_HOLD_MS;
+						stillWalking(c, now, false);
+						order(player, c, now);
+						return;
+					}
+				}
+			}
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBot: sweep step failed for " + _bot.getName(), e);
+		}
+	}
+
+	/** The queued corpse nearest to the bot (the first one without a player). Called under the monitor. */
+	private Corpse nearest(Player player)
+	{
+		Corpse best = _corpses.get(0);
+		if (player == null)
+		{
+			return best;
+		}
+		double bestDistance = Double.MAX_VALUE;
+		for (Corpse c : _corpses)
+		{
+			final double d = player.calculateDistance2D(c.mob);
+			if (d < bestDistance)
+			{
+				bestDistance = d;
+				best = c;
+			}
+		}
+		return best;
+	}
+
+	/** The numbers of {@link #sweepStep} for this corpse now; the walk progress is updated here. */
+	private SweepFacts facts(Player player, Corpse c, long now)
+	{
+		final Attackable mob = c.mob;
+		final boolean botDead = (player == null) || player.isDead() || !player.isOnline();
+		final boolean gone = (mob == null) || !mob.isDead() || mob.isDecayed() || (World.findObject(c.objectId) != mob);
+		final Skill sweeper = botDead ? null : player.getKnownSkill(SWEEPER);
+		if (botDead || gone || (sweeper == null))
+		{
+			return new SweepFacts(botDead || (sweeper == null), gone, false, false, now - c.since, 0, 0, false, false, c.orders, Long.MAX_VALUE, false, 1, false, true, false, false, 0, 0);
+		}
+		final double distance = player.calculateDistance2D(mob);
+		final double reach = sweeper.getCastRange() + player.getTemplate().getCollisionRadius() + mob.getTemplate().getCollisionRadius();
+		if (distance < (c.bestDistance - SWEEP_PROGRESS))
+		{
+			c.bestDistance = distance;
+			c.progressAt = now;
+		}
+		final boolean busy = _bot.getCombat().isFighting() || _bot.getCombat().isFleeing() || _bot.getHunt().isFleeing();
+		final boolean castBusy = player.isCastingNow() || (player.getQueuedSkill() != null) || player.isSkillDisabled(sweeper);
+		final boolean mpShort = player.getCurrentMp() < (sweeper.getMpConsume() + sweeper.getMpInitialConsume());
+		final boolean old = mob.isOldCorpse(null, NpcConfig.CORPSE_CONSUME_SKILL_ALLOWED_TIME_BEFORE_DECAY, false);
+		return new SweepFacts(false, false, mob.isSweepActive(), old, now - c.since, distance, reach, AiBag.lowRoom(player), mpShort, c.orders, c.orders == 0 ? Long.MAX_VALUE : now - c.orderAt, busy, player.getCurrentHp() / Math.max(1, player.getMaxHp()), _bot.isUnderAttack(), AiAct.canUseItems(player), player.isMovementDisabled(), castBusy, c.walkMs, now - c.progressAt);
+	}
+
+	/** Walk time and progress bookkeeping: only the time of WALK steps counts; any other step restarts the stall clock. */
+	private static void stillWalking(Corpse c, long now, boolean walking)
+	{
+		if (walking)
+		{
+			if (c.walkTickAt > 0)
+			{
+				c.walkMs += now - c.walkTickAt;
+			}
+			c.walkTickAt = now;
+			return;
+		}
+		c.walkTickAt = 0;
+		c.bestDistance = Double.MAX_VALUE;
+		c.progressAt = now;
+	}
+
+	/** WALK: the bot walks to the corpse itself (an order of the core's CAST walk would lose its target to the autoplay on the way). */
+	private void walkTo(Player player, Corpse c, long now)
+	{
+		final boolean first = !c.walked;
+		c.walked = true;
+		stillWalking(c, now, true);
+		if (player.isSitting())
+		{
+			_bot.stand();
+			return;
+		}
+		if (first)
+		{
+			_bot.getMove().reset(); // No walk of another goal is pumped on between the sweep's own orders.
+		}
+		if (!player.isMoving() || ((now - c.walkOrderAt) > SWEEP_WALK_RENEW_MS))
+		{
+			c.walkOrderAt = now;
+			player.setTarget(c.mob); // The autoplay sees a dead target and takes no live one (AiHunt.autoPlayTarget gives none while sweeping).
+			player.getAI().setIntentionMoveTo(new Location(c.mob.getX(), c.mob.getY(), c.mob.getZ()));
+			if (dbg() && first)
+			{
+				dbg("KILL", "SWEEP walks to " + c.name + "#" + c.objectId + ", " + (int) player.calculateDistance2D(c.mob) + " away");
+			}
+		}
+	}
+
+	/** ORDER: target the corpse and cast Sweeper (in range: the cast starts at once, the autoplay skips a casting player). */
+	private void order(Player player, Corpse c, long now)
+	{
+		final Skill sweeper = player.getKnownSkill(SWEEPER);
+		if (sweeper == null)
+		{
+			return;
+		}
+		if (player.isSitting())
+		{
+			_bot.stand();
+			return;
+		}
+		c.orders++;
+		c.orderAt = now;
+		player.setTarget(c.mob);
+		final boolean started = player.useMagic(sweeper, false, false);
+		if (dbg())
+		{
+			dbg("KILL", "Sweeper on " + c.name + "#" + c.objectId + ", order " + c.orders + "/" + SWEEP_MAX_ORDERS + (started ? "" : " (not started)") + ", " + (int) player.calculateDistance2D(c.mob) + " away");
+		}
 	}
 
 	/** A new kill counter starts after anything else happened (the journal line "killed N" counts one hunt). */
