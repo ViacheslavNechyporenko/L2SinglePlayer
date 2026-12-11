@@ -362,7 +362,7 @@ final class AiRevive
 			if (dist <= 400)
 			{
 				final IItemHandler h = ItemHandler.getInstance().getHandler(scroll.getEtcItem());
-				if (h != null)
+				if ((h != null) && AiAct.canUseItems(me))
 				{
 					book(id, me.getName(), now + SCROLL_BOOK_MS);
 					me.setTarget(dead);

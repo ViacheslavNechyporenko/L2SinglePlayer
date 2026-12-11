@@ -208,6 +208,24 @@ public class AiBotManager
 		return _llm;
 	}
 
+	/** Owner report 11.12: the running bot whose player has this object id, {@code null} - none (a live player, a bot logged out). */
+	private AiBot botByObjectId(int objectId)
+	{
+		if (objectId == 0)
+		{
+			return null;
+		}
+		for (AiBot bot : _bots.values())
+		{
+			final Player player = bot.getPlayer();
+			if ((player != null) && (player.getObjectId() == objectId))
+			{
+				return bot;
+			}
+		}
+		return null;
+	}
+
 	private void onCreatureDeath(OnCreatureDeath event)
 	{
 		final Creature target = event.getTarget();
@@ -244,12 +262,22 @@ public class AiBotManager
 		{
 			AiRival.onMobKilled(target.asAttackable(), event.getAttacker().asPlayer()); // Core 17.11c: a monster taken near a hunting bot.
 		}
+		if ((target != null) && target.isAttackable() && target.asAttackable().isSpoiled())
+		{
+			// Owner report 11.12 (quiz 11.12): the bot that spoiled the monster sweeps it, whoever finished it - itself, a party mate, a pet
+			// or a summon (was: only a kill by the bot itself; 38 of 133 spoiled kills "spoiled by someone else", pet kills not seen at all).
+			final AiBot spoiler = botByObjectId(target.asAttackable().getSpoilerObjectId());
+			if (spoiler != null)
+			{
+				spoiler.onSpoiledCorpse(target.asAttackable(), event.getAttacker() == null ? "?" : event.getAttacker().getName());
+			}
+		}
 		if ((target != null) && target.isAttackable() && (event.getAttacker() != null) && event.getAttacker().isPlayer())
 		{
 			final AiBot killer = _bots.get(event.getAttacker().getName().toLowerCase());
 			if ((killer != null) && (killer.getPlayer() == event.getAttacker()))
 			{
-				killer.onKill(target.asAttackable()); // Sweeper after own Spoil.
+				killer.onKill(target.asAttackable()); // The kill journal and counters (the sweep is the spoiler's, above).
 			}
 			return;
 		}
@@ -352,19 +380,37 @@ public class AiBotManager
 	{
 		for (int i = 0; i < count; i++)
 		{
-			final int target = AiCareer.ROSTER[i % AiCareer.ROSTER.length];
-			final int base = AiCareer.baseOf(target);
-			ThreadPool.schedule(() ->
-			{
-				final String name = randomName(base);
-				final String result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, base, null, target);
-				LOGGER.info("AiBotManager: roster - " + result);
-				if (gm != null)
-				{
-					gm.sendMessage(result);
-				}
-			}, 2000L * i);
+			newBotOf(AiCareer.ROSTER[i % AiCareer.ROSTER.length], 2000L * i, gm);
 		}
+	}
+
+	/**
+	 * Owner request 11.12 ({@code //aibot add <profession> [count]}): {@code count} new Lv 1 bots with one calling - the 2nd profession
+	 * {@code target} of {@link AiCareer#ROSTER} - of the base class it grows from, at that race's starting village, one every 2 s. Like
+	 * {@link #roster}: no level and no profession is given, the bots grow into it themselves.
+	 */
+	public void addOfClass(int target, int count, Player gm)
+	{
+		for (int i = 0; i < count; i++)
+		{
+			newBotOf(target, 2000L * i, gm);
+		}
+	}
+
+	/** One new Lv 1 bot with the calling {@code target} after {@code delayMs} ({@link #roster}, {@link #addOfClass}). */
+	private void newBotOf(int target, long delayMs, Player gm)
+	{
+		final int base = AiCareer.baseOf(target);
+		ThreadPool.schedule(() ->
+		{
+			final String name = randomName(base);
+			final String result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, base, null, target);
+			LOGGER.info("AiBotManager: roster - " + result);
+			if (gm != null)
+			{
+				gm.sendMessage(result);
+			}
+		}, delayMs);
 	}
 
 	/** N1b: lower-case names of wiped bots (never given to a new bot - the chronicle and players remember them). */
@@ -2433,17 +2479,33 @@ public class AiBotManager
 	 * //aibot goto &lt;name&gt;             teleport yourself to the bot
 	 * //aibot recall &lt;name&gt;           teleport the bot to you and make your position its hunting home
 	 * //aibot roster [n]                N1b: n new Lv 1 bots, callings over all 31 2nd professions (default 31 = each once)
+	 * //aibot add &lt;profession&gt; [n]      11.12: n (1-100, default 1) new Lv 1 bots with one calling - a 2nd profession by id, name,
+	 *                                   short name or the start of the name: add hawkeye 5, add 9 5, add ee 3, add silver ranger 2
+	 * //aibot populate &lt;n&gt;              n (1-5) new Lv 1 bots of every base class, no calling given
 	 * //aibot wipe confirm              N1b: delete every bot character, archive their memory; learned routes/skills/traps stay;
 	 *                                   N1c: each becomes an ancestor (legacy.json), every new bot hears the stories of 1-2 of them
 	 * //aibot kb &lt;text&gt;               what the LLM tool "kb" answers (slang, knowledge base, encyclopedia)
 	 * //aibot guide &lt;name&gt; [level]    what the LLM tool "guide" answers for the bot (its class guide)
 	 * //aibot web &lt;text&gt;              web search as the bots do it (agent.ini WebSearch), result cached
-	 * //aibot classes                   base class ids
+	 * //aibot classes                   base class ids and the 2nd professions with their ids
 	 * //aibot bio &lt;bot&gt;               traits, biography, relations, memories (R4)
 	 * //aibot career &lt;bot&gt;            calling, goals, strategy (R4); //aibot strategy &lt;bot&gt; - reconsider soon
 	 * //aibot chronicle [n]             the last n chapters of the world chronicle (R4)
 	 * //aibot talk &lt;bot&gt; &lt;bot&gt;         make two bots talk now; //aibot fight &lt;bot&gt; &lt;player&gt; - test a fight
+	 * //aibot panel                     the GM window on the Community Board; //aibot skill &lt;bot&gt; &lt;words&gt; - a new AI skill
+	 * //aibot tactics &lt;bot&gt;           its combat profile; //aibot signs &lt;bot&gt; - its Seven Signs side and the manor
+	 * //aibot ssq [next]                the Seven Signs state; next - the next period now
+	 * //aibot routes [reload|clearbans] learned routes, dead ends, shared bans; //aibot rdbg - the route debugger
+	 * //aibot map [reload]              the map editor in the browser; reload - the road graph with the edits
+	 * //aibot doorpacket classic|mobius how the doors are shown to the client
+	 * //aibot smiths                    delete the Warsmiths left by a test siege
+	 * //aibot craftlab ...              the craft lab: start | status | report | level &lt;bot&gt; &lt;lv&gt; | end confirm
+	 * //aibot clanlevel &lt;0-8&gt;          the level of the GM's clan; //aibot crestref - the crest format of the client
+	 * //aibot reload                    the knowledge base and the settings again
+	 * //aibot translit on|off           bot chat in Latin letters
+	 * //aibot debug ...                 on | off | status | reload | bots &lt;names|*&gt; | cats &lt;names|*&gt;
 	 * </pre>
+	 * No argument or an unknown word prints this list in the game chat (four lines by topic).
 	 */
 	private class AdminAiBot implements IAdminCommandHandler
 	{
@@ -2623,6 +2685,34 @@ public class AiBotManager
 					roster(count, gm);
 					return true;
 				}
+				case "add":
+				{
+					// Owner request 11.12 (quiz 11.12): //aibot add <2nd profession: name or id> [count] - new Lv 1 bots with this calling.
+					final List<String> words = new ArrayList<>();
+					if (arg != null)
+					{
+						words.add(arg);
+					}
+					while (st.hasMoreTokens())
+					{
+						words.add(st.nextToken());
+					}
+					int count = 1;
+					if ((words.size() > 1) && words.get(words.size() - 1).matches("\\d{1,3}"))
+					{
+						count = Math.max(1, Math.min(100, Integer.parseInt(words.remove(words.size() - 1))));
+					}
+					final int target = words.isEmpty() ? -1 : AiCareer.rosterClass(String.join(" ", words));
+					if (target < 0)
+					{
+						gm.sendMessage("Usage: //aibot add <2nd profession: name or id> [count 1-100] - new Lv 1 bots with this calling, e.g. //aibot add hawkeye 5");
+						gm.sendMessage("2nd professions: " + AiCareer.rosterText());
+						return false;
+					}
+					gm.sendMessage("Creating " + count + " Lv 1 bot(s) with the calling " + AiCareer.rosterName(target) + " (" + target + ") at the starting village, one every 2 s...");
+					addOfClass(target, count, gm);
+					return true;
+				}
 				case "doorpacket":
 				{
 					// Core 27.11d (hook H13): //aibot doorpacket classic | mobius - how the doors are shown to the client.
@@ -2669,6 +2759,7 @@ public class AiBotManager
 					AiTemper.reload(); // ADR-0038: kb\tempers.json (the tempers already chosen stay).
 					AiPuppet.reloadDoubles(); // ADR-0038: the map of the epic doubles (the doubles and their names).
 					AiPowers.load(); // ADR-0037: kb\powers.json (the catalog of powers).
+					AiMultisell.dropGmPrices(); // ADR-0052: the live GM shop prices are read again (after //reload multisell of the core).
 					AiWeb.init();
 					AiLife.init();
 					AiKb.loadAsync();
@@ -2886,12 +2977,17 @@ public class AiBotManager
 				}
 				case "classes":
 				{
-					gm.sendMessage("0 Human Fighter, 10 Human Mystic, 18 Elf Fighter, 25 Elf Mystic, 31 Dark Elf Fighter, 38 Dark Elf Mystic, 44 Orc Fighter, 49 Orc Mystic, 53 Dwarf Fighter");
+					gm.sendMessage("Base classes (//aibot spawn): 0 Human Fighter, 10 Human Mystic, 18 Elf Fighter, 25 Elf Mystic, 31 Dark Elf Fighter, 38 Dark Elf Mystic, 44 Orc Fighter, 49 Orc Mystic, 53 Dwarf Fighter");
+					gm.sendMessage("2nd professions (//aibot add): " + AiCareer.rosterText());
 					return true;
 				}
 				default:
 				{
-					gm.sendMessage("//aibot panel (GM window, Community Board) | skill <bot> <skill in words> | spawn <name> [classId] | despawn <name>|all | list | goto <name> | recall <name> | populate <n> | roster [n] | wipe confirm | reload | translit on|off | debug on|off|status | kb <text> | guide <bot> [level] | web <text> | classes | bio <bot> | career <bot> | strategy <bot> | chronicle [n] | talk <bot> <bot> | fight <bot> <player> | routes [reload|clearbans] | rdbg | map [reload]");
+					// Owner request 11.12: every command of the switch above, by topic (one chat line each - a long line is cut by the client).
+					gm.sendMessage("//aibot - bots: spawn <name> [classId] | despawn <name>|all | add <2nd profession> [n] | roster [n] | populate <n> | classes | list | goto <name> | recall <name> | wipe confirm");
+					gm.sendMessage("//aibot - one bot: panel (GM window, Alt+B) | skill <bot> <skill in words> | bio <bot> | career <bot> | strategy <bot> | tactics <bot> | signs <bot> | guide <bot> [level] | talk <bot> <bot> | fight <bot> <player>");
+					gm.sendMessage("//aibot - world: chronicle [n] | ssq [next] | routes [reload|clearbans] | rdbg | map [reload] | doorpacket classic|mobius | smiths | craftlab start|status|report|level <bot> <lv>|end confirm | clanlevel <0-8> | crestref");
+					gm.sendMessage("//aibot - service: reload | translit on|off | debug on|off|status|reload|bots <names|*>|cats <names|*> | kb <text> | web <text>");
 					return true;
 				}
 			}

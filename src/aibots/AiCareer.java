@@ -200,6 +200,75 @@ final class AiCareer
 		9 // Hawkeye
 	};
 
+	/** Owner request 11.12 ({@code //aibot add}): the players' short names of the 2nd professions -> class id. */
+	private static final Map<String, Integer> ROSTER_ALIASES = Map.ofEntries(Map.entry("th", 8), Map.entry("he", 9), Map.entry("da", 6), Map.entry("bp", 16), Map.entry("pp", 17), Map.entry("tk", 20), Map.entry("sws", 21), Map.entry("pw", 23), Map.entry("sr", 24), Map.entry("sps", 27), Map.entry("es", 28), Map.entry("ee", 30), Map.entry("elvenelder", 30), Map.entry("sk", 33), Map.entry("bd", 34), Map.entry("aw", 36), Map.entry("pr", 37), Map.entry("sh", 40), Map.entry("ps", 41), Map.entry("se", 43), Map.entry("ol", 51), Map.entry("wc", 52), Map.entry("bh", 55), Map.entry("ws", 57));
+
+	/**
+	 * Owner request 11.12 ({@code //aibot add <profession> [count]}): a 2nd profession of {@link #ROSTER} by what the GM typed - its class
+	 * id ("9"), its name without regard to case, spaces and underscores ("hawkeye", "Silver Ranger"), a short name ("he", "ee", "bd") or
+	 * the start of the name, three letters or more, when only one profession starts so ("glad", "necr").
+	 * @return the class id, or -1 (unknown, not a 2nd profession, or the start fits several)
+	 */
+	static int rosterClass(String word)
+	{
+		final String w = word == null ? "" : word.toLowerCase().replaceAll("[^a-z0-9]", "");
+		if (w.isEmpty())
+		{
+			return -1;
+		}
+		if (w.matches("\\d{1,3}"))
+		{
+			final int id = Integer.parseInt(w);
+			for (int c : ROSTER)
+			{
+				if (c == id)
+				{
+					return id;
+				}
+			}
+			return -1;
+		}
+		final Integer alias = ROSTER_ALIASES.get(w);
+		if (alias != null)
+		{
+			return alias;
+		}
+		int found = -1;
+		for (int c : ROSTER)
+		{
+			final String name = rosterName(c).toLowerCase().replace("_", "");
+			if (name.equals(w))
+			{
+				return c;
+			}
+			if ((w.length() >= 3) && name.startsWith(w))
+			{
+				found = found == -1 ? c : -2;
+			}
+		}
+		return Math.max(-1, found);
+	}
+
+	/** The name of a profession as the core calls it ("HAWKEYE", "SILVER_RANGER"). */
+	static String rosterName(int classId)
+	{
+		final PlayerClass c = PlayerClass.getPlayerClass(classId);
+		return c == null ? String.valueOf(classId) : c.name();
+	}
+
+	/** Every 2nd profession of {@link #ROSTER} as "id NAME", by id - the help of {@code //aibot add} and {@code //aibot classes}. */
+	static String rosterText()
+	{
+		final int[] ids = ROSTER.clone();
+		java.util.Arrays.sort(ids);
+		final StringBuilder sb = new StringBuilder();
+		for (int id : ids)
+		{
+			sb.append(sb.length() == 0 ? "" : ", ").append(id).append(' ').append(rosterName(id));
+		}
+		return sb.toString();
+	}
+
 	/** @return the base (0th profession) class a profession grows from, e.g. 0 Human Fighter for 2 Gladiator */
 	static int baseOf(int classId)
 	{

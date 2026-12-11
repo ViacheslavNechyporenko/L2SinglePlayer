@@ -2797,7 +2797,7 @@ final class AiRaid
 				continue; // A healer without the skill keeps healing.
 			}
 			final Item scroll = me.getInventory().getItemByItemId(RES_SCROLL);
-			if (scroll != null)
+			if ((scroll != null) && AiAct.canUseItems(me))
 			{
 				final IItemHandler h = ItemHandler.getInstance().getHandler(scroll.getEtcItem());
 				if (h != null)
@@ -2822,9 +2822,9 @@ final class AiRaid
 	 */
 	static boolean drinkMana(Player me)
 	{
-		if ((me == null) || me.isDead())
+		if ((me == null) || me.isDead() || !AiAct.canUseItems(me))
 		{
-			return false;
+			return false; // Owner report 11.12: no potion while stunned / asleep / paralyzed - like a player.
 		}
 		final Item potion = me.getInventory().getItemByItemId(AiBrain.MANA_POTION);
 		if ((potion == null) || (potion.getCount() <= 0) || (potion.getEtcItem() == null))

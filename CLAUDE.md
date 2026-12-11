@@ -212,6 +212,12 @@
    `Player#setIn7sDungeon`), `AiSignsTrade.java` (AA: Mammon, жрец, Рынок), `AiMultisell.java` (мультиселл бота как MultiSellChoose),
    `AiFestival.java` (Фестиваль Тьмы), `AiManor.java` (манор замков, посев / сбор, Manor Manager). Гиды 50130 / 50131 и спавны Mammon — оверлей
    датапака (setup 10). ARCHITECTURE 18zg.
+   Core 11.12c (ADR-0052, ARCHITECTURE 18zzn): каждый прямой вызов `IItemHandler#onItemUse` и старт своего каста (SoE, `/unstuck`) — только за
+   `AiAct.canUseItems(Player)` (условие пакета `UseItem`: стан, сон, паралич, контроль, смерть) — обработчики предметов состояние не проверяют.
+   Свип — только очередь `AiReflex.onSpoiledCorpse` (труп получает споивший, кто бы ни добил); разовый приказ Sweeper мимо очереди не ставить;
+   новый «водитель» бота (ходьба, смена цели) обязан уступать `AiHunt.sweeping()`. Цена предмета, который продаёт ГМ-шоп, на Рынке / в лавке / в
+   обмене — только через потолок `AiBazaar.gmCapped / gmWorth` (живая цена — `AiMultisell.gmPrice`, загруженные мультиселлы NPC 50100, не KB);
+   `AiSocial.bagCounts` считает надетую стакаемую пачку (стрелы лука лежат в левой руке).
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
 5. Не выдумывать содержимое файла, который не открывался в этой сессии.
 
@@ -557,6 +563,11 @@
   JDK 27; крест двух мониторов (дедлок 11.12: `hasStep` чужого бота из-под своего монитора целей), чтения для чужого бота (`hasStep` / `stepPlayer` / `getMode` /
   `getModePlayer` / `isOnTrip`) не `synchronized` (рефлексия), гонка замены плана под лок-фри читателем. 11.12: GOALS LOCK TEST ALL OK, 38. Гонять после правок
   `AiGoals`; новый межботовый читатель целей обязан остаться лок-фри (`_current` volatile, `_plan` — ConcurrentLinkedDeque, запись — под монитором).
+- Проверка Core 11.12c без игры (ADR-0052; каждый `run.ps1` сам собирает модуль JDK 27): `tools\sweep_test\run.ps1` (решение шага свипа
+  `AiReflex.sweepStep` и сценарии по времени), `tools\gm_price_test\run.ps1` (потолок цены ГМ-шопа `AiBazaar.gmCap / underGm / worthUnderGm`,
+  сборка индекса `AiMultisell.gmPriceIndex`), `tools\add_cmd_test\run.ps1` (`AiCareer.rosterClass` — профессия по слову ГМа). Написаны 11.12 при
+  работающем сервере — **ни разу не запускались**; числа проверок вписать в STATUS после первого прогона. Очередь свипа, таймер, рефлексия на
+  `MultisellData._entries` и запрет предметов в стане проверяются только в игре.
 - Макетник панелей (09.12, ADR-0035, ARCHITECTURE 18zzg): владелец показывает, как переделать панели ГМа и Alt+B, в `tools\panel_editor`
   (`start.bat`, `http://127.0.0.1:8790/`, порт занят макетником). «Смотри макет» = прочитать `tools\panel_editor\work\summary.txt`, затем нужные
   страницы в `work\panels.json` и картинки `work\refs\`. Образцы страниц, которые строит код, — `samples\altb\**`: после правки страницы в

@@ -1881,9 +1881,9 @@ final class AiCombat
 	private void drinkCp(Player me)
 	{
 		final long now = System.currentTimeMillis();
-		if ((me.getMaxCp() <= 0) || ((me.getCurrentCp() * 2) > me.getMaxCp()) || ((now - _cpPotionAt) < 1000))
+		if ((me.getMaxCp() <= 0) || ((me.getCurrentCp() * 2) > me.getMaxCp()) || ((now - _cpPotionAt) < 1000) || !AiAct.canUseItems(me))
 		{
-			return;
+			return; // Owner report 11.12: no potion while stunned / asleep / paralyzed - like a player (AiAct.canUseItems).
 		}
 		for (int id : new int[]
 		{

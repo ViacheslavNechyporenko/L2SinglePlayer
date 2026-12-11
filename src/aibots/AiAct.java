@@ -486,6 +486,16 @@ final class AiAct
 		return item.isEquipped() ? "не смог снять " + item.getName() : "снял " + item.getName();
 	}
 
+	/**
+	 * Owner report 11.12 (quiz 11.12: "everything, like a player"): may the bot use an item now - the condition of the core's UseItem
+	 * packet (stunned, paralyzed, sleeping, control blocked, dead). The item handlers do not check it themselves, so every direct
+	 * {@code IItemHandler#onItemUse} of the module asks here first (the core's auto use has the same check of its own).
+	 */
+	static boolean canUseItems(Player me)
+	{
+		return (me != null) && !me.isStunned() && !me.isParalyzed() && !me.isSleeping() && !me.isControlBlocked() && !me.isAlikeDead();
+	}
+
 	/** Uses an item of the bag like a double click: potions, scrolls, elixirs, recipes, boxes (its item handler). */
 	static String useItem(AiBot bot, String what)
 	{
@@ -493,6 +503,10 @@ final class AiAct
 		if (me == null)
 		{
 			return "не в игре";
+		}
+		if (!canUseItems(me))
+		{
+			return "не использовал «" + what + "»: сейчас не могу (стан, сон, паралич или страх)";
 		}
 		final Item item = findBagItem(me, what, i -> !i.isEquipped());
 		if (item == null)

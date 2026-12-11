@@ -47,7 +47,8 @@ import org.l2jmobius.gameserver.taskmanagers.AutoUseTaskManager;
  * <li>inside: the bot picks monsters of a fitting level itself ({@value #GREY_LEVELS} levels below to
  * {@value #SEEK_MAX_LEVEL_ABOVE} above, those with a spoil list first; lower ones only when they attack), the built-in
  * autoplay fights and loots; an empty spot sends the bot to the next spot of the zone;</li>
- * <li>spoil like a spoiler (AiReflex, started and stopped with the autoplay): Spoil first on a new target, Sweeper after.</li>
+ * <li>spoil like a spoiler (AiReflex, started and stopped with the autoplay): Spoil first on a new target; the sweep queue
+ * of spoiled corpses (owner report 11.12) runs with or without the autoplay.</li>
  * </ol>
  */
 final class AiHunt
@@ -807,9 +808,9 @@ final class AiHunt
 	/** Core 04.12b: {@link #focusAttacker} on a list already made. */
 	private boolean focusPress(Player player, List<Monster> press)
 	{
-		if (press.isEmpty())
+		if (press.isEmpty() || _reflex.sweeping())
 		{
-			return false;
+			return false; // Owner report 11.12 (quiz 11.12): the sweep first - the monsters on the bot wait (below 40% HP the sweep waits instead, AiReflex).
 		}
 		final WorldObject was = player.getTarget();
 		final Monster best = pressTarget(player, press, was);
@@ -1071,6 +1072,10 @@ final class AiHunt
 		if ((me == null) || me.isDead() || me.isCursedWeaponEquipped())
 		{
 			return core;
+		}
+		if (_reflex.sweeping())
+		{
+			return null; // Owner report 11.12 (quiz 11.12): no new target while the bot sweeps a spoiled corpse (the core walked to the next monster).
 		}
 		final Creature picked = assistPick(me, core);
 		if ((picked != null) && !picked.isMonster())
@@ -3575,10 +3580,25 @@ final class AiHunt
 
 	// ---------------------------------------------------------------- reflexes (AiReflex)
 	
-	/** A monster this bot killed: journal, Sweeper after own Spoil ({@link AiReflex#onKill}). */
+	/** A monster this bot killed: the kill journal and counters ({@link AiReflex#onKill}). */
 	void onKill(Attackable mob)
 	{
 		_reflex.onKill(mob);
+	}
+
+	/** Owner report 11.12 (quiz 11.12): a monster this bot spoiled died, whoever killed it - into the sweep queue ({@link AiReflex#onSpoiledCorpse}). */
+	void onSpoiledCorpse(Attackable mob, String killer)
+	{
+		_reflex.onSpoiledCorpse(mob, killer);
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): a spoiled corpse is being swept right now ({@link AiReflex#sweeping}) - nothing else leads the bot away or
+	 * changes its target meanwhile (AiBot tick and pump, the autoplay's new target, the monsters pressing it).
+	 */
+	boolean sweeping()
+	{
+		return _reflex.sweeping();
 	}
 	
 	/** A new kill counter starts after anything else happened (the journal line "killed N" counts one hunt). */

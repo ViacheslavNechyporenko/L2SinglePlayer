@@ -603,6 +603,80 @@ public final class AiBazaar
 		return (g == null) || (g.grade() >= 3) || AiBrain.keptGear(g) ? m : null;
 	}
 
+	// ---------------------------------------------------------------- the GM shop cap (owner report 11.12, quiz 11.12)
+
+	/**
+	 * Owner report 11.12 (quiz 11.12: "a bot sold Crystal D at 781 while the GM shop has it at 650 - the bots must sell cheaper than the
+	 * GM shop, by the GM shop itself, not by fixed prices"). Assumption of the lead (not in the quiz; the owner sees it in the ADR): a
+	 * seller bot asks at most this part of the GM shop's price at greed 0 ...
+	 */
+	static final double GM_SHARE_MIN = 0.75;
+	/** ... and at most this part at greed 1 (between them by greed); a buyer bot pays at most this part (the cap at greed 1). */
+	static final double GM_SHARE_MAX = 0.95;
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): the highest price a bot may name for an item the GM shop sells at {@code gmPrice} adena a piece:
+	 * the GM shop's price x (0.75 .. 0.95 by greed), always strictly under the GM shop's price, never under 1 adena (assumption: a GM shop
+	 * price of 0 or 1 gives the cap 1 - a lot of 0 adena is not posted); enchant (assumption): the cap is for +0, +12% a level on top
+	 * (AiBazaarBot.ENCHANT_STEP - the GM shop sells +0 only). {@code gmPrice} &lt; 0 (not sold by the GM shop) - {@link Long#MAX_VALUE}.
+	 */
+	static long gmCap(long gmPrice, double greed, int enchant)
+	{
+		if (gmPrice < 0)
+		{
+			return Long.MAX_VALUE;
+		}
+		final double share = GM_SHARE_MIN + ((GM_SHARE_MAX - GM_SHARE_MIN) * Math.max(0, Math.min(1, greed)));
+		final long base = Math.max(1, Math.min(gmPrice - 1, (long) Math.floor(gmPrice * share)));
+		return enchant <= 0 ? base : Math.max(base, Math.round(base * (1 + (AiBazaarBot.ENCHANT_STEP * enchant))));
+	}
+
+	/** Owner report 11.12 (quiz 11.12): {@code price} cut down to the GM shop cap of a +0 item ({@link #gmCap}); a lower price stays as it is. */
+	static long underGm(long price, long gmPrice, double greed)
+	{
+		return underGm(price, gmPrice, greed, 0);
+	}
+
+	/** Owner report 11.12 (quiz 11.12): {@code price} cut down to the GM shop cap ({@link #gmCap}); not in the GM shop / lower - unchanged. */
+	static long underGm(long price, long gmPrice, double greed, int enchant)
+	{
+		return gmPrice < 0 ? price : Math.min(price, gmCap(gmPrice, greed, enchant));
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): {@link #underGm} by the live price of the server's GM shop ({@link AiMultisell#gmPrice}). A seller bot
+	 * passes its greed; a buyer bot passes 1 (it pays at most {@value #GM_SHARE_MAX} of the GM shop's price).
+	 */
+	static long gmCapped(int itemId, int enchant, long price, double greed)
+	{
+		return underGm(price, AiMultisell.gmPrice(itemId), greed, enchant);
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12), assumption of the lead: in a barter ("worth to me") an item of the GM shop is worth at most the GM
+	 * shop's price (+12% a level of enchant on top, AiBazaarBot.ENCHANT_STEP); not in the GM shop - {@code value} unchanged.
+	 */
+	static long worthUnderGm(long value, long gmPrice, int enchant)
+	{
+		if (gmPrice < 0)
+		{
+			return value;
+		}
+		return Math.min(value, enchant <= 0 ? gmPrice : Math.round(gmPrice * (1 + (AiBazaarBot.ENCHANT_STEP * enchant))));
+	}
+
+	/** Owner report 11.12 (quiz 11.12): {@link #worthUnderGm} by the live GM shop price. */
+	static long gmWorth(int itemId, int enchant, long value)
+	{
+		return worthUnderGm(value, AiMultisell.gmPrice(itemId), enchant);
+	}
+
+	/** Owner report 11.12 (quiz 11.12): the debug mark of a price cut by the GM shop cap - " (GM cap 650)", or "" if it was not cut. */
+	static String gmNote(int itemId, long before, long after)
+	{
+		return after < before ? " (GM cap " + AiMultisell.gmPrice(itemId) + ")" : "";
+	}
+
 	/** Core 15.11g: the exact items (object ids) in the SELL lots of an owner. */
 	static Set<Integer> listedObjects(int ownerId)
 	{

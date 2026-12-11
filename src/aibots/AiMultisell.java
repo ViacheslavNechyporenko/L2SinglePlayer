@@ -4,14 +4,19 @@
  * multisell exchange of a bot the way a player's client does it - the NPC opens the list (MultisellData.separateAndSend, like the
  * "multisell" / "exc_multisell" bypass), the bot picks a line, the server takes the ingredients and gives the products like the core's
  * MultiSellChoose (a bot has no client to send that packet).
+ * Owner report 11.12 (quiz 11.12): also the live GM shop price index ({@code gmPrice}) - the Market caps the bots' prices under it.
  * Body file (CLAUDE.md 2.3): core calls allowed - multisell data, inventory.
  */
 package org.l2jmobius.gameserver.aibots;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
+import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.MultisellData;
@@ -22,6 +27,7 @@ import org.l2jmobius.gameserver.entity.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
 import org.l2jmobius.gameserver.mechanics.multisell.Entry;
 import org.l2jmobius.gameserver.mechanics.multisell.Ingredient;
+import org.l2jmobius.gameserver.mechanics.multisell.ListContainer;
 import org.l2jmobius.gameserver.mechanics.multisell.PreparedListContainer;
 
 /**
@@ -32,8 +38,174 @@ import org.l2jmobius.gameserver.mechanics.multisell.PreparedListContainer;
  */
 final class AiMultisell
 {
+	private static final Logger LOGGER = Logger.getLogger(AiMultisell.class.getName());
+
+	/** The adena item id (the core's PreparedEntry.ADENA_ID, MultisellData.parseEntry: {@code ingredient.getItemId() == 57}). */
+	private static final int ADENA = 57;
+	/** Owner report 11.12 (quiz 11.12): the live GM shop price index is built again when older than this (ms); {@link #dropGmPrices} at once. */
+	private static final long GM_PRICES_TTL_MS = 5 * 60_000L;
+	private static final Object GM_LOCK = new Object();
+	/** Item id -> adena a piece in the GM shop; {@code null} = not built yet / dropped. */
+	private static volatile Map<Integer, Long> _gmPrices;
+	private static volatile long _gmPricesAt;
+	private static volatile boolean _gmWarned;
+
 	private AiMultisell()
 	{
+	}
+
+	// ---------------------------------------------------------------- the live GM shop prices
+
+	/** One ingredient or product of a multisell line for the price index (no core classes - the harness builds them by hand). */
+	record GmPart(int id, long count, int enchant)
+	{
+	}
+
+	/** One multisell line: what is paid (tax-base adena left out) and what is given. */
+	record GmEntry(List<GmPart> ingredients, List<GmPart> products)
+	{
+	}
+
+	/** One multisell list: {@code gmShop} = the list names the GM shop NPC among its {@code <npcs>}. */
+	record GmList(int listId, boolean gmShop, List<GmEntry> entries)
+	{
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12: "the bots sell cheaper than the GM shop - by what the GM shop really has, every owner fills it on
+	 * his server"): adena a piece the GM shop ({@link AiBrain#GM_SHOP_NPC}) sells this item for right now, read from the server's loaded
+	 * multisells; -1 = the GM shop does not sell it for adena (0 is a legal price - a free line). Cached {@value #GM_PRICES_TTL_MS} ms.
+	 */
+	static long gmPrice(int itemId)
+	{
+		Map<Integer, Long> index = _gmPrices;
+		if ((index == null) || ((System.currentTimeMillis() - _gmPricesAt) > GM_PRICES_TTL_MS))
+		{
+			index = buildGmPrices();
+		}
+		final Long price = index.get(itemId);
+		return price == null ? -1 : price;
+	}
+
+	/** Owner report 11.12 (quiz 11.12): forget the GM shop price index - the next {@link #gmPrice} reads the multisells again (//aibot reload). */
+	static void dropGmPrices()
+	{
+		_gmPrices = null;
+	}
+
+	/**
+	 * Owner report 11.12 (quiz 11.12): the price index from multisell lists - only the lists of the GM shop (a list without {@code <npcs>}
+	 * is "for everyone", not the GM shop's), only the lines with exactly one ingredient - adena - and exactly one product (a real item,
+	 * id &gt; 0, not adena, enchant 0): a piece = adena / count rounded up; the cheapest line of an item wins.
+	 */
+	static Map<Integer, Long> gmPriceIndex(Collection<GmList> lists)
+	{
+		final Map<Integer, Long> out = new HashMap<>();
+		for (GmList list : lists)
+		{
+			if ((list == null) || !list.gmShop())
+			{
+				continue;
+			}
+			for (GmEntry e : list.entries())
+			{
+				if ((e.ingredients().size() != 1) || (e.products().size() != 1))
+				{
+					continue;
+				}
+				final GmPart pay = e.ingredients().get(0);
+				final GmPart got = e.products().get(0);
+				if ((pay.id() != ADENA) || (pay.count() < 0) || (got.id() <= 0) || (got.id() == ADENA) || (got.count() <= 0) || (got.enchant() != 0))
+				{
+					continue;
+				}
+				final long unit = (pay.count() + got.count() - 1) / got.count();
+				out.merge(got.id(), unit, Math::min);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Reads the loaded lists of the core (MultisellData keeps them in its private map {@code _entries} - no public listing, so by
+	 * reflection). Prices: the counts as loaded (GeneralConfig.CORRECT_PRICES is already applied by the parser); a tax ingredient is left
+	 * out - it is paid only as the castle tax (applyTaxes, a castle with an owner), the price is the one a player pays without a castle
+	 * tax; useRate is not used by the core at a purchase. No field / an error: one warning, an empty index (no cap - as before).
+	 */
+	private static Map<Integer, Long> buildGmPrices()
+	{
+		synchronized (GM_LOCK)
+		{
+			final long now = System.currentTimeMillis();
+			final Map<Integer, Long> cached = _gmPrices;
+			if ((cached != null) && ((now - _gmPricesAt) <= GM_PRICES_TTL_MS))
+			{
+				return cached;
+			}
+			Map<Integer, Long> index = Map.of();
+			try
+			{
+				final Field f = MultisellData.class.getDeclaredField("_entries");
+				f.setAccessible(true);
+				final Object raw = f.get(MultisellData.getInstance());
+				if (raw instanceof Map<?, ?> map)
+				{
+					final List<GmList> lists = new ArrayList<>();
+					for (Object o : map.values())
+					{
+						if (o instanceof ListContainer list)
+						{
+							lists.add(gmList(list));
+						}
+					}
+					index = gmPriceIndex(lists);
+				}
+				else if (!_gmWarned)
+				{
+					_gmWarned = true;
+					LOGGER.warning("AiMultisell: MultisellData._entries is not a map - no GM shop price cap on the Market.");
+				}
+			}
+			catch (Exception e)
+			{
+				if (!_gmWarned)
+				{
+					_gmWarned = true;
+					LOGGER.warning("AiMultisell: cannot read the GM shop multisells (" + e + ") - no GM shop price cap on the Market.");
+				}
+			}
+			_gmPrices = index;
+			_gmPricesAt = now;
+			return index;
+		}
+	}
+
+	/** A core list as plain records; the lines only for a list of the GM shop. */
+	private static GmList gmList(ListContainer list)
+	{
+		final boolean gmShop = list.isNpcAllowed(AiBrain.GM_SHOP_NPC);
+		final List<GmEntry> entries = new ArrayList<>();
+		if (gmShop)
+		{
+			for (Entry e : list.getEntries())
+			{
+				final List<GmPart> pay = new ArrayList<>();
+				for (Ingredient i : e.getIngredients())
+				{
+					if (!i.isTaxIngredient())
+					{
+						pay.add(new GmPart(i.getItemId(), i.getItemCount(), i.getEnchantLevel()));
+					}
+				}
+				final List<GmPart> got = new ArrayList<>();
+				for (Ingredient p : e.getProducts())
+				{
+					got.add(new GmPart(p.getItemId(), p.getItemCount(), p.getEnchantLevel()));
+				}
+				entries.add(new GmEntry(pay, got));
+			}
+		}
+		return new GmList(list.getListId(), gmShop, entries);
 	}
 
 	/** The list as the NPC shows it to this bot ({@code inventoryOnly} = an "exc_multisell": only what the bot can exchange). */

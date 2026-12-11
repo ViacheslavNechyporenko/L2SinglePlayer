@@ -300,6 +300,28 @@
 
 ## Проверенные API
 Формат: `Класс#метод(параметры) — файл — назначение`. Пути от `java/org/l2jmobius/`. Проверено по коммиту a4c31517.
+- Core 11.12c (ADR-0052). Свип: `Attackable#isSweepActive()` — gameserver/entity/actor/Attackable.java:1242, `#takeSweep()` — :1268,
+  `#isOldCorpse(Player, int, boolean)` — :1288 (игрок читается только при sendMessage), `#checkSpoilOwner(Player, boolean)` — :1308 (споивший или его
+  пати), `#isSpoiled()` — :1615, `#getSpoilerObjectId()` — :1624; `Npc#isDecayed()` — entity/actor/Npc.java:1367;
+  `NpcConfig.CORPSE_CONSUME_SKILL_ALLOWED_TIME_BEFORE_DECAY` — config/NpcConfig.java:55 (NPC.ini: 2000 мс; `SpoiledCorpseExtendTime` 10 с);
+  `PlayerAI#setIntentionMoveTo(ILocational)` — ai/PlayerAI.java:276; `Player#useMagic(Skill, boolean, boolean)` — entity/actor/Player.java:8523 (при
+  `isCastingNow()` кладёт скилл в очередь `setQueuedSkill`); событие смерти раньше наград — entity/actor/Creature.java:2473 против :2487.
+  `AutoPlayTaskManager` (taskmanagers/AutoPlayTaskManager.java): тик 700 мс (:54), пропускает сидящего / кастующего / со скиллом в очереди (:89),
+  мёртвую цель сбрасывает `setTarget(null)` (:132), сам свипает только при Spoil 254 в авто-скиллах (:105). Sweeper 42 — `stats/skills/00000-00099.xml`:
+  CORPSE_MOB, castRange 20, hitTime 500, reuse 500, MP 3, условие `canSweep` (`mechanics/conditions/ConditionPlayerCanSweep.java:42`), эффекты
+  `Sweeper` + `ConsumeBody` (`dist/game/data/scripts/handlers/skill/effects/Sweeper.java`: в пати — `distributeItem`).
+  Предметы в стане: `Creature#isControlBlocked()` — entity/actor/Creature.java:2817, `#isAlikeDead()` — :2859 (у Player — Player.java:3969),
+  `#isParalyzed()` — :2933, `#isSleeping()` — :3023, `#isStunned()` — :3028; условие игрока — network/clientpackets/UseItem.java:120, авто-использования —
+  taskmanagers/AutoUseTaskManager.java:85; обработчики `IItemHandler#onItemUse` стан сами не проверяют. `Item#isStackable()` —
+  entity/item/instance/Item.java:738; стрелы лука в левую руку — entity/itemcontainer/Inventory.java:206–209 (`findArrowForBow` — :1437).
+  ГМ-шоп: `MultisellData.getInstance()` — data/xml/MultisellData.java:467, приватное поле `_entries` (Map<Integer, ListContainer>) — :56 (публичного
+  перечисления нет — рефлексия); `ListContainer#getEntries()` — mechanics/multisell/ListContainer.java:42, `#getListId()` — :47, `#isNpcAllowed(int)` —
+  :97 (список без `<npcs>` — false); `Entry#getProducts()` — mechanics/multisell/Entry.java:67, `#getIngredients()` — :77; `Ingredient#getEnchantLevel()` —
+  mechanics/multisell/Ingredient.java:85, `#getItemId()` — :95, `#getItemCount()` — :105, `#isTaxIngredient()` — :115. Множители bypass `multisell N`
+  ГМ-шопа — **не проверено** (обработчик в исходниках ядра не найден; кнопки `src\datapack\html\merchant\50100-*.htm` — обычный `multisell`).
+  `PlayerClass#name()` / `getPlayerClass(int)` — entity/actor/enums/player/PlayerClass.java:227 (имена вторых профессий: 30 — `ELDER`).
+  Скиллы глада: 1 Triple Slash, 5 Double Sonic Slash, 261 Triple Sonic Slash, 451 Sonic Move, 297 Duelist Spirit, 144 Dual Weapon Mastery —
+  `<using kind="DUAL">`; 6 Sonic Blaster, 7 Sonic Storm, 9 Sonic Buster, 8 Sonic Focus — `DUAL,SWORD,BLUNT` (`WeaponType` без BIGSWORD).
 - Core 11.12b (карта, ADR-0048): `ZoneManager#getAllZones(Class<T>)` — gameserver/managers/ZoneManager.java:526, `ZoneManager.getInstance()` — :907;
   `ZoneType#getId()` — gameserver/entity/zone/ZoneType.java:83, `#getZone()` — :301 (возвращает ZoneForm), `#getName()` — :319;
   `ZoneNPoly#getX()` — gameserver/entity/zone/form/ZoneNPoly.java:176 (int[]), `#getY()` — :181, `#getLowZ()` — :128, `#getHighZ()` — :134;
@@ -839,6 +861,12 @@
 - Орк-мистик (StartingClass/OrcMystic.xml): первые атакующие заклинания (Chill Flame 1100 и др.) — с 7 ур.; до этого бьёт рукой.
 
 ## Журнал решений
+- 2026-12-11 (ночь) — Отчёт владельца, 6 пунктов (ADR-0052, квиз 11.12 ночь). Свип — очередью трупов у споившего до результата (разовый приказ
+  срывался уводом бота, дальностью 20 и чужим убийством); при HP < 40 % с мобом на боте — сначала отбиться. Стрелы — надетая пачка считается
+  в сумке (ядро держит её в левой руке; лучники скупали стрелы на все деньги), излишки оставить. Предметы в стане — один запрет
+  `AiAct.canUseItems` по условию пакета UseItem. Цены — всё из ГМ-шопа бот продаёт за 75–95 % его живой цены (мультиселлы сервера, не KB:
+  «ГМ-шоп каждый наполняет сам»), покупает ≤ 95 %; доля — допущение агента. `//aibot add <профа> [N]`. Глады — без правок (датапак).
+  Крафт (за сутки ни одной вещи) — отдельной задачей. Сборка и харнессы не запускались: сервер работал.
 - 2026-12-11 (вечер, 2) — Лаг-инцидент (ADR-0050). Разбор логов: на одной базе работали два игровых сервера (второй `start_server.bat` без защиты),
   клики по 3 с — в этом окне; там же ядро поймало настоящий перекрёстный дедлок модуля: `AiGoals.tick` (synchronized) бота A через
   `AiSignsDungeon.prepStep → AiBuffs.shopNow → … → freeToSell` зовёт `hasStep()` чужого бота B (тоже synchronized), и симметрично. До второго
@@ -4901,6 +4929,37 @@ ALL OK, 106; `RatesTest` ALL OK, 60; без регрессий — `Core2711fTes
 регрессии 18 из 18 (CraftLabTest 66, CraftChainTest 100, SupplyTest 147, BagRoomTest 78, BagEnchantTest 58, ManaRestTest 82, PetBuffsTest 106, FeudTest 86 и др.);
 `RulesKeepTest` 147; `check_layout.py` 217 проверок, 0 проблем. Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем.
 
+### Core 11.12c — свип до результата, стрелы, предметы в стане, цена ниже ГМ-шопа, `//aibot add` (отчёт владельца и квиз 11.12 ночь, ADR-0052) [~] написано, НЕ скомпилировано (сервер работал), в игре не проверено
+Отчёт владельца, 6 пунктов; разбор по коду и суточному debug.log (36 файлов). Квиз 11.12 (ночь), ответы:
+свип при мобах на боте — «свипать сразу, при HP < 40 % с мобом на боте сначала отбиться»; свип в пати — «тот, кто споил»; излишки стрел —
+«оставить; проверить остальные расходники на ту же ошибку»; стан — «всё, как у игрока»; глады — «оставить как есть»; цены — «Crystal D по 781
+при 650 в ГМ-шопе — бред; продавать дешевле ГМ-шопа, не по фиксированным ценам, а по ГМ-шопу: его каждый наполняет на своём сервере сам»;
+крафт — «отдельной задачей»; команда — «`//aibot add <профа> [N]`».
+- [~] **Свип**: очередь трупов у споившего (`AiBotManager` → `AiBot.onSpoiledCorpse` → `AiHunt` → `AiReflex.onSpoiledCorpse`; убийца — любой:
+  сам, сопартиец, пет, саммон), свой таймер 300 мс вне автоплея, чистое решение `AiReflex.sweepStep` (WAIT / WALK / ORDER / LATER / DROP / DONE),
+  бот сам идёт к трупу, приказ повторяется до 4 раз (пауза 1,2 с), результат — `isSweepActive()`; `sweeping()` держит бота в `AiBot.tick / pump`,
+  `AiHunt.autoPlayTarget`, `AiHunt.focusPress`, `AiReflex.spoilReflex`. Числа: HP 40 % (квиз), 20 с на труп, 1 500 дальности, нет пути — 10 с ходьбы
+  или 2,5 с без сближения (допущения). Лог: `SWEEP queued`, `SWEEP walks to`, `Sweeper on … order n/4`, `SWEEP later`, `SWEPT …`, `SWEEP dropped: …`.
+- [~] **Стрелы**: `AiSocial.bagCounts` считает надетую стакаемую пачку (ядро кладёт стрелы лука в левую руку — `Inventory.java:206–209`).
+  По логу: Halia 883 425 стрел за сутки (155 покупок), 12 лучников по 350–880 тыс., всего ≈ 6,9 млн; у остальных расходников 1–5 покупок на бота.
+- [~] **Стан**: `AiAct.canUseItems` (условие `UseItem.java:120`) перед каждым прямым `onItemUse` (AiAct.useItem, AiCombat.drinkCp, AiRaid.drinkMana
+  и свиток реса, AiRevive, AiSiegeWar, AiManor.use, AiBot.useRecoveryScrolls) и перед `AiBot.startEscape` (SoE / `/unstuck`).
+- [~] **Цена ниже ГМ-шопа**: `AiMultisell.gmPrice` — живой индекс из загруженных мультиселлов NPC 50100 (рефлексия на `MultisellData._entries`,
+  кэш 5 мин, сброс `//aibot reload`); потолок `AiBazaar.gmCap / underGm / gmCapped / gmWorth`: продавец 75–95 % по жадности, покупатель ≤ 95 %,
+  бартер ≤ цены ГМ-шопа; точки — `AiBazaarBot` (лоты, обмены, покупки, WTB), `AiBrain.askPrice / maxBuyPrice`, `AiMarket.haggle`,
+  `AiSocial.openSellStore`; пометка лога `(GM cap N)`.
+- [~] **Команда**: `//aibot add <профа> [N]` (`AiCareer.rosterClass / rosterName / rosterText`, `AiBotManager.addOfClass`), `//aibot classes` — и вторые
+  профессии, `//aibot` — все команды четырьмя строками; `docs\aibot_guide.md`.
+- [x] **Глады** — правок нет: по датапаку Sonic Blaster / Storm / Buster / Focus — `DUAL,SWORD,BLUNT`, Triple Slash / Double и Triple Sonic Slash /
+  Sonic Move / Duelist Spirit — только `DUAL` (ядро без дуалов не даёт); Claymore и Berserker Blade — запасные в таблице шмота владельца.
+- [ ] **Крафт и цены крафта — отдельная задача** (квиз): за сутки `CRAFT SUCCESS` только материалы и заряды (Leather 202, Cokes 146, Braided Hemp
+  139, …), ни одной вещи; цели (Adamantite Ring, Phoenix Ring, Stockings of Zubei) стоят: «Recipe … (no merchant sells it)», сотни материалов;
+  боты отдают рецепты бижи довеском в обменах («+ Recipe: Adamantite Ring (70%)»). Начать с разбора лога аналитиком, затем квиз по цифрам.
+- [ ] Проверки: компиляция, `tools\sweep_test\run.ps1`, `tools\gm_price_test\run.ps1`, `tools\add_cmd_test\run.ps1`, регресс
+  (press, feud, companion, supply, walk, goals_lock), ревью инвариантов — все НЕ ОЦЕНЕНО: сервер работал. Запуск: НЕ ПРОВЕРЕНО — за владельцем.
+Найдено по ходу, не сделано: покупки у NPC бот считает по ценам KB (`AiData.Gear#gmPrice`, `AiBrain.gmBotPrice`) — при правке цен ГМ-шопа владельцем
+сервера план разойдётся с живой ценой; `AiShots` (заряды игроку) и `AiTrip._salePrice` потолком ГМ-шопа не закрыты; `AiReflex.java` 1 079 строк.
+
 ## Макетник панелей (2026-12-09, ADR-0035, ARCHITECTURE 18zzg)
 
 Квиз 09.12: (1) где живёт — **локально, сохраняет в проект** (`tools\panel_editor`, `start.bat`, `127.0.0.1:8790`); (2) страницы Alt+B —
@@ -5181,6 +5240,17 @@ FINISHED` (10.12, 09:29; в jar 589 классов модуля; `npc_aliases.js
 **Дальше по плану (у каждого этапа свой квиз):** проверка в игре правок 10.12 и этапа 3 → память планов.
 
 ## Следующая сессия
+0000. **Core 11.12c (ADR-0052) — проверки и сборка; затем крафт.** Код написан 11.12 ночью при работающем сервере: НЕ скомпилирован, харнессы не
+   запускались. Порядок: остановить сервер → `tools\add_cmd_test\run.ps1` (он же компилирует модуль), `tools\sweep_test\run.ps1`,
+   `tools\gm_price_test\run.ps1`, регресс `press_test`, `feud_test`, `companion_test`, `supply_test`, `walk_test`, `goals_lock_test`,
+   ревью инвариантов диффа → ветка `fix/*` от свежего `dev` (дерево сейчас на `feature/routes-walk-map`, правки не закоммичены), PR →
+   `setup\09_build_bots.bat` → `start_server.bat`. В игре: `SWEPT …` в debug.log и причины `SWEEP dropped: …` (счётчики: сколько споенных убийств
+   обобрано); лучник в пати идёт к трупу и возвращается к лидеру; лучники не ездят за стрелами каждые 2–3 мин; в стане бот не пьёт банки;
+   Crystal D и прочее из ГМ-шопа на Рынке дешевле ГМ-шопа, `(GM cap N)` в логе; смена цены в мультиселле ГМ-шопа → `//reload multisell` +
+   `//aibot reload` → новые лоты от новой цены; `//aibot add hawkeye 3`, `//aibot classes`, `//aibot`. Подтвердить у владельца допущения
+   ADR-0052 (доля 75–95 %; свип ждёт при любом бое AiCombat). Затем **задача «Крафт»** (квиз 11.12: отдельно): разбор суточного лога аналитиком
+   (цели и чего им не хватает, рецепты бижи — откуда берутся и куда уходят, цены материалов против дохода бота), квиз по цифрам. Долги: покупки
+   у NPC по ценам KB против живого ГМ-шопа; `AiShots` и `AiTrip._salePrice` без потолка ГМ-шопа; `AiReflex.java` 1 079 строк — делить.
 000. **Границы зон на карте + NPC-входы — сборка и проверка; очередь улучшений** (ADR-0045/0046/0047/0048/0049). Сделано и УЖЕ У ВЛАДЕЛЬЦА:
    граф установлен, `-Prune` прогнан (откаты: `backup\routes_20261211\`, `tools\reach_test\run_prune_undo.ps1`), ходьба + карта этапа 1 собраны
    владельцем 11.12 днём (гейты: walk 112, press 69, feud 119, companion 756) — проверка в игре по списку ниже ещё ЗА НИМ. НОВОЕ, на сервер НЕ
