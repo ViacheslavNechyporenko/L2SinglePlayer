@@ -137,7 +137,8 @@
 	const KIND_RU = { town: 'город (гейткипер)', arrival: 'прилёт телепорта', spot: 'точка охоты', edit: 'узел из правки', grid: 'узел сетки', quest: 'точка квеста' };
 	const EDIT_RU = { road: 'Новая дорога', block: 'Закрыта дорога', reshape: 'Перерисована дорога' };
 	const LAYERS = [
-		{ id: 'labels', name: 'Подписи (города, подземелья, зоны)', on: true },
+		{ id: 'labels', name: 'Подписи (города, подземелья)', on: true },
+		{ id: 'mobs', name: 'Мобы зон охоты (подписи)', on: true },
 		{ id: 'regions', name: 'Области (контуры мира)', on: true },
 		{ id: 'peace', name: 'Мирные зоны', on: true },
 		{ id: 'roads', name: 'Граф дорог: рёбра', on: false },
@@ -200,6 +201,16 @@
 		// 11.12 (owner quiz 11.12b): the area names live inside the area layer - they go with its checkbox, drawLabels places them.
 		G.regionNames = L.layerGroup();
 		G.regions.addLayer(G.regionNames);
+		// 11.12 (owner quiz 11.12, evening): the hunting zone names are a layer of their own; the area under the mouse is filled
+		// inside the area layer (G.hover is the hunting zone outline).
+		G.mobLabels = L.layerGroup();
+		G.mobs.addLayer(G.mobLabels);
+		G.regionHover = L.layerGroup();
+		G.regions.addLayer(G.regionHover);
+		REGION_HOVER.tip = document.createElement('div');
+		REGION_HOVER.tip.className = 'region-hover-name';
+		REGION_HOVER.tip.style.display = 'none';
+		map.getContainer().appendChild(REGION_HOVER.tip);
 		G.hover = L.layerGroup().addTo(map);
 		G.sel = L.layerGroup().addTo(map);
 		G.plan = L.layerGroup().addTo(map);
@@ -221,9 +232,13 @@
 			const p = toXY(ev.latlng);
 			const z = zoneAt(p[0], p[1]);
 			hoverZone(z);
+			hoverRegion(ev);
 			$('#coords').textContent = 'x ' + p[0] + '   y ' + p[1] + '   масштаб ' + map.getZoom() + (z ? '   зона: ' + zoneShort(z) + ' #' + z.id : '');
 		});
-		map.on('mouseout', () => hoverZone(null));
+		map.on('mouseout', () => {
+			hoverZone(null);
+			regionHoverOff();
+		});
 		map.on('click', (ev) => mapClick(ev.latlng));
 		map.on('dragstart', () => {
 			if (!S.follow) return;
@@ -251,6 +266,7 @@
 			}
 		}
 		if (changed) restack();
+		if (!map.hasLayer(G.regions)) regionHoverOff(); // the area layer is off: no fill, no name at the mouse
 	}
 
 	/** Everything that depends on the view: the graph edges (asked by the box), the nodes and the labels in it. */
@@ -632,10 +648,13 @@
 		if (!map) return;
 		G.labels.clearLayers();
 		G.regionNames.clearLayers();
+		G.mobLabels.clearLayers();
 		const names = map.hasLayer(G.labels);
+		const mobs = map.hasLayer(G.mobs); // 11.12 (owner quiz 11.12, evening): the hunting zone names go with their own layer
 		const areas = map.hasLayer(G.regions); // 11.12b: the area names share the overlap test, but go with the area layer
 		if (!names) setCount('labels', '');
-		if (!names && !areas) return;
+		if (!mobs) setCount('mobs', '');
+		if (!names && !mobs && !areas) return;
 		const zoom = map.getZoom();
 		const cand = [];
 		const area = (a) => ({ cls: a.size >= 3 ? 'lbl-region big' : 'lbl-region', text: a.name, x: a.x, y: a.y, color: a.text, group: G.regionNames });
@@ -644,13 +663,14 @@
 			for (const d of S.labels.dungeons) cand.push({ cls: 'dng', text: d.name + ' · ' + d.min + '–' + d.max, x: d.x, y: d.y });
 		}
 		if (areas) for (const a of S.regions) if (a.size > 1) cand.push(area(a));
-		if (names && zoom >= LABEL_ZOOM.zone) {
-			for (const z of [...S.zones].sort((a, b) => b.r - a.r)) cand.push({ cls: 'zone', text: zoneShort(z) + ' · ' + z.min + '–' + z.max, x: z.x, y: z.y, color: zoneColor(z.id) });
+		if (mobs && zoom >= LABEL_ZOOM.zone) {
+			for (const z of [...S.zones].sort((a, b) => b.r - a.r)) cand.push({ cls: 'zone', text: zoneShort(z) + ' · ' + z.min + '–' + z.max, x: z.x, y: z.y, color: zoneColor(z.id), group: G.mobLabels });
 		}
 		if (areas && zoom >= LABEL_ZOOM.region) for (const a of S.regions) if (a.size === 1) cand.push(area(a));
 		const size = map.getSize();
 		const placed = [];
 		let shown = 0;
+		let mobsShown = 0;
 		for (const c of cand) {
 			const p = map.latLngToContainerPoint(ll(c.x, c.y));
 			const [perChar, height, dy] = LABEL_FONT[c.cls];
@@ -660,10 +680,12 @@
 			if (placed.some((q) => r[0] < q[2] + 4 && r[2] + 4 > q[0] && r[1] < q[3] + 2 && r[3] + 2 > q[1])) continue;
 			placed.push(r);
 			if (!c.group) shown++;
+			else if (c.group === G.mobLabels) mobsShown++;
 			const span = h('span', { style: c.color ? 'color:' + c.color : null }, c.text);
 			(c.group || G.labels).addLayer(L.marker(ll(c.x, c.y), { pane: 'p-labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'mlbl ' + c.cls, html: span, iconSize: null }) }));
 		}
 		if (names) setCount('labels', shown + ' из ' + cand.filter((c) => !c.group).length);
+		if (mobs) setCount('mobs', mobsShown);
 	}
 
 	// ------------------------------------------------------------------ world areas and peace zones (11.12, owner quiz 11.12b)
@@ -682,6 +704,10 @@
 	const REGION_TILE_X0 = 20;
 	const REGION_TILE_Y0 = 18;
 	S.regions = []; // one per area: { name, size (squares), x, y (label point), text (label colour) }
+	// 11.12 (owner quiz 11.12, evening): the areas under the mouse - "tx,ty" of a square -> [{ name, hue, cells }], a square may hold
+	// several areas; the fill and the name at the mouse are built again only when the mouse goes to another square.
+	const REGION_TILES = new Map();
+	const REGION_HOVER = { key: null, tip: null };
 	let regionsAsked = false;
 	let peaceAsked = false;
 
@@ -777,11 +803,20 @@
 		}
 		G.regions.clearLayers();
 		G.regions.addLayer(G.regionNames);
+		G.regions.addLayer(G.regionHover);
 		S.regions = [];
+		REGION_TILES.clear();
+		regionHoverOff();
 		for (const a of regionAreas(data && Array.isArray(data.regions) ? data.regions : [])) {
 			const hue = nameHue(a.name);
 			const rings = regionRings(a.cells).map((r) => r.map(regionCorner));
 			if (!rings.length) continue;
+			const entry = { name: a.name, hue, cells: a.cells };
+			for (const c of a.cells) {
+				const k = c[0] + ',' + c[1];
+				if (!REGION_TILES.has(k)) REGION_TILES.set(k, []);
+				REGION_TILES.get(k).push(entry);
+			}
 			G.regions.addLayer(L.polygon(rings, { renderer: R.under, color: 'hsl(' + hue + ', 55%, 45%)', weight: 1.5, opacity: 0.75, fill: false, interactive: false }));
 			// The label: the middle of the area's squares; if that falls outside the area (an L-shaped one), the centre of its nearest square.
 			let lx = 0;
@@ -803,6 +838,47 @@
 		S.regions.sort((a, b) => b.size - a.size); // the bigger areas get their names placed first
 		setCount('regions', S.regions.length);
 		drawLabels();
+	}
+
+	/**
+	 * The areas under the mouse: their squares lightly filled in the colour of their outline, their names next to the mouse. Only
+	 * with the area layer on; the same square as the last move - only the name follows the mouse.
+	 */
+	function hoverRegion(ev) {
+		if (!map || !REGION_HOVER.tip || !map.hasLayer(G.regions)) {
+			regionHoverOff();
+			return;
+		}
+		const x = ev.latlng.lng;
+		const y = -ev.latlng.lat; // ll(x, y) is latLng(-y, x)
+		const key = Math.floor(x / REGION_SPAN) + REGION_TILE_X0 + ',' + (Math.floor(y / REGION_SPAN) + REGION_TILE_Y0);
+		const tip = REGION_HOVER.tip;
+		if (key !== REGION_HOVER.key) {
+			REGION_HOVER.key = key;
+			G.regionHover.clearLayers();
+			const here = REGION_TILES.get(key) || [];
+			for (const a of here) {
+				const fillColor = 'hsl(' + a.hue + ', 55%, 45%)';
+				for (const c of a.cells) {
+					const r = L.rectangle([regionCorner(c), regionCorner([c[0] + 1, c[1] + 1])], { renderer: R.under, stroke: false, fillColor, fillOpacity: 0.12, interactive: false });
+					G.regionHover.addLayer(r);
+					r.bringToBack(); // under the outlines, the peace zones and the hunting zone circles of the same canvas
+				}
+			}
+			tip.textContent = here.map((a) => a.name).join(' · ');
+			tip.style.display = here.length ? '' : 'none';
+		}
+		if (tip.style.display !== 'none') {
+			tip.style.left = ev.containerPoint.x + 14 + 'px';
+			tip.style.top = ev.containerPoint.y + 14 + 'px';
+		}
+	}
+
+	/** No area under the mouse: the fill is taken off, the name hidden; the next move builds them again. */
+	function regionHoverOff() {
+		REGION_HOVER.key = null;
+		if (G.regionHover) G.regionHover.clearLayers();
+		if (REGION_HOVER.tip) REGION_HOVER.tip.style.display = 'none';
 	}
 
 	async function loadPeace() {

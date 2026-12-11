@@ -553,6 +553,10 @@
 - Проверка человечной ходьбы без игры (11.12, ADR-0046): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\walk_test\run.ps1` — срезание
   углов (`AiMove.cutAhead`), свои полосы (`laneSlot`/`laneShift`), веер follow (`AiMove.fanOffset`/`fanPoint`; водитель — `AiHunt.followLeader`), шаг из толпы (`AiMove.sideStep`) на настоящей
   геодате (регион 22_22). 11.12: WALK TEST ALL OK, 72. После правок AiMove / AiHunt / AiGroup гонять также press_test, feud_test, companion_test.
+- Проверка чтения целей без замка (11.12, ADR-0050): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\goals_lock_test\run.ps1` — сам собирает модуль
+  JDK 27; крест двух мониторов (дедлок 11.12: `hasStep` чужого бота из-под своего монитора целей), чтения для чужого бота (`hasStep` / `stepPlayer` / `getMode` /
+  `getModePlayer` / `isOnTrip`) не `synchronized` (рефлексия), гонка замены плана под лок-фри читателем. 11.12: GOALS LOCK TEST ALL OK, 38. Гонять после правок
+  `AiGoals`; новый межботовый читатель целей обязан остаться лок-фри (`_current` volatile, `_plan` — ConcurrentLinkedDeque, запись — под монитором).
 - Макетник панелей (09.12, ADR-0035, ARCHITECTURE 18zzg): владелец показывает, как переделать панели ГМа и Alt+B, в `tools\panel_editor`
   (`start.bat`, `http://127.0.0.1:8790/`, порт занят макетником). «Смотри макет» = прочитать `tools\panel_editor\work\summary.txt`, затем нужные
   страницы в `work\panels.json` и картинки `work\refs\`. Образцы страниц, которые строит код, — `samples\altb\**`: после правки страницы в
