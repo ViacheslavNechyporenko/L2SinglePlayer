@@ -818,6 +818,7 @@ public class AiBot
 			if ((p != null) && AiSignsDungeon.riftTick(this, p))
 			{
 				// Core 06.12 (owner quiz 06.12): out of the Dimensional Rift - TEMPORARY until the rift is implemented.
+				// 11.12 (ADR-0049): keep this call even then - riftTick's first line watches the dungeon guests and loads the class.
 				// Owner 10.12: above the fight - rift rooms respawn aggressive monsters, a bot fighting them never reached this.
 				_wdSince = 0;
 				return;

@@ -19,6 +19,7 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
@@ -1061,11 +1062,18 @@ final class AiHunt
 	 * member the leader's target; the bot's own tick is every 3 s, so after a kill the core walked to the next monster with the pack still
 	 * on the bot - user 04.12): while monsters press the bot or its party, one of them ({@link #pressTarget}). A player picked (PvP) and
 	 * the holder of a cursed weapon keep the core's choice.
+	 * 11.12 (walk quiz: the core's AssistLeader off, the module follows): a party member takes its leader's target instead of the core's
+	 * nearest monster ({@link #assistPick}).
 	 * @return the target the autoplay takes
 	 */
-	Creature autoPlayTarget(Player me, Creature picked)
+	Creature autoPlayTarget(Player me, Creature core)
 	{
-		if ((me == null) || me.isDead() || me.isCursedWeaponEquipped() || ((picked != null) && !picked.isMonster()))
+		if ((me == null) || me.isDead() || me.isCursedWeaponEquipped())
+		{
+			return core;
+		}
+		final Creature picked = assistPick(me, core);
+		if ((picked != null) && !picked.isMonster())
 		{
 			return picked;
 		}
@@ -1086,6 +1094,172 @@ final class AiHunt
 			dbg("COMBAT", "PRESS: the autoplay picked " + (picked == null ? "none" : AiBot.describeObject(me, picked)) + " - takes " + AiBot.describeObject(me, best) + " on " + AiBot.victimName(best) + " (" + press.size() + " on me / the party)");
 		}
 		return best;
+	}
+
+	// ---------------------------------------------------------------- 11.12 (walk quiz): the party follows its leader - the module, not the core
+
+	/**
+	 * Game units: a party member assists its leader within this (3D) - the core's AssistLeader range, read from the core's config as the
+	 * core reads it (AutoPlayTaskManager "leader.calculateDistance3D(player) < (PlayerConfig.ALT_PARTY_RANGE * 2)", PlayerConfig
+	 * AltPartyRange, default 1500).
+	 */
+	static int assistRange()
+	{
+		return PlayerConfig.ALT_PARTY_RANGE * 2;
+	}
+
+	/**
+	 * 11.12 (walk quiz: AssistLeader = False, the module's follow replaces the core's): the autoplay's target of a party member as the core's
+	 * assist picked it - its leader's target (a monster, or a player not of the party) while within {@link #assistRange} of him, else none (no
+	 * monster of its own: the fan follow walks it, {@link #followLeader}); the leader itself, no party, a dead leader - the core's choice.
+	 */
+	static Creature assistPick(Player me, Creature core)
+	{
+		final org.l2jmobius.gameserver.entity.groups.Party party = me.getParty(); // Once: the party may break up meanwhile (another thread).
+		final Player leader = party == null ? null : party.getLeader();
+		if ((leader == null) || (leader == me) || leader.isDead())
+		{
+			return core;
+		}
+		if (leader.calculateDistance3D(me) >= assistRange())
+		{
+			return null;
+		}
+		final WorldObject target = leader.getTarget();
+		if ((target instanceof Creature c) && (target.isAttackable() || (target.isPlayable() && !party.containsPlayer(target.asPlayer()))))
+		{
+			return c;
+		}
+		return null;
+	}
+
+	/** {x, y, z, arrive} of the member's fan spot behind its leader, {@code null} - none yet. */
+	private int[] _fanSpot;
+	/** Where the leader stood when the spot was taken. */
+	private int _fanAx;
+	private int _fanAy;
+	/** Walking to the spot (until ARRIVED / BLOCKED): the hysteresis of {@link AiMove#fanWalk}. */
+	private boolean _fanWalking;
+
+	/**
+	 * 11.12 (walk quiz: "the party in a fan behind the leader, not in each other"; the core's AssistLeader off): a party member out of a fight
+	 * keeps its place of the fan behind the leader ({@link AiMove#fanPoint}: its slot = its number among the members, the leader left out) -
+	 * a new spot only when the leader went {@value AiMove#FAN_REPOINT}+ ({@link AiMove#fanRepoint}), a walk only when it is
+	 * {@value AiMove#FAN_SLACK}+ off it ({@link AiMove#fanWalk}): no order every tick. The walk is AiMove's, with AiGoals' words "идёт за
+	 * игроком" (one owner of the walk for AiIntent). In a fight - its own, the leader's or a monster on the party - and while resting,
+	 * pulling, casting or sitting the follow stays out ({@code false}): AiGoals / AiTactics / the autoplay drive the bot.
+	 * 11.12 (review): farther than {@value AiGroup#NEAR_LEADER} from him (the leader ran on, the member was left behind) - out of a fight it
+	 * catches up ({@link #catchUp}; was: the follow stopped there while the assist works to {@link #assistRange} - a member stood still with
+	 * a leader without a target); the fan spot is taken again within {@value AiGroup#NEAR_LEADER}.
+	 * @return {@code true} while walking to its spot or catching up (the caller does nothing else this tick)
+	 */
+	boolean followLeader(Player me, Player leader)
+	{
+		final org.l2jmobius.gameserver.entity.groups.Party party = me == null ? null : me.getParty(); // Once: the party may break up meanwhile.
+		if ((party == null) || (leader == null) || (leader == me) || me.isDead() || leader.isDead() || (me.getInstanceId() != leader.getInstanceId()))
+		{
+			dropFan();
+			return false;
+		}
+		final boolean far = me.calculateDistance3D(leader) > AiGroup.NEAR_LEADER;
+		if (far)
+		{
+			dropFan(); // The fan spot is taken afresh once within NEAR_LEADER again.
+		}
+		if (me.isInCombat() || leader.isInCombat() || me.isSitting() || me.isCastingNow() || me.isAttackingNow() || me.isMovementDisabled() || (me.getAI().getIntention() == Intention.ATTACK) || (me.getAI().getIntention() == Intention.CAST) || _bot.getGoals().isAssistResting() || AiPull.active(_bot) || (_bot.findThreat(leader) != null) || !pressing(me).isEmpty())
+		{
+			_fanWalking = false; // A fight / a rest: the follow starts afresh after it.
+			return false;
+		}
+		if (far)
+		{
+			return catchUp(leader);
+		}
+		final int lx = leader.getX();
+		final int ly = leader.getY();
+		final int lz = leader.getZ();
+		int[] spot = _fanSpot;
+		final int dx = lx - _fanAx;
+		final int dy = ly - _fanAy;
+		if (AiMove.fanRepoint(spot != null, spot == null ? 0 : Math.hypot(dx, dy), spot == null ? 0 : Math.hypot(spot[0] - lx, spot[1] - ly)))
+		{
+			final int slot = fanSlot(party, me, leader);
+			final double course = AiMove.fanCourse(leader.getHeading(), spot == null ? 0 : dx, spot == null ? 0 : dy);
+			spot = AiMove.fanPoint(lx, ly, lz, course, slot, leader.getInstanceId());
+			_fanSpot = spot;
+			_fanAx = lx;
+			_fanAy = ly;
+			if (dbg())
+			{
+				dbg("MOVE", "FAN behind " + leader.getName() + ": place " + (slot + 1) + (spot[3] == AiMove.FAN_ARRIVE ? " at " + spot[0] + "," + spot[1] : " - no straight way there, near him") + ", " + (int) Math.hypot(me.getX() - spot[0], me.getY() - spot[1]) + " away");
+			}
+		}
+		final double toSpot = Math.hypot(me.getX() - spot[0], me.getY() - spot[1]);
+		if (!_fanWalking && AiMove.fanWalk(toSpot, spot[3], me.calculateDistance2D(leader)))
+		{
+			_fanWalking = true;
+		}
+		if (!_fanWalking)
+		{
+			return false;
+		}
+		final AiMove.Result r = _bot.go(spot[0], spot[1], spot[2], spot[3], "идёт за игроком " + leader.getName());
+		if (r == AiMove.Result.MOVING)
+		{
+			return true;
+		}
+		_fanWalking = false;
+		if (r == AiMove.Result.BLOCKED)
+		{
+			_fanSpot = null; // Taken afresh next time (the leader may stand elsewhere by then).
+		}
+		return false;
+	}
+
+	/**
+	 * Game units (2D, AiMove's arrive): the catch-up walk to a leader farther than {@value AiGroup#NEAR_LEADER} ends within this of him - well
+	 * inside NEAR_LEADER (3D), so the fan follow takes the member over first; ARRIVED here only with him a floor above / below.
+	 */
+	static final int CATCH_UP_ARRIVE = AiGroup.NEAR_LEADER / 2;
+
+	/**
+	 * 11.12 (review): the member walks to its leader with no upper limit on the distance (AiMove plans the way: AiPath, the road graph - as
+	 * the core's FOLLOW went), with the fan's words "идёт за игроком" (one owner of the walk for AiIntent).
+	 * @return {@code true} while walking (BLOCKED included - tried again next tick, as the core's FOLLOW), {@code false} - arrived
+	 */
+	private boolean catchUp(Player leader)
+	{
+		final AiMove.Result r = _bot.go(leader.getX(), leader.getY(), leader.getZ(), CATCH_UP_ARRIVE, "идёт за игроком " + leader.getName());
+		if (dbg() && (r != AiMove.Result.MOVING))
+		{
+			dbg("MOVE", "FAN: catching up with " + leader.getName() + " - " + r);
+		}
+		return r != AiMove.Result.ARRIVED;
+	}
+
+	/** 11.12: the follow is off (no party, no leader, far away): the next one starts with a new spot. */
+	private void dropFan()
+	{
+		_fanSpot = null;
+		_fanWalking = false;
+	}
+
+	/** 11.12: the member's number in the party, the leader left out (the party's own order - stable while nobody joins or leaves). */
+	private static int fanSlot(org.l2jmobius.gameserver.entity.groups.Party party, Player me, Player leader)
+	{
+		int slot = 0;
+		for (Player m : party.getMembers())
+		{
+			if (m == me)
+			{
+				return slot;
+			}
+			if (m != leader)
+			{
+				slot++;
+			}
+		}
+		return slot;
 	}
 
 	/** Core 04.12: the pets watched for attackers this close to the bot. */
@@ -1272,7 +1446,8 @@ final class AiHunt
 
 	/**
 	 * Enables the built-in autoplay + auto use: attack monsters (not raids) in short range, use known damage skills,
-	 * pick up drops, do not steal other players' mobs. In a party the autoplay assists the party leader (AssistLeader = True).
+	 * pick up drops, do not steal other players' mobs. In a party the autoplay takes the leader's target (11.12: the module's
+	 * {@link #assistPick} through core hook H17 - the core's AssistLeader is off) and the member follows him ({@link #followLeader}).
 	 */
 	void startHunting()
 	{
@@ -1501,11 +1676,12 @@ final class AiHunt
 			}
 			// In a party the autoplay assists the leader; no own zone logic (R4-fix U7: unless the party helps with the bot's quest).
 			// Phase 2: the leader of a party the bots made hunts with its own zone logic (the members assist it, AiGroup).
-			if (player.isInParty() && !_bot.getQuest().isPartyQuest() && !_bot.getGroup().leadsHunt())
+			final org.l2jmobius.gameserver.entity.groups.Party huntParty = player.getParty(); // Once: the party may break up meanwhile (another thread).
+			if ((huntParty != null) && !_bot.getQuest().isPartyQuest() && !_bot.getGroup().leadsHunt())
 			{
 				if (dbg() && !player.isAutoPlaying())
 				{
-					dbg("HUNT", "in a party: autoplay assists the leader " + AiBot.describeObject(player, player.getParty().getLeader()));
+					dbg("HUNT", "in a party: autoplay assists the leader " + AiBot.describeObject(player, huntParty.getLeader()));
 				}
 				// Core 07.12b (user quiz 07.12): a mystic out of mana in somebody's party (a living player's too) sits and regenerates like on
 				// its own hunt - without this it stood with a target and neither cast nor hit (no hand for the mystics). A monster it must
@@ -1516,8 +1692,12 @@ final class AiHunt
 					return;
 				}
 				setHunting(true);
-				focusAttacker(player); // Core 04.12b: the monsters on it and its mates first (the leader's target if it is one of them).
 				_idleTicks = 0;
+				if (followLeader(player, huntParty.getLeader()))
+				{
+					return; // 11.12 (walk quiz): out of a fight - its place of the fan behind the leader (the core's AssistLeader is off).
+				}
+				focusAttacker(player); // Core 04.12b: the monsters on it and its mates first (the leader's target if it is one of them).
 				return;
 			}
 

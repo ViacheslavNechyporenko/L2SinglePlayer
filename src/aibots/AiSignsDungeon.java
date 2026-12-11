@@ -113,8 +113,198 @@ final class AiSignsDungeon
 
 	private static final Map<String, RiftStay> RIFTS = new ConcurrentHashMap<>();
 
+	/** 11.12 (owner quiz 11.12c): the guide's window of a guest is clicked again after this long without an answer (ms). */
+	private static final long GUEST_CLICK_STALE_MS = 60_000L;
+	/** 11.12: the guide is talked to from this close (game units, 3D; as AiSigns' stops). */
+	private static final int GUEST_TALK_DISTANCE = 180;
+
+	/**
+	 * 11.12 (owner quiz 11.12c): a guest - a bot let in by a journey's ENTER leg (a quest step, an errand inside a dungeon), no outing and
+	 * no hunt of the zone; {@code inside} once the guide moved it in (the watch of {@link #guestWatch} then), else at the guide's window.
+	 */
+	private static final class Guest
+	{
+		AiSignsRules.Dungeon dungeon;
+		boolean inside;
+		long since;
+		long clickedAt;
+		int clicks;
+		long endLogged;
+	}
+
+	private static final Map<String, Guest> GUESTS = new ConcurrentHashMap<>();
+
+	static
+	{
+		// 11.12 (owner quiz 11.12c): the journey planner's dungeon entrances - who may enter now (the guides' own check) and the guide's
+		// window for an ENTER leg. Plugged at the class load: the first bot tick calls riftTick (AiBot's brain tick).
+		AiJourney.registerCond(AiJourney.COND_SEVEN_SIGNS, (player, link) -> (player == null) || AiSignsRules.canEnter(player, link.npc() == AiSignsRules.NECRO_GUIDE));
+		AiJourney.plugDoorman(AiSignsDungeon::guestEnter);
+	}
+
 	private AiSignsDungeon()
 	{
+	}
+
+	/** 11.12: the dungeon an entrance leads into - its spot inside and the guide of its kind, or {@code null}. */
+	static AiSignsRules.Dungeon dungeonOf(AiJourney.Link link)
+	{
+		for (AiSignsRules.Dungeon d : AiSignsRules.DUNGEONS)
+		{
+			if ((Math.hypot(link.tx() - d.x(), link.ty() - d.y()) <= AiJourney.LINK_MATCH) && (link.npc() == (d.necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE)))
+			{
+				return d;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12c): the doorman of AiJourney's ENTER legs - the bot stands at the guide (the journey walked it there): the
+	 * guide's window as AiSigns' window stops (click, wait for the window, the dungeon's button as {@link #enter} presses it); inside -
+	 * a guest ({@link #guestWatch}), no outing.
+	 */
+	private static AiJourney.EnterStep guestEnter(AiBot bot, Player me, Npc npc, AiJourney.Link link, String why)
+	{
+		final AiSignsRules.Dungeon d = dungeonOf(link);
+		if (d == null)
+		{
+			return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не водит в «" + link.label() + "»");
+		}
+		final String closed = AiSignsRules.whyNot(me, d.necro());
+		if (closed != null)
+		{
+			return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не пускает в " + d.name() + ": " + closed);
+		}
+		final String key = bot.getName().toLowerCase();
+		final long now = System.currentTimeMillis();
+		final Guest g = GUESTS.computeIfAbsent(key, k -> new Guest());
+		if ((g.dungeon != d) || g.inside || ((g.clickedAt > 0) && ((now - g.clickedAt) > GUEST_CLICK_STALE_MS)))
+		{
+			g.dungeon = d;
+			g.inside = false;
+			g.clickedAt = 0;
+			g.clicks = 0;
+		}
+		if (me.calculateDistance3D(npc) > GUEST_TALK_DISTANCE)
+		{
+			// The journey stops ~170 from the NPC (AiJourney.INTERACT): the last steps as AiSigns' stops (TALK_DISTANCE 180, to 120).
+			g.clickedAt = 0;
+			g.clicks = 0;
+			if (bot.getMove().goNpc(npc, GUEST_TALK_DISTANCE - 60, "идёт к " + npc.getName() + " - войти в " + d.name()) == AiMove.Result.BLOCKED)
+			{
+				GUESTS.remove(key);
+				return new AiJourney.EnterStep(AiJourney.Step.FAILED, "не смог подойти к " + npc.getName());
+			}
+			return new AiJourney.EnterStep(AiJourney.Step.MOVING, "");
+		}
+		me.stopMove(null);
+		// The window comes async (hook H5, the script's first-talk) - wait for it on the next ticks, like AiSigns' window stops.
+		final AiAct.Dialog dialog = g.clickedAt > 0 ? AiAct.dialogSince(bot, g.clickedAt) : null;
+		final boolean windowHere = (dialog != null) && (dialog.npcObjectId() == npc.getObjectId());
+		switch (AiSigns.windowStep(now, g.clickedAt, g.clicks, windowHere))
+		{
+			case CLICK:
+			{
+				AiAct.closeDialog(bot); // An old window is not the answer to this click.
+				g.clickedAt = System.currentTimeMillis(); // Before the click: the window may come in the same millisecond.
+				g.clicks++;
+				final String refused = AiAct.click(bot, npc);
+				if (refused != null)
+				{
+					GUESTS.remove(key);
+					return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не отвечает: " + refused);
+				}
+				return new AiJourney.EnterStep(AiJourney.Step.MOVING, "");
+			}
+			case WAIT:
+			{
+				return new AiJourney.EnterStep(AiJourney.Step.MOVING, "");
+			}
+			case ACT:
+			{
+				final String result = AiAct.choose(bot, d.name() + " (Lv " + d.minLevel() + "-" + d.maxLevel() + ")");
+				AiAct.closeDialog(bot); // The window stop engine closes it after the act (AiSigns.jobTick) - there is no engine here.
+				if (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > 1500)
+				{
+					GUESTS.remove(key);
+					return new AiJourney.EnterStep(AiJourney.Step.FAILED, "не попал в " + d.name() + ": " + result);
+				}
+				g.inside = true;
+				g.since = System.currentTimeMillis();
+				g.clickedAt = 0;
+				g.clicks = 0;
+				LOGGER.info("AiSigns: " + bot.getName() + " (Lv " + me.getLevel() + ") entered " + d.name() + " as a guest (" + why + ").");
+				if (dbg(bot))
+				{
+					dbg(bot, "GUEST ENTER " + d.name() + " at " + AiBot.pos(me) + " (" + why + ")");
+				}
+				return new AiJourney.EnterStep(AiJourney.Step.TELEPORTED, "гид перенёс меня в " + d.name());
+			}
+			default: // FAIL
+			{
+				GUESTS.remove(key);
+				return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не открыл окно после " + AiSigns.WINDOW_CLICKS + " кликов");
+			}
+		}
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12c): the watch over a guest inside (riftTick - every brain tick): found outside (SoE, death, the losers sent
+	 * out at the change of the period) - the dungeon flag off, no guest; closed for its side now - out like an outing (in a quiet moment,
+	 * SoE, else /unstuck).
+	 */
+	private static void guestWatch(AiBot bot, Player me)
+	{
+		if (GUESTS.isEmpty())
+		{
+			return;
+		}
+		final String key = bot.getName().toLowerCase();
+		final Guest g = GUESTS.get(key);
+		if ((g == null) || !g.inside || me.isDead() || me.isTeleporting() || bot.isEscaping())
+		{
+			return;
+		}
+		final AiSignsRules.Dungeon d = g.dungeon;
+		final long minutes = (System.currentTimeMillis() - g.since) / 60_000;
+		if (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > OUT_OF_DUNGEON)
+		{
+			GUESTS.remove(key);
+			me.setIn7sDungeon(false);
+			LOGGER.info("AiSigns: guest " + bot.getName() + " left " + d.name() + " after " + minutes + " min (found outside).");
+			if (dbg(bot))
+			{
+				dbg(bot, "GUEST END found outside at " + AiBot.pos(me) + ": " + d.name() + ", " + minutes + " min inside");
+			}
+			return;
+		}
+		if (AiSignsRules.canEnter(me, d.necro()))
+		{
+			return;
+		}
+		final boolean quiet = !me.isInCombat() && !bot.isUnderAttack() && World.getVisibleObjectsInRange(me, Monster.class, 900, m -> AiBot.onMe(m, me)).isEmpty();
+		if (!quiet)
+		{
+			if (dbg(bot) && ((System.currentTimeMillis() - g.endLogged) > 60_000))
+			{
+				g.endLogged = System.currentTimeMillis();
+				dbg(bot, "GUEST closed for my side - waits for a quiet moment (monsters on the bot)");
+			}
+			return;
+		}
+		GUESTS.remove(key);
+		me.setIn7sDungeon(false);
+		LOGGER.info("AiSigns: guest " + bot.getName() + " leaves " + d.name() + " after " + minutes + " min (" + OutingEnd.CLOSED.key + ").");
+		if (dbg(bot))
+		{
+			dbg(bot, "GUEST END " + OutingEnd.CLOSED.key + ": " + d.name() + ", " + minutes + " min inside - " + (bot.hasEscapeScroll() ? "Scroll of Escape" : "/unstuck"));
+		}
+		bot.event("signs", "выхожу из " + d.name() + " - " + OutingEnd.CLOSED.words + ", был там " + minutes + " мин");
+		if (!bot.useEscapeScroll("Seven Signs dungeon guest (" + OutingEnd.CLOSED.key + ")"))
+		{
+			bot.teleportToTown("Seven Signs dungeon guest (" + OutingEnd.CLOSED.key + ") - no Scroll of Escape, /unstuck");
+		}
 	}
 
 	private static Outing outing(AiBot bot)
@@ -480,10 +670,13 @@ final class AiSignsDungeon
 	 * my world." ({@code Script OracleTeleport Return}). {@value #RIFT_FAILS} failures in a row - back to the hall's spot, then the post
 	 * again. AiBot's brain tick, before the fight block (owner 10.12: a fight in a room never ended - the rooms respawn aggressive
 	 * monsters - so the walk out now comes first and drops the fight).
+	 * NOT temporary (11.12, ADR-0049): the first line below is the dungeon guests' watch, and the call from AiBot loads this class (the
+	 * static block plugs the journey's NPC entrances) - when the rift is implemented, keep the method and the call, remove the rift body only.
 	 * @return {@code true} - the bot is in the rift (alive): nothing else this tick
 	 */
 	static boolean riftTick(AiBot bot, Player me)
 	{
+		guestWatch(bot, me); // 11.12 (owner quiz 11.12c): the dungeon guests - every brain tick, whatever the mode.
 		final String key = bot.getName().toLowerCase();
 		if (!AiSignsRules.inRift(me.getX(), me.getY(), me.getZ()))
 		{

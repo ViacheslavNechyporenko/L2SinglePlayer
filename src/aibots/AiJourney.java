@@ -4,6 +4,8 @@
  * point A to B within the bot's adena. No Mobius core API here except reading Player / Npc positions.
  * Core 07.11b: /unstuck is a leg too (a player without SoE does it to get to town), and the walking is costed for the bot's
  * level (AiRoutes danger: roads next to much stronger aggressive monsters cost more).
+ * 11.12 (owner quiz 11.12c): NPC entrances (Kind.ENTER) - places no road leads to, entered at an NPC (the Seven Signs dungeon guides,
+ * built in; kb\route_links.json over them); always the last leg, the doorman (AiSignsDungeon) plugged in from the module.
  */
 package org.l2jmobius.gameserver.aibots;
 
@@ -14,7 +16,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
+import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.aibots.AiData.Zone;
 import org.l2jmobius.gameserver.entity.Location;
@@ -83,12 +88,25 @@ public final class AiJourney
 		TELEPORT,
 		SOE,
 		/** Core 07.11b: /unstuck to the nearest town (no Scroll of Escape in the bag). */
-		UNSTUCK
+		UNSTUCK,
+		/**
+		 * 11.12 (owner quiz 11.12c): an NPC puts the bot inside a place no road leads to (a Seven Signs dungeon guide). Always the last
+		 * leg of a plan: nothing is planned on from inside ({@link #reach}).
+		 */
+		ENTER
 	}
 
-	/** One transport leg; the walk before it is implied (to the teleporter / nothing for SoE). */
-	public record Leg(Kind kind, Teleporter tp, Dest dest)
+	/**
+	 * One transport leg; the walk before it is implied (to the teleporter / the entrance NPC, nothing for SoE). ENTER: {@code tp} - the
+	 * entrance NPC as a stop (no destinations), {@code dest} - the spot inside, {@code link} - the entrance.
+	 */
+	public record Leg(Kind kind, Teleporter tp, Dest dest, Link link)
 	{
+		public Leg(Kind kind, Teleporter tp, Dest dest)
+		{
+			this(kind, tp, dest, null);
+		}
+
 		public int fee()
 		{
 			return dest == null ? 0 : dest.fee();
@@ -103,6 +121,10 @@ public final class AiJourney
 			if (kind == Kind.UNSTUCK)
 			{
 				return "/unstuck в ближайший город";
+			}
+			if (kind == Kind.ENTER)
+			{
+				return "у " + tp.name() + " (" + tp.where() + ") вход «" + dest.label() + "»" + (dest.fee() > 0 ? " за " + dest.fee() + " адены" : "");
 			}
 			return "у " + tp.name() + " (" + tp.where() + ") телепорт «" + dest.label() + "»" + (dest.fee() > 0 ? " за " + dest.fee() + " адены" : " (бесплатно)");
 		}
@@ -238,7 +260,252 @@ public final class AiJourney
 		{
 			dests += t.dests().size();
 		}
-		return _teleporters.size() + " teleporters, " + dests + " destinations";
+		int on = 0;
+		for (Link l : _links)
+		{
+			on += l.on() ? 1 : 0;
+		}
+		return _teleporters.size() + " teleporters, " + dests + " destinations, " + on + " of " + _links.size() + " NPC entrances";
+	}
+
+	// ---------------------------------------------------------------- NPC entrances (11.12, owner quiz 11.12c)
+
+	/** Link type: an NPC puts the player inside (a Seven Signs dungeon guide). */
+	static final String TYPE_NPC = "npc";
+	/** Link condition: none. */
+	static final String COND_NONE = "";
+	/** Link condition: the Seven Signs access of the dungeon's kind (registered by AiSignsDungeon on the live server). */
+	static final String COND_SEVEN_SIGNS = "seven_signs";
+	private static final Set<String> KNOWN_TYPES = Set.of(TYPE_NPC);
+	private static final Set<String> KNOWN_CONDS = Set.of(COND_NONE, COND_SEVEN_SIGNS);
+	/** {@code "format"} of kb\route_links.json this code reads. */
+	static final int LINKS_FORMAT = 1;
+	/** A link of the file replaces the built-in one of the same NPC whose from and to points lie this close (game units, 2D). */
+	static final int LINK_MATCH = 300;
+	/** A goal belongs to the place entered through an NPC within this far of the spot inside (game units, 2D; AiSignsRules.DUNGEON_RADIUS). */
+	static final int ENTER_REACH = AiSignsRules.DUNGEON_RADIUS;
+	/** ... and within this height of it (game units; below the 887 of the ground above a dungeon). */
+	static final int ENTER_HEIGHT = 800;
+
+	/**
+	 * The priests of Dawn of the big towns the dungeon guides stand around (90-220 away): a copy of SevenSignsGuides.PRIESTS
+	 * (src\datapack\scripts\custom\SevenSignsGuides\SevenSignsGuides.java:27-42) - the datapack script is not visible to the module. The
+	 * walk ends at the guide found near ({@value #NPC_SEARCH}), as AiSignsDungeon finds him in the town ({@code AiSigns.TOWN_RANGE}).
+	 */
+	// @formatter:off
+	private static final Object[][] GUIDE_TOWNS =
+	{
+		{"Gludin Village", -80555, 150387, -3040},
+		{"Town of Gludio", -13953, 121454, -2984},
+		{"Town of Dion", 16354, 142870, -2696},
+		{"Town of Giran", 83369, 149273, -3400},
+		{"Heine", 111386, 220908, -3544},
+		{"Town of Oren", 83106, 54015, -1488},
+		{"Town of Aden", 146983, 26645, -2200},
+		{"Hunters Village", 115136, 74767, -2608},
+		{"Town of Goddard", 148256, -55504, -2779},
+		{"Town of Rune", 45664, -50368, -800},
+		{"Town of Schuttgart", 86795, -143128, -1341}
+	};
+	// @formatter:on
+
+	/**
+	 * One entrance: {@code type} (only {@value #TYPE_NPC}), the NPC and the place he stands ({@code town} - its name for the words), the spot
+	 * inside with its {@code label}, the fee, the condition key ({@link #registerCond}), a note, {@code on} (off: switched off by the file, or
+	 * an unknown type / condition), {@code source} ("built-in" or the file).
+	 */
+	public record Link(String type, int npc, String npcName, String town, int fx, int fy, int fz, String label, int tx, int ty, int tz, int fee, String cond, String note, boolean on, String source)
+	{
+		Link off()
+		{
+			return new Link(type, npc, npcName, town, fx, fy, fz, label, tx, ty, tz, fee, cond, note, false, source);
+		}
+
+		boolean sameAs(Link o)
+		{
+			return (npc == o.npc) && (Math.hypot(fx - o.fx, fy - o.fy) <= LINK_MATCH) && (Math.hypot(tx - o.tx, ty - o.ty) <= LINK_MATCH);
+		}
+
+		String text()
+		{
+			return type + " " + npcName + " (" + npc + ") at " + fx + "," + fy + "," + fz + " -> " + label + " " + tx + "," + ty + "," + tz + (cond.isEmpty() ? "" : " if " + cond);
+		}
+	}
+
+	/** An entrance as the planner sees it: the NPC as a stop with no destinations, the spot inside, the key of that spot. */
+	private record Door(Link link, Teleporter guide, Dest inside, Dest spot)
+	{
+	}
+
+	/** The result of a doorman's tick: MOVING (the window is coming), TELEPORTED (inside), FAILED with the bot's words. */
+	public record EnterStep(Step step, String words)
+	{
+	}
+
+	/** Who lets the bot in at an ENTER leg once it stands at the NPC (AiSignsDungeon: the guide's window). Module only, no core hook. */
+	@FunctionalInterface
+	interface Doorman
+	{
+		EnterStep enter(AiBot bot, Player me, Npc npc, Link link, String why);
+	}
+
+	private static final Logger LOGGER = Logger.getLogger(AiJourney.class.getName());
+	private static volatile List<Link> _links = List.of();
+	private static volatile List<Door> _doors = List.of();
+	private static volatile Doorman _doorman;
+	/** Condition key -> may this player use the link now ({@code null} player: the planner, the geography only). */
+	private static final Map<String, BiPredicate<Player, Link>> COND_TESTS = new ConcurrentHashMap<>();
+
+	/** 11.12: the doorman of the ENTER legs (AiSignsDungeon at its class load); {@code null} - none (the legs fail with the reason). */
+	static void plugDoorman(Doorman doorman)
+	{
+		_doorman = doorman;
+	}
+
+	/** 11.12: the test of a condition key; {@code null} removes it. An unregistered known key is open (harnesses see the geography). */
+	static void registerCond(String cond, BiPredicate<Player, Link> test)
+	{
+		if (test == null)
+		{
+			COND_TESTS.remove(cond);
+		}
+		else
+		{
+			COND_TESTS.put(cond, test);
+		}
+	}
+
+	/** 11.12: the link is on and its condition holds for {@code who} ({@code null}: the planner - no player known). */
+	static boolean open(Link link, Player who)
+	{
+		if ((link == null) || !link.on())
+		{
+			return false;
+		}
+		final BiPredicate<Player, Link> test = COND_TESTS.get(link.cond());
+		return (test == null) || test.test(who, link);
+	}
+
+	/** Every entrance (on and off), built-in first. */
+	static List<Link> links()
+	{
+		return _links;
+	}
+
+	/** 11.12: the built-in entrances - the guide of its kind in each town of {@link #GUIDE_TOWNS} to the spot inside of every dungeon. */
+	static List<Link> builtInLinks()
+	{
+		final List<Link> out = new ArrayList<>();
+		for (AiSignsRules.Dungeon d : AiSignsRules.DUNGEONS)
+		{
+			for (Object[] t : GUIDE_TOWNS)
+			{
+				out.add(new Link(TYPE_NPC, d.necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE, d.necro() ? "Necropolis Guide" : "Catacomb Guide", (String) t[0], (int) t[1], (int) t[2], (int) t[3], d.name(), d.x(), d.y(), d.z(), 0, COND_SEVEN_SIGNS, "Seven Signs dungeon guide (AiSignsRules.DUNGEONS)", true, "built-in"));
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Called by AiData.loadKb: the built-in entrances, then kb\route_links.json over them ({@code root} {@code null}: no file / unreadable -
+	 * the built-in ones only). The file needs {@code "format": 1} (else one warning, nothing from it). A link of the file replaces the
+	 * built-in one it matches ({@link Link#sameAs}), {@code "off": true} switches it off; an unknown type or condition, a malformed link -
+	 * off, one warning for the whole file.
+	 */
+	static void loadLinks(Object root, String source)
+	{
+		final List<Link> links = new ArrayList<>(builtInLinks());
+		if (root != null)
+		{
+			if (!(AiData.get(root, "format") instanceof Double f) || (f.intValue() != LINKS_FORMAT))
+			{
+				LOGGER.warning("AiJourney: " + source + " has no \"format\": " + LINKS_FORMAT + " - no entrances read from it.");
+			}
+			else
+			{
+				final List<String> bad = new ArrayList<>();
+				final List<?> raw = AiData.getList(root, "links");
+				for (int i = 0; i < raw.size(); i++)
+				{
+					Link l = parseLink(raw.get(i), source);
+					if (l == null)
+					{
+						bad.add("#" + i + " malformed (needs from.npc, from.x/y/z, to.x/y/z, fee >= 0)");
+						continue;
+					}
+					if (l.on() && (!KNOWN_TYPES.contains(l.type()) || !KNOWN_CONDS.contains(l.cond())))
+					{
+						bad.add("#" + i + " unknown " + (!KNOWN_TYPES.contains(l.type()) ? "type \"" + l.type() + "\"" : "cond \"" + l.cond() + "\""));
+						l = l.off();
+					}
+					int same = -1;
+					for (int k = 0; k < links.size(); k++)
+					{
+						if (links.get(k).sameAs(l))
+						{
+							same = k;
+							break;
+						}
+					}
+					if (same >= 0)
+					{
+						links.set(same, l);
+					}
+					else
+					{
+						links.add(l);
+					}
+				}
+				if (!bad.isEmpty())
+				{
+					LOGGER.warning("AiJourney: " + source + ": " + bad.size() + " entrance(s) switched off - " + String.join("; ", bad));
+				}
+			}
+		}
+		final List<Door> doors = new ArrayList<>();
+		final Map<String, Teleporter> guides = new HashMap<>();
+		for (Link l : links)
+		{
+			if (!l.on())
+			{
+				continue;
+			}
+			final Teleporter guide = guides.computeIfAbsent(l.npc() + "@" + l.fx() + "," + l.fy() + "," + l.fz(), k -> new Teleporter(l.npc(), l.npcName(), l.fx(), l.fy(), l.fz(), -1, l.town(), List.of()));
+			final Dest inside = new Dest(l.label(), l.label(), l.tx(), l.ty(), l.tz(), l.fee(), "ENTER", 0);
+			doors.add(new Door(l, guide, inside, new Dest("", "", l.tx(), l.ty(), l.tz(), 0, "", 0)));
+		}
+		_links = Collections.unmodifiableList(links);
+		_doors = Collections.unmodifiableList(doors);
+		ENTRIES.clear();
+	}
+
+	/** One link of the file, or {@code null} if a required part is missing. */
+	private static Link parseLink(Object o, String source)
+	{
+		final Object from = AiData.get(o, "from");
+		final Object to = AiData.get(o, "to");
+		for (Object[] need : new Object[][]
+		{
+			{from, "npc"},
+			{from, "x"},
+			{from, "y"},
+			{from, "z"},
+			{to, "x"},
+			{to, "y"},
+			{to, "z"}
+		})
+		{
+			if (!(AiData.get(need[0], (String) need[1]) instanceof Double))
+			{
+				return null;
+			}
+		}
+		if (AiData.getInt(o, "fee") < 0)
+		{
+			return null; // A negative fee would make the plan cheaper than walking.
+		}
+		final int npc = AiData.getInt(from, "npc");
+		return new Link(AiData.getString(o, "type", ""), npc, AiData.getString(from, "name", "NPC " + npc), AiData.getString(from, "town", ""), AiData.getInt(from, "x"), AiData.getInt(from, "y"), AiData.getInt(from, "z"), AiData.getString(to, "label", "?"), AiData.getInt(to, "x"), AiData.getInt(to, "y"), AiData.getInt(to, "z"), AiData.getInt(o, "fee"), AiData.getString(o, "cond", COND_NONE), AiData.getString(o, "note", ""), !AiData.getBoolean(o, "off", false), source);
 	}
 
 	// ---------------------------------------------------------------- walking costs to a teleporter
@@ -323,11 +590,19 @@ public final class AiJourney
 	{
 		final AiRoutes.Field start;
 		final List<Arrival> arrivals;
+		/** 11.12 (owner quiz 11.12c): the places entered through an NPC (last leg ENTER) - goals near their spot inside only. */
+		final List<Arrival> entered;
 
 		Reach(AiRoutes.Field start, List<Arrival> arrivals)
 		{
+			this(start, arrivals, List.of());
+		}
+
+		Reach(AiRoutes.Field start, List<Arrival> arrivals, List<Arrival> entered)
+		{
 			this.start = start;
 			this.arrivals = arrivals;
+			this.entered = entered;
 		}
 
 		public List<Arrival> arrivals()
@@ -350,7 +625,7 @@ public final class AiJourney
 		final int n = tps.size();
 		if ((n == 0) && (soe == null))
 		{
-			return new Reach(start, arrivals);
+			return new Reach(start, arrivals, entered(start, arrivals, budget));
 		}
 		final double[] best = new double[n];
 		final int[] fee = new int[n];
@@ -434,7 +709,90 @@ public final class AiJourney
 			}
 		}
 		arrivals.addAll(byDest.values());
-		return new Reach(start, arrivals);
+		return new Reach(start, arrivals, entered(start, arrivals, budget));
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12c): the NPC entrances open to the planner from every arrival - the walk to the entrance NPC + {@value #HOP_COST}
+	 * + the fee; the cheapest way into each spot inside. Terminal: these arrivals are not walked on to any teleporter (no transit through a
+	 * dungeon). An entrance whose spot inside lies by the start ({@link #nearInside}: the bot is inside already) is not offered - no "SoE out
+	 * and enter again" loop for a goal inside that no road reaches.
+	 */
+	private static List<Arrival> entered(AiRoutes.Field start, List<Arrival> arrivals, long budget)
+	{
+		final List<Door> doors = _doors;
+		if (doors.isEmpty())
+		{
+			return List.of();
+		}
+		final Map<Teleporter, double[]> walks = new HashMap<>();
+		final Map<Dest, Arrival> best = new HashMap<>();
+		for (Door door : doors)
+		{
+			if (!open(door.link(), null) || nearInside(door.inside(), start.x, start.y, start.z))
+			{
+				continue;
+			}
+			final double[] w = walks.computeIfAbsent(door.guide(), g ->
+			{
+				final double[] out = new double[arrivals.size()];
+				for (int i = 0; i < out.length; i++)
+				{
+					out[i] = walk(arrivals.get(i).field(), g);
+				}
+				return out;
+			});
+			for (int i = 0; i < w.length; i++)
+			{
+				final Arrival a = arrivals.get(i);
+				if ((w[i] == Double.MAX_VALUE) || (((long) a.fee() + door.inside().fee()) > budget))
+				{
+					continue;
+				}
+				final double c = a.cost() + w[i] + HOP_COST + (door.inside().fee() * FEE_WEIGHT);
+				final Arrival old = best.get(door.spot());
+				if ((old != null) && (old.cost() <= c))
+				{
+					continue;
+				}
+				final List<Leg> l = new ArrayList<>(a.legs());
+				l.add(new Leg(Kind.ENTER, door.guide(), door.inside(), door.link()));
+				best.put(door.spot(), new Arrival(arrivalField(door.inside(), start.band), c, a.fee() + door.inside().fee(), Collections.unmodifiableList(l), a.legs().isEmpty() ? w[i] : a.firstWalk()));
+			}
+		}
+		return new ArrayList<>(best.values());
+	}
+
+	/** The spot inside of an ENTER arrival (its last leg's destination). */
+	private static Dest inside(Arrival a)
+	{
+		return a.legs().get(a.legs().size() - 1).dest();
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12c): a point belongs to the place entered at {@code inside} - within {@value #ENTER_REACH} of it and
+	 * {@value #ENTER_HEIGHT} in height (the ground above a dungeon is 887 higher at the least, AiSignsRules.DUNGEON_ABOVE).
+	 */
+	static boolean nearInside(Dest inside, int x, int y, int z)
+	{
+		return (Math.hypot(x - inside.x(), y - inside.y()) <= ENTER_REACH) && (Math.abs(z - inside.z()) <= ENTER_HEIGHT);
+	}
+
+	/** 11.12: a spot of the zone (its centre if it has none) belongs to the place entered at {@code inside}. */
+	private static boolean zoneInside(Dest inside, Zone zone)
+	{
+		if ((zone.spots() == null) || (zone.spots().length == 0))
+		{
+			return nearInside(inside, zone.x(), zone.y(), zone.z());
+		}
+		for (int[] s : zone.spots())
+		{
+			if (nearInside(inside, s[0], s[1], s[2]))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Cheapest journey to the nearest spot of the zone. */
@@ -453,6 +811,19 @@ public final class AiJourney
 				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? w : a.firstWalk(), w);
 			}
 		}
+		// 11.12 (owner quiz 11.12c): an entrance only for a zone inside its place, the last walk measured as above (from the spot inside).
+		for (Arrival a : r.entered)
+		{
+			if ((a.cost() >= best.cost()) || !zoneInside(inside(a), zone))
+			{
+				continue;
+			}
+			final double w = a.field().zoneCost(zone);
+			if ((w < Double.MAX_VALUE) && ((a.cost() + w) < best.cost()))
+			{
+				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.firstWalk(), w);
+			}
+		}
 		return best;
 	}
 
@@ -465,7 +836,15 @@ public final class AiJourney
 	{
 		final double[][] exits = exits(x, y, z);
 		Plan best = new Plan(Double.MAX_VALUE, List.of(), 0, 0, 0);
-		for (Arrival a : r.arrivals)
+		final List<Arrival> all = new ArrayList<>(r.arrivals);
+		for (Arrival a : r.entered)
+		{
+			if (nearInside(inside(a), x, y, z))
+			{
+				all.add(a); // 11.12 (owner quiz 11.12c): an entrance only for a point inside its place.
+			}
+		}
+		for (Arrival a : all)
 		{
 			if (a.cost() >= best.cost())
 			{
@@ -773,6 +1152,10 @@ public final class AiJourney
 			}
 			return fail(bot, "не смог сделать /unstuck");
 		}
+		if (leg.kind() == Kind.ENTER)
+		{
+			return enter(bot, me, plan, leg, why); // 11.12 (owner quiz 11.12c): before the teleporter block - an entrance has no teleport list.
+		}
 		final Teleporter tp = leg.tp();
 		final Dest dest = leg.dest();
 		final Npc npc = AiSocial.findNpc(me, (int) Math.min(30_000, Math.hypot(tp.x() - me.getX(), tp.y() - me.getY()) + NPC_SEARCH), n -> (n.getId() == tp.npc()) && (Math.hypot(n.getX() - tp.x(), n.getY() - tp.y()) < NPC_SEARCH));
@@ -803,6 +1186,62 @@ public final class AiJourney
 		bot.getMove().reset();
 		bot.event("travel", (dest.fee() > 0 ? "заплатил " + tp.name() + " " + dest.fee() + " адены и улетел" : "попросил " + tp.name() + " перенести меня") + ": " + dest.label() + " (" + why + ")");
 		log(bot, "teleport " + tp.name() + " -> " + dest.name() + " fee " + dest.fee() + " (" + why + "), " + (plan.legs().size() - 1) + " leg(s) left of: " + plan.describe());
+		FAILURES.remove(bot.getName());
+		return Step.TELEPORTED;
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12c): the ENTER leg - no doorman plugged: failed with the reason (no walk to a door nobody opens); the entrance
+	 * closed for the bot ({@link #open} with its Player): failed; else walk to the entrance NPC like to a teleporter, then the doorman
+	 * (AiSignsDungeon: the guide's window) does the rest over the next ticks.
+	 */
+	private static Step enter(AiBot bot, Player me, Plan plan, Leg leg, String why)
+	{
+		final Link link = leg.link();
+		final Teleporter guide = leg.tp();
+		final Dest inside = leg.dest();
+		final Doorman doorman = _doorman;
+		if ((link == null) || (doorman == null))
+		{
+			return fail(bot, "не знаю, как войти через " + guide.name() + " в «" + inside.label() + "»: исполнителя входа через NPC нет (" + (link == null ? "нет связи" : "тип " + link.type() + ", условие " + link.cond()) + ")");
+		}
+		if (!open(link, me))
+		{
+			return fail(bot, guide.name() + " сейчас не пустит меня в «" + inside.label() + "» (условие " + link.cond() + ")");
+		}
+		final Npc npc = AiSocial.findNpc(me, (int) Math.min(30_000, Math.hypot(guide.x() - me.getX(), guide.y() - me.getY()) + NPC_SEARCH), n -> (n.getId() == guide.npc()) && (Math.hypot(n.getX() - guide.x(), n.getY() - guide.y()) < NPC_SEARCH));
+		final int gx = npc != null ? npc.getX() : guide.x();
+		final int gy = npc != null ? npc.getY() : guide.y();
+		final int gz = npc != null ? npc.getZ() : guide.z();
+		if (Math.hypot(me.getX() - gx, me.getY() - gy) > INTERACT)
+		{
+			final AiMove.Result r = bot.getMove().go(gx, gy, gz, INTERACT - 30, "идёт к " + guide.name() + ", чтобы войти: " + inside.label() + " (" + why + ")");
+			if (r == AiMove.Result.BLOCKED)
+			{
+				return fail(bot, "не дошёл до " + guide.name() + " (" + guide.where() + ")");
+			}
+			return Step.MOVING;
+		}
+		if (npc == null)
+		{
+			return fail(bot, "на месте нет " + guide.name());
+		}
+		if (me.getAdena() < inside.fee())
+		{
+			return fail(bot, "за вход «" + inside.label() + "» у " + guide.name() + " нужно " + inside.fee() + " адены, а у меня " + me.getAdena());
+		}
+		final EnterStep s = doorman.enter(bot, me, npc, link, why);
+		if ((s == null) || (s.step() == Step.FAILED))
+		{
+			return fail(bot, s == null ? guide.name() + ": исполнитель входа не ответил" : s.words());
+		}
+		if (s.step() == Step.MOVING)
+		{
+			return Step.MOVING;
+		}
+		bot.getMove().reset();
+		bot.event("travel", guide.name() + " впустил меня: " + inside.label() + " (" + why + ")");
+		log(bot, "enter " + guide.name() + " -> " + inside.label() + " (" + why + "): " + s.words() + "; plan was: " + plan.describe());
 		FAILURES.remove(bot.getName());
 		return Step.TELEPORTED;
 	}

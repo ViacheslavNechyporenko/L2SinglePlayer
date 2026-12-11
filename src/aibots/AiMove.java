@@ -139,6 +139,19 @@ final class AiMove
 	private String _npcName = "";
 	private long _interactAt;
 	private boolean _learnedRoad; // The road being walked is a learned route.
+	/** 11.12 (walk quiz): the learned route of this goal did not lead (stuck, pulled off, a segment not walkable, ended short) - not taken again. */
+	private boolean _learnedFailed;
+	/** 11.12: the bot's own lane points of the road being walked (null - not worked out yet), its lane slot, lanes and corner cuts on. */
+	private int[][] _lane;
+	private int _laneSlot;
+	private boolean _laneOn;
+	/** 11.12: the geodata path being walked keeps out of no aggressive monster (its points may be moved to a lane and cut). */
+	private boolean _geoClear;
+	/** 11.12: {x, y} of the goal the bot stepped aside at (another player on its spot) - the same goal counts as reached from there. */
+	private int[] _crowdGoal;
+	/** 11.12 (review): {x, y, z} of the step aside ordered at {@link #_crowdGoal} ({@code null} - no spot was found, no step), when ordered. */
+	private int[] _crowdTo;
+	private long _crowdAt;
 	private int[] _retreat; // R4-fix U2: walking back along the own trail before another try.
 	private long _retreatUntil;
 	// R4-fix3: the walk is continued between the 3 s ticks (pump), and a bot bouncing in one place is noticed.
@@ -252,6 +265,7 @@ final class AiMove
 		dropRoad();
 		_skipNodes.clear();
 		_retreat = null;
+		_learnedFailed = false;
 		dropGeo();
 	}
 
@@ -416,6 +430,12 @@ final class AiMove
 			_interactAt = 0;
 			_retreat = null;
 			_learnedRoad = false;
+			_learnedFailed = false;
+			if ((_crowdGoal != null) && (Math.hypot(x - _crowdGoal[0], y - _crowdGoal[1]) > SAME_GOAL))
+			{
+				_crowdGoal = null; // 11.12: another goal - a step aside may come again there.
+				_crowdTo = null;
+			}
 			_hasGoal = true;
 			_goalSince = now;
 			_best = Double.MAX_VALUE;
@@ -460,6 +480,22 @@ final class AiMove
 		final Effort effort = effort(player, x, y, now);
 		_curEffort = effort;
 		final double dist = Math.hypot(x - player.getX(), y - player.getY());
+		final int[] step = (npc == null) && (_crowdTo != null) && (_crowdGoal != null) && (Math.hypot(x - _crowdGoal[0], y - _crowdGoal[1]) <= SAME_GOAL) ? _crowdTo : null;
+		if ((step != null) && (dist <= (arrive + CROWD_KEEP)))
+		{
+			// 11.12 (review): the step aside at this goal - MOVING while it goes on (the caller must not sit / open a shop / cast over it),
+			// ARRIVED once it ended near its spot; pushed off it - the goal is walked to as usual.
+			final Result state = crowdStepState(player.isMoving(), Math.hypot(step[0] - player.getX(), step[1] - player.getY()), now - _crowdAt);
+			if (state != null)
+			{
+				_status = "";
+				if (state == Result.ARRIVED)
+				{
+					_hasGoal = false;
+				}
+				return state;
+			}
+		}
 		if (dist <= arrive)
 		{
 			if (dbg() && ((now - _goalSince) > 3000))
@@ -467,8 +503,12 @@ final class AiMove
 				dbg("MOVE", why + ": ARRIVED after " + ((now - _goalSince) / 1000) + " s at " + AiBot.pos(player));
 			}
 			arrived(player, effort, now);
-			_hasGoal = false;
 			_status = "";
+			if (crowdStep(player, x, y, arrive))
+			{
+				return Result.MOVING; // 11.12 (review): ARRIVED when the step aside ended (the goal is kept meanwhile).
+			}
+			_hasGoal = false;
 			return Result.ARRIVED;
 		}
 		if (!effort.reported && ((now - effort.since) > PROBLEM_MS) && !why.startsWith("бродит")) // N1: a wander point is not a dead end (31.10: 151 of 200 reports).
@@ -507,9 +547,10 @@ final class AiMove
 			}
 			return Result.MOVING;
 		}
-		if (!_routeTried && (dist > 600))
+		if (!_routeTried && !_learnedFailed && (dist > 600))
 		{
-			// R4-fix P1: a way some player showed / some bot found ends here - walk it first.
+			// R4-fix P1: a way some player showed / some bot found ends here - walk it first. 11.12 (walk quiz): only until it fails
+			// this goal once (dropLearned) - then the geodata path / the road graph as for any goal, not the same crooked line again.
 			final List<int[]> learned = AiLearned.wayTo(player.getX(), player.getY(), x, y);
 			if (learned != null)
 			{
@@ -548,6 +589,12 @@ final class AiMove
 			_best = left;
 			_lastProgress = now;
 			_status = "";
+		}
+		else if (((now - _lastProgress) > LOST_MS) && _learnedRoad)
+		{
+			dropLearned(player, "no closer for " + (LOST_MS / 1000) + " s on the learned route");
+			_lastProgress = now;
+			return Result.MOVING;
 		}
 		else if (((now - _lastProgress) > LOST_MS) && geoRecover(player, "no closer for " + (LOST_MS / 1000) + " s"))
 		{
@@ -824,6 +871,7 @@ final class AiMove
 		_routeTried = true;
 		_learnedRoad = false;
 		_routeFailures = 0;
+		_geoClear = (t.danger == null) || t.danger.isEmpty(); // 11.12: a path round aggressive monsters is walked exactly (no lane, no corner cut).
 		setRoad(player, new AiRoutes.Route(pts, t.length(), "geodata", exit), "GEO PATH");
 		acceptCrossed(player, t.danger, pts);
 		_stillSince = now;
@@ -1520,6 +1568,9 @@ final class AiMove
 			_routeLeft[i] = _routeLeft[i + 1] + Math.hypot(pts.get(i + 1)[0] - pts.get(i)[0], pts.get(i + 1)[1] - pts.get(i)[1]);
 		}
 		_best = Double.MAX_VALUE;
+		_lane = new int[pts.size()][];
+		_laneSlot = laneSlot(player.getObjectId());
+		_laneOn = !_geoRoad || _geoClear; // 11.12 (walk quiz): own lane and corner cuts - not on a way round aggressive monsters.
 		_routeIdx = entryPoint(player, pts);
 		if (dbg())
 		{
@@ -1566,17 +1617,38 @@ final class AiMove
 	
 	private boolean nearRoadPoint(Player player)
 	{
-		final int[] p = _route.pts().get(Math.min(_routeIdx, _route.pts().size() - 1));
+		final int i = Math.min(_routeIdx, _route.pts().size() - 1);
+		final int[] p = (_lane != null) && (i < _lane.length) && (_lane[i] != null) ? _lane[i] : _route.pts().get(i);
 		return Math.hypot(p[0] - player.getX(), p[1] - player.getY()) <= ROAD_ADVANCE;
 	}
-	
+
+	/**
+	 * 11.12 (walk quiz): road point {@code i} on the bot's own lane ({@link #laneShift} from the previous lane point, worked out once per
+	 * road); the last point, lane slot 0 and a way round aggressive monsters - the point itself.
+	 */
+	private int[] lanePoint(Player player, int i)
+	{
+		final List<int[]> pts = _route.pts();
+		if ((_lane == null) || (i >= _lane.length))
+		{
+			return pts.get(i);
+		}
+		if (_lane[i] == null)
+		{
+			final int[] roadPrev = i == 0 ? point(player) : pts.get(i - 1);
+			final int[] prev = (i > 0) && (_lane[i - 1] != null) ? _lane[i - 1] : roadPrev;
+			_lane[i] = !_laneOn || ((i + 1) >= pts.size()) ? pts.get(i) : laneShift(prev, roadPrev, pts.get(i), pts.get(i + 1), _laneSlot, player.getInstanceId());
+		}
+		return _lane[i];
+	}
+
 	/**
 	 * Orders the next road point. @return {@code false} when the road is done (the hop planner walks the rest to the goal)
 	 */
 	private boolean roadStep(Player player)
 	{
 		final List<int[]> pts = _route.pts();
-		while ((_routeIdx < pts.size()) && (Math.hypot(pts.get(_routeIdx)[0] - player.getX(), pts.get(_routeIdx)[1] - player.getY()) <= ROAD_ADVANCE))
+		while ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE))
 		{
 			_routeIdx++;
 		}
@@ -1587,6 +1659,13 @@ final class AiMove
 				dbg("MOVE", _why + ": road done at " + AiBot.pos(player) + " (" + _route.exit() + "), " + (int) Math.hypot(_gx - player.getX(), _gy - player.getY()) + " to the goal");
 			}
 			_route = null; // _routeTried stays: no new road for this goal.
+			if (_learnedRoad)
+			{
+				// 11.12 (walk quiz): the learned route is walked to its end - the rest as for any goal (a geodata path if not straight).
+				_learnedRoad = false;
+				_learnedFailed = true;
+				_routeTried = false;
+			}
 			return false;
 		}
 		final int[] p = pts.get(_routeIdx);
@@ -1620,6 +1699,11 @@ final class AiMove
 			_geoGoalFailed = false;
 			return false;
 		}
+		if ((_routeIdx > 0) && (d > (HOP + 500)) && _learnedRoad)
+		{
+			dropLearned(player, "pulled off the learned route (" + (int) d + " to the next point)"); // 11.12 (walk quiz).
+			return false;
+		}
 		if ((_routeIdx > 0) && (d > (HOP + 500)))
 		{
 			// Pulled off the road (a fight on the way): plan the road again from here.
@@ -1635,8 +1719,54 @@ final class AiMove
 			planRoad(player);
 			return _route != null;
 		}
-		order(player, p[0], p[1], p[2], "road point " + (_routeIdx + 1) + "/" + pts.size());
+		// 11.12 (walk quiz): the bot's own lane, and a corner cut - up to CUT_LOOKAHEAD points ahead walked to straight.
+		int[] target = lanePoint(player, _routeIdx);
+		if (_laneOn)
+		{
+			final List<int[]> ahead = new ArrayList<>(CUT_LOOKAHEAD + 1);
+			for (int k = _routeIdx; (k < pts.size()) && (k <= (_routeIdx + CUT_LOOKAHEAD)); k++)
+			{
+				ahead.add(lanePoint(player, k));
+			}
+			final int skip = cutAhead(player.getX(), player.getY(), player.getZ(), ahead, player.getInstanceId());
+			if (skip > 0)
+			{
+				if (dbg())
+				{
+					dbg("MOVE", _why + ": corner cut - road point " + (_routeIdx + skip + 1) + "/" + pts.size() + " straight, " + skip + " point(s) skipped");
+				}
+				_routeIdx += skip;
+				target = ahead.get(skip);
+			}
+		}
+		if (_learnedRoad && !GeoEngine.getInstance().canMoveToTarget(player.getX(), player.getY(), player.getZ(), target[0], target[1], target[2], player.getInstanceId()) && (Math.hypot(target[0] - player.getX(), target[1] - player.getY()) <= HOP) && (reach(player.getX(), player.getY(), player.getZ(), target[0], target[1], target[2], player.getInstanceId()) == null))
+		{
+			dropLearned(player, "no way to point " + (_routeIdx + 1) + "/" + pts.size() + " of the learned route"); // 11.12 (walk quiz).
+			return false;
+		}
+		order(player, target[0], target[1], target[2], "road point " + (_routeIdx + 1) + "/" + pts.size() + (target == pts.get(_routeIdx) ? "" : ", lane " + _laneSlot));
 		return true;
+	}
+
+	/**
+	 * 11.12 (walk quiz: "the learned route blocks AiPath" - every bot repeated one crooked line): a learned route that did not lead (stuck,
+	 * pulled off, a point with no way to it, no closer for {@value #LOST_MS} ms) is dropped for this goal ({@link #_learnedFailed}) and the
+	 * goal is walked as any other: a geodata path from here now if one can be searched, else the next go() asks AiPath / the road graph.
+	 */
+	private void dropLearned(Player player, String why)
+	{
+		if (dbg())
+		{
+			dbg("STUCK", _why + ": " + why + " (" + roadText() + ") - the geodata path / the road graph instead");
+		}
+		_learnedRoad = false;
+		_learnedFailed = true;
+		_route = null;
+		_routeFailures = 0;
+		if (!geoRecover(player, why))
+		{
+			_routeTried = false;
+		}
 	}
 	
 	private void order(Player player, int x, int y, int z, String what)
@@ -1668,12 +1798,7 @@ final class AiMove
 		}
 		if (_learnedRoad)
 		{
-			if (dbg())
-			{
-				dbg("STUCK", _why + ": stuck on the learned route (" + roadText() + ") - the road graph / hop planner instead");
-			}
-			_learnedRoad = false;
-			planRoad(player);
+			dropLearned(player, "stuck on the learned route"); // 11.12 (walk quiz): was the road graph only - never AiPath.
 			return;
 		}
 		if ((_routeIdx == 0) && requestGeo(player, 0, "cannot get onto the road"))
@@ -1868,6 +1993,425 @@ final class AiMove
 	{
 		final Player player = _bot.getPlayer();
 		return (player != null) && (reach(player.getX(), player.getY(), player.getZ(), tx, ty, tz, player.getInstanceId()) != null);
+	}
+
+	// ---------------------------------------------------------------- 11.12 (walk quiz): corners, lanes, the fan behind a leader, a step aside
+
+	/** Up to this many road points ahead are checked for a straight walk (the points between are skipped). */
+	static final int CUT_LOOKAHEAD = 3;
+	/** Game units: the part a corner cut skips (bot -> next point -> ... -> the point walked to) at most this long - no big arcs are cut. */
+	static final int CUT_MAX_SKIPPED = 1200;
+	/** Lane slots of the bots: -2..+2 by the object id, 0 - the road line itself. */
+	static final int LANE_SLOTS = 5;
+	/** Game units: one lane slot to the side of the road, across the way. */
+	static final int LANE_STEP = 130;
+	/** Game units: a lane point on the ground higher / lower than the road point by more than this is not taken (a ledge, a bridge). */
+	static final int LANE_DZ = 100;
+	/**
+	 * The fan behind a party leader: {degrees off straight behind his course, game units from him} per member slot (the party's members
+	 * in their order, the leader left out). All 200+ from each other and from him, none farther than 400 (within FAN_KEEP), none ahead of him;
+	 * the first two 240 away and 218 to the side.
+	 */
+	static final int[][] FAN =
+	{
+		{
+			65,
+			240
+		},
+		{
+			-65,
+			240
+		},
+		{
+			35,
+			400
+		},
+		{
+			-35,
+			400
+		},
+		{
+			0,
+			200
+		},
+		{
+			0,
+			400
+		},
+		{
+			90,
+			400
+		},
+		{
+			-90,
+			400
+		}
+	};
+	/** Game units: the leader went this far from where the member's spot was taken - a new spot (his course from that move). */
+	static final int FAN_REPOINT = 200;
+	/** Game units: the member walks to its spot when farther than its arrive distance plus this (no new walk for a small drift). */
+	static final int FAN_SLACK = 200;
+	/** Game units: at its spot within this. */
+	static final int FAN_ARRIVE = 50;
+	/**
+	 * Game units: a spot farther than this from the leader is taken again, a member farther than this from him walks - so a member at its spot
+	 * is always within AiGoals' ASSIST leash (500) and the ASSIST walk "to the player himself" never starts.
+	 */
+	static final int FAN_KEEP = 440;
+	/** Game units: no straight walk from the leader to the slot (a wall, a ledge) - near him within this instead. */
+	static final int FAN_NEAR = 250;
+	/** Game units: a fan spot higher / lower than the leader by more than this is not taken. */
+	static final int FAN_DZ = 150;
+	/** Game units: another player this close to a bot that stopped - it steps aside once. */
+	static final int CROWD_RADIUS = 80;
+	/** Game units: the step aside, the lengths in the order tried (100-200). */
+	static final int[] CROWD_STEPS =
+	{
+		150,
+		100,
+		200
+	};
+	/**
+	 * Game units: after a step aside the same goal counts as reached within its arrive distance plus this (no walk back into the crowd) and
+	 * with the bot within this of the step's spot.
+	 */
+	static final int CROWD_KEEP = 250;
+	/**
+	 * Game units: a goal with an arrive distance under this is an exact one (an item to pick up, a siege post, a fan spot) - no step aside
+	 * there: the goal must end on the spot, not 100-200 off it.
+	 */
+	static final int CROWD_EXACT_ARRIVE = 100;
+	/** Milliseconds: the step aside (100-200 long) counts as going on at most this long while the bot moves - then judged by where it stands. */
+	static final long CROWD_STEP_MS = 4000;
+
+	/** 11.12: the lane slot of a bot, -2..+2 from its object id (the same on every walk). */
+	static int laneSlot(int objectId)
+	{
+		return Math.floorMod(objectId, LANE_SLOTS) - (LANE_SLOTS / 2);
+	}
+
+	/**
+	 * 11.12 (walk quiz: "two bots on one road walk two lines"): road point {@code p} moved {@code slot} x {@value #LANE_STEP} across the road
+	 * way {@code roadPrev -> next} (+ to the left of it), on the ground there. Kept only if the geodata lets the bot walk straight from
+	 * {@code prev} to it and from it to {@code next} (the road's own next point stays reachable); else {@code p} itself. No {@code next} - the
+	 * end of the road, never moved.
+	 * @param prev {x, y, z} the bot comes from (the previous lane point)
+	 * @param roadPrev the previous point of the road itself (the way's direction)
+	 * @return {x, y, z}, {@code p} itself when not moved
+	 */
+	static int[] laneShift(int[] prev, int[] roadPrev, int[] p, int[] next, int slot, int instanceId)
+	{
+		if ((slot == 0) || (prev == null) || (roadPrev == null) || (next == null))
+		{
+			return p;
+		}
+		final double dx = next[0] - roadPrev[0];
+		final double dy = next[1] - roadPrev[1];
+		final double len = Math.hypot(dx, dy);
+		if (len < 1)
+		{
+			return p;
+		}
+		final int x = p[0] + (int) Math.round((-dy / len) * slot * LANE_STEP);
+		final int y = p[1] + (int) Math.round((dx / len) * slot * LANE_STEP);
+		final GeoEngine geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(x, y) || !geo.hasGeo(prev[0], prev[1]) || !geo.hasGeo(next[0], next[1]))
+		{
+			return p;
+		}
+		final int z = geo.getHeight(x, y, p[2]);
+		if ((Math.abs(z - p[2]) > LANE_DZ) || !geo.canMoveToTarget(prev[0], prev[1], prev[2], x, y, z, instanceId) || !geo.canMoveToTarget(x, y, z, next[0], next[1], next[2], instanceId))
+		{
+			return p;
+		}
+		return new int[]
+		{
+			x,
+			y,
+			z
+		};
+	}
+
+	/** 11.12: a whole polyline on lane {@code slot} from {@code start} ({@link #laneShift} point by point, the last point kept). */
+	static List<int[]> lanes(List<int[]> pts, int[] start, int slot, int instanceId)
+	{
+		final List<int[]> out = new ArrayList<>(pts.size());
+		int[] prev = start;
+		for (int i = 0; i < pts.size(); i++)
+		{
+			final int[] q = (i + 1) < pts.size() ? laneShift(prev, i == 0 ? start : pts.get(i - 1), pts.get(i), pts.get(i + 1), slot, instanceId) : pts.get(i);
+			out.add(q);
+			prev = q;
+		}
+		return out;
+	}
+
+	/**
+	 * 11.12 (walk quiz: "cut the corners"): how many of the next road points the bot standing at px, py, pz skips - the farthest of
+	 * {@code ahead[1..CUT_LOOKAHEAD]} it walks to straight (geodata) while the skipped part (bot -> ahead[0] -> ... -> that point) is at most
+	 * {@value #CUT_MAX_SKIPPED} long.
+	 * @param ahead the next road points, {@code ahead[0]} - the one the bot walks to now
+	 * @return 0 (no cut) .. {@value #CUT_LOOKAHEAD}
+	 */
+	static int cutAhead(int px, int py, int pz, List<int[]> ahead, int instanceId)
+	{
+		final GeoEngine geo = GeoEngine.getInstance();
+		if ((ahead.size() < 2) || !geo.hasGeo(px, py))
+		{
+			return 0;
+		}
+		final int last = Math.min(CUT_LOOKAHEAD, ahead.size() - 1);
+		final double[] skipped = new double[last + 1];
+		skipped[0] = Math.hypot(ahead.get(0)[0] - px, ahead.get(0)[1] - py);
+		for (int k = 1; k <= last; k++)
+		{
+			skipped[k] = skipped[k - 1] + Math.hypot(ahead.get(k)[0] - ahead.get(k - 1)[0], ahead.get(k)[1] - ahead.get(k - 1)[1]);
+		}
+		for (int k = last; k >= 1; k--)
+		{
+			final int[] q = ahead.get(k);
+			if ((skipped[k] <= CUT_MAX_SKIPPED) && geo.hasGeo(q[0], q[1]) && geo.canMoveToTarget(px, py, pz, q[0], q[1], q[2], instanceId))
+			{
+				return k;
+			}
+		}
+		return 0;
+	}
+
+	/** 11.12: {dx, dy} of fan place {@code slot} for a leader looking along {@code course} (radians, as atan2); more members than places - again from the first. */
+	static int[] fanOffset(int slot, double course)
+	{
+		final int[] f = FAN[Math.floorMod(slot, FAN.length)];
+		final double a = course + Math.PI + Math.toRadians(f[0]);
+		return new int[]
+		{
+			(int) Math.round(Math.cos(a) * f[1]),
+			(int) Math.round(Math.sin(a) * f[1])
+		};
+	}
+
+	/**
+	 * 11.12: the course the fan is laid along - the leader went {@code dx, dy} ({@value #FAN_REPOINT}+) since the last spot: that way; else
+	 * where he faces ({@code heading}, core units 0..65535).
+	 * @return radians, as atan2
+	 */
+	static double fanCourse(int heading, int dx, int dy)
+	{
+		if (Math.hypot(dx, dy) >= FAN_REPOINT)
+		{
+			return Math.atan2(dy, dx);
+		}
+		return ((heading & 0xFFFF) * 2 * Math.PI) / 65536.0;
+	}
+
+	/**
+	 * 11.12 (walk quiz: "the party in a fan, not in each other"): the spot of member {@code slot} behind a leader at lx, ly, lz: its fan
+	 * place; not walked to straight from him (a wall, a ledge) - the same side nearer, then the other side; none - near him.
+	 * @return {x, y, z, arrive}
+	 */
+	static int[] fanPoint(int lx, int ly, int lz, double course, int slot, int instanceId)
+	{
+		final GeoEngine geo = GeoEngine.getInstance();
+		final int[] f = FAN[Math.floorMod(slot, FAN.length)];
+		final int[][] tries =
+		{
+			{
+				f[0],
+				f[1]
+			},
+			{
+				f[0],
+				(f[1] * 3) / 5
+			},
+			{
+				-f[0],
+				f[1]
+			}
+		};
+		for (int[] t : tries)
+		{
+			final double a = course + Math.PI + Math.toRadians(t[0]);
+			final int x = lx + (int) Math.round(Math.cos(a) * t[1]);
+			final int y = ly + (int) Math.round(Math.sin(a) * t[1]);
+			if (!geo.hasGeo(x, y) || !geo.hasGeo(lx, ly))
+			{
+				continue;
+			}
+			final int z = geo.getHeight(x, y, lz);
+			if ((Math.abs(z - lz) <= FAN_DZ) && geo.canMoveToTarget(lx, ly, lz, x, y, z, instanceId))
+			{
+				return new int[]
+				{
+					x,
+					y,
+					z,
+					FAN_ARRIVE
+				};
+			}
+		}
+		return new int[]
+		{
+			lx,
+			ly,
+			lz,
+			FAN_NEAR
+		};
+	}
+
+	/** 11.12: a new fan spot - none yet, the leader went {@value #FAN_REPOINT}+ from where it was taken, or it is {@value #FAN_KEEP}+ from him. */
+	static boolean fanRepoint(boolean has, double leaderMoved, double spotToLeader)
+	{
+		return !has || (leaderMoved >= FAN_REPOINT) || (spotToLeader > FAN_KEEP);
+	}
+
+	/**
+	 * 11.12: the member walks to its spot - farther than its arrive distance plus {@value #FAN_SLACK} from it, or {@value #FAN_KEEP}+ from the
+	 * leader; at the spot it stands until then (no new order for a small drift - no twitching).
+	 */
+	static boolean fanWalk(double toSpot, int arrive, double toLeader)
+	{
+		return (toSpot > (arrive + FAN_SLACK)) || (toLeader > FAN_KEEP);
+	}
+
+	/**
+	 * 11.12 (walk quiz: "not standing in each other"): where a bot at px, py, pz steps when another player stands within
+	 * {@value #CROWD_RADIUS}: away from the nearest one (straight away first, then turning both ways by 45 degrees), {@link #CROWD_STEPS} long,
+	 * to a spot walked to straight and {@value #CROWD_RADIUS}+ from everyone.
+	 * @param others {x, y, ...} of the other players near
+	 * @param seed the bot's object id: the way out when the other one stands on the very same spot
+	 * @return {x, y, z}, or {@code null} - nobody too close, or no spot
+	 */
+	static int[] sideStep(int px, int py, int pz, List<int[]> others, int seed, int instanceId)
+	{
+		int[] nearest = null;
+		double best = CROWD_RADIUS;
+		for (int[] o : others)
+		{
+			final double d = Math.hypot(o[0] - px, o[1] - py);
+			if (d < best)
+			{
+				best = d;
+				nearest = o;
+			}
+		}
+		if (nearest == null)
+		{
+			return null;
+		}
+		final GeoEngine geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(px, py))
+		{
+			return null;
+		}
+		final double away = best < 1 ? (Math.floorMod(seed, 8) * Math.PI) / 4 : Math.atan2(py - nearest[1], px - nearest[0]);
+		for (int turn : new int[] { 0, 45, -45, 90, -90, 135, -135, 180 })
+		{
+			final double a = away + Math.toRadians(turn);
+			for (int len : CROWD_STEPS)
+			{
+				final int x = px + (int) Math.round(Math.cos(a) * len);
+				final int y = py + (int) Math.round(Math.sin(a) * len);
+				if (!geo.hasGeo(x, y))
+				{
+					continue;
+				}
+				final int z = geo.getHeight(x, y, pz);
+				if (!geo.canMoveToTarget(px, py, pz, x, y, z, instanceId))
+				{
+					continue;
+				}
+				boolean free = true;
+				for (int[] o : others)
+				{
+					if (Math.hypot(o[0] - x, o[1] - y) < CROWD_RADIUS)
+					{
+						free = false;
+						break;
+					}
+				}
+				if (free)
+				{
+					return new int[]
+					{
+						x,
+						y,
+						z
+					};
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 11.12: the bot stopped at its goal and another player stands within {@value #CROWD_RADIUS} - one step aside ({@link #sideStep}), once
+	 * per goal ({@link #_crowdGoal}: the same goal then counts as reached near the step's spot, {@link #crowdStepState}). Not at an NPC (the
+	 * talk distance), not at an exact goal ({@link #stepsAsideAt}), not in a fight, not while moving, casting or sitting.
+	 * @return {@code true} - a step was ordered (the goal is MOVING until it ends)
+	 */
+	private boolean crowdStep(Player player, int x, int y, int arrive)
+	{
+		if ((_npc != null) || !stepsAsideAt(arrive) || player.isMoving() || player.isInCombat() || player.isAttackingNow() || player.isCastingNow() || player.isSitting() || player.isMovementDisabled())
+		{
+			return false;
+		}
+		if ((_crowdGoal != null) && (Math.hypot(x - _crowdGoal[0], y - _crowdGoal[1]) <= SAME_GOAL))
+		{
+			return false;
+		}
+		final List<int[]> others = new ArrayList<>();
+		for (Player o : World.getVisibleObjectsInRange(player, Player.class, CROWD_RADIUS))
+		{
+			if (o != player)
+			{
+				others.add(point(o));
+			}
+		}
+		if (others.isEmpty())
+		{
+			return false;
+		}
+		_crowdGoal = new int[]
+		{
+			x,
+			y
+		};
+		final int[] to = sideStep(player.getX(), player.getY(), player.getZ(), others, player.getObjectId(), player.getInstanceId());
+		_crowdTo = to;
+		if (to == null)
+		{
+			return false;
+		}
+		_crowdAt = System.currentTimeMillis();
+		order(player, to[0], to[1], to[2], "a step aside - " + others.size() + " player(s) on this spot");
+		return true;
+	}
+
+	/**
+	 * 11.12 (review): a goal reached within less than {@value #CROWD_EXACT_ARRIVE} (an item to pick up, a siege post, a fan spot) is an exact
+	 * one - no step aside there (it would end the goal off the very spot).
+	 */
+	static boolean stepsAsideAt(int arrive)
+	{
+		return arrive >= CROWD_EXACT_ARRIVE;
+	}
+
+	/**
+	 * 11.12 (review): the step aside at the goal, one tick later.
+	 * @param moving the bot is moving
+	 * @param toStep how far the bot is from the step's spot
+	 * @param sinceMs since the step was ordered
+	 * @return {@link Result#MOVING} - it goes on (moving, under {@value #CROWD_STEP_MS} ms); {@link Result#ARRIVED} - it ended within
+	 *         {@value #CROWD_KEEP} of its spot (the goal is reached); {@code null} - the bot is off the spot (pushed, walked elsewhere): the goal is
+	 *         walked to as usual
+	 */
+	static Result crowdStepState(boolean moving, double toStep, long sinceMs)
+	{
+		if (moving && (sinceMs < CROWD_STEP_MS))
+		{
+			return Result.MOVING;
+		}
+		return toStep <= CROWD_KEEP ? Result.ARRIVED : null;
 	}
 
 	private void addTabu(int x, int y)
