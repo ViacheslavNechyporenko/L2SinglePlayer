@@ -1,0 +1,32 @@
+<!--
+title: Clans (GM) - one clan
+window: board
+source: AiClanBoard.java#admin:216 + AiClanBoard.java#adminClan:320 (rows - #line:358)
+bypass: admin_aibot panel clans <clanId>   (after an action: admin_aibot panel clans siege|peace <clanId> - the same page with a green note under the header)
+desc: one bot clan - summary, GM test buttons (siege in 30 min, end all wars, dissolve), motto, officers, goal, wars, merits, loans, vote, the last 25 log lines and the clan chat
+-->
+<html><body><center><br>
+<table width=950><tr><td height=24>&nbsp;<font color=LEVEL>AI BOTS</font> <font color=A0A0A0>GM panel</font> &nbsp; Clans</td><td width=80><button value="Bots" action="bypass admin_aibot panel bots" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="panel/00_home.htm"></td><td width=80><button value="Clans" action="bypass admin_aibot panel clans" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="clans/00_home.htm"></td><td width=80><button value="Siege" action="bypass admin_aibot panel siege" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="siege/00_home.htm"></td><td width=100><button value="Players view" action="bypass _bbsclans" width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton" goto="clans/10_players_pvp.htm"></td></tr></table>
+<table width=950><tr><td><font color=LEVEL>Ironclaw</font> - WAR, level 6, rep 1340, treasury 4 250 000, skills 9</td><td width=100><button value="Siege in 30m" action="bypass admin_aibot panel clans siege 268436001" width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton" goto="clans/01_clan.htm" does="moves the next siege of the clan's castle (or the soonest siege) to now + 30 min, registration closes 5 min before; note: Siege of Giran in 30 minutes (registration closes 5 minutes before)."></td><td width=70><button value="Peace" action="bypass admin_aibot panel clans peace 268436001" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="clans/01_clan.htm" does="ends every clan war of this clan; note: All wars of Ironclaw ended."></td><td width=80><button value="Dissolve" action="bypass admin_aibot panel clans dissolve 268436001" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="clans/02_clan_dissolved.htm" does="dissolves the clan at once and shows the clan list with a note"></td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Motto</font></td><td width=810>Stal' i krov'</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Leader / founder</font></td><td width=810>Orard / Orard</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Officers</font></td><td width=810>Kaelen, Brunhild, Toras</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Goal</font></td><td width=810>voennaya kazna (podkup, nayomniki, voyna) (2 000 000) - errand: kristally dlya osadnyh mashin</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Wars</font></td><td width=810>Klan voyuet s: Ravenhold (vragov ubito 12, nashih pogiblo 7).</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Ally</font></td><td width=810>Northern Pact</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Hall / castle</font></td><td width=810>Moonstone Hall castle #3</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Merits</font></td><td width=810>Orard 42, Kaelen 31, Brunhild 18, Toras 9</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Discontent</font></td><td width=810>Gurd 6, Sylra 3</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Given</font></td><td width=810>Orard 1 500 000, Kaelen 420 000, Brunhild 90 000</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Loans</font></td><td width=810>Gurd 300 000</td></tr></table>
+<table width=950><tr><td width=140><font color=A0A0A0>Vote</font></td><td width=810>smenit' gerb {Kaelen=true, Brunhild=false}</td></tr></table>
+<br><font color=LEVEL>Log</font><br>
+<table width=950><tr><td><font color=A0A0A0>golosovanie: smenit' gerb</font></td></tr></table>
+<table width=950><tr><td><font color=A0A0A0>v kazne 4 250 000 — glava idyot: kristally dlya osadnyh mashin</font></td></tr></table>
+<table width=950><tr><td><font color=A0A0A0>ob'yavili var klanu Ravenhold (ubili Torasa v Cruma Marsh)</font></td></tr></table>
+<table width=950><tr><td><font color=A0A0A0>novaya tsel' kazny: voennaya kazna (podkup, nayomniki, voyna) — 2 000 000</font></td></tr></table>
+<br><font color=LEVEL>Clan chat</font><br>
+<table width=950><tr><td>Orard: Sbor u Girana v 21:00, berite banki.</td></tr></table>
+<table width=950><tr><td>Kaelen: Ya s Brunhild, idyom.</td></tr></table>
+<table width=950><tr><td>Toras: Ravenhold opyat' u Kruma.</td></tr></table>
+</center></body></html>

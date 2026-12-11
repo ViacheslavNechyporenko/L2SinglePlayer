@@ -206,9 +206,9 @@ final class AiShots
 		for (AiBot bot : AiBotManager.getInstance().getBots())
 		{
 			final Player o = bot.getPlayer();
-			if ((o == null) || !bot.isSpawned() || o.isDead() || (spare(o, ask.itemId()) < Math.max(500, ask.count())))
+			if ((o == null) || !bot.isSpawned() || o.isDead() || (spare(o, ask.itemId()) < Math.max(500, ask.count())) || AiCompanion.serving(bot))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she answers no shot request of the market.
 			}
 			found.add(bot);
 		}

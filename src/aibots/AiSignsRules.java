@@ -59,6 +59,15 @@ public final class AiSignsRules
 		new Dungeon("Catacomb of the Forbidden Path", false, 12521, -248481, -9585, 75, 80, "CatacombOfTheForbiddenPath"));
 	// @formatter:on
 
+	/**
+	 * {@link #inDungeon} (09.12, ADR-0038): a dungeon reaches this far from its spot inside - the monster spawns of every dungeon
+	 * (data/spawns/Catacombs) lie at most 15 332 from it.
+	 */
+	public static final int DUNGEON_RADIUS = 16000;
+	/** {@link #inDungeon}: the height band around the spot inside - the spawns lie 63 below to 191 above it, the ground above is 887 higher at the least. */
+	public static final int DUNGEON_BELOW = 300;
+	public static final int DUNGEON_ABOVE = 500;
+
 	// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.
 	// The Dimensional Rift (db_installer/sql/game/dimensional_rift.sql): type 0 room 1 - the box of the whole rift (the waiting hall and
 	// every room), type 0 room 0 - the waiting hall (a peace zone) and its spot. Bots do not enter it; one found inside walks out.
@@ -139,6 +148,23 @@ public final class AiSignsRules
 			return words[2].equals("dimensional") || words[2].equals("5.htm") || words[2].equals("zigurratdimensional");
 		}
 		return words[1].equals("q00635_intothedimensionalrift") && words[2].equals("teleport");
+	}
+
+	/**
+	 * The spot lies inside one of the Seven Signs dungeons: within {@value #DUNGEON_RADIUS} of its spot inside and from
+	 * {@value #DUNGEON_BELOW} below to {@value #DUNGEON_ABOVE} above it. The core's {@code Player#isIn7sDungeon} alone is not enough: only
+	 * the gatekeeper and a few other places clear it, a GM's teleport out of a dungeon leaves it on.
+	 */
+	public static boolean inDungeon(int x, int y, int z)
+	{
+		for (Dungeon d : DUNGEONS)
+		{
+			if ((z >= (d.z() - DUNGEON_BELOW)) && (z <= (d.z() + DUNGEON_ABOVE)) && (Math.hypot(x - d.x(), y - d.y()) <= DUNGEON_RADIUS))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** The dungeon of a datapack spawn file name ("NecropolisOfWorship"), or {@code null}. */

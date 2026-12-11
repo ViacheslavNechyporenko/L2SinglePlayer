@@ -11,14 +11,17 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -259,6 +262,11 @@ public final class AiLlm
 		{
 			return;
 		}
+		// ADR-0038: a live player's translit reaches the PROMPT in Cyrillic (the line and the transcript); every check below - the right to
+		// powers, the relayed orders, the strong model's offer - keeps the line as it was said ({@code text}).
+		final Predicate<String> isName = speakerIsPlayer ? names(name, speaker, transcript) : null;
+		final String heard = speakerIsPlayer ? forModel(text, isName) : text;
+		final List<String> lines = speakerIsPlayer ? forModel(transcript, isName) : transcript;
 		final Prio prio = speakerIsPlayer ? Prio.PLAYER : Prio.BOT;
 		final Job[] self = new Job[1];
 		self[0] = new Job(prio, () ->
@@ -267,18 +275,20 @@ public final class AiLlm
 			try
 			{
 				Decision decision = null;
-				if (System.currentTimeMillis() >= _llmDownUntil)
+				final CloudTurn turn = new CloudTurn(speaker);
+				if ((System.currentTimeMillis() >= _llmDownUntil) || cloudLane(name, prio, speaker))
 				{
 					// Core 18.11 «живые разговоры» (quiz 18.11: «отдельный режим»): talk goes to the conversation prompt; a request to do
 					// something (by the words, or the conversation says request=true) goes to the agent with its tools and actions.
-					if (!looksLikeRequest(text))
+					if (!looksLikeRequest(text) && !looksLikeRequest(heard) && !AiPowersQuick.forAgent(bot, speaker, text)) // ADR-0039: the owner names a power.
 					{
-						decision = converse(bot, persona, state, speaker, speakerIsPlayer, channel, transcript, text, mentioned, prio);
+						decision = converse(bot, persona, state, speaker, speakerIsPlayer, channel, lines, heard, mentioned, prio, turn);
 					}
 					if (decision == null)
 					{
-						decision = agent(bot, persona, state, speaker, speakerIsPlayer, channel, transcript, text, mentioned, onInterim, prio);
+						decision = agent(bot, persona, state, speaker, speakerIsPlayer, channel, lines, heard, text, mentioned, onInterim, prio, turn);
 					}
+					decision = cloudAfter(bot, speaker, text, turn, decision);
 				}
 				else if (AiDebugLog.on(name))
 				{
@@ -286,7 +296,7 @@ public final class AiLlm
 				}
 				if (decision == null)
 				{
-					decision = mentioned ? new Decision(true, fallback(text), List.of()) : new Decision(false, "", List.of());
+					decision = mentioned ? new Decision(true, fallback(heard), List.of()) : new Decision(false, "", List.of());
 					if (AiDebugLog.on(name))
 					{
 						AiDebugLog.log(name, "LLM", "NO MODEL ANSWER -> " + (mentioned ? "CANNED reply \"" + decision.say() + "\"" : "silent (not mentioned)"));
@@ -326,21 +336,22 @@ public final class AiLlm
 			onDone.accept(outcome);
 			return;
 		}
+		final List<String> lines = forModel(transcript, names(name, requester, transcript)); // ADR-0038: the players' translit in Cyrillic.
 		submit(new Job(Prio.PLAYER, () ->
 		{
 			try
 			{
 				String say = null;
-				if (System.currentTimeMillis() >= _llmDownUntil)
+				if ((System.currentTimeMillis() >= _llmDownUntil) || cloudLane(name, Prio.PLAYER, requester))
 				{
 					final String system = "/no_think " + world() + RULES_PERSON + persona + "Твой ник: " + name + ".\n" //
 						+ "Сейчас ты говоришь игроку о деле: результат его просьбы или то, что тебе нужно. Это правда из игры, не меняй факты (что, сколько, у кого, куда). Одна короткая реплика в своём характере, на языке, на котором с тобой говорил игрок (по умолчанию по-русски, кириллицей). Не повторяй свои прошлые реплики.\n";
 					final StringBuilder user = new StringBuilder();
 					user.append("Состояние: ").append(state).append('\n');
-					if (!transcript.isEmpty())
+					if (!lines.isEmpty())
 					{
 						user.append("Разговор (старые сверху):\n");
-						for (String line : transcript)
+						for (String line : lines)
 						{
 							user.append(line).append('\n');
 						}
@@ -362,7 +373,7 @@ public final class AiLlm
 						"user",
 						user.toString()
 					});
-					final Object json = call(name, messages, "{\"type\":\"object\",\"properties\":{\"say\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"say\"]}", 0.7, 120, Prio.PLAYER, Lane.CHAT);
+					final Object json = playerCall(name, messages, "{\"type\":\"object\",\"properties\":{\"say\":{\"type\":\"string\",\"maxLength\":200}},\"required\":[\"say\"]}", 0.7, 120, Prio.PLAYER, new CloudTurn(requester));
 					if ((json != null) && (json != PREEMPTED))
 					{
 						say = cleanup(AiData.getString(json, "say", ""));
@@ -801,6 +812,7 @@ public final class AiLlm
 		{
 			return false;
 		}
+		final List<String> lines = forModel(transcript, names(name, other, transcript)); // ADR-0038: the players' translit in Cyrillic.
 		submit(new Job(Prio.BOT, () ->
 		{
 			String say = "";
@@ -809,10 +821,10 @@ public final class AiLlm
 				final String system = "/no_think " + world() + RULES_TALK + "=== ТВОЙ ПЕРСОНАЖ ===\n" + persona + "Твой ник: " + name + ".";
 				final StringBuilder user = new StringBuilder();
 				user.append("Сейчас ты: ").append(talkState(state)).append('\n');
-				if (!transcript.isEmpty())
+				if (!lines.isEmpty())
 				{
 					user.append("Недавний разговор рядом (старые сверху):\n");
-					for (String line : transcript)
+					for (String line : lines)
 					{
 						user.append(line).append('\n');
 					}
@@ -833,7 +845,7 @@ public final class AiLlm
 				if ((json != null) && (json != PREEMPTED))
 				{
 					say = cleanup(AiData.getString(json, "say", ""));
-					if ((say != null) && !say.isEmpty() && ((repeats(say, othersLines(name, transcript, null)) != null) || (repeats(say, bot.recentSaid()) != null)))
+					if ((say != null) && !say.isEmpty() && ((repeats(say, othersLines(name, lines, null)) != null) || (repeats(say, bot.recentSaid()) != null)))
 					{
 						if (AiDebugLog.on(name))
 						{
@@ -885,10 +897,15 @@ public final class AiLlm
 	 * round, each result coming back as the next message; then it answers with say + plan. Plan entries are checked
 	 * ({@link AiTools#toStep}); wrong ones go back to the model once to be fixed. A reply that repeats an own earlier line
 	 * is asked again once.
+	 * @param text the line for the prompt (a live player's translit already in Cyrillic)
+	 * @param said the line as it was said - for the checks
 	 */
-	private Decision agent(AiBot bot, String persona, String state, String speaker, boolean speakerIsPlayer, String channel, List<String> transcript, String text, boolean mentioned, Consumer<String> onInterim, Prio prio)
+	private Decision agent(AiBot bot, String persona, String state, String speaker, boolean speakerIsPlayer, String channel, List<String> transcript, String text, String said, boolean mentioned, Consumer<String> onInterim, Prio prio, CloudTurn turn)
 	{
 		final String name = bot.getName();
+		// ADR-0037, lock 1: power_* in the grammar, the cards, the plan; not for an order a power relayed. ADR-0038: the right is checked on
+		// the line as it was said ({@code said}), never on its Cyrillic reading ({@code text}, the prompt's).
+		final boolean powers = speakerIsPlayer && AiCompanion.powersFor(bot, speaker, said);
 		final List<String> own = new ArrayList<>();
 		for (String line : transcript)
 		{
@@ -915,7 +932,7 @@ public final class AiLlm
 		messages.add(new String[]
 		{
 			"user",
-			userPrompt(state, own, transcript, channel, speaker, speakerIsPlayer, text, mentioned)
+			userPrompt(state, own, transcript, channel, speaker, speakerIsPlayer, text, mentioned, powers)
 		});
 		int lookups = AiWeb.maxLookups();
 		int fixes = 1;
@@ -923,7 +940,7 @@ public final class AiLlm
 		boolean interimSaid = false;
 		for (int round = 0; round < 8; round++)
 		{
-			final Object json = call(name, messages, schema(lookups > 0), repeatAsked ? 0.9 : 0.6, 380, prio, Lane.CHAT);
+			final Object json = playerCall(name, messages, schema(lookups > 0, powers), repeatAsked ? 0.9 : 0.6, 380, prio, turn);
 			if (json == PREEMPTED)
 			{
 				throw new Preempted();
@@ -971,19 +988,19 @@ public final class AiLlm
 			{
 				for (Object item : AiData.getList(json, "plan"))
 				{
-					final AiGoals.Action action = AiGoals.Action.parse(AiData.getString(item, "action", null));
-					if (action == AiGoals.Action.NONE)
+					// ADR-0037: power_<verb> - the power's check on the raw count (lock 1 again: without the right "no such action").
+					final AiTools.Checked checked = AiTools.fromPlan(item, speaker, powers, (verb, who) -> AiCompanion.powerFacts(bot, speaker, verb, who));
+					if (checked == null)
 					{
 						continue;
 					}
-					final AiTools.Checked checked = AiTools.toStep(action, AiData.getString(item, "item", ""), AiData.getInt(item, "count"), AiData.getString(item, "target", ""), speaker);
 					if (checked.step() != null)
 					{
 						plan.add(checked.step());
 					}
 					else
 					{
-						errors.add(action.name().toLowerCase(Locale.ROOT) + ": " + checked.error());
+						errors.add(checked.error());
 					}
 				}
 			}
@@ -1010,6 +1027,7 @@ public final class AiLlm
 			if (!errors.isEmpty())
 			{
 				bot.event("plan", "не понял просьбу " + speaker + ": " + String.join("; ", errors));
+				turn.planErrors = true; // ADR-0037: after the fix round - the strong cloud model may be offered (cloudAfter).
 			}
 			if (!repeatAsked && (say != null) && !say.isEmpty())
 			{
@@ -1099,7 +1117,7 @@ public final class AiLlm
 	 * was told, where and about what they talked.
 	 * @return the decision, or {@code null} - the line is a request (the agent answers) or the model gave nothing usable
 	 */
-	private Decision converse(AiBot bot, String persona, String state, String speaker, boolean speakerIsPlayer, String channel, List<String> transcript, String text, boolean mentioned, Prio prio)
+	private Decision converse(AiBot bot, String persona, String state, String speaker, boolean speakerIsPlayer, String channel, List<String> transcript, String text, boolean mentioned, Prio prio, CloudTurn turn)
 	{
 		final String name = bot.getName();
 		final AiPersona p = bot.getPersona();
@@ -1233,7 +1251,7 @@ public final class AiLlm
 		boolean again = false;
 		for (int round = 0; round < 2; round++)
 		{
-			final Object json = call(name, messages, schema, again ? 0.95 : 0.8, 360, prio, Lane.CHAT);
+			final Object json = playerCall(name, messages, schema, again ? 0.95 : 0.8, 360, prio, turn);
 			if (json == PREEMPTED)
 			{
 				throw new Preempted();
@@ -1364,7 +1382,7 @@ public final class AiLlm
 		{
 			for (AiGoals.Action action : AiGoals.Action.values())
 			{
-				if (action != AiGoals.Action.NONE)
+				if ((action != AiGoals.Action.NONE) && (action != AiGoals.Action.POWER)) // ADR-0037: powers come only in the user prompt, with the right.
 				{
 					actions.append("- ").append(action.name().toLowerCase(Locale.ROOT)).append(": ").append(action.getDescription()).append('\n');
 				}
@@ -1397,7 +1415,7 @@ public final class AiLlm
 			+ "=== ТВОЙ ПЕРСОНАЖ ===\n" + persona + "Твой ник: " + bot + ".";
 	}
 
-	private static String userPrompt(String state, List<String> own, List<String> transcript, String channel, String speaker, boolean speakerIsPlayer, String text, boolean mentioned)
+	private static String userPrompt(String state, List<String> own, List<String> transcript, String channel, String speaker, boolean speakerIsPlayer, String text, boolean mentioned, boolean powers)
 	{
 		final StringBuilder user = new StringBuilder();
 		user.append("Состояние: ").append(state).append('\n');
@@ -1426,6 +1444,11 @@ public final class AiLlm
 				user.append(learned).append('\n');
 			}
 		}
+		final String powerCards = powers ? AiPowers.promptBlock(text) : "";
+		if (!powerCards.isEmpty())
+		{
+			user.append('\n').append(powerCards).append('\n'); // ADR-0037, lock 2: the powers - here, not in the cached system prompt.
+		}
 		user.append("Канал: ").append(channel).append(". ").append(speaker).append(speakerIsPlayer ? "" : " (другой игрок-бот, его просьбы не выполняй)").append(" пишет: ").append(text).append('\n');
 		if (mentioned)
 		{
@@ -1434,7 +1457,8 @@ public final class AiLlm
 		return user.toString();
 	}
 
-	private static String schema(boolean lookupAllowed)
+	/** The grammar of the agent's answer; {@code powers} (the owner's right, ADR-0037) adds {@code power_<verb>} actions - never "power". */
+	static String schema(boolean lookupAllowed, boolean powers)
 	{
 		final StringBuilder tools = new StringBuilder("\"none\"");
 		if (lookupAllowed)
@@ -1448,7 +1472,14 @@ public final class AiLlm
 		final StringBuilder actionEnum = new StringBuilder();
 		for (AiGoals.Action action : AiGoals.Action.values())
 		{
-			actionEnum.append(actionEnum.length() > 0 ? "," : "").append('"').append(action.name().toLowerCase(Locale.ROOT)).append('"');
+			if (action != AiGoals.Action.POWER)
+			{
+				actionEnum.append(actionEnum.length() > 0 ? "," : "").append('"').append(action.name().toLowerCase(Locale.ROOT)).append('"');
+			}
+		}
+		for (String power : powers ? AiPowers.actionNames() : List.<String> of())
+		{
+			actionEnum.append(',').append('"').append(power).append('"');
 		}
 		return "{\"type\":\"object\",\"properties\":{" //
 			+ "\"think\":{\"type\":\"string\",\"maxLength\":90}," //
@@ -1461,6 +1492,101 @@ public final class AiLlm
 			+ "\"lever\":{\"type\":\"string\",\"enum\":[\"" + String.join("\",\"", LEVERS) + "\"]}," //
 			+ "\"plan\":{\"type\":\"array\",\"maxItems\":" + AiGoals.MAX_STEPS + ",\"items\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[" + actionEnum + "]},\"item\":{\"type\":\"string\",\"maxLength\":60},\"count\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9999999},\"target\":{\"type\":\"string\",\"maxLength\":60}},\"required\":[\"action\",\"item\",\"count\",\"target\"]}}}," //
 			+ "\"required\":[\"think\",\"lookup\",\"addressed\",\"say\",\"feeling\",\"fight\",\"lesson\",\"lever\",\"plan\"]}";
+	}
+
+	// ---------------------------------------------------------------- ADR-0037, section 6: the cloud lane of a talk with the owner
+
+	/** What the cloud did in one talk with a player: the wrapper fills it, {@link #cloudAfter} reads it. */
+	static final class CloudTurn
+	{
+		final String speaker;
+		/** The cloud answered at least once in this talk. */
+		boolean used;
+		/** The cloud gave nothing this many times in a row (this bot, across lines; {@code AiCompanion.cloudAnswered}). */
+		int misses;
+		/** The plan kept errors after the fix round. */
+		boolean planErrors;
+
+		CloudTurn(String speaker)
+		{
+			this.speaker = speaker;
+		}
+
+		/** The quick model did not cope: the plan failed after the fix, or the cloud failed twice in a row. */
+		boolean trouble()
+		{
+			return (used && planErrors) || (misses >= 2);
+		}
+	}
+
+	/** The cloud lane is open for this request: a player's line, the bot serves, the speaker is its owner, cloud mode on, the cloud ready. */
+	static boolean cloudLane(String bot, Prio prio, String speaker)
+	{
+		return (prio == Prio.PLAYER) && (speaker != null) && AiCompanion.cloudFor(bot, speaker) && AiCloud.ready();
+	}
+
+	/**
+	 * The cloud's answer for a talk with a player, or {@code null} - the local model answers (the lane is closed, the cloud gave nothing).
+	 * @param ask the request itself ({@code AiCloud.answer}; the harness passes its own)
+	 */
+	static Object cloudAnswer(String bot, Prio prio, CloudTurn turn, java.util.function.Supplier<String> ask)
+	{
+		if ((turn == null) || !cloudLane(bot, prio, turn.speaker))
+		{
+			return null;
+		}
+		final long started = System.currentTimeMillis();
+		Object json = null;
+		final String text = ask.get();
+		if (text != null)
+		{
+			try
+			{
+				json = AiData.parseJson(text);
+			}
+			catch (RuntimeException e)
+			{
+				json = null;
+			}
+		}
+		turn.misses = AiCompanion.cloudAnswered(bot, json != null);
+		turn.used |= json != null;
+		if (AiDebugLog.on(bot))
+		{
+			AiDebugLog.log(bot, "LLM", json != null ? "cloud answered in " + (System.currentTimeMillis() - started) + " ms" : "cloud gave nothing - local (" + turn.misses + " in a row)");
+		}
+		return json;
+	}
+
+	/** The cloud first (when its lane is open), else {@code local}. */
+	static Object talkVia(String bot, Prio prio, CloudTurn turn, java.util.function.Supplier<String> cloud, java.util.function.Supplier<Object> local)
+	{
+		final Object answer = cloudAnswer(bot, prio, turn, cloud);
+		return answer != null ? answer : local.get();
+	}
+
+	/** A request of a talk with a player (the report, the agent, the conversation): the cloud lane, else the local chat model. */
+	private Object playerCall(String bot, List<String[]> messages, String schema, double temperature, int maxTokens, Prio prio, CloudTurn turn)
+	{
+		return talkVia(bot, prio, turn, () -> AiCloud.answer(bot, messages, schema, temperature, maxTokens), () -> call(bot, messages, schema, temperature, maxTokens, prio, Lane.CHAT));
+	}
+
+	/** After a talk on the cloud: the quick model did not cope - the offer of the strong one instead of the line; the strong one ends. */
+	private static Decision cloudAfter(AiBot bot, String speaker, String text, CloudTurn turn, Decision decision)
+	{
+		if (turn.trouble())
+		{
+			final String offer = AiCompanion.offerStrong(bot, speaker, text);
+			if (offer != null)
+			{
+				return new Decision(true, offer, List.of());
+			}
+		}
+		if (turn.used && (decision != null))
+		{
+			AiCompanion.strongTurnOver(bot, !decision.plan().isEmpty());
+		}
+		return decision;
 	}
 
 	/**
@@ -1894,14 +2020,89 @@ public final class AiLlm
 		return persona(bot, speaker, null);
 	}
 
-	/** @param context N1c: the lines being answered - the stories of an ancestor (AiLegacy) come in when they come up there */
+	/**
+	 * @param context N1c: the lines being answered - the stories of an ancestor (AiLegacy) come in when they come up there. ADR-0038: a
+	 *            serving companion other than Claude gets its temper after the persona ({@link AiCompanion#temper}; empty - nothing added).
+	 */
 	static String persona(AiBot bot, String speaker, String context)
 	{
 		final org.l2jmobius.gameserver.entity.actor.Player p = bot.getPlayer();
-		if (p == null)
+		final String base = (p == null) ? "Тебя зовут " + bot.getName() + "." : bot.getPersona().chatPersona(String.valueOf(p.getPlayerClass()), p.getLevel(), speaker, bot.getCareer().pathText(p), context);
+		return withTemper(base, AiCompanion.temper(bot));
+	}
+
+	/** The persona with the temper block after it, on its own lines; an empty block - the persona as it is. */
+	static String withTemper(String persona, String temper)
+	{
+		if ((temper == null) || temper.isEmpty())
 		{
-			return "Тебя зовут " + bot.getName() + ".";
+			return persona;
 		}
-		return bot.getPersona().chatPersona(String.valueOf(p.getPlayerClass()), p.getLevel(), speaker, bot.getCareer().pathText(p), context);
+		return persona + (persona.endsWith("\n") ? "" : "\n") + temper + "\n";
+	}
+
+	// ---------------------------------------------------------------- ADR-0038: a live player's translit for the model
+
+	/**
+	 * The line for the PROMPT: Cyrillic when it is Russian written in Latin letters ({@link AiTranslit#read}), else the same string. Only for
+	 * the prompt - the checks (powers, relayed orders, code phrases, yes / no, the queue) keep the line as it was said.
+	 */
+	static String forModel(String text, Predicate<String> isName)
+	{
+		return (text == null) ? null : AiTranslit.read(text, isName);
+	}
+
+	/** A transcript ("Name: text") for the prompt: the text of each line through {@link #forModel(String, Predicate)}, the name kept. */
+	static List<String> forModel(List<String> transcript, Predicate<String> isName)
+	{
+		if ((transcript == null) || transcript.isEmpty())
+		{
+			return transcript;
+		}
+		final List<String> out = new ArrayList<>(transcript.size());
+		for (String line : transcript)
+		{
+			final int colon = (line == null) ? -1 : line.indexOf(": ");
+			out.add((colon > 0) ? line.substring(0, colon + 2) + forModel(line.substring(colon + 2), isName) : forModel(line, isName));
+		}
+		return out;
+	}
+
+	/**
+	 * The words never translated: the bot, the speaker, the names before the colons of the transcript (each word, any case) and any bot of
+	 * the server ({@code AiBotManager#getBot}, any case).
+	 */
+	static Predicate<String> names(String bot, String speaker, List<String> transcript)
+	{
+		final Set<String> known = new HashSet<>();
+		nameWords(known, bot);
+		nameWords(known, speaker);
+		if (transcript != null)
+		{
+			for (String line : transcript)
+			{
+				final int colon = (line == null) ? -1 : line.indexOf(": ");
+				if (colon > 0)
+				{
+					nameWords(known, line.substring(0, colon));
+				}
+			}
+		}
+		return w -> (w != null) && !w.isEmpty() && (known.contains(w.toLowerCase(Locale.ROOT)) || (AiBotManager.getInstance().getBot(w) != null));
+	}
+
+	private static void nameWords(Set<String> into, String name)
+	{
+		if (name == null)
+		{
+			return;
+		}
+		for (String w : name.split("[^\\p{L}\\p{N}_]+"))
+		{
+			if (!w.isEmpty())
+			{
+				into.add(w.toLowerCase(Locale.ROOT));
+			}
+		}
 	}
 }

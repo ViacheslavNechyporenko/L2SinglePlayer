@@ -338,7 +338,7 @@ final class AiPvp
 				return;
 			}
 			final double d = p.calculateDistance2D(o);
-			if (d < bestD)
+			if ((d < bestD) && !AiCompanion.serving(o.getName())) // Companion (09.12, owner quiz): on service she is not called to a duel or a PvP.
 			{
 				best = o;
 				bestD = d;

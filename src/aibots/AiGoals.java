@@ -117,7 +117,9 @@ public final class AiGoals
 		DO_SKILL("выполнить выученный навык: target = название"),
 		// Phase 2 (AiBuffs): deals with players - the code keeps the price bounds and the round, the meeting time and fee.
 		SELL_BUFFS("продать (кастануть) свои бафы игроку: count = цена, которую он назвал (0 = не назвал - ты назовёшь свою), target = город встречи (пусто = здесь)"),
-		BUY_BUFFS("купить бафы у игрока (он бафает тебя): count = цена, которую он просит (0 = не назвал - предложишь свою), target = город встречи (пусто = здесь)");
+		BUY_BUFFS("купить бафы у игрока (он бафает тебя): count = цена, которую он просит (0 = не назвал - предложишь свою), target = город встречи (пусто = здесь)"),
+		/** ADR-0037: a storyteller power of a companion; the model names it {@code power_<verb>} (never "power"), target = AiPowers.pack. */
+		POWER("сила рассказчика по слову хозяина");
 
 		private final String _description;
 
@@ -179,7 +181,7 @@ public final class AiGoals
 		@Override
 		public String toString()
 		{
-			final AiKb.Item item = itemId > 0 ? AiKb.getItem(itemId) : null;
+			final AiKb.Item item = (itemId > 0) && (action != Action.POWER) ? AiKb.getItem(itemId) : null; // POWER: the id is an item, an NPC or a class.
 			final String args = (item != null ? item.name() + (count > 0 ? " x" + count : "") : itemId > 0 ? "item " + itemId : "") + ((target != null) && !target.isEmpty() ? (item != null ? ", " : "") + target : "");
 			return action.name() + (args.isEmpty() ? "" : "(" + args + ")") + "<" + player + ">";
 		}
@@ -205,6 +207,8 @@ public final class AiGoals
 	private AiErrand _errand;
 	/** Phase 2: the buff deal of the current step (sell_buffs / buy_buffs). */
 	private AiBuffs.PlayerDeal _deal;
+	/** ADR-0037: the outcome of the running POWER step (completed on a pool thread; {@code null} value - nothing to report). */
+	private volatile java.util.concurrent.CompletableFuture<String> _power;
 	// R4-fix U5: "show me the way" - the leader's trail since this moment becomes a learned route on "вот он".
 	private volatile long _leadSince;
 	private volatile String _leadBy;
@@ -356,6 +360,7 @@ public final class AiGoals
 		{
 			return; // Nothing new to do: keep what the bot is doing.
 		}
+		AiCompanion.onCommand(_bot); // Companion (09.12, owner quiz): a new plan (also the model's) drops her call / buffer trip; nothing new - she goes on.
 		if ((_current != null) && (_errand != null))
 		{
 			_bot.event("plan", "бросил дело «" + _errand.describeStart() + "» - попросили другое");
@@ -370,6 +375,7 @@ public final class AiGoals
 		_current = null;
 		_errand = null;
 		_deal = null;
+		_power = null; // A running power still ends (journal, witnesses); its outcome is not reported any more.
 		for (Step step : clean)
 		{
 			if (_plan.size() < MAX_STEPS)
@@ -500,7 +506,7 @@ public final class AiGoals
 		}
 		if ((_partyHuntUntil > 0) && (!me.isInParty() || (System.currentTimeMillis() > _partyHuntUntil)))
 		{
-			if (me.isInParty() && !_bot.getQuest().isPartyQuest())
+			if (me.isInParty() && !_bot.getQuest().isPartyQuest() && !AiCompanion.serving(_bot)) // Companion (09.12, owner quiz): on service the owner's party stays.
 			{
 				_bot.event("party", "покачался с группой, пора к своим делам - вышел из группы");
 				_bot.leaveParty();
@@ -552,6 +558,11 @@ public final class AiGoals
 					_current = null;
 					_errand = null;
 					_deal = null;
+					_power = null;
+					if (_plan.isEmpty())
+					{
+						AiCompanion.planOver(_bot); // ADR-0037: a plan made on the strong cloud model is over - back to the usual one.
+					}
 				}
 			}
 			return;
@@ -561,6 +572,11 @@ public final class AiGoals
 		{
 			case HUNT:
 			{
+				if (AiCompanion.serving(_bot))
+				{
+					_bot.huntTick(); // ADR-0037: on service HUNT is only the hunt the owner ordered - no town trip, quest or Seven Signs job takes her away.
+					break;
+				}
 				if (_trip.tick())
 				{
 					break; // On a town trip.
@@ -711,6 +727,10 @@ public final class AiGoals
 	/** R4-fix3: STAY / SIT asked by a player ends when he is gone (offline, far away) or silent for {@value #STAY_MAX_MS} ms. */
 	private void stayTick(Player me)
 	{
+		if (AiCompanion.serving(_bot))
+		{
+			return; // Companion (09.12, owner quiz): "wait" on service lasts until a new order - no timer, no "he went away".
+		}
 		if (_modePlayer == null)
 		{
 			return; // The bot sat down by itself (rest): AiHunt/AiBot end it.
@@ -762,6 +782,10 @@ public final class AiGoals
 	private void leaderTick(Player me)
 	{
 		final Player leader = _bot.findPlayer(_modePlayer);
+		if (AiCompanion.leaderTick(_bot, me, leader))
+		{
+			return; // Companion (09.12, owner quiz): on service the owner gone / far away is her own business (home, a call).
+		}
 		if (leader == null)
 		{
 			if (dbg())
@@ -1069,17 +1093,20 @@ public final class AiGoals
 			case HUNT_HERE:
 			{
 				_bot.setHomeHere();
+				AiCompanion.huntHere(_bot); // ADR-0037: on service the owner's "hunt here" is a hunt, not the rest of the service (until his next order).
 				setMode(Mode.HUNT, null);
 				break;
 			}
 			case STAY:
 			{
 				setMode(Mode.STAY, step.player());
+				AiCompanion.waitHere(_bot); // Companion (09.12, owner quiz): "wait" = stand right here.
 				break;
 			}
 			case SIT:
 			{
 				setMode(Mode.SIT, step.player());
+				AiCompanion.waitHere(_bot); // Companion (09.12, owner quiz): "wait" = stand right here.
 				break;
 			}
 			case RESUME:
@@ -1227,6 +1254,11 @@ public final class AiGoals
 				doSkill(step);
 				break;
 			}
+			case POWER:
+			{
+				_power = AiCompanion.powerStep(_bot, step); // ADR-0037: the right and the check again; a dangerous one asks "yes" (no report).
+				break;
+			}
 			case LEAD:
 			{
 				setMode(Mode.FOLLOW, step.player());
@@ -1274,6 +1306,10 @@ public final class AiGoals
 				if (player == null)
 				{
 					return true;
+				}
+				if (AiCompanion.takesCall(_bot, player))
+				{
+					return true; // Companion (09.12, owner quiz): on service she comes from any distance - her tick leads her now.
 				}
 				if (!_bot.isNear(player, COME_MAX))
 				{
@@ -1335,6 +1371,21 @@ public final class AiGoals
 				_deal = null;
 				return true;
 			}
+			case POWER:
+			{
+				final java.util.concurrent.CompletableFuture<String> power = _power;
+				if ((power != null) && !power.isDone())
+				{
+					return false; // The power runs on a pool thread (AiPowersBody.run).
+				}
+				final String outcome = power == null ? null : power.getNow(null);
+				_power = null;
+				if (outcome != null)
+				{
+					finish(step, "power", outcome);
+				}
+				return true;
+			}
 			case GO_HOME:
 			{
 				final AiMove.Result result = _bot.walkHome();
@@ -1345,6 +1396,11 @@ public final class AiGoals
 				if (result == AiMove.Result.BLOCKED)
 				{
 					finish(step, "blocked", "не смог дойти до своего места охоты: не нашёл дорогу");
+				}
+				if (AiCompanion.serving(_bot))
+				{
+					setMode(Mode.STAY, AiCompanion.owner(_bot)); // Companion (09.12, owner quiz): sent home on service - she waits there, not called straight back.
+					return true;
 				}
 				setMode(Mode.HUNT, null);
 				return true;
@@ -1357,7 +1413,7 @@ public final class AiGoals
 	}
 
 	/** R5-S: steps that teach (done for a player, succeeded) go to the history for remember_skill. */
-	private static final Set<Action> TEACHABLE = EnumSet.of(Action.GO_TO, Action.GO_TOWN, Action.TELEPORT, Action.UNSTUCK, Action.TALK_NPC, Action.CHOOSE, Action.EQUIP, Action.UNEQUIP, Action.USE_ITEM, Action.USE_SKILL, Action.ATTACK, Action.PICKUP, Action.EMOTE, Action.BUY, Action.DEPOSIT, Action.WITHDRAW, Action.DO_SKILL);
+	static final Set<Action> TEACHABLE =EnumSet.of(Action.GO_TO, Action.GO_TOWN, Action.TELEPORT, Action.UNSTUCK, Action.TALK_NPC, Action.CHOOSE, Action.EQUIP, Action.UNEQUIP, Action.USE_ITEM, Action.USE_SKILL, Action.ATTACK, Action.PICKUP, Action.EMOTE, Action.BUY, Action.DEPOSIT, Action.WITHDRAW, Action.DO_SKILL);
 
 	private synchronized void remember(Step step, String outcome)
 	{
@@ -1416,15 +1472,7 @@ public final class AiGoals
 			finish(step, "learn", "начинаю навык «" + l.name() + "»: " + l.explain());
 			return;
 		}
-		final List<Step> steps = new ArrayList<>();
-		for (String[] s : l.steps())
-		{
-			final Action a = Action.parse(s[0]);
-			if ((a != Action.NONE) && (a != Action.DO_SKILL) && (a != Action.REMEMBER_SKILL))
-			{
-				steps.add(new Step(a, step.player(), Integer.parseInt(s[2]), Integer.parseInt(s[3]), s[1], null));
-			}
-		}
+		final List<Step> steps = skillSteps(l.steps(), step.player());
 		synchronized (this)
 		{
 			for (int i = steps.size() - 1; i >= 0; i--)
@@ -1433,6 +1481,21 @@ public final class AiGoals
 			}
 		}
 		_bot.event("learn", "делаю выученный навык «" + l.name() + "»: " + AiSkills.describe(l));
+	}
+
+	/** The steps of a learned skill's lines [action, target, itemId, count]: no skill inside a skill, never a power (ADR-0037). */
+	static List<Step> skillSteps(List<String[]> lines, String player)
+	{
+		final List<Step> steps = new ArrayList<>();
+		for (String[] s : lines)
+		{
+			final Action a = Action.parse(s[0]);
+			if ((a != Action.NONE) && (a != Action.DO_SKILL) && (a != Action.REMEMBER_SKILL) && (a != Action.POWER))
+			{
+				steps.add(new Step(a, player, Integer.parseInt(s[2]), Integer.parseInt(s[3]), s[1], null));
+			}
+		}
+		return steps;
 	}
 
 	/** The outcome of a commanded step: journal (the model reads it) and the player who asked (through the reporter). */
@@ -1468,6 +1531,7 @@ public final class AiGoals
 	 */
 	synchronized void command(List<Step> steps)
 	{
+		AiCompanion.onCommand(_bot); // Companion (09.12, owner quiz): a new order first drops her call / buffer trip (a COME below starts a new call).
 		setPlan(steps);
 		if (!_bot.getCombat().isFighting() && !_bot.getCombat().isFleeing())
 		{
@@ -1598,6 +1662,14 @@ public final class AiGoals
 	/** Applies a standing behaviour and the matching body state. */
 	void setMode(Mode mode, String player)
 	{
+		if ((mode == Mode.HUNT) && AiCompanion.serving(_bot) && !AiCompanion.huntOrder(_bot))
+		{
+			// Companion (09.12, owner quiz): on service "back to own business" is back to the owner (ASSIST) or waiting (STAY); her release sets her free before its setMode(HUNT).
+			// ADR-0037: the hunt the owner ordered (HUNT_HERE) stays the hunt until his next order.
+			mode = AiCompanion.restMode(_bot);
+			final String owner = AiCompanion.owner(_bot);
+			player = mode == Mode.ASSIST ? owner : (owner != null) && (_bot.findPlayer(owner) != null) ? owner : null;
+		}
 		if (dbg())
 		{
 			dbg("MODE", "mode " + _mode + (_modePlayer != null ? "(" + _modePlayer + ")" : "") + " -> " + mode + (player != null ? "(" + player + ")" : ""));

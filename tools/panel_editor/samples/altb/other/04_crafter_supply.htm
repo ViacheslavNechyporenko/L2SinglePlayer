@@ -1,0 +1,8 @@
+<!--
+title: Giran crafter - Supply Crafter (main)
+window: npc
+source: src/datapack/scripts/custom/GiranCrafters/GiranCrafters.java#mainPage:190
+bypass: talk to NPC 50111 (onFirstTalk)   (also: bypass -h Script GiranCrafters main)
+desc: Lunna, the Supply Crafter on the Giran square: one button a recipe page (title and count), plus Crystallize my items
+-->
+<html><title>Supply Crafter</title><body><center><font color="LEVEL">Lunna - Supply Crafter</font></center><br>Bring me <font color="LEVEL">all materials</font> of a recipe and pay the fee - I craft it for you.<br1>The chance is the recipe's own; on failure the materials are lost.<br1><br><button value="Soulshots (15)" action="bypass -h Script GiranCrafters page 0" width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton" goto="other/06_crafter_list.htm"><br1><button value="Spiritshots (30)" action="bypass -h Script GiranCrafters page 1" width=136 height=23 back="L2UI_ch3.bigbutton3_over" fore="L2UI_ch3.bigbutton3" goto="other/06_crafter_list.htm"><br1><button value="Arrows (6)" action="bypass -h Script GiranCrafters page 2" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="other/06_crafter_list.htm"><br1><button value="Potions and elixirs (32)" action="bypass -h Script GiranCrafters page 3" width=136 height=23 back="L2UI_ch3.bigbutton3_over" fore="L2UI_ch3.bigbutton3" goto="other/06_crafter_list.htm"><br1><br><button value="Crystallize my items" action="bypass -h Script GiranCrafters cryst" width=136 height=23 back="L2UI_ch3.bigbutton3_over" fore="L2UI_ch3.bigbutton3" goto="other/10_crafter_crystallize.htm"><br1><font color="808080">Graded shots: Soul/Spirit Ore (grocers) + crystals (crystallize D+ gear here).</font></body></html>

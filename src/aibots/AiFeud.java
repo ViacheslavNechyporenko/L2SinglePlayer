@@ -168,9 +168,9 @@ final class AiFeud
 		{
 			return;
 		}
-		if (AiSiege.busy(victim) || AiRaid.busy(victim) || AiFestival.busy(victim) || me.isInOlympiadMode() || me.isOnEvent() || me.isInDuel() || killer.isCursedWeaponEquipped() || me.isCursedWeaponEquipped() || (me.getKarma() > 0) || AiCraftLab.isLab(victim.getName()))
+		if (AiSiege.busy(victim) || AiRaid.busy(victim) || AiFestival.busy(victim) || me.isInOlympiadMode() || me.isOnEvent() || me.isInDuel() || killer.isCursedWeaponEquipped() || me.isCursedWeaponEquipped() || (me.getKarma() > 0) || AiCraftLab.isLab(victim.getName()) || AiCompanion.serving(victim))
 		{
-			return;
+			return; // Companion (09.12, owner quiz): on service she starts no feud over a place.
 		}
 		if (me.isInsideZone(ZoneId.PVP) || me.isInsideZone(ZoneId.SIEGE) || ((me.getClan() != null) && (killer.getClan() != null) && AiClanCore.mutualWar(me.getClan(), killer.getClan())))
 		{

@@ -255,13 +255,20 @@ final class AiEnchant
 	static boolean wantsStone(Player p)
 	{
 		final Item w = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
-		return augmentable(w) && (!w.isAugmented() || (usefulSkill(w.getAugmentation(), mage(p)) == null));
+		return augmentable(w) && (!w.isAugmented() || (usefulSkill(w.getAugmentation(), mage(p), lsOf(p)) == null));
 	}
 
 	private static boolean mage(Player p)
 	{
 		final AiBrain.Profile pr = AiSocial.profile(p);
 		return (pr != null) && pr.mage();
+	}
+
+	/** Core 08.12: the life stone skills of the bot's class table (AiOutfit.lsOrder), empty - none. */
+	private static List<AiOutfit.Ls> lsOf(Player p)
+	{
+		final AiBrain.Profile pr = AiSocial.profile(p);
+		return (pr == null) || (pr.outfit() == null) ? List.of() : AiOutfit.lsOrder(pr.outfit().classKey());
 	}
 
 	/** Gemstone of the augmentation (core: C / B - Gemstone D, A / S - Gemstone C). */
@@ -357,6 +364,7 @@ final class AiEnchant
 	{
 		final List<String> out = new ArrayList<>();
 		final boolean mage = mage(p);
+		final List<AiOutfit.Ls> ls = lsOf(p);
 		for (int roll = 0; roll < ROLLS_PER_VISIT; roll++)
 		{
 			final Item w = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
@@ -367,7 +375,7 @@ final class AiEnchant
 			}
 			if (w.isAugmented())
 			{
-				final String has = usefulSkill(w.getAugmentation(), mage);
+				final String has = usefulSkill(w.getAugmentation(), mage, ls);
 				if (has != null)
 				{
 					out.add("keeps " + has);
@@ -411,7 +419,7 @@ final class AiEnchant
 			w.setAugmentation(aug);
 			p.getInventory().equipItem(w);
 			p.broadcastUserInfo();
-			final String skill = usefulSkill(aug, mage);
+			final String skill = usefulSkill(aug, mage, ls);
 			final String what = describe(aug);
 			out.add(stone.getTemplate().getName() + " -> " + what + (skill != null ? " - USEFUL: " + skill : " - no useful skill"));
 			bot.event("augment", "вставил" + bot.getPersona().g("", "а") + " " + stone.getTemplate().getName() + " в " + w.getTemplate().getName() + ": " + what + (skill != null ? " - поймал" + bot.getPersona().g("", "а") + " " + skill + "!" : ""));
@@ -432,9 +440,23 @@ final class AiEnchant
 	 */
 	static String usefulSkill(Augmentation aug, boolean mage)
 	{
+		return usefulSkill(aug, mage, List.of());
+	}
+
+	/**
+	 * Core 08.12 (owner quiz 08.12: an augmentation with a skill of the class's list is never rolled again): a skill of the class table's
+	 * life stone list ({@code ls}: by the skill id; by the name when the id is not known) is useful first, then the rules above.
+	 */
+	static String usefulSkill(Augmentation aug, boolean mage, List<AiOutfit.Ls> ls)
+	{
 		if (aug == null)
 		{
 			return null;
+		}
+		final String listed = listedSkill(aug, ls);
+		if (listed != null)
+		{
+			return listed;
 		}
 		for (Options o : options(aug))
 		{
@@ -462,6 +484,65 @@ final class AiEnchant
 			}
 		}
 		return null;
+	}
+
+	/** Core 08.12: the skill of the augmentation the class's life stone list names, or {@code null}. */
+	private static String listedSkill(Augmentation aug, List<AiOutfit.Ls> ls)
+	{
+		if (ls.isEmpty())
+		{
+			return null;
+		}
+		for (Options o : options(aug))
+		{
+			final List<Skill> skills = new ArrayList<>();
+			if (o.hasPassiveSkill())
+			{
+				skills.add(o.getPassiveSkill());
+			}
+			if (o.hasActivationSkills())
+			{
+				for (OptionSkillHolder h : o.getActivationSkills())
+				{
+					if (h.getSkill() != null)
+					{
+						skills.add(h.getSkill());
+					}
+				}
+			}
+			if (o.hasActiveSkill())
+			{
+				skills.add(o.getActiveSkill());
+			}
+			for (Skill sk : skills)
+			{
+				for (AiOutfit.Ls l : ls)
+				{
+					if ((sk != null) && (((l.skill() > 0) && (sk.getId() == l.skill())) || sameSkill(sk.getName(), l.name())))
+					{
+						return sk.getName() + " (class list)";
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Core 08.12 (review): a life stone skill's name to compare - lower case, without "Item Skill: " (the datapack's) and a level at the end;
+	 * an empty or unreadable name - "".
+	 */
+	static String skillName(String name)
+	{
+		final String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT).replaceFirst("^item skill:\\s*", "").replaceFirst("\\s*(lv\\.?|lvl\\.?|level)?\\s*\\d+$", "").trim();
+		return n.matches(".*[a-z].*") ? n : "";
+	}
+
+	/** @return {@code true} if both names are the same life stone skill ({@link #skillName}); a name without letters matches nothing */
+	static boolean sameSkill(String a, String b)
+	{
+		final String n = skillName(a);
+		return !n.isEmpty() && n.equals(skillName(b));
 	}
 
 	private static final String[] MAGE_NOT =

@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Epic doubles (ADR-0038): written by kb/tools/gen_epic_doubles.py from kb/source/datapack.zip and kb/tools/epic_doubles_table.txt; do not edit by hand. Type Monster, displayId = the boss; no exp / sp, drop, retinue, clan; aggroRange 0; passive skills of the boss plus single-target skills of the table plus its mass skills (cast only on the owner's word, ADR-0039). Map: kb/epic_doubles.json -->
+<list xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../xsd/npcs.xsd">
+	<!-- Queen Ant: sample 29001 (stats/npcs/29000-29099.xml); level 80 (setup step 10 rule) -->
+	<npc id="50200" displayId="29001" level="80" type="Monster" name="Queen Ant">
+		<race>BUG</race>
+		<sex>FEMALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="96596" hpRegen="208" mp="300.8" mpRegen="2.1" />
+			<attack physical="105" magical="8" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="SWORD" range="40" distance="80" width="120" />
+			<defence physical="1252" magical="229" evasion="-18" />
+			<speed>
+				<walk ground="80" />
+				<run ground="230" />
+			</speed>
+			<hitTime>370</hitTime>
+		</stats>
+		<status undying="false" noSleepMode="true" randomWalk="false" />
+		<skillList>
+			<skill id="4021" level="1" /> <!-- Queen Ant -->
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4416" level="12" /> <!-- Bugs -->
+		</skillList>
+		<corpseTime>300</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="45" />
+			<height normal="53" />
+		</collision>
+	</npc>
+	<!-- Core: sample 29006 (stats/npcs/29000-29099.xml); level 80 (setup step 10 rule) -->
+	<npc id="50201" displayId="29006" level="80" type="Monster" name="Core">
+		<race>CONSTRUCT</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="261551.926" hpRegen="441.65" mp="1708.8" mpRegen="20" />
+			<attack physical="722.31" magical="1398.68" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="SWORD" range="40" distance="80" width="120" />
+			<defence physical="1602" magical="293" evasion="-18" />
+			<speed>
+				<walk ground="50" />
+				<run ground="110" />
+			</speed>
+		</stats>
+		<status undying="false" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4416" level="2" /> <!-- Magic Creatures -->
+		</skillList>
+		<corpseTime>10</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="140" />
+			<height normal="75" />
+		</collision>
+	</npc>
+	<!-- Orfen: sample 29014 (stats/npcs/29000-29099.xml); level 80 (setup step 10 rule) -->
+	<npc id="50202" displayId="29014" level="80" type="Monster" name="Orfen">
+		<race>FAIRY</race>
+		<sex>FEMALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="261551.926" hpRegen="441.65" mp="1708.8" mpRegen="20" />
+			<attack physical="722.31" magical="1398.68" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="SWORD" range="40" distance="80" width="120" />
+			<defence physical="1602" magical="293" evasion="-18" />
+			<speed>
+				<walk ground="60" />
+				<run ground="230" />
+			</speed>
+			<hitTime>710</hitTime>
+		</stats>
+		<status undying="false" noSleepMode="true" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4062" level="1" /> <!-- Orfen -->
+			<skill id="4416" level="13" /> <!-- Fairies -->
+			<skill id="4067" level="4" /> <!-- NPC Mortal Blow -->
+		</skillList>
+		<corpseTime>300</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="35" />
+			<height normal="143" />
+		</collision>
+	</npc>
+	<!-- Antharas: sample 29019 (stats/npcs/29000-29099.xml), also 29066, 29067, 29068; level 79 -->
+	<npc id="50203" displayId="29019" level="79" type="Monster" name="Antharas">
+		<race>DRAGON</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="7500000" hpRegen="1100" mp="18000" mpRegen="99" />
+			<attack physical="4900" magical="2550" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="FIST" range="40" distance="80" width="120" />
+			<defence physical="3840" magical="825" evasion="-18" />
+			<speed>
+				<walk ground="50" />
+				<run ground="186" />
+			</speed>
+		</stats>
+		<status undying="false" noSleepMode="true" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4122" level="1" /> <!-- Antharas -->
+			<skill id="4416" level="10" /> <!-- Dragons -->
+			<skill id="5093" level="1" /> <!-- Antharas Meteor - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>14</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="300" />
+			<height normal="300" />
+		</collision>
+	</npc>
+	<!-- Baium: sample 29020 (stats/npcs/29000-29099.xml); level 75 -->
+	<npc id="50204" displayId="29020" level="75" type="Monster" name="Baium">
+		<race>CONSTRUCT</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="1709400" hpRegen="750" mp="18000" mpRegen="99" />
+			<attack physical="3374.18" magical="2200" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="FIST" range="40" distance="80" width="120" />
+			<defence physical="3300" magical="2200" />
+			<speed>
+				<walk ground="80" />
+				<run ground="120" />
+			</speed>
+			<hitTime>600</hitTime>
+		</stats>
+		<status undying="false" />
+		<skillList>
+			<skill id="4416" level="1" /> <!-- Undead -->
+			<skill id="4256" level="1" /> <!-- Stun Resistance -->
+			<skill id="4045" level="1" /> <!-- Full Magic Attack Resistance -->
+			<skill id="4129" level="1" /> <!-- Earthquake - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>13</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="65" />
+			<height normal="174" />
+		</collision>
+	</npc>
+	<!-- Zaken: sample 29022 (stats/npcs/29000-29099.xml); level 80 (setup step 10 rule) -->
+	<npc id="50205" displayId="29022" level="80" type="Monster" name="Zaken">
+		<race>UNDEAD</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="360722" hpRegen="346.8" mp="180000" mpRegen="100" />
+			<attack physical="3616" magical="1520" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="FIST" range="40" distance="80" width="120" />
+			<defence physical="1981" magical="966.39" evasion="-18" />
+			<speed>
+				<walk ground="42" />
+				<run ground="190" />
+			</speed>
+			<hitTime>590</hitTime>
+		</stats>
+		<status undying="false" noSleepMode="true" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4416" level="1" /> <!-- Undead -->
+			<skill id="4219" level="1" /> <!-- Hold -->
+			<skill id="4220" level="1" /> <!-- Deadly Dual-Sword Weapon -->
+			<skill id="4221" level="1" /> <!-- Deadly Dual-Sword Weapon: Range Attack - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>300</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="16" />
+			<height normal="32" />
+		</collision>
+	</npc>
+	<!-- Valakas: sample 29028 (stats/npcs/29000-29099.xml); level 85 -->
+	<npc id="50206" displayId="29028" level="85" type="Monster" name="Valakas">
+		<race>DRAGON</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="7500000" hpRegen="1000" mp="1800000" mpRegen="1000" />
+			<attack physical="16100.987186868" magical="6669.68793416566" random="50" critical="1" accuracy="9" attackSpeed="253" type="FIST" range="40" distance="80" width="120" />
+			<defence physical="4369.85701721731" magical="1186.4623698258" evasion="3" />
+			<speed>
+				<walk ground="120" />
+				<run ground="300" />
+			</speed>
+			<hitTime>600</hitTime>
+		</stats>
+		<status undying="false" noSleepMode="true" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4416" level="10" /> <!-- Dragons -->
+			<skill id="4679" level="1" /> <!-- Valakas -->
+			<skill id="4690" level="1" /> <!-- Valakas Meteor Storm - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>21</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="190" />
+			<height normal="335" />
+		</collision>
+	</npc>
+	<!-- Frintezza: sample 29045 (stats/npcs/29000-29099.xml); level 90 -->
+	<npc id="50207" displayId="29045" level="90" type="Monster" name="Frintezza">
+		<race>HUMANOID</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="43" con="57" men="80">
+			<vitals hp="428076.229929773" hpRegen="2484.3" mp="23423.9034583234" mpRegen="3.15" />
+			<attack physical="2641.63342970569" magical="971.856593649426" random="10" critical="4" accuracy="5" attackSpeed="253" type="FIST" range="40" distance="80" width="120" />
+			<defence physical="4218.55484265502" magical="3093.6078479881" />
+			<speed>
+				<walk ground="30" />
+				<run ground="31" />
+			</speed>
+			<hitTime>430</hitTime>
+		</stats>
+		<skillList>
+			<skill id="4416" level="6" /> <!-- Humanoids -->
+			<skill id="4045" level="1" /> <!-- Full Magic Attack Resistance -->
+		</skillList>
+		<corpseTime>15</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="45" />
+			<height normal="42.7" />
+		</collision>
+	</npc>
+	<!-- Scarlet van Halisha: sample 29046 (stats/npcs/29000-29099.xml), also 29047; level 85 -->
+	<npc id="50208" displayId="29046" level="85" type="Monster" name="Scarlet van Halisha">
+		<race>DEMONIC</race>
+		<sex>MALE</sex>
+		<equipment rhand="8204" />
+		<stats str="60" int="76" dex="73" wit="43" con="57" men="80">
+			<vitals hp="1554518.0975573" hpRegen="155.43" mp="11026.9882971101" mpRegen="109" />
+			<attack physical="3135.90530099925" magical="1442.51644402476" random="10" critical="4" accuracy="5" attackSpeed="253" type="SWORD" range="40" distance="80" width="120" />
+			<defence physical="1342.97453242915" magical="2089.07149518896" />
+			<speed>
+				<walk ground="240" />
+				<run ground="111" />
+			</speed>
+			<hitTime>430</hitTime>
+		</stats>
+		<skillList>
+			<skill id="4416" level="9" /> <!-- Demons -->
+			<skill id="4045" level="1" /> <!-- Full Magic Attack Resistance -->
+			<skill id="5014" level="1" /> <!-- Frintezza's Daemon Attack -->
+			<skill id="5019" level="1" /> <!-- Frintezza's Daemon Drain - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>7</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="45" grown="54" />
+			<height normal="90.7" grown="109.4" />
+		</collision>
+	</npc>
+	<!-- Gigantic Chaos Golem: sample 25512 (stats/npcs/25500-25599.xml); level 52 -->
+	<npc id="50209" displayId="25512" level="52" type="Monster" name="Gigantic Chaos Golem">
+		<race>CONSTRUCT</race>
+		<sex>MALE</sex>
+		<stats str="60" int="76" dex="73" wit="70" con="57" men="80">
+			<vitals hp="338083.307894979" hpRegen="145.221991187936" mp="804" mpRegen="2.4" />
+			<attack physical="1032.30240396227" magical="293.0909536533" random="30" critical="4" accuracy="4.75" attackSpeed="253" type="SWORD" range="40" distance="80" width="120" />
+			<defence physical="628.50318" magical="306.6" evasion="-18" />
+			<speed>
+				<walk ground="18" />
+				<run ground="190" />
+			</speed>
+			<hitTime>430</hitTime>
+		</stats>
+		<status undying="false" />
+		<skillList>
+			<skill id="4045" level="1" /> <!-- Resist Full Magic Attack -->
+			<skill id="4273" level="5" /> <!-- Resist Daggers -->
+			<skill id="4416" level="2" /> <!-- Magic Creatures -->
+			<skill id="4437" level="5" /> <!-- Greater Resist Bleeding -->
+			<skill id="4494" level="1" /> <!-- Raid Boss -->
+			<skill id="5029" level="1" /> <!-- Raid Boss - Level 52 -->
+			<skill id="4726" level="1" /> <!-- Shock -->
+			<skill id="4171" level="1" /> <!-- BOSS Spinning Slash - mass, only on the owner's word -->
+		</skillList>
+		<corpseTime>8</corpseTime>
+		<exCrtEffect>true</exCrtEffect>
+		<ai type="BALANCED" aggroRange="0" isAggressive="false" />
+		<collision>
+			<radius normal="31" />
+			<height normal="51.8" />
+		</collision>
+	</npc>
+</list>

@@ -315,9 +315,9 @@ final class AiRival
 				continue;
 			}
 			final AiBot bot = botOf(p);
-			if (bot == null)
+			if ((bot == null) || AiCompanion.serving(bot))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she takes up no rivalry over a monster.
 			}
 			AiBot decider = bot;
 			if (p.isInParty())

@@ -15,7 +15,7 @@
 #     null 300 ms later - the first H16 line is put back to the core's first), H18 (Core 07.12: a region switches its AI outside its
 #     own lock - two regions teleporting monsters home into each other deadlocked the world), H17a-b (Core 04.12b/c: the autoplay's new target of a bot - a monster on it, its pet or a
 #     party mate first; a socket of the core the module plugs into, so an older branch's module still builds; the first H17 line is taken
-#     out) - marked // AIBOTS-HOOK Hn, idempotent;
+#     out), H19a-c (Core 10.12: the trade distance 300 instead of 150 - a socket the module plugs into) - marked // AIBOTS-HOOK Hn, idempotent;
 #  4. configs (repo dist + server): EnableAutoPlay/AssistLeader = True, GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
@@ -280,6 +280,13 @@ try {
   # Names no module class (CLAUDE.md 4.5). The insurance is RestartOnDeadlock = True (step 10).
   $wreg = Join-Path $Chron 'java\org\l2jmobius\gameserver\entity\WorldRegion.java'
   Apply-Hook $wreg 'H18' '(\t+)switchAI\(value\);' '${1}ThreadPool.execute(() -> { synchronized (_visibleObjects) { switchAI(_active); } }); // AIBOTS-HOOK H18 (outside the region lock: a monster teleported home takes the lock of another region - deadlock 07.12)'
+  # H19a-c (Core 10.12 (owner quiz 10.12): the trade distance x2 - 300 instead of the core's 150): TradeRequest (asking) and TradeDone
+  # (confirming) read the distance through the socket TradeRequest.AIBOTS_TRADE_RANGE (H19a); empty - the core's 150. The module plugs
+  # AiSocial.TRADE_RANGE into it at start (AiBotManager.plugTradeRange, by reflection). Names no module class (CLAUDE.md 4.5).
+  Apply-Hook $trq 'H19a' '(\tprivate int _objectId;)' "`$1`r`n`t`r`n`t/** The trade distance (null - the core's 150); set by the bot module at start. */`r`n`tpublic static volatile java.util.function.IntSupplier AIBOTS_TRADE_RANGE; // AIBOTS-HOOK H19a"
+  Apply-Hook $trq 'H19b' '(\t+)if \(player\.calculateDistance3D\(partner\) > 150\)' "`${1}final java.util.function.IntSupplier aibotsRange = AIBOTS_TRADE_RANGE; // AIBOTS-HOOK H19b`r`n`${1}if (player.calculateDistance3D(partner) > ((aibotsRange == null) ? 150 : aibotsRange.getAsInt()))"
+  $tdn = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\clientpackets\TradeDone.java'
+  Apply-Hook $tdn 'H19c' '(\t+)if \(player\.calculateDistance3D\(trade\.getPartner\(\)\) > 150\)' "`${1}final java.util.function.IntSupplier aibotsRange = TradeRequest.AIBOTS_TRADE_RANGE; // AIBOTS-HOOK H19c`r`n`${1}if (player.calculateDistance3D(trade.getPartner()) > ((aibotsRange == null) ? 150 : aibotsRange.getAsInt()))"
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

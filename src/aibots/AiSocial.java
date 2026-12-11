@@ -55,6 +55,12 @@ public final class AiSocial
 	/** Core 16.11: the warehouse counts as full with fewer free slots than this (new stacks of cheap parts / recipes go to the merchant then). */
 	private static final int WH_FREE_SLOTS = 10;
 	/**
+	 * Core 10.12 (owner quiz 10.12): the trade distance - a hand-over between two players needs them this close (game units, 3D), x2 of
+	 * the core's 150. The core side is hook H19 (TradeRequest / TradeDone read it through the socket {@code AIBOTS_TRADE_RANGE},
+	 * plugged in by AiBotManager.plugTradeRange); the module's own checks of a trade / a hand-over use the same number.
+	 */
+	public static final int TRADE_RANGE = 300;
+	/**
 	 * The NA Interlude client has no Cyrillic glyphs, so Russian text from bots is shown transliterated (privet, kak dela).
 	 * Switch off with //aibot translit off once a client with Russian fonts is used.
 	 */
@@ -102,6 +108,7 @@ public final class AiSocial
 		}
 		final String lore = AiSpeech.lore(rawText, bot.getPlayerClass().isMage());
 		final String text = template ? AiSpeech.flavor(bot, lore) : lore;
+		AiVoice.said(bot, to, ChatType.WHISPER, text); // ADR-0037: a companion's line to its owner is read aloud (Russian, before the translit).
 		final List<String> parts = parts(text);
 		long delay = 0;
 		for (String part : parts)
@@ -158,6 +165,7 @@ public final class AiSocial
 				text = AiSpeech.flavor(bot, text);
 			}
 		}
+		AiVoice.said(bot, null, channel, text); // ADR-0037: a companion's line near its owner is read aloud (Russian, before the translit).
 		final List<String> parts = parts(text);
 		if (dbg(bot))
 		{
@@ -263,6 +271,51 @@ public final class AiSocial
 		return false;
 	}
 
+	/** ADR-0037 (voice): the live players in the game - online, not bots, with a client attached (an offline trader does not speak). */
+	static List<Player> realPlayers()
+	{
+		final List<Player> out = new ArrayList<>();
+		for (Player p : World.getPlayers())
+		{
+			if ((p != null) && p.isOnline() && !AiBotManager.getInstance().isBot(p) && (p.getClient() != null) && !p.getClient().isDetached())
+			{
+				out.add(p);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * ADR-0037 (voice): a line the voice helper recognized, shown to the speaking player only - as the core shows his own line (ChatWhisper:
+	 * a whisper as "->" + the receiver's name; ChatGeneral: his own name), transliterated and cut like a bot's line ({@link #parts}).
+	 * @param to the receiver of a whisper, else {@code null}
+	 */
+	static void echo(Player player, Player to, ChatType type, String text)
+	{
+		if ((player == null) || (text == null) || text.isBlank())
+		{
+			return;
+		}
+		final String shown = ((type == ChatType.WHISPER) && (to != null)) ? "->" + to.getName() : player.getName();
+		for (String part : parts(text))
+		{
+			player.sendPacket(new CreatureSay(player, type, shown, part));
+		}
+	}
+
+	/**
+	 * ADR-0039 (voice): a system line to a live player (a refused voice whisper: "Чтобы шепнуть, укажите имя"), transliterated like a bot's
+	 * line - the NA client has no Cyrillic glyphs.
+	 */
+	static void note(Player player, String text)
+	{
+		if ((player == null) || (text == null) || text.isBlank())
+		{
+			return;
+		}
+		player.sendMessage(_translit ? transliterate(text) : text);
+	}
+
 	/**
 	 * Core 16.11e: the wipe - a bot that owes a live player money of a buff deal pays it straight into his bag before it leaves the world
 	 * (wherever both are; the core's own transfer of the adena item, nothing is created).
@@ -297,7 +350,7 @@ public final class AiSocial
 	 */
 	static int giveAdena(Player donor, Player receiver, int amount)
 	{
-		if ((donor == null) || (receiver == null) || (amount <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > 150) || (donor.getAdena() < amount))
+		if ((donor == null) || (receiver == null) || (amount <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (donor.getAdena() < amount))
 		{
 			return 0;
 		}
@@ -342,7 +395,7 @@ public final class AiSocial
 	{
 		org.l2jmobius.commons.threads.ThreadPool.schedule(() ->
 		{
-			if (!bot.isOnline() || !requester.isOnline() || bot.isProcessingTransaction() || requester.isProcessingTransaction() || (bot.calculateDistance3D(requester) > 150))
+			if (!bot.isOnline() || !requester.isOnline() || bot.isProcessingTransaction() || requester.isProcessingTransaction() || (bot.calculateDistance3D(requester) > TRADE_RANGE))
 			{
 				onGift.accept("");
 				return;
@@ -655,7 +708,7 @@ public final class AiSocial
 		org.l2jmobius.commons.threads.ThreadPool.schedule(() ->
 		{
 			final Item goods = bot.getInventory().getItemByItemId(itemId);
-			if (!bot.isOnline() || !buyer.isOnline() || bot.isProcessingTransaction() || buyer.isProcessingTransaction() || (bot.calculateDistance3D(buyer) > 150) || (goods == null) || (goods.getCount() < count))
+			if (!bot.isOnline() || !buyer.isOnline() || bot.isProcessingTransaction() || buyer.isProcessingTransaction() || (bot.calculateDistance3D(buyer) > TRADE_RANGE) || (goods == null) || (goods.getCount() < count))
 			{
 				onDone.accept(0);
 				return;
@@ -793,7 +846,7 @@ public final class AiSocial
 	 */
 	static int giveItem(Player donor, Player receiver, int itemId, int count)
 	{
-		if ((donor == null) || (receiver == null) || (count <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > 150))
+		if ((donor == null) || (receiver == null) || (count <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE))
 		{
 			return 0;
 		}
@@ -1157,7 +1210,7 @@ public final class AiSocial
 	 */
 	static boolean tradeGoods(Player seller, Player buyer, Map<Integer, Integer> goods, int price)
 	{
-		if ((seller == null) || (buyer == null) || seller.isDead() || buyer.isDead() || seller.isProcessingTransaction() || buyer.isProcessingTransaction() || (seller.calculateDistance3D(buyer) > 150) || (buyer.getAdena() < price))
+		if ((seller == null) || (buyer == null) || seller.isDead() || buyer.isDead() || seller.isProcessingTransaction() || buyer.isProcessingTransaction() || (seller.calculateDistance3D(buyer) > TRADE_RANGE) || (buyer.getAdena() < price))
 		{
 			return false;
 		}
@@ -1467,7 +1520,85 @@ public final class AiSocial
 	
 	public static AiBrain.Profile profile(Player player)
 	{
-		return AiBrain.profile(gearChain(player));
+		final List<Integer> chain = gearChain(player);
+		final AiBrain.Profile p = AiBrain.profile(chain);
+		// Core 08.12 (owner quiz 08.12): a bot's own choice of the class table - picked (and kept in its career map) here, never in a score;
+		// a live player keeps the role's plans.
+		final AiBot bot = AiOutfit.hasPlan() ? AiBotManager.getInstance().getBot(player.getName()) : null;
+		final AiPersona persona = bot == null ? null : bot.getPersona();
+		if (persona == null)
+		{
+			return p;
+		}
+		// Core 08.12 (review): one choice per bot while nothing it holds, its level or its class changed, at most CHOICE_TTL_MS old.
+		long sig = (player.getLevel() * 1_000_003L) + chain.hashCode();
+		int count = 0;
+		for (Item it : player.getInventory().getItems())
+		{
+			sig += ((it.getObjectId() * 0x9E3779B97F4A7C15L) + it.getId()) * (it.isEquipped() ? 7 : 3);
+			count++;
+		}
+		sig = (sig * 31) + count;
+		final long now = System.currentTimeMillis();
+		final CachedChoice cached = CHOICES.get(player.getName());
+		if ((cached != null) && (cached.sig() == sig) && ((now - cached.at()) < CHOICE_TTL_MS))
+		{
+			return p.withOutfit(cached.choice());
+		}
+		final AiPersona.Traits t = persona.traits();
+		final List<Integer> owned = new ArrayList<>();
+		final List<Integer> wearable = new ArrayList<>();
+		final List<Integer> bag = new ArrayList<>();
+		for (Item it : player.getInventory().getItems())
+		{
+			owned.add(it.getId());
+			if (it.isEquipped() || wearable(player, it))
+			{
+				wearable.add(it.getId());
+			}
+			if (!it.isEquipped())
+			{
+				bag.add(it.getId());
+			}
+		}
+		final AiOutfitFit.Choice choice = AiOutfitFit.Choice.of(AiOutfit.classKey(chain), player.getPlayerClass().level() < 2, p.role(), p.armor(), player.getName(), t == null ? 0.5 : t.curiosity(), player.getLevel(), new AiOutfitFit.Have(owned, wearable, bag, wornArmor(player)), k -> persona.career(k, ""), persona::setCareer);
+		CHOICES.put(player.getName(), new CachedChoice(now, sig, choice));
+		return p.withOutfit(choice);
+	}
+
+	/** Core 08.12 (review): how long a bot's choice is reused while its bag, level and class stay the same, ms. */
+	private static final long CHOICE_TTL_MS = 5_000;
+
+	private record CachedChoice(long at, long sig, AiOutfitFit.Choice choice)
+	{
+	}
+
+	/** Bot name -> its last choice (AiOutfitFit.Choice is immutable - any thread reads it). */
+	private static final Map<String, CachedChoice> CHOICES = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** Core 08.12 (review): the bot's choice is built anew on the next profile (after it dressed, after the model's answer). */
+	public static void forgetChoice(String botName)
+	{
+		if (botName != null)
+		{
+			CHOICES.remove(botName);
+		}
+	}
+
+	/** Core 08.12: gear.json slot -> the item id worn in the armor slots (a full body armor is the chest only). */
+	private static Map<String, Integer> wornArmor(Player player)
+	{
+		final Map<String, Integer> worn = new HashMap<>();
+		final Item chest = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+		for (int i = 1; i <= 6; i++)
+		{
+			final Item item = player.getInventory().getPaperdollItem(PAPERDOLL[i]);
+			if ((item != null) && ((i == 1) || (item != chest)))
+			{
+				worn.put(AiBrain.SLOTS[i], item.getId());
+			}
+		}
+		return worn;
 	}
 
 	/**
@@ -1926,7 +2057,7 @@ public final class AiSocial
 			}
 			final long sc = AiBrain.score(g, profile, player.getLevel());
 			final int slot = AiBrain.worstSlot(g.slot(), worn);
-			if ((sc > 0) && (slot >= 0) && (sc > worn[slot]) && (sc > bestScore.getOrDefault(slot, 0L)))
+			if ((sc > 0) && (slot >= 0) && (sc > worn[slot]) && (sc > bestScore.getOrDefault(slot, 0L)) && AiBrain.slotOpen(profile, g))
 			{
 				best.put(slot, it);
 				bestScore.put(slot, sc);
@@ -2245,32 +2376,46 @@ public final class AiSocial
 				}
 			}
 		}
+		// Core 08.12 (owner quiz 08.12: whole sets, no armor type soup): the target set goes on whole, a piece of another type comes off;
+		// then the free slots one by one as before, only with what the set allows (AiOutfitFit computes, the body applies).
+		// The target comes with the profile (AiOutfitFit.Choice: of the bag and worn the bot may put on now).
+		final AiOutfitFit.Target t = profile.outfit() == null ? null : profile.outfit().target();
+		if (t != null)
+		{
+			equipped += dressSet(player, t);
+		}
+		Item blocked = null;
+		final int[] keptOut = new int[1];
 		while (equipped < 15) // One item per round: each change (e.g. a full armor) changes what the other slots are worth.
 		{
 			final long[] worn = equippedScores(player, profile);
-			Item best = null;
-			long bestGain = 0;
-			int bestSlot = -1;
+			final List<Item> items = new ArrayList<>();
 			for (Item item : player.getInventory().getItems())
 			{
-				final AiData.Gear g = item.isEquipped() || tried.contains(item.getObjectId()) || !wearable(player, item) ? null : AiData.getGear(item.getId());
-				final long sc = AiBrain.score(g, profile, player.getLevel());
-				if (sc <= 0)
+				if (!item.isEquipped() && !tried.contains(item.getObjectId()) && wearable(player, item) && (AiData.getGear(item.getId()) != null))
 				{
-					continue;
-				}
-				final int slot = AiBrain.worstSlot(g.slot(), worn);
-				if ((slot >= 0) && ((sc - worn[slot]) > bestGain))
-				{
-					best = item;
-					bestGain = sc - worn[slot];
-					bestSlot = slot;
+					items.add(item);
 				}
 			}
-			if (best == null)
+			final int[] ids = new int[items.size()];
+			final String[] slots = new String[items.size()];
+			final long[] scores = new long[items.size()];
+			for (int i = 0; i < ids.length; i++)
+			{
+				final AiData.Gear g = AiData.getGear(items.get(i).getId());
+				ids[i] = g.id();
+				slots[i] = g.slot();
+				scores[i] = AiBrain.score(g, profile, player.getLevel());
+			}
+			final int at = AiOutfitFit.upgrade(worn, ids, slots, scores, t, keptOut); // Core 08.12: the pure round (tools\outfit_test).
+			blocked = (blocked == null) && (keptOut[0] >= 0) ? items.get(keptOut[0]) : blocked;
+			if (at < 0)
 			{
 				break;
 			}
+			final Item best = items.get(at);
+			final int bestSlot = AiBrain.worstSlot(slots[at], worn);
+			final long bestGain = scores[at] - worn[bestSlot];
 			tried.add(best.getObjectId());
 			if (dbg(player))
 			{
@@ -2292,11 +2437,69 @@ public final class AiSocial
 			}
 			equipped++;
 		}
+		// Core 08.12 (review): "keeps" once per set and piece until that changes (it was written on every call - every 30 s).
+		final String keptNow = blocked == null ? null : t.setId() + ":" + blocked.getId();
+		final String keptBefore = keptNow == null ? KEPT_LOGGED.remove(player.getName()) : KEPT_LOGGED.put(player.getName(), keptNow);
+		if ((keptNow != null) && !keptNow.equals(keptBefore) && dbg(player))
+		{
+			final AiOutfitFit.SetDef set = AiOutfit.sets().get(t.setId());
+			dbg(player, "EQUIP", "keeps " + (set == null ? "set " + t.setId() : set.name()) + " - " + blocked.getTemplate().getName() + "(" + blocked.getId() + ") would break it");
+		}
 		if (equipped > 0)
 		{
+			forgetChoice(player.getName()); // The next profile sees what it wears now.
 			player.broadcastUserInfo();
 		}
 		return equipped;
+	}
+
+	/** Bot name -> the "set:item" of its last "keeps" line (one entry per bot). */
+	private static final Map<String, String> KEPT_LOGGED = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** Core 08.12: puts on every missing part of the target set (one call) and takes off the pieces no rule allows. @return items changed */
+	private static int dressSet(Player player, AiOutfitFit.Target t)
+	{
+		int put = 0;
+		int off = 0;
+		final List<String> slots = List.of(AiBrain.SLOTS);
+		for (Map.Entry<String, Integer> e : AiOutfitFit.changes(t, wornArmor(player)).entrySet())
+		{
+			final int index = slots.indexOf(e.getKey());
+			if (index < 1)
+			{
+				continue;
+			}
+			if (e.getValue() == 0)
+			{
+				final Item worn = player.getInventory().getPaperdollItem(PAPERDOLL[index]);
+				player.getInventory().unEquipItemInSlot(PAPERDOLL[index]);
+				off++;
+				if ((worn != null) && dbg(player))
+				{
+					dbg(player, "EQUIP", "takes off " + worn.getTemplate().getName() + "(" + worn.getId() + ") - another armor type than " + t.type());
+				}
+				continue;
+			}
+			Item part = null;
+			for (Item item : player.getInventory().getItems())
+			{
+				if (!item.isEquipped() && (item.getId() == e.getValue()) && ((part == null) || (item.getEnchantLevel() > part.getEnchantLevel())))
+				{
+					part = item;
+				}
+			}
+			if (part != null)
+			{
+				player.useEquippableItem(part, true);
+				put += part.isEquipped() ? 1 : 0;
+			}
+		}
+		if ((put > 0) && dbg(player))
+		{
+			final AiOutfitFit.SetDef set = AiOutfit.sets().get(t.setId());
+			dbg(player, "EQUIP", "set " + (set == null ? Integer.toString(t.setId()) : set.name()) + " complete - puts on " + put + " parts");
+		}
+		return put + off;
 	}
 	
 	/**

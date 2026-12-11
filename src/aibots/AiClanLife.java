@@ -8,6 +8,7 @@
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -355,9 +356,10 @@ final class AiClanLife
 
 	private static void gear(AiBot bot, Player me, AiClan.State s, Clan clan, Npc keeper, List<String> done)
 	{
-		final AiBrain.Profile profile = AiSocial.profile(me);
+		AiBrain.Profile profile = AiSocial.profile(me);
 		final long[] worn = AiSocial.lastingScores(me, profile, null);
 		final AiPersona.Traits t = bot.getPersona().traits();
+		final Map<String, AiBrain.Profile> clanmates = new HashMap<>(); // Core 08.12 (review): one profile per clanmate a visit.
 		// 1. Lent gear the bot no longer wears goes back.
 		for (Item item : new ArrayList<>(me.getInventory().getItems()))
 		{
@@ -387,7 +389,7 @@ final class AiClanLife
 			{
 				continue; // An upgrade for itself - it wears it.
 			}
-			if (!usefulForClan(s, clan, g) || (Math.random() > generous))
+			if (!usefulForClan(s, clan, g, clanmates) || (Math.random() > generous))
 			{
 				continue;
 			}
@@ -426,7 +428,7 @@ final class AiClanLife
 			}
 			final long score = AiBrain.score(g, profile, me.getLevel());
 			final int slot = AiBrain.worstSlot(g.slot(), worn);
-			if ((score <= 0) || (slot < 0) || (score <= (worn[slot] + (worn[slot] / 20))))
+			if ((score <= 0) || (slot < 0) || (score <= (worn[slot] + (worn[slot] / 20))) || !AiBrain.slotOpen(profile, g))
 			{
 				continue;
 			}
@@ -437,6 +439,7 @@ final class AiClanLife
 			}
 			taken++;
 			worn[slot] = score;
+			profile = AiSocial.profile(me); // Core 08.12 (review): the piece is in the bag now - slotOpen sees it.
 			final String owner = l == null ? "" : l[0];
 			if (l != null)
 			{
@@ -460,13 +463,13 @@ final class AiClanLife
 		}
 	}
 
-	/** A piece of D+ gear some clanmate of a fitting level could wear. */
-	private static boolean usefulForClan(AiClan.State s, Clan clan, AiData.Gear g)
+	/** A piece of D+ gear some clanmate of a fitting level could wear. @param profiles clanmate name -> profile, filled on the way */
+	private static boolean usefulForClan(AiClan.State s, Clan clan, AiData.Gear g, Map<String, AiBrain.Profile> profiles)
 	{
 		for (AiBot b : AiClan.bots(clan))
 		{
 			final Player p = b.getPlayer();
-			if ((p != null) && (AiBrain.score(g, AiSocial.profile(p), p.getLevel()) > 0))
+			if ((p != null) && (AiBrain.score(g, profiles.computeIfAbsent(p.getName(), k -> AiSocial.profile(p)), p.getLevel()) > 0))
 			{
 				return true;
 			}

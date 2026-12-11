@@ -1103,7 +1103,7 @@ final class AiTrip
 		for (int id : c.products())
 		{
 			final AiData.Gear g = AiData.getGear(id);
-			final long sc = AiBrain.score(g, profile, me.getLevel());
+			final long sc = AiBrain.slotOpen(profile, g) ? AiBrain.score(g, profile, me.getLevel()) : 0; // Core 08.12: not into a slot of the worn set.
 			if (sc > bestScore)
 			{
 				bestScore = sc;

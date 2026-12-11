@@ -20,8 +20,16 @@ weapons, the Shadow weapons of the weapon merchants) are added to gear.json with
 a Shadow item, 0 = for good); class_gear.json gets "coupons" (coupon -> merchant NPCs, products), "class_change_coupons" (tier ->
 [coupon, count], what the village masters give at a class change) and "coupon_givers" (Miss Queen: script, event, coupon, class tier,
 levels). Coupon items never enter the role plans (they cannot be bought).
-Usage: python kb_class_gear.py --kb kb --out kb [--datapack kb/source/datapack.zip]"""
+Core 08.12 (owner's table kb/tools/class_gear_table.txt, parser kb_class_gear_table.py): with --datapack, class_gear.json also gets "sets"
+(every armor set of the datapack), "piece_type" (pieces of one armor type inside a family of mixed types), "class_plan" (per 2nd
+profession: armor and weapon variants per grade, the 1st profession plan, best SA and LS), "jewels_common", "epic_order" and
+_meta.table / _meta.table_problems. The keys above are not changed by it. An armor name of the sections 01-31 that is not recognized
+stops the run (exit 1, nothing written). --datapack may be the zip or the dist/game/data folder of the server tree.
+Usage: python kb_class_gear.py --kb kb --out kb [--datapack kb/source/datapack.zip] [--table kb/tools/class_gear_table.txt]"""
 import argparse, json, os, re, sys, zipfile, xml.etree.ElementTree as ET
+
+sys.dont_write_bytecode = True  # no kb/tools/__pycache__ from the import below
+import kb_class_gear_table
 
 GRADES = ['NONE', 'D', 'C', 'B', 'A', 'S']
 TIERS = [('<20', 'NONE', 1), ('20+', 'D', 20), ('40+', 'C', 40), ('52+', 'B', 52), ('61+', 'A', 61), ('76+', 'S', 76)]
@@ -115,7 +123,7 @@ ARMOR_SLOT = {'chest': 'chest', 'onepiece': 'chest', 'fullarmor': 'chest', 'legs
 
 def coupon_data(zpath, items):
     """Coupon exchanges, products, class change coupons and Miss Queen's coupon events from the datapack zip."""
-    z = zipfile.ZipFile(zpath)
+    z = kb_class_gear_table.open_datapack(zpath)
     names = z.namelist()
     root = next((n[:n.index('multisell/')] for n in names if '/multisell/' in n or n.startswith('multisell/')), '')
     coupons = {i for i, d in items.items() if 'Exchange Coupon' in (d.get('name') or '') and d.get('type') == 'EtcItem'}
@@ -191,7 +199,9 @@ def main():
     ap.add_argument('--kb', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--npc-ids', default='', help='json list of item ids with for_npc=true (datapack), optional')
-    ap.add_argument('--datapack', default='', help='kb/source/datapack.zip: coupon weapons (Core 07.11d), optional')
+    ap.add_argument('--datapack', default='', help='kb/source/datapack.zip or dist/game/data: coupon weapons (Core 07.11d), the table sections (Core 08.12)')
+    ap.add_argument('--table', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'class_gear_table.txt'),
+                    help="the owner's class gear table (Core 08.12)")
     a = ap.parse_args()
     npc_ids = set(json.load(open(a.npc_ids))) if a.npc_ids else set()
     items = json.load(open(os.path.join(a.kb, 'items.json'), encoding='utf-8'))['items']
@@ -239,6 +249,42 @@ def main():
                 added += 1
         print('coupons: %d coupon(s), %d product(s) in gear.json, class change %s, givers %s' % (len(coupons), added, change, [(x['event'], x['coupon']) for x in givers]))
     gear_root['items'] = kept
+    # 1c. Core 08.12: the owner's table (before anything is written: an unknown armor name stops the run).
+    table, table_problems, table_meta = None, [], None
+    if not a.datapack:
+        print('WARNING: no --datapack: class_gear.json is written without the table sections (sets, piece_type, class_plan, jewels_common, epic_order)')
+    elif not os.path.isfile(a.table):
+        print('WARNING: no table %s: class_gear.json is written without the table sections' % a.table)
+    else:
+        text = kb_class_gear_table.table_text(a.table)
+        professions = {str(k): v[0] for k, v in SECOND.items()}
+        sa_path = os.path.join(a.kb, 'special_abilities.json')
+        sa_bases = {b['weapon'] for b in json.load(open(sa_path, encoding='utf-8'))['bestow']} if os.path.isfile(sa_path) else set()
+        if not sa_bases:
+            print('WARNING: no %s: same-name weapons are not told apart by their SA bases' % sa_path)
+        try:
+            table, table_problems, report = kb_class_gear_table.build(text, items, {g['id']: g for g in kept},
+                                                                      kb_class_gear_table.open_datapack(a.datapack), professions, sa_bases)
+        except kb_class_gear_table.TableError as e:
+            print('TABLE FAILED (%s):' % a.table)
+            for line in str(e).split('\n'):
+                print('  ' + line)
+            sys.exit(1)
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        rel = os.path.relpath(os.path.abspath(a.table), root).replace('\\', '/')
+        table_meta = dict(file=rel, sha=kb_class_gear_table.table_sha(text))
+        print('table %s: %d classes, %d sets, %d typed pieces, %d problem(s)' % (rel, len(table['class_plan']), len(table['sets']),
+                                                                               len(table['piece_type']), len(table_problems)))
+        for f in report['families']:
+            print('  family: ' + '; '.join('%d %s %s %s' % x for x in f))
+        for k, v in sorted(report['aliases'].items()):
+            print('  alias: %s -> %s' % (k, v))
+        for x in report['expanded']:
+            print('  expanded: ' + x)
+        for x in report['filled']:
+            print('  grade from the 1st profession: ' + x)
+        for p in table_problems:
+            print('  problem: ' + p)
     gear_root.setdefault('_meta', {})['class_gear'] = 'pet / monster items removed by kb_class_gear.py: %d' % len(dropped)
     json.dump(gear_root, open(os.path.join(a.out, 'gear.json'), 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
     print('gear.json: %d items kept, %d pet / monster items removed' % (len(kept), len(dropped)))
@@ -300,6 +346,10 @@ def main():
                           professions={str(k): v[0] for k, v in SECOND.items()}, problems=problems),
                roles={k: dict(weapons=v['weapons'], stat=v['stat'], armor=v['armor'], shield=v['shield'], sets=v['sets']) for k, v in ROLES.items()},
                classes=classes, plan=plan, coupons=coupons, class_change_coupons=change, coupon_givers=givers)
+    if table is not None:
+        out['_meta']['table'] = table_meta
+        out['_meta']['table_problems'] = table_problems
+        out.update(table)
     json.dump(out, open(os.path.join(a.out, 'class_gear.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     print('class_gear.json: %d roles, %d classes, %d problem(s)' % (len(ROLES), len(classes), len(problems)))
     for p in problems:

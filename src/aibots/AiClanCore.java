@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.data.sql.ClanTable;
 import org.l2jmobius.gameserver.data.sql.CrestTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.SkillTreeData;
+import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
@@ -459,6 +460,27 @@ final class AiClanCore
 			return "занят другим запросом";
 		}
 		target.sendPacket(new AskJoinPledge(asker.getObjectId(), "", 0, clan.getName()));
+		return null;
+	}
+
+	/**
+	 * Core 10.12 (owner quiz 10.12): the trial fight of a bot clan leader and a live player - both to their points on the arena at once
+	 * (AiClanTrial). The bot jumps ({@link AiBot#jumpTo} finishes the teleport of a client-less player, like AiPowersWorld); the live
+	 * player is teleported by the core (his client answers it).
+	 * @return {@code null} when both were moved, or why not
+	 */
+	static String toArena(AiBot leader, Location leaderAt, Player player, Location playerAt)
+	{
+		final Player lp = leader == null ? null : leader.getPlayer();
+		if ((lp == null) || lp.isDead() || (player == null) || !player.isOnline() || player.isDead() || player.isTeleporting())
+		{
+			return "некого переносить";
+		}
+		if (!leader.jumpTo(leaderAt, "clan trial: to the arena"))
+		{
+			return "глава сейчас не может перенестись";
+		}
+		player.teleToLocation(playerAt);
 		return null;
 	}
 

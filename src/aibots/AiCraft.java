@@ -214,7 +214,7 @@ final class AiCraft
 				return true;
 			}
 		}
-		final AiData.GearPlan plan = (p == null) || p.role().isEmpty() ? null : AiData.gearPlan(p.role(), MIN_GRADE);
+		final AiData.GearPlan plan = (p == null) || p.role().isEmpty() ? null : p.plan(MIN_GRADE);
 		if (plan == null)
 		{
 			return false;
@@ -320,9 +320,9 @@ final class AiCraft
 	 */
 	static int chosenSet(AiData.GearPlan plan, AiBrain.Snapshot s, int grade)
 	{
-		if ((plan == null) || plan.set2().isEmpty())
+		if ((plan == null) || plan.set2().isEmpty() || ((s.profile() != null) && (s.profile().outfit() != null) && (s.profile().outfit().pick(grade) != null)))
 		{
-			return 1;
+			return 1; // Core 08.12: set 1 is the bot's own choice of the class table (the parts it held when it chose are in it).
 		}
 		int one = 0;
 		int two = 0;
@@ -579,8 +579,8 @@ final class AiCraft
 		{
 			return out;
 		}
-		final AiData.GearPlan plan = AiData.gearPlan(p.role(), armor);
-		final AiData.GearPlan weaponPlan = weapon == armor ? plan : AiData.gearPlan(p.role(), weapon);
+		final AiData.GearPlan plan = p.plan(armor);
+		final AiData.GearPlan weaponPlan = weapon == armor ? plan : p.plan(weapon);
 		final int set = chosenSet(plan, s, armor);
 		for (String slot : SLOTS)
 		{
@@ -632,7 +632,7 @@ final class AiCraft
 			}
 		}
 		// Core 06.12c (owner quiz 06.12: "the jewels by the means"): neck, ears, fingers - like the armor, never an epic (a dream: the Market).
-		final AiData.GearPlan jewelPlan = jewels < MIN_GRADE ? null : AiData.gearPlan(p.role(), jewels);
+		final AiData.GearPlan jewelPlan = jewels < MIN_GRADE ? null : p.plan(jewels);
 		if (jewelPlan != null)
 		{
 			for (String slot : JEWELS)
@@ -700,7 +700,7 @@ final class AiCraft
 	 */
 	static long jewelSetCost(AiBrain.Snapshot s, int g)
 	{
-		final AiData.GearPlan plan = (s.profile() == null) || s.profile().role().isEmpty() ? null : AiData.gearPlan(s.profile().role(), g);
+		final AiData.GearPlan plan = (s.profile() == null) || s.profile().role().isEmpty() ? null : s.profile().plan(g);
 		if (plan == null)
 		{
 			return -1;
@@ -827,7 +827,7 @@ final class AiCraft
 		{
 			return out;
 		}
-		final AiData.GearPlan plan = AiData.gearPlan(p.role(), GRADE_S);
+		final AiData.GearPlan plan = p.plan(GRADE_S);
 		if (plan == null)
 		{
 			return out;
@@ -924,7 +924,7 @@ final class AiCraft
 		final int grade = armorTarget(s, bot);
 		final int weapon = weaponTarget(s, bot);
 		final AiData.Gear made = best == null ? null : AiData.getGear(best.item());
-		final AiData.GearPlan plan = s.profile() == null || s.profile().role().isEmpty() || grade < MIN_GRADE ? null : AiData.gearPlan(s.profile().role(), grade);
+		final AiData.GearPlan plan = s.profile() == null || s.profile().role().isEmpty() || grade < MIN_GRADE ? null : s.profile().plan(grade);
 		final String set = setName(plan, chosenSet(plan, s, grade));
 		final String[] now =
 		{
@@ -1034,9 +1034,11 @@ final class AiCraft
 				continue;
 			}
 			AiData.Unseal best = null;
+			final AiData.Gear sealedGear = AiData.getGear(e.getKey());
+			final String type = sealedGear == null ? p.armor() : p.armorFor(sealedGear.grade()); // Core 08.12: the type of the bot's variant.
 			for (AiData.Unseal u : ways)
 			{
-				if (u.atype().equals(p.armor()))
+				if (u.atype().equals(type))
 				{
 					best = u;
 				}
@@ -1083,6 +1085,11 @@ final class AiCraft
 		if ((g == null) || (g.temp() > 0))
 		{
 			return null; // Shadow weapons: no SA.
+		}
+		final AiData.Bestow table = p.outfit() == null ? null : p.outfit().saBestow(g.grade(), weaponId);
+		if (table != null)
+		{
+			return table; // Core 08.12 (owner quiz 08.12): the special ability of the class table - the bot's pick first.
 		}
 		AiData.Bestow best = null;
 		int bestScore = 0;

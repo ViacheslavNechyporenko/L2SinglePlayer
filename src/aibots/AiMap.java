@@ -197,6 +197,12 @@ final class AiMap
 				file(ex, path);
 				return;
 			}
+			if (path.startsWith("/api/voice/")) // ADR-0037: the voice helper - its "say" body is plain text, not JSON.
+			{
+				final String voice = AiVoice.http(ex.getRequestMethod(), path, q, new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+				send(ex, (voice == null) ? 404 : 200, "application/json; charset=utf-8", ((voice == null) ? "{\"error\":\"unknown voice path\"}" : voice).getBytes(StandardCharsets.UTF_8));
+				return;
+			}
 			final boolean post = "POST".equalsIgnoreCase(ex.getRequestMethod());
 			final Object body = post ? AiData.parseJson(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)) : null;
 			final String json = switch (path)
@@ -231,7 +237,7 @@ final class AiMap
 				case "/api/traps/delete" -> AiDisputed.deleteTraps(body); // Core 07.12: a real trap deleted (the road graph is built again).
 				case "/api/gm/teleport" -> teleportGm(body);
 				case "/api/keepitems" -> post ? AiBag.saveKeep(body) : AiBag.keepJson(); // Core 03.12: the dear items (never to a merchant).
-				default -> null;
+				default -> path.startsWith(AiConsole.PREFIX) ? AiConsole.handle(path, post, q, body) : null; // ADR-0037: the "AI and companions" page.
 			};
 			if (json == null)
 			{

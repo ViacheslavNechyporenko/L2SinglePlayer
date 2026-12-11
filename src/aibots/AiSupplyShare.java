@@ -174,9 +174,9 @@ final class AiSupplyShare
 		for (Player p : people)
 		{
 			final AiBot b = p == me ? null : AiBotManager.getInstance().getBot(p.getName());
-			if ((b == null) || p.isDead() || !b.isSpawned())
+			if ((b == null) || p.isDead() || !b.isSpawned() || AiCompanion.serving(b))
 			{
-				continue; // A live player is asked in words only.
+				continue; // A live player is asked in words only. Companion (09.12, owner quiz): on service she is no supply donor.
 			}
 			if (!mayGive(p.getName(), l.itemId(), now))
 			{

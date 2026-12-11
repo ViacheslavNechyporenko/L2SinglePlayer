@@ -254,10 +254,13 @@ final class AiClanTalk
 			answer.add(pool.get(0));
 		}
 		int delay = 2500;
+		// ADR-0038: the model reads the live member's translit in Cyrillic (names - his and the bots' - stay); votes, commands and the clan's
+		// log above took the line as it was said.
+		final String heard = answer.isEmpty() ? text : AiTranslit.read(text, AiLlm.names(sender.getName(), null, null));
 		for (AiBot b : answer)
 		{
 			b.getPersona().talk(sender.getName(), false, sender.getName(), text);
-			ThreadPool.schedule(() -> line(s, clan, b, ally ? ChatType.ALLIANCE : ChatType.CLAN, sender.getName() + " (твой соклан, живой человек) написал" + " в " + (ally ? "чат альянса" : "клан-чат") + ": «" + text + "». Ответь ему по-живому, по своему характеру и вашим отношениям.", null), delay + RND.nextInt(3000));
+			ThreadPool.schedule(() -> line(s, clan, b, ally ? ChatType.ALLIANCE : ChatType.CLAN, sender.getName() + " (твой соклан, живой человек) написал" + " в " + (ally ? "чат альянса" : "клан-чат") + ": «" + heard + "». Ответь ему по-живому, по своему характеру и вашим отношениям.", null), delay + RND.nextInt(3000));
 			delay += 4000;
 		}
 	}

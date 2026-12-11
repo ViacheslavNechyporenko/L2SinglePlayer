@@ -620,7 +620,10 @@ final class AiRevive
 		{
 			for (AiBot b : bots)
 			{
-				GIFT_PENDING.add(b.getName().toLowerCase());
+				if (!AiCompanion.is(b.getName())) // Companion (09.12, owner quiz): she is not on the gift list - her level comes for free, her gear from her master.
+				{
+					GIFT_PENDING.add(b.getName().toLowerCase());
+				}
 			}
 		}
 		_giftLoaded = true;
@@ -651,9 +654,9 @@ final class AiRevive
 	private static boolean manaGiftNow(AiBot bot, Player me)
 	{
 		final String k = bot.getName().toLowerCase();
-		if ((me == null) || !GIFT_PENDING.contains(k) || GIFT_GIVEN.contains(k))
+		if ((me == null) || !GIFT_PENDING.contains(k) || GIFT_GIVEN.contains(k) || AiCompanion.is(bot.getName()))
 		{
-			return false;
+			return false; // Companion (09.12, owner quiz): she gets no gift, even from an older list.
 		}
 		if (!AiBag.roomFor(me, AiBrain.MANA_POTION, AiBrain.MANA_GIFT, 0, "mana potion gift"))
 		{

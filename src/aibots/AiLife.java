@@ -109,7 +109,45 @@ final class AiLife
 		"# Empty = everything on the 8B, as before.", //
 		"ChatLaneJobs = DEATH ANALYSIS, MEMORY", //
 		"ChatJobsPerMinute = 3", //
-		"ChatJobQuietSeconds = 60");
+		"ChatJobQuietSeconds = 60", //
+		"# Companion (09.12, ADR-0037): the companion's talks with her owner may go to a cloud model (code phrase in the game). Off by default.", //
+		"# The key is not kept here: the settings page saves it encrypted by Windows (DPAPI) in %LOCALAPPDATA%\\L2SinglePlayer\\cloud_key.bin.", //
+		"CloudEnabled = false", //
+		"# Kind of the service: anthropic (Messages API) | openai (Chat Completions compatible).", //
+		"CloudKind = anthropic", //
+		"# Base address: https:// only (http:// only to 127.0.0.1 / localhost), no login, password or query. Kind openai - with the version path (.../v1).", //
+		"CloudUrl = https://api.anthropic.com", //
+		"# Model id of every request, and of the strong model (asked when the fast one cannot; back after CloudStrongMinutes without requests).", //
+		"CloudModel = claude-haiku-5-5", //
+		"CloudStrongModel = claude-opus-5-5", //
+		"# Kind anthropic only: effort of the answer - low | medium | high | xhigh | max.", //
+		"CloudEffort = low", //
+		"# Seconds to wait for one cloud answer (5..120); no answer - the local model answers.", //
+		"CloudTimeoutSeconds = 20", //
+		"# Limits: tokens (in + out) in the current UTC hour, tokens in the last 24 hours, US dollars in the last 24 hours (0 = no limit).", //
+		"CloudTokensPerHour = 200000", //
+		"CloudTokensPerDay = 1500000", //
+		"CloudUsdPerDay = 0.50", //
+		"# Prices, US dollars per 1 million tokens in / out, of the model and of the strong model (0 = the built-in table by model id;", //
+		"# a model not in the table - price 0, marked \"price not set\" in the status, the dollar limit does not see it).", //
+		"CloudPriceIn = 0", //
+		"CloudPriceOut = 0", //
+		"CloudStrongPriceIn = 0", //
+		"CloudStrongPriceOut = 0", //
+		"# Minutes without requests after which a bot switched to the strong model goes back to CloudModel.", //
+		"CloudStrongMinutes = 10", //
+		"# ADR-0038: a live player's Russian written in Latin letters (\"skol'ko adeny?\") reaches the model in Cyrillic (True / False, default True);", //
+		"# commands, code phrases and \"yes\" / \"no\" are always read from the line as it was written.", //
+		"TranslitToCyrillic = True", //
+		"# Step 26 (client russification): bot chat shown to the client - Cyrillic -> Latin transliteration (True / False, default True).", //
+		"# After setup\\26_client_ru.bat (Russian glyphs in the client fonts) set False; //aibot translit on|off switches it until a restart.", //
+		"ChatTranslitToLatin = True", //
+		"# ADR-0038: the companions' tempers may swear (True / False, default True); False - the swearing tempers are not given.", //
+		"CompanionSwearing = True", //
+		"# ADR-0038: the companions of one owner chat among themselves after this many minutes of his silence - a random pause between", //
+		"# BanterMinMinutes and BanterMaxMinutes (minutes, default 3 and 6); BanterMaxMinutes = 0 - no banter.", //
+		"BanterMinMinutes = 3", //
+		"BanterMaxMinutes = 6");
 
 	private static volatile int _timeout = 60;
 	private static volatile int _lifeTimeout = 1200;
@@ -147,6 +185,18 @@ final class AiLife
 	private static volatile long _clanChatMs = 18 * 60_000L;
 	private static volatile int _siegeHour = 20;
 	private static volatile boolean _clanAnnounce = true;
+	/** ADR-0038: translit -> Cyrillic for the model, swearing tempers, the pause of the companions' banter (minutes; max 0 - none). */
+	static final boolean TRANSLIT_DEFAULT = true;
+	/** Step 26 (client russification): bot output Cyrillic -> Latin; False once the client fonts carry Cyrillic. */
+	static final boolean CHAT_TRANSLIT_DEFAULT = true;
+	static final boolean SWEARING_DEFAULT = true;
+	static final int BANTER_MIN_DEFAULT = 3;
+	static final int BANTER_MAX_DEFAULT = 6;
+	private static volatile boolean _translit = TRANSLIT_DEFAULT;
+	private static volatile boolean _chatTranslit = CHAT_TRANSLIT_DEFAULT;
+	private static volatile boolean _swearing = SWEARING_DEFAULT;
+	private static volatile int _banterMin = BANTER_MIN_DEFAULT;
+	private static volatile int _banterMax = BANTER_MAX_DEFAULT;
 
 	static boolean clanCrests()
 	{
@@ -249,6 +299,13 @@ final class AiLife
 				Files.writeString(CONFIG, DEFAULT_CONFIG, StandardCharsets.UTF_8);
 			}
 			appendMissing();
+			// ADR-0038: the defaults count only for a key that is missing (0 / False are values).
+			_translit = TRANSLIT_DEFAULT;
+			_chatTranslit = CHAT_TRANSLIT_DEFAULT;
+			_swearing = SWEARING_DEFAULT;
+			_banterMin = BANTER_MIN_DEFAULT;
+			_banterMax = BANTER_MAX_DEFAULT;
+			final java.util.function.BiConsumer<String, String> cloud = AiCloudSettings.reading(); // Companion (09.12): Cloud* to their defaults, then read by AiCloudSettings
 			for (String raw : Files.readAllLines(CONFIG, StandardCharsets.UTF_8))
 			{
 				final String line = raw.trim();
@@ -294,9 +351,12 @@ final class AiLife
 					case "siegehour" -> _siegeHour = Math.max(0, Math.min(23, (int) num(value, 20)));
 					case "clanannounce" -> _clanAnnounce = !value.equalsIgnoreCase("false");
 					case "panelwidth" -> _panelWidth = Math.max(AiPanel.NARROW, Math.min(1880, (int) num(value, AiPanel.WIDE)));
-					default ->
-					{
-					}
+					case "translittocyrillic" -> _translit = !value.equalsIgnoreCase("false");
+					case "chattranslittolatin" -> _chatTranslit = !value.equalsIgnoreCase("false");
+					case "companionswearing" -> _swearing = !value.equalsIgnoreCase("false");
+					case "banterminminutes" -> _banterMin = Math.max(0, Math.min(240, (int) num(value, BANTER_MIN_DEFAULT)));
+					case "bantermaxminutes" -> _banterMax = Math.max(0, Math.min(240, (int) num(value, BANTER_MAX_DEFAULT)));
+					default -> cloud.accept(key, value); // Cloud* keys (the rest is ignored there)
 				}
 			}
 		}
@@ -304,6 +364,11 @@ final class AiLife
 		{
 			LOGGER.log(Level.WARNING, "AiLife: cannot read " + CONFIG.toAbsolutePath() + ": " + e.getMessage());
 		}
+		AiTranslit.setEnabled(_translit);
+		AiSocial.setTranslit(_chatTranslit); // step 26: bot output to the client; //aibot translit on|off until a restart
+		AiTemper.setSwearing(_swearing);
+		AiBanter.setMinutes(_banterMin, _banterMax); // ADR-0038: max 0 - no banter (a legal value).
+		LOGGER.info("AiLife: translit to Cyrillic for the model " + (_translit ? "on" : "off") + ", bot chat to Latin " + (_chatTranslit ? "on" : "off") + ", swearing tempers " + (_swearing ? "on" : "off") + ", companions' banter " + (_banterMax == 0 ? "off" : "after " + _banterMin + ".." + _banterMax + " min of the owner's silence") + ".");
 		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, consumables " + _supplyHoursMin + " / " + _supplyHoursBase + " / " + _supplyHoursMax + " h, at most " + _supplySharePercent + "% of the bag a trip, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ".");
 	}
 
@@ -360,7 +425,7 @@ final class AiLife
 	{
 		final String text = Files.readString(CONFIG, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
 		final StringBuilder add = new StringBuilder();
-		final String[] lines = DEFAULT_CONFIG.split("\n");
+		final String[] lines = DEFAULT_CONFIG.split("\r\n"); // Companion (09.12): was "\n" - every appended line ended with "\r\r\n".
 		for (int i = 0; i < lines.length; i++)
 		{
 			final String line = lines[i].trim();
@@ -389,6 +454,74 @@ final class AiLife
 			Files.writeString(CONFIG, System.lineSeparator() + add, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
 			LOGGER.info("AiLife: added new settings to " + CONFIG.toAbsolutePath());
 		}
+	}
+
+	/**
+	 * Companion (09.12, ADR-0037): writes one setting into life.ini and reads the settings again. Every line with this key gets the new
+	 * value; comments, the other lines and their order stay as they are; a key missing in the file is appended. Only keys of
+	 * {@link #DEFAULT_CONFIG}.
+	 * @param key a key of life.ini (any case)
+	 * @param value the new value (one line)
+	 * @return {@code false} for an unknown key, a value with a line break or a write error
+	 */
+	static synchronized boolean setValue(String key, String value)
+	{
+		if ((key == null) || (value == null) || (value.indexOf('\n') >= 0) || (value.indexOf('\r') >= 0))
+		{
+			return false;
+		}
+		String known = null;
+		for (String line : DEFAULT_CONFIG.split("\r\n"))
+		{
+			final int eq = line.indexOf('=');
+			if (!line.startsWith("#") && (eq > 0) && line.substring(0, eq).trim().equalsIgnoreCase(key.trim()))
+			{
+				known = line.substring(0, eq).trim();
+				break;
+			}
+		}
+		if (known == null)
+		{
+			return false;
+		}
+		try
+		{
+			if (!Files.exists(CONFIG))
+			{
+				Files.createDirectories(CONFIG.getParent());
+				Files.writeString(CONFIG, DEFAULT_CONFIG, StandardCharsets.UTF_8);
+			}
+			appendMissing();
+			final String text = Files.readString(CONFIG, StandardCharsets.UTF_8);
+			final String newline = text.contains("\r\n") ? "\r\n" : System.lineSeparator();
+			final String[] lines = text.split("\r?\n", -1);
+			boolean found = false;
+			for (int i = 0; i < lines.length; i++)
+			{
+				final String line = lines[i];
+				final int eq = line.indexOf('=');
+				if (!line.trim().startsWith("#") && (eq > 0) && line.substring(0, eq).trim().equalsIgnoreCase(known))
+				{
+					lines[i] = line.substring(0, eq).stripTrailing() + " = " + value.trim() + (line.endsWith("\r") ? "\r" : ""); // a stray CR of an old append stays
+					found = true;
+				}
+			}
+			String result = String.join(newline, lines);
+			if (!found)
+			{
+				result += (result.isEmpty() || result.endsWith(newline) ? "" : newline) + known + " = " + value.trim() + newline;
+			}
+			final Path tmp = CONFIG.resolveSibling(CONFIG.getFileName() + ".tmp");
+			Files.writeString(tmp, result, StandardCharsets.UTF_8);
+			Files.move(tmp, CONFIG, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		}
+		catch (java.io.IOException e)
+		{
+			LOGGER.warning("AiLife: cannot write " + known + " into " + CONFIG.toAbsolutePath() + ": " + e.getMessage());
+			return false;
+		}
+		readConfig();
+		return true;
 	}
 
 	/**
@@ -847,7 +980,10 @@ final class AiLife
 		});
 	}
 
-	/** Core 06.11: one decision per tick - a quest rescue analysis (AiRescue) first, else the most overdue career strategy. */
+	/**
+	 * Core 06.11: one decision per tick - a quest rescue analysis (AiRescue) first, else the most overdue career strategy. Core 08.12: between
+	 * them - the kit of a new grade (AiOutfitAsk, once a grade).
+	 */
 	private static void decide(AiLlm llm, List<AiBot> bots)
 	{
 		for (AiBot b : bots)
@@ -856,6 +992,10 @@ final class AiLife
 			{
 				return;
 			}
+		}
+		if (AiOutfitAsk.ask(llm, bots))
+		{
+			return; // Core 08.12: the kit of a new grade, before the bot buys its first part.
 		}
 		AiBot best = null;
 		long bestAge = -1;

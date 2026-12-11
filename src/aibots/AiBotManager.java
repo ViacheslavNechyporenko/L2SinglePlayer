@@ -111,6 +111,7 @@ public class AiBotManager
 		AiDebugLog.init();
 		AiData.loadKb();
 		plugAutoPlayTarget(); // Core 04.12c: the socket of core hook H17 - the bots' choice of the autoplay's new target.
+		plugTradeRange(); // Core 10.12 (owner quiz 10.12): the socket of core hook H19 - the trade distance x2.
 		// Core 19.11 (user 19.11: "the healer killed in focus lies and waits for the allies' resurrection"): an offline-play player (a bot) is
 		// no longer logged out 10 s after death (Custom\OfflinePlay.ini OfflinePlayLogoutOnDeath - set here at run time, the ini stays).
 		org.l2jmobius.gameserver.config.custom.OfflinePlayConfig.OFFLINE_PLAY_LOGOUT_ON_DEATH = false;
@@ -123,6 +124,7 @@ public class AiBotManager
 		AiWorldHealth.start(() -> (int) _bots.values().stream().filter(AiBot::isSpawned).count(), AiBotManager::coreStopping); // Core 07.12: deadlock / frozen bots / shutdown detector (own daemon thread).
 		AiMap.start(AiLife.mapPort()); // U4: the route map editor at http://127.0.0.1:<MapPort>/ (life.ini; 0 = off).
 		AiClan.init(); // Core 18.11c: clans, wars, alliances, raids, halls, sieges (clans.json).
+		AiClanTrial.init(); // Core 10.12 (owner quiz 10.12): a live player's trial for a bot clan (war kills, the fight with the leader).
 		AiFestival.init(); // Core 19.11b: the Festival of Darkness teams of the bots (the coordinator, every minute).
 		AiManor.init(); // Core 19.11b: the manor of the castles without an owner, the lords' manor by character.
 		AiCraftLab.init(); // Core 26.11b: a running craft lab goes on after a restart (craftlab.json).
@@ -144,6 +146,7 @@ public class AiBotManager
 			try
 			{
 				greetTick(); // Core 18.11: a bot that knows a player greets him first after a long parting (by character).
+				AiBanter.tick(); // ADR-0038: the banter of the companions (never throws).
 			}
 			catch (Exception e)
 			{
@@ -174,11 +177,29 @@ public class AiBotManager
 		}
 		AiRevive.manaGiftInit(getBots()); // Core 27.11f (user 27.11): 500 mana potions to every bot of the server, once.
 		AiGearGift.init(getBots()); // Core 27.11j (user quiz 27.11, round 10): A / S gear, shots, arrows, CP potions to every bot 61+, once.
+		try
+		{
+			ensureCompanion(); // Companion (09.12, owner quiz): she is in the world from the first start (a refused name - a WARNING inside).
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBotManager: the companion " + AiCompanion.NAME + " could not be brought into the world", e);
+		}
 		LOGGER.info("AiBotManager: initialized, restored " + restored + " bot(s).");
 		if (AiDebugLog.on())
 		{
 			AiDebugLog.log("-", "SYS", "AiBotManager initialized, restored " + restored + " bot(s), KB zones " + AiData.getZones().size());
 		}
+	}
+
+	/**
+	 * Companion (09.12, owner quiz): her bot - the running one, or spawned now (created at the first start as an Elven Fighter on the Temple
+	 * Knight branch, on the square of Giran). The calling is Temple Knight, not Eva's Templar: AiCareer.ROLE_BY_CLASS knows the 2nd
+	 * professions only (20 - TANK, 99 would fall back to MELEE); the 3rd profession has one way from Temple Knight anyway.
+	 */
+	private static AiBot ensureCompanion()
+	{
+		return AiCompanionBody.ensure(AiCompanion.NAME, true, org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass.ELVEN_FIGHTER.getId(), org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass.TEMPLE_KNIGHT.getId(), new Location(AiTrip.SQUARE_X, AiTrip.SQUARE_Y, AiTrip.SQUARE_Z));
 	}
 
 	/** The LLM client (AiLife sends the background jobs through it). */
@@ -195,7 +216,9 @@ public class AiBotManager
 		{
 			final Player victim = target.asPlayer();
 			final Player killer = event.getAttacker().asPlayer();
-			if ((killer != null) && (killer != victim) && !victim.isInDuel() && !victim.isOnEvent())
+			// Core 10.12 (owner quiz 10.12): a death in the trial fight of a clan leader and a live player on the arena is the trial's
+			// outcome only - no revenge, feud, conflict count, war count or war boast follows it.
+			if ((killer != null) && (killer != victim) && !victim.isInDuel() && !victim.isOnEvent() && !AiClanTrial.arenaDeath(killer, victim))
 			{
 				if (isBot(killer))
 				{
@@ -210,6 +233,7 @@ public class AiBotManager
 					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
 				}
 				AiClanWar.onWarKill(killer, victim); // Core 18.11c: the war count, boasts.
+				AiClanTrial.onKill(killer, victim); // Core 10.12 (owner quiz 10.12): a live player's kill of a war enemy of a bot clan - his trial for it.
 			}
 		}
 		if (((target instanceof org.l2jmobius.gameserver.entity.actor.instance.RaidBoss) || (target instanceof org.l2jmobius.gameserver.entity.actor.instance.GrandBoss)) && (event.getAttacker() != null) && event.getAttacker().isPlayable())
@@ -251,6 +275,10 @@ public class AiBotManager
 			bot.event("level", "получил " + event.getNewLevel() + " уровень");
 			ThreadPool.schedule(bot::onLevelUp, 1000);
 		}
+		else if ((event.getNewLevel() > event.getOldLevel()) && (player != null) && !isBot(player))
+		{
+			AiCompanion.onOwnerLevel(player, event.getNewLevel()); // Companion (09.12, owner quiz): her level follows the owner's.
+		}
 	}
 	
 	/** Core 30.11c: draws of a short name before a middle syllable goes in, of a one-middle name before a second one, and in all. */
@@ -272,7 +300,8 @@ public class AiBotManager
 		for (int attempt = 0; attempt < NAME_DRAWS; attempt++)
 		{
 			final String name = AiNames.make(race, female, attempt < NAME_SHORT_DRAWS ? 0 : attempt < NAME_LONGER_DRAWS ? 1 : 2);
-			if ((name != null) && AiBot.isValidName(name) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !retiredNames().contains(name.toLowerCase()) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json")))
+			// Companion (09.12, owner quiz): her name is never given to an ordinary bot.
+			if ((name != null) && AiBot.isValidName(name) && !AiCompanion.is(name) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !retiredNames().contains(name.toLowerCase()) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json")))
 			{
 				AiNames.reserve(name, female);
 				return name;
@@ -389,6 +418,10 @@ public class AiBotManager
 	 */
 	public synchronized String deleteBot(String name, String why)
 	{
+		if (AiCompanion.is(name))
+		{
+			return name + ": the companion - kept"; // Companion (09.12, owner quiz): never deleted.
+		}
 		final AiBot bot = _bots.get(name.toLowerCase());
 		if (bot == null)
 		{
@@ -450,8 +483,15 @@ public class AiBotManager
 		// 0. Core 16.11e: money the bots owe live players for buffs not given goes back now, from the bag (the player online); an offline
 		// player hears at his login that it is lost (AiBuffs.botsGone). The players' debts to the bots go with the bots.
 		final List<String> wiped = new ArrayList<>();
+		// Companion (09.12, owner quiz): the wipe keeps her - no debts settled, not out of the world, no character / lots / memory deleted.
+		boolean companionKept = false;
 		for (AiBot bot : getBots())
 		{
+			if (AiCompanion.is(bot.getName()))
+			{
+				companionKept = true;
+				continue;
+			}
 			wiped.add(bot.getName());
 			final Player bp = bot.getPlayer();
 			for (AiBuffs.Debt d : AiBuffs.debtsOfBot(bot.getName()))
@@ -474,13 +514,13 @@ public class AiBotManager
 		int despawned = 0;
 		for (AiBot bot : getBots())
 		{
-			if (bot.isSpawned())
+			if (bot.isSpawned() && !AiCompanion.is(bot.getName()))
 			{
 				bot.despawn();
 				despawned++;
 			}
 		}
-		_bots.clear();
+		_bots.keySet().removeIf(n -> !AiCompanion.is(n)); // Companion: she stays (and stays in active.txt).
 		saveActiveList();
 		// 2. Every bot character in the database, also ones no longer in active.txt.
 		final Map<Integer, String> chars = new java.util.LinkedHashMap<>();
@@ -493,6 +533,11 @@ public class AiBotManager
 			{
 				while (rs.next())
 				{
+					if (AiCompanion.is(rs.getString("char_name")))
+					{
+						companionKept = true;
+						continue; // Companion: her character, items, lots, memory and name are not wiped.
+					}
 					chars.put(rs.getInt("charId"), rs.getString("char_name"));
 					classLevel.put(rs.getString("char_name").toLowerCase(), new int[]
 					{
@@ -570,7 +615,7 @@ public class AiBotManager
 				Files.createDirectories(archive);
 				try (java.util.stream.Stream<Path> files = Files.list(AiPersona.DIR))
 				{
-					for (Path f : files.filter(f -> f.toString().endsWith(".json")).toList())
+					for (Path f : files.filter(f -> f.toString().endsWith(".json") && !f.getFileName().toString().equalsIgnoreCase(AiCompanion.NAME + ".json")).toList())
 					{
 						Files.move(f, archive.resolve(f.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 						archived++;
@@ -601,6 +646,10 @@ public class AiBotManager
 		LOGGER.info("AiBotManager: " + summary + " Names: " + chars.values());
 		AiChronicle.note("-", "Ушло старое поколение искателей приключений: " + String.join(", ", chars.values()) + ". Их дороги и уроки остались миру, а в деревнях просыпаются новые герои.", 4);
 		out.add(summary);
+		if (companionKept)
+		{
+			out.add("Companion " + AiCompanion.NAME + " kept");
+		}
 		return out;
 	}
 
@@ -611,6 +660,10 @@ public class AiBotManager
 	 */
 	public void onHtml(Player player, org.l2jmobius.gameserver.network.serverpackets.NpcHtmlMessage msg)
 	{
+		if (AiPowersBody.muted(player))
+		{
+			return; // ADR-0037: the window of a GM handler a power of hers runs - nobody reads it.
+		}
 		final AiBot bot = (player == null) ? null : getBot(player.getName());
 		if ((bot != null) && (bot.getPlayer() == player))
 		{
@@ -650,6 +703,32 @@ public class AiBotManager
 		catch (Exception e)
 		{
 			LOGGER.log(Level.WARNING, "AiBotManager: the autoplay target socket (core hook H17) could not be plugged in", e);
+		}
+		return false;
+	}
+
+	/**
+	 * Core 10.12 (owner quiz 10.12: "the trade distance x2"): core hook H19 is a socket like H17 - the field
+	 * {@code TradeRequest.AIBOTS_TRADE_RANGE} (H19a) that TradeRequest (H19b) and TradeDone (H19c) read when it is set. The module plugs
+	 * {@link AiSocial#TRADE_RANGE} into it here, by reflection: a core without the hook (setup 09 not run yet) keeps its own 150.
+	 * @return {@code true} if plugged in
+	 */
+	static boolean plugTradeRange()
+	{
+		try
+		{
+			final java.util.function.IntSupplier range = () -> AiSocial.TRADE_RANGE;
+			Class.forName("org.l2jmobius.gameserver.network.clientpackets.TradeRequest").getField("AIBOTS_TRADE_RANGE").set(null, range);
+			LOGGER.info("AiBotManager: the trade distance socket (core hook H19) is plugged in - a trade works within " + AiSocial.TRADE_RANGE + ".");
+			return true;
+		}
+		catch (NoSuchFieldException e)
+		{
+			LOGGER.warning("AiBotManager: the core has no hook H19 (TradeRequest.AIBOTS_TRADE_RANGE) - run setup 09; until then a trade works within the core's 150.");
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBotManager: the trade distance socket (core hook H19) could not be plugged in - a trade works within the core's 150", e);
 		}
 		return false;
 	}
@@ -768,7 +847,19 @@ public class AiBotManager
 			// Core 15.11 (15.11 02:53: Admin Lv 27 invited Kalus, Bladedancer 58, to get his dances - "level difference > 10"): a player
 			// buying buffs from this bot is taken into a party at any level (chants, songs and dances need it); a bot already in a party
 			// invites him into its own one instead (as its leader).
-			final boolean buffDeal = (bot != null) && bot.getBuffs().dealsWith(requestor.getName());
+			// Companion (09.12, owner quiz): on service the owner's invitation is always taken (from another party too), anybody else's - refused.
+			final int companion = AiCompanion.partyAnswer(bot, requestor);
+			if (companion < 0)
+			{
+				AiSocial.declinePartyInvite(requestor);
+				AiSocial.whisper(target, requestor, String.format(AiCompanion.SAY_SERVING_OTHER, AiCompanion.owner(bot)));
+				return;
+			}
+			if ((companion > 0) && target.isInParty())
+			{
+				bot.leaveParty();
+			}
+			final boolean buffDeal = (companion == 0) && (bot != null) && bot.getBuffs().dealsWith(requestor.getName());
 			if (buffDeal && target.isInParty())
 			{
 				AiSocial.declinePartyInvite(requestor);
@@ -780,7 +871,7 @@ public class AiBotManager
 				}
 				return;
 			}
-			if (AiSocial.hitBy(target, requestor))
+			if ((companion == 0) && AiSocial.hitBy(target, requestor))
 			{
 				// Core 26.11c (user quiz 26.11): he hit this bot lately - no party with him.
 				if (AiDebugLog.on(target.getName()))
@@ -791,7 +882,7 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Ты меня только что бил — какая пати?" : "Сначала бьёшь, потом в пати зовёшь? Нет.");
 				return;
 			}
-			if (!buffDeal && (bot != null) && AiChronicle.feud(target, requestor) && (Rnd.nextDouble() < AiChronicle.FEUD_REFUSAL))
+			if ((companion == 0) && !buffDeal && (bot != null) && AiChronicle.feud(target, requestor) && (Rnd.nextDouble() < AiChronicle.FEUD_REFUSAL))
 			{
 				// Core 03.12 (user quiz 03.12): elves and dark elves - a refusal for the race ~1 time in 6, the rest is in words.
 				if (AiDebugLog.on(target.getName()))
@@ -803,7 +894,7 @@ public class AiBotManager
 				return;
 			}
 			// Core 17.11 (user quiz: "not always, but most of the time"): raid / siege / event / own fight - no; else by character, ~85%.
-			if (!buffDeal && !target.isInParty() && (bot != null) && (bot.getCombat().isGroupBusy() || (Rnd.nextDouble() > Math.min(0.95, 0.7 + (AiBuffs.socialOf(bot) * 0.3)))))
+			if ((companion == 0) && !buffDeal && !target.isInParty() && (bot != null) && (bot.getCombat().isGroupBusy() || (Rnd.nextDouble() > Math.min(0.95, 0.7 + (AiBuffs.socialOf(bot) * 0.3)))))
 			{
 				if (AiDebugLog.on(target.getName()))
 				{
@@ -813,7 +904,7 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, bot.getCombat().isGroupBusy() ? "Не сейчас - я в бою, который нельзя бросить. Позови чуть позже." : Rnd.get(2) == 0 ? "Прости, сейчас у меня своя тропа. Позови в другой раз." : "Не в этот час, друг. Позже - охотно.");
 				return;
 			}
-			if (!buffDeal && (Math.abs(requestor.getLevel() - target.getLevel()) > 10))
+			if ((companion == 0) && !buffDeal && (Math.abs(requestor.getLevel() - target.getLevel()) > 10))
 			{
 				if (AiDebugLog.on(target.getName()))
 				{
@@ -1062,7 +1153,14 @@ public class AiBotManager
 			}
 			bot.event("gift", requester.getName() + " подарил мне " + gift);
 			bot.getPersona().adjust(requester.getName(), 8, 5, "подарил " + gift);
-			bot.getGoals().giftReceived(); // R4-fix2: spend it soon (potions, shots, gear, the teleport for the quest).
+			if (AiCompanion.serving(bot))
+			{
+				bot.equipBestNow(); // Companion (09.12, owner quiz): on service she puts on what she was given, no shopping trip.
+			}
+			else
+			{
+				bot.getGoals().giftReceived(); // R4-fix2: spend it soon (potions, shots, gear, the teleport for the quest).
+			}
 			bot.getQuest().helpReceived();
 			final Conversation room = room("pm:" + target.getName() + "|" + requester.getName());
 			report(bot, requester.getName(), ChatType.WHISPER, "личка", room, requester, requester.getName() + " дал тебе трейдом: " + gift + " (подарок). Поблагодари его");
@@ -1083,22 +1181,42 @@ public class AiBotManager
 	 */
 	private void onPlayerChat(OnPlayerChat event)
 	{
-		final Player sender = event.getPlayer();
-		final String text = event.getText();
+		heard(event.getPlayer(), event.getChatType(), event.getTarget(), event.getText());
+	}
+
+	/**
+	 * A line of a live player in the chat (the listener above; ADR-0037: a line recognized by voice comes here the same way).
+	 * @param target the receiver of a whisper, else {@code null}
+	 */
+	void heard(Player sender, ChatType type, Player target, String text)
+	{
 		if ((sender == null) || (text == null) || text.isBlank() || isBot(sender))
 		{
 			return;
 		}
-		final ChatType type = event.getChatType();
 		if (AiDebugLog.on())
 		{
-			AiDebugLog.log("-", "CHAT", "IN " + type + " " + sender.getName() + (event.getTarget() != null ? " -> " + event.getTarget().getName() : "") + " at " + AiBot.pos(sender) + ": " + text);
+			AiDebugLog.log("-", "CHAT", "IN " + type + " " + sender.getName() + (target != null ? " -> " + target.getName() : "") + " at " + AiBot.pos(sender) + ": " + text);
+		}
+		AiVoice.whispered(sender.getName(), ((type == ChatType.WHISPER) && isBot(target) && !AiCompanion.relayed(target.getName(), text)) ? target.getName() : null); // ADR-0039: whom he whispered last (a voice "+" without a name goes there); not a power's relayed order.
+		AiBanter.heard(sender.getName()); // ADR-0038: any line of the owner drops a running banter and restarts the silence.
+		if (AiPuppet.onChat(sender, type, target, text))
+		{
+			return; // ADR-0037: the line was for a revived NPC (first: with an NPC targeted the service phrase is his, not the companion's).
+		}
+		if (AiCompanion.onChat(sender, type, target, text))
+		{
+			return; // Companion (09.12, owner quiz): "Valar Morghulis" takes her into service, "Live long and prosper" sets her free.
+		}
+		if (((type != ChatType.WHISPER) || ((target != null) && AiCompanion.companionsOf(sender.getName()).stream().anyMatch(target.getName()::equalsIgnoreCase))) && AiBanter.request(sender, text))
+		{
+			return; // ADR-0038: "поговорите между собой" - after the code phrases and the puppets' lines; a whisper only to his own companion.
 		}
 		if (AiSocial.lootRequest(sender, text))
 		{
 			return; // Core 17.11d (user quiz): "loot by turn" to the bot heading his party - the band's loot changed, it answered.
 		}
-		if (AiLimits.onChat(sender, type, event.getTarget(), text))
+		if (AiLimits.onChat(sender, type, target, text))
 		{
 			return; // Core 26.11c (user quiz 26.11): a Destroyer asks to be drained under the limits (or says "стоп").
 		}
@@ -1106,10 +1224,13 @@ public class AiBotManager
 		{
 			case WHISPER:
 			{
-				final Player target = event.getTarget();
 				if (isBot(target) && AiClanRecruit.onWhisper(_bots.get(target.getName().toLowerCase()), sender, text))
 				{
 					break; // Core 18.11c: "согласен" to a recruiter's offer - the clan invitation.
+				}
+				if (isBot(target) && AiClanTrial.onWord(_bots.get(target.getName().toLowerCase()), sender, text, true))
+				{
+					break; // Core 10.12 (owner quiz 10.12): the clan trial - "испытание клана", "готов", "прими в клан" to a leader / officer (code, not the model; after the recruiter's offer).
 				}
 				if (isBot(target) && AiRaid.onWhisper(_bots.get(target.getName().toLowerCase()), sender, text))
 				{
@@ -1157,6 +1278,10 @@ public class AiBotManager
 				if (AiDebugLog.on())
 				{
 					AiDebugLog.log("-", "CHAT", "  heard by " + listeners.stream().map(AiBot::getName).toList() + (party ? " (party)" : " (within " + HEAR_RANGE + ")") + ", named " + named.stream().map(AiBot::getName).toList() + ", conversation participants " + listeners.stream().filter(b -> room.isParticipant(b.getName())).map(AiBot::getName).toList() + (named.isEmpty() && listeners.stream().noneMatch(b -> room.isParticipant(b.getName())) ? " -> NOBODY ANSWERS (no bot named, none in the conversation)" : ""));
+				}
+				if (!party && AiClanTrial.onNear(sender, text, named))
+				{
+					break; // Core 10.12 (owner quiz 10.12): the answer to the leader's "Готов?" nearby, or a trial / join request to a named leader / officer.
 				}
 				if (!party)
 				{
@@ -1310,6 +1435,20 @@ public class AiBotManager
 		}
 	}
 
+	/** Companion (09.12, owner quiz): on service she takes orders and plans only from her owner (words she may answer anybody). */
+	private static boolean obeyed(AiBot bot, String speaker, String what)
+	{
+		if (AiCompanion.obeys(bot, speaker))
+		{
+			return true;
+		}
+		if (AiDebugLog.on(bot.getName()))
+		{
+			AiDebugLog.log(bot.getName(), "COMPANION", "not obeyed: " + what + " from " + speaker + " (owner " + AiCompanion.owner(bot) + ")");
+		}
+		return false;
+	}
+
 	/**
 	 * Asks the LLM for one bot and performs the result: chat line (after a "typing" delay), commanded plan,
 	 * and bot-to-bot follow-ups when the line names another bot nearby.
@@ -1400,6 +1539,10 @@ public class AiBotManager
 			AiPanel.composeFromChat(requester, bot, text);
 			return;
 		}
+		if (speakerIsPlayer && !followUp && (requester != null) && (mentioned || (room.focusCount() <= 1)) && AiCompanion.onOrder(bot, requester, text))
+		{
+			return; // Companion (09.12, owner quiz): "свободна" / "бафнись" to her on service - answered by code (no model, no buff deal).
+		}
 		final java.util.function.Consumer<String> interim = line -> deliver(bot, line, channel, room, privateTo, requester, 0);
 		// Core 08.11: a line about buffs ("куплю бафы", "почём баф?", "дам 10000 за Might и Shield", "ок" to the bot's price) is a deal
 		// step now, answered by code with the list and the price - the model never chose sell_buffs (08.11, AnnaFrey and Aran).
@@ -1455,7 +1598,7 @@ public class AiBotManager
 		}
 		final AiGoals.Action instant = command;
 		String state = bot.stateForPrompt();
-		if (instant != null)
+		if ((instant != null) && obeyed(bot, speaker, "instant " + instant))
 		{
 			final AiGoals.Step step = new AiGoals.Step(instant, speaker).withReporter(instant == AiGoals.Action.FOUND ? outcome -> report(bot, speaker, channel, channelName, room, privateTo, outcome) : null);
 			bot.getGoals().command(List.of(step));
@@ -1529,9 +1672,9 @@ public class AiBotManager
 					}
 					steps.add(step.withReporter(outcome -> report(bot, speaker, channel, channelName, room, privateTo, outcome)));
 				}
-				if (!steps.isEmpty())
+				if (!steps.isEmpty() && obeyed(bot, speaker, "plan " + steps))
 				{
-					bot.getGoals().setPlan(steps);
+					bot.getGoals().setPlan(steps); // Companion: a new plan drops her call / buffer trip inside (AiGoals.setPlan).
 				}
 			}
 			String said = decision.say();
@@ -2338,6 +2481,13 @@ public class AiBotManager
 							return false;
 						}
 					}
+					if (AiCompanion.is(arg))
+					{
+						// Companion (09.12, owner quiz): her name brings only her (her class and branch), never an ordinary bot.
+						final AiBot companion = ensureCompanion();
+						gm.sendMessage(companion != null ? AiCompanion.NAME + ": the companion is in the world (" + companion.describe() + ")" : AiCompanion.NAME + ": the companion is not spawned - see the server log");
+						return true;
+					}
 					gm.sendMessage(spawnBot(arg, classId, new Location(gm.getX(), gm.getY(), gm.getZ())));
 					return true;
 				}
@@ -2516,10 +2666,13 @@ public class AiBotManager
 				case "reload":
 				{
 					AiData.loadKb();
+					AiTemper.reload(); // ADR-0038: kb\tempers.json (the tempers already chosen stay).
+					AiPuppet.reloadDoubles(); // ADR-0038: the map of the epic doubles (the doubles and their names).
+					AiPowers.load(); // ADR-0037: kb\powers.json (the catalog of powers).
 					AiWeb.init();
 					AiLife.init();
 					AiKb.loadAsync();
-					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
+					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones, tempers, epic doubles, powers; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
 					return true;
 				}
 				case "translit":

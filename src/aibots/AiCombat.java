@@ -293,6 +293,19 @@ final class AiCombat
 			ThreadPool.execute(() -> engage(monster, "отбивается от " + monster.getName()));
 			return;
 		}
+		final AiGoals.Mode mode = _bot.getGoals().getMode();
+		if ((enemy == null) && attacker.isMonster() && (_enemy == null) && ((mode == AiGoals.Mode.STAY) || (mode == AiGoals.Mode.SIT)) && !me.isInsideZone(ZoneId.PEACE) && AiCompanion.serving(_bot))
+		{
+			// Companion (09.12, owner quiz): waiting on service she answers the monster that hits her (an ordinary bot in STAY does not);
+			// engage, not fightBack: one fight and endFight re-applies STAY / SIT - fightBack turns the hunt (autoplay) on and stays hunting.
+			final Creature monster = attacker;
+			ThreadPool.execute(() ->
+			{
+				_bot.stand();
+				engage(monster, "отбивается от " + monster.getName());
+			});
+			return;
+		}
 		if ((enemy == null) || (enemy == me) || me.isInDuel() || me.isInOlympiadMode() || (me.isOnEvent() && enemy.isOnEvent()))
 		{
 			return;

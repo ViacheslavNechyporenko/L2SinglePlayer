@@ -556,9 +556,9 @@ final class AiRescue
 		for (AiBot b : AiBotManager.getInstance().getBots())
 		{
 			final Player p = b.getPlayer();
-			if ((b == _bot) || (p == null) || !b.isSpawned() || p.isDead() || p.isInParty() || b.getRescue().holds() || (p.getAdena() < (need + DONOR_KEEP)) || _refused.contains(b.getName()) || (AiMeet.of(b) != null) || b.getBuffs().isDealing() || b.getGoals().hasStep() || (b.getGoals().getMode() != AiGoals.Mode.HUNT) || b.isEscaping())
+			if ((b == _bot) || (p == null) || !b.isSpawned() || p.isDead() || p.isInParty() || b.getRescue().holds() || (p.getAdena() < (need + DONOR_KEEP)) || _refused.contains(b.getName()) || (AiMeet.of(b) != null) || b.getBuffs().isDealing() || b.getGoals().hasStep() || (b.getGoals().getMode() != AiGoals.Mode.HUNT) || b.isEscaping() || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she is no donor, even in a moment of HUNT between her service modes.
 			}
 			final double d = p.calculateDistance2D(player);
 			if (d < bestD)

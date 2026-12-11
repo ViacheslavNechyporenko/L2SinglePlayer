@@ -1,0 +1,125 @@
+{
+ "format": 1,
+ "doubles": [
+  {
+   "double": 50200,
+   "epic": 29001,
+   "also": [],
+   "name": "Queen Ant",
+   "level": 80,
+   "ru": [
+    "королев муравь",
+    "квин ант",
+    "kvin ant"
+   ]
+  },
+  {
+   "double": 50201,
+   "epic": 29006,
+   "also": [],
+   "name": "Core",
+   "level": 80,
+   "ru": [
+    "ядро",
+    "кор"
+   ]
+  },
+  {
+   "double": 50202,
+   "epic": 29014,
+   "also": [],
+   "name": "Orfen",
+   "level": 80,
+   "ru": [
+    "орфен",
+    "orfen"
+   ]
+  },
+  {
+   "double": 50203,
+   "epic": 29019,
+   "also": [
+    29066,
+    29067,
+    29068
+   ],
+   "name": "Antharas",
+   "level": 79,
+   "ru": [
+    "антарас",
+    "antaras"
+   ]
+  },
+  {
+   "double": 50204,
+   "epic": 29020,
+   "also": [],
+   "name": "Baium",
+   "level": 75,
+   "ru": [
+    "баюм",
+    "баиум",
+    "bayum"
+   ]
+  },
+  {
+   "double": 50205,
+   "epic": 29022,
+   "also": [],
+   "name": "Zaken",
+   "level": 80,
+   "ru": [
+    "закен",
+    "zaken"
+   ]
+  },
+  {
+   "double": 50206,
+   "epic": 29028,
+   "also": [],
+   "name": "Valakas",
+   "level": 85,
+   "ru": [
+    "валакас",
+    "valakas"
+   ]
+  },
+  {
+   "double": 50207,
+   "epic": 29045,
+   "also": [],
+   "name": "Frintezza",
+   "level": 90,
+   "ru": [
+    "фринтез",
+    "frintez"
+   ]
+  },
+  {
+   "double": 50208,
+   "epic": 29046,
+   "also": [
+    29047
+   ],
+   "name": "Scarlet van Halisha",
+   "level": 85,
+   "ru": [
+    "скарлет",
+    "халиш",
+    "skarlet",
+    "halish"
+   ]
+  },
+  {
+   "double": 50209,
+   "epic": 25512,
+   "also": [],
+   "name": "Gigantic Chaos Golem",
+   "level": 52,
+   "ru": [
+    "голем хаос",
+    "golem haos"
+   ]
+  }
+ ]
+}

@@ -59,6 +59,11 @@ public final class AiRoutes
 	 */
 	static final int CROWD_FREE = 2;
 	static final double CROWD_LEVELS = 0.75;
+	/**
+	 * Owner 10.12 (quiz 10.12: "the bots level too slowly"): the typical monster level of the best zone is this many levels above the
+	 * (working) level of the bot - {@link #chooseZone} aims at it and {@link #fits} keeps a zone around it (was 1).
+	 */
+	static final int ZONE_LEVEL_ABOVE = 2;
 	/** A bot this close to a spot of its zone is "in the zone" (hunts, does not travel). */
 	public static final int IN_SPOT = 1800;
 	/** Off-road legs (to the first road node, from the last one) climb at most this much per unit of distance (no cliffs). */
@@ -1143,7 +1148,22 @@ public final class AiRoutes
 	/** A zone fits while its typical monster level is not far below or above the bot's level. */
 	public static boolean fits(Zone zone, int level)
 	{
-		return (zone.lvlMedian() >= (level - 3)) && (zone.lvlMedian() <= (level + 2)) && (zone.lvlMin() <= (level + 3));
+		return fits(zone.lvlMedian(), zone.lvlMin(), level);
+	}
+
+	/**
+	 * Pure (harness): the median of a zone within [level - 2, level + 3] and its weakest monster at most level + 3. Owner 10.12 (quiz
+	 * 10.12): the window moved one level up with the aim ({@link #ZONE_LEVEL_ABOVE}); was [level - 3, level + 2].
+	 */
+	static boolean fits(int lvlMedian, int lvlMin, int level)
+	{
+		return (lvlMedian >= ((level + ZONE_LEVEL_ABOVE) - 4)) && (lvlMedian <= (level + ZONE_LEVEL_ABOVE + 1)) && (lvlMin <= (level + 3));
+	}
+
+	/** Pure (harness): how many levels the median of a zone is off the aim {@code level + }{@value #ZONE_LEVEL_ABOVE} (chooseZone). */
+	static double levelMismatch(int lvlMedian, int level)
+	{
+		return Math.abs(lvlMedian - (level + ZONE_LEVEL_ABOVE));
 	}
 
 	/**
@@ -1230,8 +1250,8 @@ public final class AiRoutes
 			{
 				continue; // Avoided, or too dangerous; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
 			}
-			// Prefer monsters slightly above the bot's level (better exp), avoid far mismatches; cheap check before the ways.
-			final double levelMismatch = Math.abs(zone.lvlMedian() - (level + 1)) + (Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS) + (zone.aggroShare() * aggroLevels);
+			// Prefer monsters above the bot's level (better exp; Owner 10.12 - two levels, was one), avoid far mismatches; cheap check before the ways.
+			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) +(Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS) + (zone.aggroShare() * aggroLevels);
 			if (levelMismatch >= bestScore)
 			{
 				continue;

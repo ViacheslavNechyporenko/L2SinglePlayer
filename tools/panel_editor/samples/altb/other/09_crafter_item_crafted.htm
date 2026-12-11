@@ -1,0 +1,8 @@
+<!--
+title: Giran crafter - recipe (after a craft)
+window: npc
+source: src/datapack/scripts/custom/GiranCrafters/GiranCrafters.java#onEvent:137 -> itemPage:247 (message: AiSocial.java#craft:1032)
+bypass: bypass -h Script GiranCrafters craft <recipeId>
+desc: the same recipe page with the green result line on top (failure: "The craft of X failed (N% chance). The materials are lost.")
+-->
+<html><title>Supply Crafter</title><body><center><font color="LEVEL">Lunna - Supply Crafter</font></center><br><font color="00FF00">Success: Soulshot: C-grade x476.</font><br><br><font color="LEVEL">Soulshot: C-grade x476</font><br1>Success chance: 100%<br1>Fee: 240 adena<br><br>Materials (have / need):<br1><font color="00FF00">Soul Ore: 805 / 15</font><br1><font color="00FF00">Crystal: C-Grade: 11 / 1</font><br1><br><button value="Craft" action="bypass -h Script GiranCrafters craft 21" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="other/09_crafter_item_crafted.htm" does="AiSocial.craft: takes the materials and the fee, rolls the recipe chance"><br><a action="bypass -h Script GiranCrafters main" goto="other/04_crafter_supply.htm">Back</a></body></html>

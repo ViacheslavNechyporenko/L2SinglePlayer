@@ -1,0 +1,132 @@
+{
+ "_meta": {
+  "note": "Fixture of the new sections of kb/class_gear.json (Core 08.12) for tools/outfit_test. Item ids from kb/gear.json and kb/armor_sets.json; set ids = armor_sets.json ids. Life stone skill ids are 0 (not looked up)."
+ },
+ "sets": {
+  "1": {"name": "Wooden Breastplate", "grade": "NONE", "type": "LIGHT", "parts": {"chest": 23, "legs": 2386, "head": 43}, "shield": 0},
+  "2": {"name": "Tunic of Devotion", "grade": "NONE", "type": "MAGIC", "parts": {"chest": 1101, "legs": 1104, "head": 44}, "shield": 0},
+  "3": {"name": "Brigandine Tunic", "grade": "D", "type": "HEAVY", "parts": {"chest": 352, "legs": 2378, "head": 2411}, "shield": 2493},
+  "5": {"name": "Mithril Breastplate", "grade": "D", "type": "HEAVY", "parts": {"chest": 58, "legs": 59, "head": 47}, "shield": 628},
+  "10": {"name": "Mithril Tunic", "grade": "D", "type": "MAGIC", "parts": {"chest": 437, "legs": 470, "gloves": 2450}, "shield": 0},
+  "11": {"name": "Tunic of Knowledge", "grade": "D", "type": "MAGIC", "parts": {"chest": 436, "legs": 469, "gloves": 2447}, "shield": 0},
+  "14": {"name": "Composite Armor", "grade": "C", "type": "HEAVY", "parts": {"chest": 60, "head": 517}, "shield": 107},
+  "19": {"name": "Demon's Tunic", "grade": "C", "type": "MAGIC", "parts": {"chest": 441, "legs": 472, "gloves": 2459}, "shield": 0},
+  "20": {"name": "Divine Tunic", "grade": "C", "type": "MAGIC", "parts": {"chest": 442, "legs": 473, "gloves": 2463}, "shield": 0},
+  "21": {"name": "Karmian Tunic", "grade": "C", "type": "MAGIC", "parts": {"chest": 439, "legs": 471, "gloves": 2454}, "shield": 0},
+  "23": {"name": "Blue Wolf Breastplate", "grade": "B", "type": "HEAVY", "parts": {"chest": 358, "legs": 2380, "head": 2416, "gloves": 5718, "feet": 5734}, "shield": 0},
+  "27": {"name": "Blue Wolf Leather Armor", "grade": "B", "type": "LIGHT", "parts": {"chest": 2391, "head": 2416, "gloves": 5719, "feet": 5735}, "shield": 0},
+  "30": {"name": "Avadon Robe", "grade": "B", "type": "MAGIC", "parts": {"chest": 2406, "head": 2415, "gloves": 5716, "feet": 5732}, "shield": 0},
+  "31": {"name": "Blue Wolf Tunic", "grade": "B", "type": "MAGIC", "parts": {"chest": 2398, "legs": 2403, "head": 2416, "gloves": 5720, "feet": 5736}, "shield": 0},
+  "33": {"name": "Tunic of Zubei", "grade": "B", "type": "MAGIC", "parts": {"chest": 2397, "legs": 2402, "head": 503, "gloves": 5712, "feet": 5728}, "shield": 0}
+ },
+ "piece_type": {
+  "2386": "LIGHT", "1104": "MAGIC", "2378": "HEAVY", "59": "HEAVY", "470": "MAGIC", "469": "MAGIC",
+  "472": "MAGIC", "473": "MAGIC", "471": "MAGIC",
+  "2380": "HEAVY", "5718": "HEAVY", "5734": "HEAVY",
+  "5719": "LIGHT", "5735": "LIGHT",
+  "5716": "MAGIC", "5732": "MAGIC", "2403": "MAGIC", "5720": "MAGIC", "5736": "MAGIC", "2402": "MAGIC", "5712": "MAGIC", "5728": "MAGIC"
+ },
+ "class_plan": {
+  "12": {
+   "name": "Sorcerer",
+   "grades": {
+    "D": {
+     "armor": [
+      {"name": "Tunic of Knowledge Set", "set": 11, "parts": [436, 469, 2447], "type": "MAGIC", "grade": "D", "off": false},
+      {"name": "Mithril Tunic Set", "set": 10, "parts": [437, 470, 2450], "type": "MAGIC", "grade": "D", "off": false}
+     ],
+     "weapons": [
+      {"ids": [188], "sa": []},
+      {"ids": [189], "sa": []}
+     ]
+    },
+    "C": {
+     "armor": [
+      {"name": "Karmian Set", "set": 21, "parts": [439, 471, 2454], "type": "MAGIC", "grade": "C", "off": false},
+      {"name": "Divine Set", "set": 20, "parts": [442, 473, 2463], "type": "MAGIC", "grade": "C", "off": false},
+      {"name": "Demon's Set", "set": 19, "parts": [441, 472, 2459], "type": "MAGIC", "grade": "C", "off": false},
+      {"name": "Light/Heavy", "set": 0, "parts": [60, 517], "type": "HEAVY", "grade": "C", "off": true}
+     ],
+     "weapons": [
+      {"ids": [84], "sa": ["Acumen"]},
+      {"ids": [198], "sa": ["Acumen"]},
+      {"ids": [201], "sa": ["Acumen"]},
+      {"ids": [145, 7888], "sa": ["Empower", "Magic Power"]},
+      {"ids": [192], "sa": ["Mana Up"]}
+     ]
+    },
+    "B": {
+     "armor": [
+      {"name": "Avadon Robe Set", "set": 30, "parts": [2406, 2415, 5716, 5732], "type": "MAGIC", "grade": "B", "off": false},
+      {"name": "Blue Wolf Robe Set", "set": 31, "parts": [2398, 2403, 2416, 5720, 5736], "type": "MAGIC", "grade": "B", "off": false},
+      {"name": "Zubei's Robe Set", "set": 33, "parts": [2397, 2402, 503, 5712, 5728], "type": "MAGIC", "grade": "B", "off": false}
+     ],
+     "weapons": [
+      {"ids": [7889], "sa": ["Acumen"]},
+      {"ids": [148], "sa": ["Acumen"]},
+      {"ids": [7892], "sa": ["Acumen"]}
+     ]
+    }
+   },
+   "pre": {
+    "NONE": {
+     "armor": [
+      {"name": "Devotion Set", "set": 2, "parts": [1101, 1104, 44], "type": "MAGIC", "grade": "NONE", "off": false}
+     ],
+     "weapons": [
+      {"ids": [100], "sa": []},
+      {"ids": [177], "sa": []}
+     ]
+    }
+   },
+   "sa": ["Acumen", "Empower", "Magic Power", "Mana Up"],
+   "ls": [{"name": "Item Skill: Wild Magic", "skill": 0}, {"name": "Item Skill: Empower", "skill": 0}]
+  },
+  "3": {
+   "name": "Warlord",
+   "grades": {
+    "D": {
+     "armor": [
+      {"name": "Mithril Breastplate Set", "set": 5, "parts": [58, 59, 47], "type": "HEAVY", "grade": "D", "off": false},
+      {"name": "Brigandine Set", "set": 3, "parts": [352, 2378, 2411], "type": "HEAVY", "grade": "D", "off": false}
+     ],
+     "weapons": [
+      {"ids": [292], "sa": []}
+     ]
+    },
+    "C": {
+     "armor": [
+      {"name": "Composite Armor Set", "set": 14, "parts": [60, 517], "type": "HEAVY", "grade": "C", "off": false}
+     ],
+     "weapons": [
+      {"ids": [96], "sa": []}
+     ]
+    }
+   },
+   "pre": {
+    "NONE": {
+     "armor": [
+      {"name": "Wooden Set", "set": 1, "parts": [23, 2386, 43], "type": "LIGHT", "grade": "NONE", "off": false}
+     ],
+     "weapons": [
+      {"ids": [2501], "sa": []}
+     ]
+    },
+    "D": {
+     "armor": [
+      {"name": "Brigandine Set", "set": 3, "parts": [352, 2378, 2411], "type": "HEAVY", "grade": "D", "off": false}
+     ],
+     "weapons": [
+      {"ids": [297], "sa": []}
+     ]
+    }
+   },
+   "sa": [],
+   "ls": []
+  }
+ },
+ "jewels_common": {
+  "C": [[919, 119, 917], [855, 857, 854], [886, 888, 885]]
+ },
+ "epic_order": [6658, 6657, 6656, 6659, 6660, 6661, 6662, 8191]
+}

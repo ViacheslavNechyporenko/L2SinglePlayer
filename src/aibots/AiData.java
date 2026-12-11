@@ -662,6 +662,7 @@ public final class AiData
 		final Object root = readKb("class_gear.json");
 		if (root == null)
 		{
+			AiOutfit.reset(); // Core 08.12: no class table either.
 			return; // Old KB: AiBrain falls back to its built-in profiles.
 		}
 		final Map<String, RoleSpec> roles = new HashMap<>();
@@ -726,6 +727,7 @@ public final class AiData
 		_plans = Collections.unmodifiableMap(plans);
 		loadCoupons(root);
 		LOGGER.info("AiData: class gear plan - " + roles.size() + " roles, " + classes.size() + " classes, " + _coupons.size() + " coupons, " + _couponGivers.size() + " coupon givers.");
+		AiOutfit.load(root); // Core 08.12: the class table of the same file (//aibot reload reads it again).
 	}
 
 	private static List<Integer> idList(List<?> list)

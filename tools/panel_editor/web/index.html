@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Макетник панелей</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<aside id="side">
+  <div class="side-head">
+    <b>Макетник панелей</b>
+    <input id="filter" type="search" placeholder="Поиск страницы…">
+    <label class="check"><input id="onlyChanged" type="checkbox"> только изменённые и новые</label>
+    <button id="newPage" class="wide">+ Новая страница</button>
+  </div>
+  <div id="tree"></div>
+  <details class="side-foot">
+    <summary>Общие пожелания ко всем панелям</summary>
+    <textarea id="globalNotes" placeholder="То, что касается всех панелей сразу: стиль, порядок вкладок, общие кнопки…"></textarea>
+  </details>
+</aside>
+
+<main>
+  <div id="bar">
+    <button id="back" title="Назад по переходам">←</button>
+    <div class="seg" id="mode">
+      <button data-mode="edit" class="on" title="Клик выбирает элемент">Правка</button>
+      <button data-mode="view" title="Клик по кнопке ведёт на её страницу">Просмотр</button>
+    </div>
+    <button id="undo" title="Ctrl+Z">Отменить</button>
+    <button id="redo" title="Ctrl+Y">Вернуть</button>
+    <label class="check"><input id="grid" type="checkbox"> сетка таблиц</label>
+    <label class="check"><input id="marks" type="checkbox" checked> пометки</label>
+    <label class="check"><input id="refSide" type="checkbox"> референсы рядом</label>
+    <select id="width" title="Ширина окна"></select>
+    <span class="grow"></span>
+    <span id="status">…</span>
+    <button id="save" class="primary" title="Ctrl+S">Сохранить</button>
+  </div>
+  <div id="stage">
+    <div id="winWrap">
+      <div id="win">
+        <div id="winTitle"></div>
+        <div id="canvas"></div>
+      </div>
+      <div id="pageInfo"></div>
+    </div>
+    <div id="refColumn"></div>
+  </div>
+</main>
+
+<aside id="props">
+  <section>
+    <h3>Добавить элемент</h3>
+    <div id="palette"></div>
+    <p class="hint">Вставляется после выбранного элемента (в выбранную ячейку — внутрь). Ничего не выбрано — в конец страницы. Выбранный элемент можно перетащить мышью.</p>
+  </section>
+  <section id="elementBox">
+    <h3>Элемент</h3>
+    <div id="element"><p class="hint">Кликни элемент на странице. Двойной клик по тексту — править прямо на месте.</p></div>
+  </section>
+  <section>
+    <h3>Страница</h3>
+    <label>Название<input id="pTitle"></label>
+    <label>Раздел в списке<input id="pGroup" list="groups"></label>
+    <datalist id="groups"></datalist>
+    <label>Тип окна
+      <select id="pWindow"><option value="board">Доска Alt+B</option><option value="npc">Окно NPC / //admin</option></select>
+    </label>
+    <label>Что это за страница и что переделать<textarea id="pNotes" rows="5" placeholder="Напиши своими словами: что убрать, что добавить, как должно работать."></textarea></label>
+    <h4>Референсы</h4>
+    <div id="drop">Перетащи сюда картинку, вставь из буфера (Ctrl+V) или <label class="link">выбери файл<input id="refFile" type="file" accept="image/*" multiple hidden></label></div>
+    <div id="refs"></div>
+    <div class="row">
+      <button id="dupPage">Дублировать</button>
+      <button id="resetPage" title="Вернуть страницу к тому, что сейчас в игре">Сбросить</button>
+      <button id="delPage" class="danger">Удалить</button>
+    </div>
+  </section>
+</aside>
+
+<datalist id="pageList"></datalist>
+<div id="toast"></div>
+<div id="overlay"><img alt=""></div>
+<script src="editor.js"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+# Epic doubles ("incarnations", ADR-0038): the hand table read by kb\tools\gen_epic_doubles.py.
+# After an edit: python kb\tools\gen_epic_doubles.py   (writes kb\epic_doubles.json and src\datapack\stats\npcs\custom\EpicDoubles.xml)
+# then python tools\epic_double_test\check.py.
+#
+# A double is an own NPC of the overlay (type Monster, displayId = the sample's id - the client shows the boss's look and name).
+# It takes from the sample: race, sex, equipment, stats, status, collision, corpseTime, exCrtEffect, the AI type and the PASSIVE skills
+# (operateType P). It never takes: acquire (no exp / sp), dropLists, parameters (the Privates retinue), the clan of the AI, the AI skill
+# of the template (primaryId / shortRangeId may be a mass skill), title. aggroRange is 0.
+#
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Level rule of setup\10_server_rules.ps1, section 11 "Minor epics level 80" (the $epicIds list, regex on stats\npcs\29000-29099.xml):
+# these NPC ids get the level below on the working server. A double whose sample id is in the list gets the same level; any other
+# double keeps the level of its sample in the datapack. Keep this line equal to the step (tools\epic_double_test\check.py compares).
+step10_level 80: 29001 29002 29003 29004 29005 29006 29007 29008 29009 29010 29011 29012 29013 29014 29015 29016 29017 29018 29022 29023 29024 29026 29027
+#
+# ---------------------------------------------------------------------------------------------------------------------------------
+# One row per boss name; the double ids go 50200, 50201, ... in the order of the rows (append new rows at the end - ids stay stable).
+# Every name of a GrandBoss template of the datapack must have a row; the other templates of the same name become "also".
+#   name | sample template id | extra active single-target skills "id-level" (only skills of the boss or of its script in the datapack)
+#        | mass skills "id-level" (ADR-0039: the owner's "hit the area"; only skills of the boss or of its script in the datapack; empty -
+#          the double refuses the order) | Russian and transliterated roots of the name, comma-separated (the owner may name the epic so
+#          to the power "summon")
+# An extra skill must be active, targetType ONE, without affectRange / affectLimit / fanRange (they hit a crowd), not a suicide attack.
+# A mass skill must be active, of a mass targetType of the core (Skill#isAOE: AREA, AURA, BEHIND_AREA, BEHIND_AURA, FRONT_AREA, FRONT_AURA)
+# with a plain affectRange, deal damage (PhysicalDamage, MagicalDamage, HpDrain, PhysicalDamageHpLink), not a suicide attack. The double
+# never casts it by itself (AiPuppetSkills.tryCast leaves mass skills out); the code picks its targets on the owner's word (only strangers).
+# A root variant is one or more words of lower-case letters (Cyrillic or Latin); a line fits it when every word of the variant starts a
+# word of the line (both normalised by AiKb.norm: Cyrillic -> Latin); a word of 3 letters or fewer must be a whole word ("кор" is not
+# "корова" / "король"). The exact English name always works. A variant may not repeat in another row.
+#
+# Queen Ant: the script only heals with her nurses (4020 / 4024 - heals, not hits); the template has passives only. No mass strike.
+Queen Ant | 29001 | | | королев муравь, квин ант, kvin ant
+# Core: no skill in the template besides passives, the script casts none. No mass strike.
+Core | 29006 | | | ядро, кор
+# Orfen: scripts/ai/bosses/Orfen/Orfen.java:107 BLOW = new SkillHolder(4067, 4) - NPC Mortal Blow, ONE (4064 Paralysis is AREA, 4516 heal).
+# No mass strike: 4064 Paralysis (:106) is AREA but deals no damage.
+Orfen | 29014 | 4067-4 | | орфен, orfen
+# Antharas (29019, 29066, 29067, 29068): every attack of the script is AREA / AURA; 4258 Hinder Strider (ONE) only hits striders.
+# Mass: scripts/ai/bosses/Antharas/Antharas.java:114 ANTHARAS_METEOR 5093-1 Antharas Meteor (AREA, affectRange 150, MagicalDamage).
+Antharas | 29019 | | 5093-1 | антарас, antaras
+# Baium: every attack of the script is AREA / AURA; 4136 Baium's Gift (ONE) has power 10 000 000 - an execution, not a fight skill.
+# Mass: scripts/ai/bosses/Baium/Baium.java:82 SKILL_EARTHQUAKE 4129-1 Earthquake (AURA, affectRange 250, PhysicalDamage).
+Baium | 29020 | | 4129-1 | баюм, баиум, bayum
+# Zaken: scripts/ai/bosses/Zaken/Zaken.java:88-89 SKILL_4219 Hold (ONE, root), SKILL_4220 Deadly Dual-Sword Weapon (ONE, damage).
+# Mass: Zaken.java:90 SKILL_4221 Deadly Dual-Sword Weapon: Range Attack (AREA, affectRange 100, PhysicalDamage).
+Zaken | 29022 | 4219-1 4220-1 | 4221-1 | закен, zaken
+# Valakas: every attack of the script is AREA / AURA; 4258 Hinder Strider (ONE) only hits striders.
+# Mass: scripts/ai/bosses/Valakas/Valakas.java:91 4690-1 Valakas Meteor Storm (AURA, affectRange 300, MagicalDamage).
+Valakas | 29028 | | 4690-1 | валакас, valakas
+# Frintezza: the script plays songs (5008 Concert Hall Melody - a song by level, not a hit) and calls ghosts; nothing to hit with.
+# No mass strike: 5011 Bomber Ghost (Frintezza.java:1562) is a suicide attack of the ghosts.
+Frintezza | 29045 | | | фринтез, frintez
+# Scarlet van Halisha (29046, 29047): 5014 Frintezza's Daemon Attack is the AI primary skill of both templates (ONE, damage; level 1
+# = the weak form 29046). 5015 Daemon Charge is ONE but hits a fan (affectRange / fanRange) and needs the lair zone - not taken.
+# Mass: scripts/ai/bosses/Frintezza/Frintezza.java:97 5019-1 Frintezza's Daemon Drain (AURA, affectRange 1000, HpDrain; the shortRangeId
+# of the namesake 29047); 5018 Daemon Field has no plain affectRange (#skillRadius) - not taken.
+Scarlet van Halisha | 29046 | 5014-1 | 5019-1 | скарлет, халиш, skarlet, halish
+# Gigantic Chaos Golem (scripts/ai/bosses/DrChaos/DrChaos.java:51, state in GrandBossManager): its own template skill 4726 Shock
+# (ONE, damage + stun, level 1 as in its skill list); 4171 / 4177 are AURA, 4173 BOSS Might is a buff.
+# Mass: its own template skill 4171-1 BOSS Spinning Slash (AURA, affectRange 200, PhysicalDamage); 4177 Cancel Magic deals no damage.
+Gigantic Chaos Golem | 25512 | 4726-1 | 4171-1 | голем хаос, golem haos

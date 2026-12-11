@@ -2204,9 +2204,9 @@ final class AiBuffs
 				continue;
 			}
 			final Player s = other.getPlayer();
-			if ((s == null) || !other.isSpawned() || (s.getLevel() < 10))
+			if ((s == null) || !other.isSpawned() || (s.getLevel() < 10) || AiCompanion.serving(other))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she sells no buffs to bots.
 			}
 			final Long cd = _pairCooldown.get(other.getName());
 			if ((cd != null) && (cd > now))
@@ -2567,7 +2567,7 @@ final class AiBuffs
 		if ((d.paid > 0) && (b != null) && (s != null) && (done < d.skills.size()))
 		{
 			final int refund = round50((d.paid * (d.skills.size() - Math.max(0, done))) / (double) d.skills.size());
-			if ((refund > 0) && (b.calculateDistance3D(s) <= 150))
+			if ((refund > 0) && (b.calculateDistance3D(s) <= AiSocial.TRADE_RANGE))
 			{
 				AiSocial.giveAdena(s, b, refund);
 				d.paid -= refund;
@@ -3653,9 +3653,9 @@ final class AiBuffs
 		for (AiBot other : AiBotManager.getInstance().getBots())
 		{
 			final Player o = other.getPlayer();
-			if ((other == exclude) || (o == null) || !other.isSpawned() || (o.getLevel() < MIN_LEVEL))
+			if ((other == exclude) || (o == null) || !other.isSpawned() || (o.getLevel() < MIN_LEVEL) || AiCompanion.serving(other))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she is no buff seller or buyer of the market.
 			}
 			final AiBuffs ob = other.getBuffs();
 			if (sell)

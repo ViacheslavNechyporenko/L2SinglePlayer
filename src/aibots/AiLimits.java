@@ -343,7 +343,7 @@ final class AiLimits
 				for (AiBot b : AiBotManager.getInstance().getBots())
 				{
 					final Player bp = b.getPlayer();
-					if ((bp != null) && b.isSpawned() && lower.contains(b.getName().toLowerCase()) && (bp.calculateDistance3D(sender) <= 1500))
+					if ((bp != null) && b.isSpawned() && lower.contains(b.getName().toLowerCase()) && (bp.calculateDistance3D(sender) <= 1500) && !AiCompanion.serving(b)) // Companion (09.12, owner quiz): on service she drains no stranger from the general chat.
 					{
 						asked.add(b);
 					}
@@ -706,9 +706,9 @@ final class AiLimits
 		boolean live = false;
 		for (Player m : me.getParty().getMembers())
 		{
-			if ((m == me) || m.isDead() || (m.calculateDistance3D(me) > RANGE))
+			if ((m == me) || m.isDead() || (m.calculateDistance3D(me) > RANGE) || AiCompanion.serving(m.getName()))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she drains no bot under the limits.
 			}
 			final AiBot b = AiBotManager.getInstance().getBot(m.getName());
 			if (b != null)

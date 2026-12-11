@@ -423,6 +423,14 @@ final class AiReflex
 		}
 		final PlayerClass current = player.getPlayerClass();
 		final int tier = current.level();
+		if (AiCompanion.gifted(_bot))
+		{
+			if (!current.getNextClasses().isEmpty() && (player.getLevel() >= AiBrain.professionLevel(tier)))
+			{
+				grantProfession(); // Companion (09.12, owner quiz): on service the due profession is free, never bought (Claude only, ADR-0037).
+			}
+			return;
+		}
 		final int fee = AiBrain.professionFee(tier);
 		if ((fee < 0) || (player.getLevel() < AiBrain.professionLevel(tier)) || (player.getAdena() < fee) || _bot.getQuest().prefersQuest())
 		{
@@ -491,6 +499,64 @@ final class AiReflex
 		return true;
 	}
 
+	/** Companion (09.12, owner quiz): the due profession at once and free - no fee, no coupons. @return true if the class changed */
+	boolean grantProfession()
+	{
+		if (!AiCompanion.gifted(_bot))
+		{
+			return false; // The owner quiz exception is Claude's on service only (ADR-0037: not another companion): never a free profession for another bot.
+		}
+		final Player player = _bot.getPlayer();
+		if ((player == null) || player.isDead() || player.isSubClassActive())
+		{
+			return false;
+		}
+		final PlayerClass current = player.getPlayerClass();
+		final int tier = current.level();
+		final int level = player.getLevel();
+		if (level < AiBrain.professionLevel(tier))
+		{
+			return false;
+		}
+		final List<Integer> options = new ArrayList<>();
+		for (PlayerClass next : current.getNextClasses())
+		{
+			options.add(next.getId());
+		}
+		final int chosen = AiBrain.chooseNextClass(options, _bot.getName());
+		if (dbg())
+		{
+			dbg("LEVEL", "free profession (companion) at Lv " + level + ": options " + options + ", chosen " + chosen);
+		}
+		if (chosen < 0)
+		{
+			return false;
+		}
+		try
+		{
+			player.setPlayerClass(chosen);
+			player.setBaseClass(chosen);
+			player.rewardSkills();
+			player.giveAvailableSkills(false, true, true);
+			refreshAutoSkills(player);
+			refreshAutoBuffs(player);
+			player.storeMe();
+			player.broadcastUserInfo();
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBot: free profession failed for " + _bot.getName(), e);
+		}
+		if (player.getPlayerClass() == current)
+		{
+			return false;
+		}
+		LOGGER.info("AiBot: " + _bot.getName() + " got profession " + current + " -> " + player.getPlayerClass() + " at Lv " + level + " for free (companion).");
+		_bot.event("profession", "сменил" + _bot.getPersona().g("", "а") + " профессию на " + player.getPlayerClass() + " - сразу и бесплатно");
+		_bot.getQuest().onClassChanged();
+		return true;
+	}
+
 	void onLevelUp()
 	{
 		final Player player = _bot.getPlayer();
@@ -514,7 +580,11 @@ final class AiReflex
 				}
 				dbg("LEVEL", "level check: Lv " + level + " " + current + " (tier " + tier + "), next profession " + (fee < 0 ? "none by NPC" : "at Lv " + AiBrain.professionLevel(tier) + " for " + fee + " adena") + ", due " + due + ", adena " + player.getAdena());
 			}
-			if (due && _bot.getQuest().prefersQuest())
+			if (AiCompanion.gifted(_bot) && !player.isSubClassActive() && !current.getNextClasses().isEmpty() && (level >= AiBrain.professionLevel(tier)))
+			{
+				grantProfession(); // Companion (09.12, owner quiz): on service every due profession at once and free, never bought.
+			}
+			else if (due && _bot.getQuest().prefersQuest())
 			{
 				if (dbg())
 				{

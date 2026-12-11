@@ -137,12 +137,44 @@ public final class AiBrain
 
 	// ---------------------------------------------------------------- equipment and supplies (stage: economy v1)
 	
-	/** What a class wants to wear: preferred weapon kinds (best first), body armor type, shield. */
-	public record Profile(List<String> weapons, String armor, boolean shield, boolean mage, String role)
+	/**
+	 * What a class wants to wear: preferred weapon kinds (best first), body armor type, shield. Core 08.12: {@code outfit} - the bot's
+	 * choice of the class table (AiSocial.profile; {@code null} - a live player, an old KB: the role's plans as before).
+	 */
+	public record Profile(List<String> weapons, String armor, boolean shield, boolean mage, String role, AiOutfitFit.Choice outfit)
 	{
 		public Profile(List<String> weapons, String armor, boolean shield, boolean mage)
 		{
-			this(weapons, armor, shield, mage, "");
+			this(weapons, armor, shield, mage, "", null);
+		}
+
+		public Profile(List<String> weapons, String armor, boolean shield, boolean mage, String role)
+		{
+			this(weapons, armor, shield, mage, role, null);
+		}
+
+		public Profile withOutfit(AiOutfitFit.Choice choice)
+		{
+			return new Profile(weapons, armor, shield, mage, role, choice);
+		}
+
+		/** Core 08.12: the plan of a grade - the bot's choice, else the role's; {@code null} - none. */
+		public AiData.GearPlan plan(int grade)
+		{
+			return outfit != null ? outfit.plan(grade) : role.isEmpty() ? null : AiData.gearPlan(role, grade);
+		}
+
+		/** Core 08.12: the body armor type of a grade - of the variant the bot picked, else the role's. */
+		public String armorFor(int grade)
+		{
+			final String t = outfit == null ? null : outfit.armorType(grade);
+			return (t == null) || t.isEmpty() ? armor : t;
+		}
+
+		/** Core 08.12: the slot is held by the full set the bot wears (only its part goes there). */
+		public boolean locked(String slot)
+		{
+			return (outfit != null) && outfit.target().isLocked(slot);
 		}
 	}
 	
@@ -271,7 +303,7 @@ public final class AiBrain
 	/** @return 1 / 2 if the item is a part of the role's 1st / 2nd preferred set of its grade, 0 otherwise */
 	public static int planSet(Profile p, AiData.Gear g)
 	{
-		final AiData.GearPlan plan = (p == null) || p.role().isEmpty() || (g == null) ? null : AiData.gearPlan(p.role(), g.grade());
+		final AiData.GearPlan plan = (p == null) || (p.role().isEmpty() && (p.outfit() == null)) || (g == null) ? null : p.plan(g.grade());
 		if (plan == null)
 		{
 			return (p != null) && p.mage() && (g != null) && castSetParts().contains(g.id()) ? 1 : 0;
@@ -287,6 +319,33 @@ public final class AiBrain
 	{
 		final long rem = score % 1_000_000_000L;
 		return rem >= PLAN_SET_BONUS_1 ? 1 : rem >= PLAN_SET_BONUS_2 ? 2 : 0;
+	}
+
+	/**
+	 * Core 08.12 (owner quiz 08.12: "a set is not broken"): a piece worth getting for its slot - not a loose piece for a slot the worn
+	 * full set holds (a part of the plan's set 1 / 2 is: the new set is gathered in the bag and put on whole) - and not a second one
+	 * when the bag already holds a part for that slot (of the worn set or of a plan set: set 1 and set 2 are never gathered together).
+	 */
+	public static boolean slotOpen(Profile p, AiData.Gear g)
+	{
+		if ((p == null) || (g == null) || !p.locked(g.slot()))
+		{
+			return true;
+		}
+		if (planSet(p, g) <= 0)
+		{
+			return false;
+		}
+		final Integer setPart = p.outfit().target().locked().get(g.slot());
+		for (int id : p.outfit().bag())
+		{
+			final AiData.Gear b = AiData.getGear(id);
+			if ((b != null) && b.slot().equals(g.slot()) && (((setPart != null) && (setPart == id)) || (planSet(p, b) > 0)))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Equipment value: grade first, then the class plan (kind, set), then stats, then price; 0 = not usable (wrong kind/type/grade, sealed). */
@@ -321,6 +380,13 @@ public final class AiBrain
 		{
 			case "weapon":
 			{
+				// Core 08.12 (owner quiz 08.12): a weapon of the class table's list of its grade over any other (any kind, no caster penalty).
+				final AiData.Bestow sa = AiData.bestowOf(g.id());
+				final long listed = p.outfit() == null ? -1 : p.outfit().weaponBonus(g.grade(), sa != null ? sa.weapon() : g.id(), sa != null ? sa.sa() : null);
+				if (listed >= 0)
+				{
+					return grade + listed + ((p.mage() ? st[1] : st[0]) * 1_000L) + (g.price() / 1_000) + (sa != null ? SA_BONUS : 0);
+				}
 				final int pref = p.weapons().indexOf(g.kind());
 				if (pref < 0)
 				{
@@ -340,7 +406,9 @@ public final class AiBrain
 			case "chest":
 			case "legs":
 			{
-				if (!g.atype().isEmpty() && !g.atype().equals(p.armor()))
+				// Core 08.12: the armor type of the variant the bot picked for the grade; a typed piece of another type is no use.
+				final String type = p.armorFor(g.grade());
+				if ((!g.atype().isEmpty() && !g.atype().equals(type)) || ((p.outfit() != null) && p.outfit().foreign(g.id(), type)))
 				{
 					return 0;
 				}
@@ -359,11 +427,18 @@ public final class AiBrain
 			case "finger":
 			{
 				// Core 06.12c (owner quiz 06.12: "an epic is a dream - swap the Tateossian for it"): an epic beats any jewel of its grade.
-				return grade + (st[3] * 1_000L) + (g.price() / 1_000) + 1 + (AiGearGift.EPIC.contains(g.id()) ? EPIC_BONUS : 0);
+				// Core 08.12: with the class table - the group order of "jewels_common", the epics by "epic_order".
+				final boolean epic = AiGearGift.EPIC.contains(g.id());
+				return grade + (st[3] * 1_000L) + (g.price() / 1_000) + 1 + (p.outfit() != null ? AiOutfitFit.jewelBonus(g.id(), g.grade(), epic, EPIC_BONUS) : epic ? EPIC_BONUS : 0);
 			}
 			default:
 			{
-				if (!g.atype().isEmpty() && !g.atype().equals("NONE") && !g.atype().equals(p.armor()))
+				final String type = p.armorFor(g.grade());
+				if ((p.outfit() != null) && p.outfit().foreign(g.id(), type))
+				{
+					return 0; // Core 08.12: a piece of one armor type (kb "piece_type") never goes with another.
+				}
+				if (!g.atype().isEmpty() && !g.atype().equals("NONE") && !g.atype().equals(type))
 				{
 					return Math.max(1, (grade + (st[2] * 1_000L) + (g.price() / 1_000)) - 400_000_000L); // Other type: worse, still wearable.
 				}
@@ -946,7 +1021,7 @@ public final class AiBrain
 	 */
 	public static Wish wishlist(Snapshot s, String bot, double income)
 	{
-		if ((s.profile() != null) && !s.profile().role().isEmpty() && (AiData.gearPlan(s.profile().role(), MIN_CRAFT_GRADE) != null))
+		if ((s.profile() != null) && !s.profile().role().isEmpty() && (s.profile().plan(MIN_CRAFT_GRADE) != null))
 		{
 			return AiCraft.wish(s, bot, income);
 		}
@@ -1178,6 +1253,10 @@ public final class AiBrain
 			budget -= AiData.getRecipe(id).fee();
 		}
 		final long[] planned = s.worn().clone();
+		if (p.outfit() != null)
+		{
+			AiOutfitFit.raiseByBag(planned, s.bag().keySet(), id -> score(AiData.getGear(id), p, s.level()), id -> AiData.getGear(id) == null ? null : AiData.getGear(id).slot()); // Core 08.12: a set part gathered in the bag.
+		}
 		for (int id : crafts)
 		{
 			final AiData.Gear g = AiData.getGear(AiData.getRecipe(id).product());
@@ -1193,7 +1272,7 @@ public final class AiBrain
 		final Map<String, List<AiData.Gear>> bySlot = new HashMap<>();
 		for (AiData.Gear g : AiData.getAllGear())
 		{
-			if (g.gmShop() && (score(g, p, s.level()) > 0) && (counts.getOrDefault(g.id(), 0) == 0))
+			if (g.gmShop() && (score(g, p, s.level()) > 0) && (counts.getOrDefault(g.id(), 0) == 0) && slotOpen(p, g))
 			{
 				bySlot.computeIfAbsent(g.slot(), k -> new ArrayList<>()).add(g);
 			}
@@ -1479,7 +1558,7 @@ public final class AiBrain
 		final List<AiData.Gear> candidates = new ArrayList<>();
 		for (AiData.Gear g : AiData.getAllGear())
 		{
-			if (!g.recipes().isEmpty() && (score(g, p, level) > 0) && (counts.getOrDefault(g.id(), 0) == 0))
+			if (!g.recipes().isEmpty() && (score(g, p, level) > 0) && (counts.getOrDefault(g.id(), 0) == 0) && slotOpen(p, g))
 			{
 				candidates.add(g);
 			}
