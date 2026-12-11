@@ -362,6 +362,7 @@ public final class AiData
 			_towns = Collections.unmodifiableList(towns);
 		}
 		AiJourney.load(readKb("teleports.json")); // R5-W: every teleporter a player may use (after the towns: the fallback uses them).
+		loadRouteLinks(KB_DIR.resolve("route_links.json")); // 11.12 (owner quiz 11.12c): the NPC entrances over the built-in ones.
 		AiSkills.load(); // R5-S: the action cards (kb\actions.json) and the learned skills.
 		root = readKb("supplies.json");
 		if ((root != null) && (get(root, "items") instanceof Map<?, ?> map))
@@ -796,6 +797,29 @@ public final class AiData
 		}
 	}
 	
+	/**
+	 * 11.12 (owner quiz 11.12c): kb\route_links.json (hand-written, {@code "format": 1}) to AiJourney over its built-in entrances. No file -
+	 * quietly the built-in ones only; unreadable / not JSON - one warning, the built-in ones only.
+	 */
+	static void loadRouteLinks(Path file)
+	{
+		if (!Files.exists(file))
+		{
+			AiJourney.loadLinks(null, file.toString());
+			return;
+		}
+		Object root = null;
+		try
+		{
+			root = parseJson(Files.readString(file, StandardCharsets.UTF_8));
+		}
+		catch (Exception e)
+		{
+			LOGGER.warning("AiData: " + file.toAbsolutePath() + " is not readable JSON (" + e.getMessage() + ") - no entrances read from it.");
+		}
+		AiJourney.loadLinks(root, file.toString());
+	}
+
 	private static void ensureLoaded()
 	{
 		if (!_loaded)

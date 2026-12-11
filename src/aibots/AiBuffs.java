@@ -3520,6 +3520,10 @@ final class AiBuffs
 			{
 				sb.append("/unstuck в город");
 			}
+			else if (leg.kind() == AiJourney.Kind.ENTER)
+			{
+				sb.append("вход у NPC: ").append(leg.dest().label()); // 11.12 (ADR-0049): a dungeon guide, not a gatekeeper.
+			}
 			else
 			{
 				sb.append("ГК: ").append(leg.dest().label());

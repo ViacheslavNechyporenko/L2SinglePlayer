@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -46,7 +47,8 @@ import org.l2jmobius.gameserver.geoengine.pathfinding.PathFinding;
  * <ul>
  * <li>Page: {@code data/aibots/map/} (index.html, map.js, map.css, Leaflet; copied by setup\09 from src\aibots\web).</li>
  * <li>Tiles: {@code /tiles/z/x/y.png} from the geodata ({@link AiMapTiles}).</li>
- * <li>Data ({@code GET /api/...}): meta, graph (road nodes and edges with danger, traps, edits), learned routes and traps, dead ends,
+ * <li>Data ({@code GET /api/...}): meta, graph (road nodes and edges with danger, traps, edits; 11.12 - also the nodes alone and the
+ * edges of a box, straight or with their hops, for the graph layer), labels (towns, Seven Signs dungeons), learned routes and traps, dead ends,
  * teleporters, doors, hunting zones, NPC search, live bots and players, edits; Core 26.11 - the sieges (castle plans, gates and walls
  * with HP, flags, towers, squads with their tasks and members).</li>
  * <li>Actions ({@code POST /api/...}): check a drawn line with the geodata (the bots' own move check), fix a stretch by the geodata
@@ -209,6 +211,12 @@ final class AiMap
 			{
 				case "/api/meta" -> meta();
 				case "/api/graph" -> graph();
+				case "/api/graph/nodes" -> graphNodes(); // 11.12 (owner quiz 11.12): the graph layer asks the nodes once, the edges by the view.
+				case "/api/graph/edges" -> graphEdges(q);
+				case "/api/graph/edge" -> graphEdge(q);
+				case "/api/labels" -> labels(); // 11.12: town and Seven Signs dungeon names on the map.
+				case "/api/regions" -> AiMapZones.regions(); // 11.12 (owner quiz 11.12b): named areas of the world (client zonename-e.dat via kb).
+				case "/api/peace" -> AiMapZones.peace(); // 11.12 (owner quiz 11.12b): town peace zone polygons from the live ZoneManager.
 				case "/api/learned" -> learned();
 				case "/api/problems" -> "{\"problems\":" + AiBehavior.toJson(AiLearned.problems()) + "}";
 				case "/api/teleporters" -> teleporters();
@@ -345,10 +353,11 @@ final class AiMap
 	 */
 	private static String graph()
 	{
+		final GraphIndex g = graphIndex();
 		final StringBuilder sb = new StringBuilder(4_000_000);
 		sb.append("{\"nodes\":[");
 		boolean first = true;
-		for (AiRoutes.Node n : AiRoutes.nodes())
+		for (AiRoutes.Node n : g.nodes())
 		{
 			if (n == null)
 			{
@@ -358,38 +367,232 @@ final class AiMap
 			first = false;
 		}
 		sb.append("],\"edges\":[");
+		for (int i = 0; i < g.edges().length; i++)
+		{
+			sb.append(i > 0 ? "," : "");
+			edgeJson(sb, g.edges()[i], g.back()[i], true);
+		}
+		return sb.append("]}").toString();
+	}
+
+	/**
+	 * 11.12 (owner quiz 11.12, the graph layer of the map): the road graph cut for the page - one edge per pair of nodes (a road and its
+	 * way back are drawn as one; {@code back} = the way back exists), the bounds of every edge [minX, minY, maxX, maxY] (its two nodes
+	 * and its hops) and the number of roads at every node. Built once per loaded graph (AiRoutes.load makes a new node array).
+	 */
+	private record GraphIndex(AiRoutes.Node[] nodes, AiRoutes.Edge[] edges, boolean[] back, int[] box, int[] degree)
+	{
+	}
+
+	private static volatile GraphIndex _graphIndex;
+	/** Edges in one answer of {@code /api/graph/edges} when the page does not say (the longest are kept). */
+	private static final int GRAPH_EDGES = 20_000;
+	/** The most edges one answer of {@code /api/graph/edges} may carry. */
+	private static final int GRAPH_EDGES_MAX = 80_000;
+
+	private static GraphIndex graphIndex()
+	{
+		final AiRoutes.Node[] nodes = AiRoutes.nodes();
+		final GraphIndex cached = _graphIndex;
+		if ((cached != null) && (cached.nodes() == nodes))
+		{
+			return cached;
+		}
 		final List<AiRoutes.Edge> all = AiRoutes.allEdges();
 		final Set<Long> pairs = new HashSet<>();
 		for (AiRoutes.Edge e : all)
 		{
 			pairs.add(((long) e.from() << 32) | e.to());
 		}
-		first = true;
+		final AiRoutes.Edge[] edges = new AiRoutes.Edge[all.size()];
+		final boolean[] back = new boolean[all.size()];
+		final int[] box = new int[all.size() * 4];
+		final int[] degree = new int[nodes.length];
+		int n = 0;
 		for (AiRoutes.Edge e : all)
 		{
-			final boolean back = pairs.contains(((long) e.to() << 32) | e.from());
-			if (back && (e.from() > e.to()))
+			final boolean both = pairs.contains(((long) e.to() << 32) | e.from());
+			if (both && (e.from() > e.to()))
 			{
 				continue; // The way back is drawn with the way there.
 			}
-			int danger = 0;
-			final int[] d = AiRoutes.dangerOf(e);
-			if (d != null)
+			final int[] b = { Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE };
+			for (int id : new int[] { e.from(), e.to() })
 			{
-				for (int i = 0; i < d.length; i += 2)
+				if ((id >= 0) && (id < nodes.length) && (nodes[id] != null))
 				{
-					danger = Math.max(danger, d[i]);
+					grow(b, nodes[id].x(), nodes[id].y());
+					degree[id]++;
 				}
 			}
-			final int flags = (AiRoutes.isTrapped(e) ? 1 : 0) | (AiRoutes.isEditEdge(e) ? 2 : 0) | (back ? 0 : 4);
-			sb.append(first ? "" : ",").append('[').append(e.from()).append(',').append(e.to()).append(',').append(e.len()).append(',').append(flags).append(',').append(danger).append(",[");
+			for (int[] p : e.pts())
+			{
+				grow(b, p[0], p[1]);
+			}
+			if (b[0] > b[2])
+			{
+				continue; // No place at all (a node of another graph during a reload).
+			}
+			edges[n] = e;
+			back[n] = both;
+			System.arraycopy(b, 0, box, n * 4, 4);
+			n++;
+		}
+		final GraphIndex built = new GraphIndex(nodes, Arrays.copyOf(edges, n), Arrays.copyOf(back, n), Arrays.copyOf(box, n * 4), degree);
+		if (AiRoutes.nodes() == nodes)
+		{
+			_graphIndex = built; // Not kept when the graph was reloaded meanwhile (the edges may be of the new one).
+		}
+		return built;
+	}
+
+	private static void grow(int[] b, int x, int y)
+	{
+		b[0] = Math.min(b[0], x);
+		b[1] = Math.min(b[1], y);
+		b[2] = Math.max(b[2], x);
+		b[3] = Math.max(b[3], y);
+	}
+
+	/**
+	 * One edge [a, b, len, flags, danger, [x, y, z, ...]]: flags 1 = over a trap, 2 = made by an edit, 4 = one way; danger = the highest
+	 * level of aggressive monsters along it (0 = none); the hops only {@code withPts} (else an empty list: a straight a -> b on the page).
+	 */
+	private static void edgeJson(StringBuilder sb, AiRoutes.Edge e, boolean back, boolean withPts)
+	{
+		int danger = 0;
+		final int[] d = AiRoutes.dangerOf(e);
+		if (d != null)
+		{
+			for (int i = 0; i < d.length; i += 2)
+			{
+				danger = Math.max(danger, d[i]);
+			}
+		}
+		final int flags = (AiRoutes.isTrapped(e) ? 1 : 0) | (AiRoutes.isEditEdge(e) ? 2 : 0) | (back ? 0 : 4);
+		sb.append('[').append(e.from()).append(',').append(e.to()).append(',').append(e.len()).append(',').append(flags).append(',').append(danger).append(",[");
+		if (withPts)
+		{
 			for (int i = 0; i < e.pts().length; i++)
 			{
 				final int[] p = e.pts()[i];
 				sb.append(i > 0 ? "," : "").append(p[0]).append(',').append(p[1]).append(',').append(p.length > 2 ? p[2] : 0);
 			}
-			sb.append("]]");
+		}
+		sb.append("]]");
+	}
+
+	/** Road nodes [id, kind, x, y, z, name, edit 0/1, roads] - all of them (the page snaps drawn roads to them). */
+	private static String graphNodes()
+	{
+		final GraphIndex g = graphIndex();
+		final StringBuilder sb = new StringBuilder(1_500_000).append("{\"nodes\":[");
+		boolean first = true;
+		for (AiRoutes.Node n : g.nodes())
+		{
+			if (n == null)
+			{
+				continue;
+			}
+			sb.append(first ? "" : ",").append('[').append(n.id()).append(',').append(AiLlm.jsonString(n.kind())).append(',').append(n.x()).append(',').append(n.y()).append(',').append(n.z()).append(',').append(AiLlm.jsonString(n.name())).append(',').append(AiRoutes.isEditNode(n.id()) ? 1 : 0).append(',').append(n.id() < g.degree().length ? g.degree()[n.id()] : 0).append(']');
 			first = false;
+		}
+		return sb.append("]}").toString();
+	}
+
+	/**
+	 * The edges whose bounds cross the box {@code x1, y1, x2, y2} (a missing side = the world's edge): {@code pts=1} - with their hops;
+	 * {@code min} - edges shorter than this (world units) are left out unless made by an edit or over a trap (far away they are a dot);
+	 * {@code limit} - at most this many (default {@value #GRAPH_EDGES}, at most {@value #GRAPH_EDGES_MAX}): the edits and traps first,
+	 * then the longest. {@code total} = how many crossed the box, {@code cut} = some were left out by the limit.
+	 */
+	private static String graphEdges(Map<String, String> q)
+	{
+		final GraphIndex g = graphIndex();
+		final int x1 = q.containsKey("x1") ? Integer.parseInt(q.get("x1")) : Integer.MIN_VALUE;
+		final int y1 = q.containsKey("y1") ? Integer.parseInt(q.get("y1")) : Integer.MIN_VALUE;
+		final int x2 = q.containsKey("x2") ? Integer.parseInt(q.get("x2")) : Integer.MAX_VALUE;
+		final int y2 = q.containsKey("y2") ? Integer.parseInt(q.get("y2")) : Integer.MAX_VALUE;
+		final int min = q.containsKey("min") ? Integer.parseInt(q.get("min")) : 0;
+		final int limit = q.containsKey("limit") ? Math.max(0, Math.min(GRAPH_EDGES_MAX, Integer.parseInt(q.get("limit")))) : GRAPH_EDGES;
+		final boolean withPts = "1".equals(q.get("pts"));
+		final int[] box = g.box();
+		final List<Integer> hit = new ArrayList<>();
+		for (int i = 0; i < g.edges().length; i++)
+		{
+			final int b = i * 4;
+			if ((box[b] > x2) || (box[b + 2] < x1) || (box[b + 1] > y2) || (box[b + 3] < y1))
+			{
+				continue;
+			}
+			final AiRoutes.Edge e = g.edges()[i];
+			if ((e.len() < min) && !AiRoutes.isEditEdge(e) && !AiRoutes.isTrapped(e))
+			{
+				continue;
+			}
+			hit.add(i);
+		}
+		final int total = hit.size();
+		if (total > limit)
+		{
+			hit.sort((a, b) -> Integer.compare(edgeRank(g.edges()[b]), edgeRank(g.edges()[a])));
+			hit.subList(limit, total).clear();
+		}
+		final StringBuilder sb = new StringBuilder(withPts ? 2_000_000 : 600_000).append("{\"edges\":[");
+		for (int k = 0; k < hit.size(); k++)
+		{
+			sb.append(k > 0 ? "," : "");
+			edgeJson(sb, g.edges()[hit.get(k)], g.back()[hit.get(k)], withPts);
+		}
+		return sb.append("],\"total\":").append(total).append(",\"cut\":").append(total > limit).append('}').toString();
+	}
+
+	private static int edgeRank(AiRoutes.Edge e)
+	{
+		return AiRoutes.isEditEdge(e) || AiRoutes.isTrapped(e) ? Integer.MAX_VALUE : e.len();
+	}
+
+	/** One edge between the nodes a and b (either direction) with its hops - the page asks it when a far-away edge is selected. */
+	private static String graphEdge(Map<String, String> q)
+	{
+		if (!q.containsKey("a") || !q.containsKey("b"))
+		{
+			return "{\"edge\":null,\"why\":\"a and b are needed\"}";
+		}
+		final int a = Integer.parseInt(q.get("a"));
+		final int b = Integer.parseInt(q.get("b"));
+		final GraphIndex g = graphIndex();
+		for (int i = 0; i < g.edges().length; i++)
+		{
+			final AiRoutes.Edge e = g.edges()[i];
+			if (((e.from() == a) && (e.to() == b)) || ((e.from() == b) && (e.to() == a)))
+			{
+				final StringBuilder sb = new StringBuilder("{\"edge\":");
+				edgeJson(sb, e, g.back()[i], true);
+				return sb.append('}').toString();
+			}
+		}
+		return "{\"edge\":null}";
+	}
+
+	/**
+	 * Map labels (11.12): the towns of kb\travel.json (index = AiData town index, named like AiRoutes.areaName does - AiKb.townName)
+	 * and the Seven Signs dungeons (AiSignsRules.DUNGEONS: the spot inside where the entrance gatekeeper puts a player).
+	 */
+	private static String labels()
+	{
+		final StringBuilder sb = new StringBuilder("{\"towns\":[");
+		final List<AiData.Town> towns = AiData.getTowns();
+		for (int i = 0; i < towns.size(); i++)
+		{
+			final AiData.Town t = towns.get(i);
+			sb.append(i > 0 ? "," : "").append("{\"i\":").append(i).append(",\"gk\":").append(t.gk()).append(",\"name\":").append(AiLlm.jsonString(AiKb.townName(i))).append(",\"x\":").append(t.x()).append(",\"y\":").append(t.y()).append(",\"z\":").append(t.z()).append('}');
+		}
+		sb.append("],\"dungeons\":[");
+		for (int i = 0; i < AiSignsRules.DUNGEONS.size(); i++)
+		{
+			final AiSignsRules.Dungeon d = AiSignsRules.DUNGEONS.get(i);
+			sb.append(i > 0 ? "," : "").append("{\"name\":").append(AiLlm.jsonString(d.name())).append(",\"necro\":").append(d.necro()).append(",\"x\":").append(d.x()).append(",\"y\":").append(d.y()).append(",\"z\":").append(d.z()).append(",\"min\":").append(d.minLevel()).append(",\"max\":").append(d.maxLevel()).append('}');
 		}
 		return sb.append("]}").toString();
 	}
@@ -457,7 +660,7 @@ final class AiMap
 		boolean first = true;
 		for (AiData.Zone z : AiData.getZones())
 		{
-			sb.append(first ? "" : ",").append("{\"id\":").append(z.id()).append(",\"name\":").append(AiLlm.jsonString(z.name())).append(",\"min\":").append(z.lvlMin()).append(",\"max\":").append(z.lvlMax()).append(",\"med\":").append(z.lvlMedian()).append(",\"aggro\":").append(Math.round(z.aggroShare() * 100) / 100.0).append(",\"x\":").append(z.x()).append(",\"y\":").append(z.y()).append(",\"r\":").append(z.radius()).append(",\"spots\":[");
+			sb.append(first ? "" : ",").append("{\"id\":").append(z.id()).append(",\"name\":").append(AiLlm.jsonString(z.name())).append(",\"min\":").append(z.lvlMin()).append(",\"max\":").append(z.lvlMax()).append(",\"med\":").append(z.lvlMedian()).append(",\"aggro\":").append(Math.round(z.aggroShare() * 100) / 100.0).append(",\"x\":").append(z.x()).append(",\"y\":").append(z.y()).append(",\"r\":").append(z.radius()).append(",\"region\":").append(AiLlm.jsonString(z.region())).append(",\"spots\":[");
 			for (int i = 0; i < z.spots().length; i++)
 			{
 				final int[] s = z.spots()[i];

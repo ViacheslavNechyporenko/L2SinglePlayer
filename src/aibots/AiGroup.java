@@ -659,9 +659,13 @@ final class AiGroup
 	/** @return true when the group took the tick (travel to / wait for the leader) */
 	boolean tick(Player p)
 	{
-		if (!_managed || (p == null))
+		if (p == null)
 		{
 			return false;
+		}
+		if (!_managed)
+		{
+			return assistFollow(p); // 11.12 (walk quiz): a bot assisting the leader of a party it is in (a live player's) - the fan too.
 		}
 		if (!p.isInParty())
 		{
@@ -707,7 +711,7 @@ final class AiGroup
 				goals.setMode(AiGoals.Mode.ASSIST, leader.getName());
 			}
 			_status = (supportOnly() ? "бафаю/лечу " : "ассист ") + leader.getName();
-			return false;
+			return _bot.getHunt().followLeader(p, leader); // 11.12 (walk quiz): out of a fight - its place of the fan behind the leader.
 		}
 		if (leader.isInsideZone(ZoneId.PEACE) || leader.isTeleporting())
 		{
@@ -738,6 +742,27 @@ final class AiGroup
 			_chase = null;
 		}
 		return true;
+	}
+
+	/**
+	 * 11.12 (walk quiz): a bot outside a managed group that ASSISTs the leader of the party it is in (a live player asked it) - its place of
+	 * the fan behind him out of a fight ({@code AiHunt.followLeader}); a player's command step, a behaviour skill, another mode, not the
+	 * party's leader - the usual way of AiGoals. @return {@code true} while walking to its place
+	 */
+	private boolean assistFollow(Player p)
+	{
+		final Party party = p.getParty();
+		if (party == null)
+		{
+			return false;
+		}
+		final Player leader = party.getLeader();
+		final AiGoals goals = _bot.getGoals();
+		if ((leader == null) || (leader == p) || goals.hasStep() || (goals.behavior() != null) || (goals.getMode() != AiGoals.Mode.ASSIST) || !leader.getName().equalsIgnoreCase(String.valueOf(goals.getModePlayer())))
+		{
+			return false;
+		}
+		return _bot.getHunt().followLeader(p, leader);
 	}
 
 	private boolean waitLeader(Player p, String why)

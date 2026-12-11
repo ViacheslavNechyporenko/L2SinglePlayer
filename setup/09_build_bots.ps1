@@ -16,7 +16,7 @@
 #     own lock - two regions teleporting monsters home into each other deadlocked the world), H17a-b (Core 04.12b/c: the autoplay's new target of a bot - a monster on it, its pet or a
 #     party mate first; a socket of the core the module plugs into, so an older branch's module still builds; the first H17 line is taken
 #     out), H19a-c (Core 10.12: the trade distance 300 instead of 150 - a socket the module plugs into) - marked // AIBOTS-HOOK Hn, idempotent;
-#  4. configs (repo dist + server): EnableAutoPlay/AssistLeader = True, GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
+#  4. configs (repo dist + server): EnableAutoPlay = True, AssistLeader = False (11.12, module fan follow), GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
 #  6. replaces ONLY server\libs\GameServer.jar and LoginServer.jar (old ones backed up);
@@ -300,7 +300,7 @@ try {
   . $keepScript
   Open-L2Keep -Server $Server -DistDir (Join-Path $Chron 'dist') -Step '09'
   $null = Set-L2Rule 'game\config\Custom\AutoPlay.ini' 'EnableAutoPlay' 'True'
-  $null = Set-L2Rule 'game\config\Custom\AutoPlay.ini' 'AssistLeader' 'True'     # bot in a party follows/assists the leader
+  $null = Set-L2Rule 'game\config\Custom\AutoPlay.ini' 'AssistLeader' 'False'    # 11.12 (ADR-0046): core follow caused 75 % of stucks (trains); the module's own fan follow drives party bots
   $null = Set-L2Rule 'game\config\General.ini' 'GlobalChat' 'GLOBAL'            # "!" shout heard by everyone
   $null = Set-L2Rule 'game\config\General.ini' 'TradeChat' 'GLOBAL'             # "+" trade heard by everyone
   $null = Set-L2Rule 'game\config\Player.ini' 'UnstuckInterval' '20'            # /unstuck: 20 s instead of 5 min (user, 06.11)

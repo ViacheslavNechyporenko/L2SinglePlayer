@@ -42,6 +42,12 @@ geodata_src/*
 __pycache__/
 # Ставка старого генератора шрифтов (шаг 26 её больше не строит)
 tools/client_ru_font/out/
+tools/reach_test/out/
+# Классы, собранные прогонами харнессов (run.ps1 собирает заново)
+tools/*_test/build/
+tools/reach_test/build_check/
+# Рабочие файлы генерации графа дорог (RouteGen; итог — kb/routes.json)
+work_grid/
 
 # Кэш страниц l2db.ru (setup\12_l2db_import скачает заново при необходимости)
 kb/source/

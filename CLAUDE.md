@@ -32,7 +32,8 @@
    `AiCombat.java` (R4: PvP — Ctrl-атака `onForcedAttack`, касты `useMagic`, свой слушатель урона на объекте бота).
    `AiAct.java` (R5-S: руки игрока — клик по NPC, кнопки окна через крючок H5, надеть/использовать/скилл/атака/подбор/эмоции).
    `AiRouteDebug.java` (U4a: отладчик маршрутов — фейковые SpawnItem/DeleteObject и HTML-панель только для ГМа).
-   `AiMap.java` (U4: редактор карты — веб-сервер только на 127.0.0.1, читает мир: ботов, игроков, NPC, двери, геодату; телепорт ГМа) и `AiMapTiles.java` (U4: тайлы из геодаты) — тело, ядро разрешено.
+   `AiMap.java` (U4: редактор карты — веб-сервер только на 127.0.0.1, читает мир: ботов, игроков, NPC, двери, геодату; телепорт ГМа), `AiMapTiles.java` (U4: тайлы из геодаты) и
+   `AiMapZones.java` (11.12, ADR-0048: данные слоёв карты — `kb\zone_names.json` строкой и полигоны мирных зон из ZoneManager, кэш навсегда) — тело, ядро разрешено.
    `AiJourney.java` (R5-W, граф мира) и `AiSkills.java` (R5-S, навыки файлами) ядро не вызывают — только данные и методы AiBot/AiMove.
    `AiLearned.java` (R4-fix) ядро не вызывает — только данные (координаты даёт `AiMove`). `AiCoach.java` (R4-fix2b, разбор смертей) —
    тоже без ядра: факты даёт `AiHunt`, исправления идут через методы `AiHunt`/`AiQuest`/`AiGoals`.
@@ -368,6 +369,8 @@
 - База знаний: `kb\*.json` генерирует Claude в облаке, по порядку: `build_kb.py --src <datapack.zip> --out kb` → `kb_client.py --client client --kb kb --out kb`
   (справка и .dat клиента; застейджить `client\l2text\**` и `client\system\*-e.dat`) → `kb_glossary.py --src kb\tools\glossary_src.txt --kb kb --out kb` →
   `kb_guides.py --profiles kb\tools\class_profiles.txt --kb kb --out kb`. Сленг и профили классов правятся только в этих двух .txt. См. ARCHITECTURE 10, 10a.
+  Области мира для карты — отдельно (11.12, ADR-0048): `python kb\tools\kb_zone_names.py --client client --out kb` → `kb\zone_names.json` (из
+  `client\system\zonename-e.dat`; детерминирован, пересборка только при смене клиента; загрузчик — `AiMapZones.regions()`, не AiData).
 - Дороги `kb\routes.json` (ARCHITECTURE 17a, ~40 мин в облаке на 2 ядрах): застейджить всю геодату `server\game\data\geodata\*.l2j` (139 файлов, ~600 МБ,
   3 вызова по ≤47 файлов) → `kb_routes.py prepare --kb kb --datapack kb\source\datapack.zip --out work` → `javac` `kb\tools\routegen\RouteGen.java`
   против собранного ядра → `java -Xmx5g --enable-preview -cp <ядро>:. RouteGen <geodata> work\nodes.txt work\pairs.txt work\edges.txt 2 work\water.txt` →
@@ -376,6 +379,8 @@
   Затем цены (Core 07.11b: города 0, остальное 1000): `python kb\tools\teleport_fees.py` — переписывает `kb\teleports.json`, `kb\travel.json` и кладёт изменённые файлы телепортистов
   в `src\datapack\teleporters\**` (ставит `setup\10`). Агрессия мобов в KB — как в ядре: нет `isAggressive` = агрессивный, нужен `aggroRange` > 0 (`kb_load.py`).
   Навыки `kb\actions.json` (R5-S, 18e) пишет Claude руками: действие должно быть в `AiGoals.Action`, иначе карточка не грузится.
+  NPC-входы `kb\route_links.json` (11.12, ADR-0049, ARCHITECTURE 17c) — тоже рукописный (`"format": 1`): связи «NPC впускает внутрь» поверх встроенных
+  (гиды Семи Печатей из `AiSignsRules.DUNGEONS`); незнакомый type/cond выключает связь, `"off": true` гасит встроенную. Проверка — `tools\route_links_test\run.ps1`.
 - План шмота по классу `kb\class_gear.json` (Core 07.11, ARCHITECTURE 18l): `python kb\tools\kb_class_gear.py --kb kb --out kb --datapack kb\source\datapack.zip` (07.11d: купоны и их вещи, 18n) — после `gen_economy.py` (переписывает gear.json:
   убирает вещи петов/мобов, добавляет статы). Таблица ролей и сетов — в самом скрипте (правит Claude). Цены проф — `life.ini` `ProfessionFee1/2/3` (игроки) и `BotProfessionFee1/2/3` (боты), без пересборки, `//aibot reload`.
 - Кузнец и ресурсные квесты (Core 14.11, ARCHITECTURE 18r): `python kb\tools\gen_sa.py <datapack> kb` → `kb\special_abilities.json` (SA мультиселлов 1005 / Маммона, распечатка 1002,
@@ -475,7 +480,7 @@
   второй клик → отказ) и конструкторы `AiSigns.Stop`; без БД, KB и датапака. Запуск как у `ConflictTest`: `javac -d <out> -cp <классы модуля>;L2J_Mobius\build\bin
   tools\signs_test\SignsWindowTest.java`, `java -cp <out>;<то же> ...aibots.SignsWindowTest`. 01.12: ALL OK, 16. Окно NPC со скриптом first-talk приходит боту из другого
   потока (`NpcClick` → `notifyEventAsync`): нажимать кнопку в тике клика нельзя — ждать `AiAct.dialogSince` (STATUS «Core 01.12»). Core 01.12b — тот же харнесс проверяет и
-  `AiSignsDungeon` (`dungeonFit`, места подземелья, `outingEnd` / `endOf`, `prepStep`, путь красного имени мимо города): ALL OK, 69. Classpath: классы модуля раньше
+  `AiSignsDungeon` (`dungeonFit`, места подземелья, `outingEnd` / `endOf`, `prepStep`, путь красного имени мимо города): ALL OK, 69 (11.12: 70). Classpath: классы модуля раньше
   `L2J_Mobius\build\bin` (иначе старые `AiHunt` / `AiBag` из сборки перекрывают новые).
 - Проверка ячеек сумки без игры (Core 01.12c): харнесс `tools\bag_test\BagRoomTest.java` (пакет модуля) — `AiBag.newSlots / roomFor / roomToTake / mustUnload / unloadNow /
   mayHold / unloadTo` на числах (стак в сумке, новый стак, нестакаемое; 199 / 250 / 300 из 250; склад полон / нет; трата в походе); без БД, KB и датапака, запуск как у
@@ -528,6 +533,26 @@
   прыжка, пересчёт дистанции, лимитер), `voice_test` (режимы, `WhisperKey`, память адресата), `puppet_test` (`PuppetStrikeTest`: приказы умений, кого
   бьёт массовый удар), `python tools\epic_double_test\check.py` (пятая колонка массовых умений), `powers_test`, `wiring_test`. Занята ли «+» в клиенте,
   анимация и урон массового удара, прыжок к хозяину проверяются только в игре.
+- Проверка достижимости мира без игры (11.12, ADR-0044): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\reach_test\run.ps1` — оффлайн-верификатор:
+  геодата + KB, пары шагов quest_plan (AiPath ≤ 9000, дальше граф; hunt/kill — до 4 точек спавна) и зоны (путь от каждого города как `chooseZone`, плотность узлов,
+  последняя миля), отчёт `tools\reach_test\out\reach_report.json` + `REACH DONE pairs=N ok=N fail=N`. Гонять после пересборки `routes.json`, правок дорог и смены
+  геодаты; цифры — в STATUS. 11.12 (новый граф ADR-0045): pairs 2689, ok 2545, fail 144. Падающий сегмент выученной дороги перепроверяется AiPath
+  (обход — не поломка); --prune чистит только вердикты STALE / STALE_ROAD / ESCAPABLE / BROKEN / BROKEN_LAST_MILE, при остановленном сервере.
+  11.12 (ADR-0049): зона, чей лучший путь кончается NPC-входом (нога ENTER), — вердикт `VIA_ENTRANCE` (не ok и не провал), счётчик `viaEntrance=N` в `REACH DONE`;
+  с этой волны pairs = ok + fail + viaEntrance — старые цифры сравнивать с поправкой.
+- Проверка NPC-входов без игры (11.12, ADR-0049): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\route_links_test\run.ps1` — встроенные связи
+  гидов Семи Печатей (14 подземелий × 11 городов), терминальность ENTER (нет транзита, телепорта изнутри и петли «SoE и снова войти»), файл
+  `kb\route_links.json` поверх встроенных (`"off"`, незнакомые type/cond, отрицательный fee, битый JSON), advance без исполнителя — FAILED без
+  исключения, сверка копии `GUIDE_TOWNS` с текстом `src\datapack\...\SevenSignsGuides.java`, `AiSignsDungeon.dungeonOf`; графы дорог синтетические,
+  без БД и датапака. 11.12: ROUTE LINKS TEST ALL OK, 73. Гонять после правок `AiJourney` / `AiSignsDungeon` / `route_links.json` / жрецов в
+  `SevenSignsGuides.java` (переоформление строк PRIESTS уронит разбор блока 7 — поправить разбор в харнессе).
+- Проверка областей карты без игры (11.12, ADR-0048): `python tools\map_zones_test\check.py` — повторный разбор настоящего `client\system\zonename-e.dat`
+  (раскладкой записи и функцией генератора), посверка каждого поля `kb\zone_names.json`, sha1 источника, свойства городов/территорий, детерминизм повторного
+  прогона байт-в-байт. 11.12: ALL OK, 3861. Гонять после смены клиента и правок `kb_zone_names.py`. `/api/peace` без игры не проверяется (нужен ZoneManager) —
+  браузер за владельцем.
+- Проверка человечной ходьбы без игры (11.12, ADR-0046): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\walk_test\run.ps1` — срезание
+  углов (`AiMove.cutAhead`), свои полосы (`laneSlot`/`laneShift`), веер follow (`AiMove.fanOffset`/`fanPoint`; водитель — `AiHunt.followLeader`), шаг из толпы (`AiMove.sideStep`) на настоящей
+  геодате (регион 22_22). 11.12: WALK TEST ALL OK, 72. После правок AiMove / AiHunt / AiGroup гонять также press_test, feud_test, companion_test.
 - Макетник панелей (09.12, ADR-0035, ARCHITECTURE 18zzg): владелец показывает, как переделать панели ГМа и Alt+B, в `tools\panel_editor`
   (`start.bat`, `http://127.0.0.1:8790/`, порт занят макетником). «Смотри макет» = прочитать `tools\panel_editor\work\summary.txt`, затем нужные
   страницы в `work\panels.json` и картинки `work\refs\`. Образцы страниц, которые строит код, — `samples\altb\**`: после правки страницы в

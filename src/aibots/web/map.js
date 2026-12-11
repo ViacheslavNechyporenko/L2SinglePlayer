@@ -134,14 +134,17 @@
 		follow: null,
 		level: store.get('level', 20),
 	};
-	const KIND_RU = { town: 'город (гейткипер)', arrival: 'прилёт телепорта', spot: 'точка охоты', edit: 'узел из правки' };
+	const KIND_RU = { town: 'город (гейткипер)', arrival: 'прилёт телепорта', spot: 'точка охоты', edit: 'узел из правки', grid: 'узел сетки', quest: 'точка квеста' };
 	const EDIT_RU = { road: 'Новая дорога', block: 'Закрыта дорога', reshape: 'Перерисована дорога' };
 	const LAYERS = [
-		{ id: 'roads', name: 'Дороги (граф)', on: true },
-		{ id: 'nodes', name: 'Узлы графа', on: true, minZoom: -4 },
+		{ id: 'labels', name: 'Подписи (города, подземелья, зоны)', on: true },
+		{ id: 'regions', name: 'Области (контуры мира)', on: true },
+		{ id: 'peace', name: 'Мирные зоны', on: true },
+		{ id: 'roads', name: 'Граф дорог: рёбра', on: false },
+		{ id: 'nodes', name: 'Граф дорог: узлы', on: false, minZoom: -4 },
 		{ id: 'edits', name: 'Закрытые правкой дороги', on: true },
 		{ id: 'tps', name: 'Телепорты (гейткиперы)', on: true },
-		{ id: 'zones', name: 'Зоны охоты', on: false },
+		{ id: 'zones', name: 'Зоны охоты (контуры)', on: true },
 		{ id: 'learned', name: 'Выученные пути', on: true },
 		{ id: 'traps', name: 'Ловушки (бот не выбрался)', on: true },
 		{ id: 'problems', name: 'Тупики ботов (не дошёл)', on: true },
@@ -153,6 +156,13 @@
 		{ id: 'npcs', name: 'Найденные NPC', on: true },
 	];
 	const savedLayers = store.get('layers', {});
+	// 11.12 (owner quiz 11.12): the graph is off, the zone outlines and the labels are on by default - the choice saved for these
+	// layers before is dropped once (version 2 of the saved layers), the other layers keep theirs.
+	if (store.get('layersVersion', 1) < 2) {
+		for (const id of ['roads', 'nodes', 'zones', 'labels']) delete savedLayers[id];
+		store.set('layers', savedLayers);
+		store.set('layersVersion', 2);
+	}
 	for (const l of LAYERS) if (savedLayers[l.id] !== undefined) l.on = savedLayers[l.id];
 
 	let map;
@@ -182,7 +192,15 @@
 		R.draft = pane('p-draft', 450, false);
 		R.zones = R.under;
 		R.learned = R.roads = R.nodes = R.bots = R.main;
+		// 11.12: the labels are DOM text above the vectors and under the plan / draft; they never take a click.
+		const labelPane = map.createPane('p-labels');
+		labelPane.style.zIndex = 422;
+		labelPane.style.pointerEvents = 'none';
 		for (const l of LAYERS) G[l.id] = L.layerGroup();
+		// 11.12 (owner quiz 11.12b): the area names live inside the area layer - they go with its checkbox, drawLabels places them.
+		G.regionNames = L.layerGroup();
+		G.regions.addLayer(G.regionNames);
+		G.hover = L.layerGroup().addTo(map);
 		G.sel = L.layerGroup().addTo(map);
 		G.plan = L.layerGroup().addTo(map);
 		G.draft = L.layerGroup().addTo(map);
@@ -198,10 +216,14 @@
 			drawBots();
 			if (S.draft) drawDraft();
 		});
+		map.on('moveend', refreshView);
 		map.on('mousemove', (ev) => {
 			const p = toXY(ev.latlng);
-			$('#coords').textContent = 'x ' + p[0] + '   y ' + p[1] + '   масштаб ' + map.getZoom();
+			const z = zoneAt(p[0], p[1]);
+			hoverZone(z);
+			$('#coords').textContent = 'x ' + p[0] + '   y ' + p[1] + '   масштаб ' + map.getZoom() + (z ? '   зона: ' + zoneShort(z) + ' #' + z.id : '');
 		});
+		map.on('mouseout', () => hoverZone(null));
 		map.on('click', (ev) => mapClick(ev.latlng));
 		map.on('dragstart', () => {
 			if (!S.follow) return;
@@ -231,13 +253,34 @@
 		if (changed) restack();
 	}
 
-	/** The clickable canvas draws in the order layers were added: put them back as zones < learned < roads < ... < players. */
+	/** Everything that depends on the view: the graph edges (asked by the box), the nodes and the labels in it. */
+	function refreshView() {
+		if (!map) return;
+		drawNodes(false);
+		drawLabels();
+		scheduleEdges();
+	}
+
+	/**
+	 * The clickable canvas draws in the order layers were added: put them back as zones < learned < roads < ... < players. With
+	 * {@code after} only the layers above that one (a layer drawn again lands on top of all).
+	 */
 	const STACK = ['learned', 'roads', 'edits', 'zones', 'nodes', 'doors', 'siege', 'npcs', 'bots', 'players'];
-	function restack() {
-		for (const id of STACK) {
+	function restack(after) {
+		const from = after ? STACK.indexOf(after) + 1 : 0;
+		for (const id of STACK.slice(from)) {
 			if (!map.hasLayer(G[id])) continue;
 			G[id].eachLayer((l) => {
 				if (l.options && l.options.renderer === R.main && l.bringToFront) l.bringToFront();
+			});
+		}
+		if (after) return;
+		// 11.12 (owner quiz 11.12b): the drawing canvas under the clicks too keeps an order - the world areas lowest, the peace zones
+		// over them, the hunting zone circles over both (a layer group added again lands on top of its canvas).
+		for (const id of ['peace', 'regions']) {
+			if (!map.hasLayer(G[id])) continue;
+			G[id].eachLayer((l) => {
+				if (l.options && l.options.renderer === R.under && l.bringToBack) l.bringToBack();
 			});
 		}
 	}
@@ -252,7 +295,9 @@
 				const saved = {};
 				for (const x of LAYERS) saved[x.id] = x.on;
 				store.set('layers', saved);
+				if (!map) return;
 				applyLayers();
+				refreshView();
 			});
 			const hint = l.minZoom !== undefined ? ' (крупнее ' + l.minZoom + ')' : '';
 			box.append(h('label', {}, cb, l.name + hint, h('span', { class: 'n', id: 'n-' + l.id }, '')));
@@ -295,7 +340,15 @@
 			const d = nearDest(n.x, n.y, 400);
 			return d ? 'прилёт: ' + d.label : 'прилёт телепорта';
 		}
-		return n.name;
+		if (n.kind === 'quest' && /^q\d+$/.test(n.name)) return 'квест ' + n.name.slice(1) + ' · #' + n.id;
+		return n.name || (KIND_RU[n.kind] || n.kind) + ' #' + n.id; // a grid node has no name: its kind and id
+	}
+
+	/** The hover text of a node: its kind and id, then its name when it has one (a grid node has none). */
+	function nodeTip(n) {
+		const head = (KIND_RU[n.kind] || n.kind) + ' #' + n.id;
+		if (n.kind === 'grid' || (!n.name && n.kind !== 'town' && n.kind !== 'arrival')) return head;
+		return head + ' · ' + nodeLabel(n).replace(/ · #\d+$/, '');
 	}
 
 	function nearestNode(x, y, z, within) {
@@ -347,24 +400,93 @@
 		return { color, weight, opacity: 0.9, dashArray };
 	}
 
+	/*
+	 * 11.12 (owner quiz 11.12): the graph layer. The nodes (~22 000) come once - the drawn roads snap to them; the edges (~69 000)
+	 * only for the view, asked again when it leaves the box asked last: far away straight node-to-node segments without the short
+	 * ones (shorter than GRAPH_MIN_PX on the screen), from zoom GRAPH_PTS_ZOOM the real roads (their hops). Off - nothing is asked.
+	 */
+	// Counted on kb\routes.json 11.12 (screen 1500 x 850, the box = the view + a quarter on every side): zoom -2 near Giran / Gludio /
+	// Aden 7 500 - 10 000 edges with their hops; zoom -3 ~30 000 straight ones; farther the whole world (65 000) - the longest kept.
+	const GRAPH_PTS_ZOOM = -2;
+	const GRAPH_MIN_PX = 5;
+	const GRAPH_PAD = 0.25;
+	const GRAPH_LIMIT = { lines: 35000, pts: 12000 };
+	const NODE_GRID_ZOOM = -2; // farther the grid nodes (17 400, every 2 000) are not drawn: they cover the map
+	const GRAPH = { seq: 0, box: null, key: '', timer: 0 };
+	const NODES_VIEW = { box: null, key: '' };
+
 	async function loadGraph() {
-		const g = await api('api/graph');
-		S.nodes = new Map(g.nodes.map((n) => [n[0], { id: n[0], kind: n[1], x: n[2], y: n[3], z: n[4], name: n[5], edit: n[6] === 1 }]));
-		S.edges = g.edges.map((e, i) => ({ i, a: e[0], b: e[1], len: e[2], flags: e[3], danger: e[4], pts: e[5] }));
+		const g = await api('api/graph/nodes');
+		S.nodes = new Map(g.nodes.map((n) => [n[0], { id: n[0], kind: n[1], x: n[2], y: n[3], z: n[4], name: n[5], edit: n[6] === 1, deg: n[7] }]));
+		drawNodes(true);
+		await loadEdges(true);
+	}
+
+	/** The view (padded) as world [x1, y1, x2, y2]. */
+	function viewBox(pad) {
+		const b = map.getBounds().pad(pad);
+		return [Math.floor(b.getWest()), Math.floor(-b.getNorth()), Math.ceil(b.getEast()), Math.ceil(-b.getSouth())];
+	}
+
+	const boxHolds = (outer, inner) => !!outer && outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
+
+	function scheduleEdges() {
+		clearTimeout(GRAPH.timer);
+		GRAPH.timer = setTimeout(() => loadEdges(false).catch((e) => toast(e.message, true)), 150);
+	}
+
+	async function loadEdges(force) {
+		if (!map) return;
+		if (!map.hasLayer(G.roads)) {
+			if (S.edges.length) {
+				S.edges = [];
+				G.roads.clearLayers();
+			}
+			GRAPH.box = null;
+			setCount('roads', '');
+			return;
+		}
+		const z = map.getZoom();
+		const pts = z >= GRAPH_PTS_ZOOM;
+		const key = pts ? 'pts' : 'lines' + z; // the short ones left out depend on the zoom; the real roads do not
+		if (!force && GRAPH.key === key && boxHolds(GRAPH.box, viewBox(0))) return;
+		const box = viewBox(GRAPH_PAD);
+		const seq = ++GRAPH.seq;
+		const min = pts ? 0 : Math.round(GRAPH_MIN_PX * upp());
+		const r = await api('api/graph/edges?x1=' + box[0] + '&y1=' + box[1] + '&x2=' + box[2] + '&y2=' + box[3] + '&pts=' + (pts ? 1 : 0) + '&min=' + min + '&limit=' + (pts ? GRAPH_LIMIT.pts : GRAPH_LIMIT.lines));
+		if (seq !== GRAPH.seq || !map.hasLayer(G.roads)) return; // a newer view was asked meanwhile, or the layer went off
+		GRAPH.box = box;
+		GRAPH.key = key;
+		S.edges = r.edges.map((e, i) => ({ i, a: e[0], b: e[1], len: e[2], flags: e[3], danger: e[4], pts: e[5], full: pts }));
 		drawRoads();
-		drawNodes();
-		if (map.hasLayer(G.roads)) restack();
+		setCount('roads', r.cut ? S.edges.length + ' из ' + r.total : S.edges.length);
+		restack('roads');
+	}
+
+	/** A far-away edge came without its hops: ask them before it is shown, checked or redrawn. */
+	async function fullEdge(e) {
+		if (e.full) return e;
+		const r = await api('api/graph/edge?a=' + e.a + '&b=' + e.b);
+		if (!r.edge) throw new Error('Этой дороги уже нет — обновите граф');
+		e.a = r.edge[0];
+		e.b = r.edge[1];
+		e.pts = r.edge[5];
+		e.xy = null;
+		e.full = true;
+		return e;
 	}
 
 	function drawRoads() {
 		G.roads.clearLayers();
+		const redrawn = S.draft && S.draft.edge;
 		for (const e of S.edges) {
-			const line = L.polyline(edgeXY(e).map((p) => ll(p[0], p[1])), { renderer: R.roads, bubblingMouseEvents: false, ...edgeStyle(e) });
-			line.on('click', (ev) => pick(ev, () => selectEdge(e)));
+			const style = edgeStyle(e);
+			if (redrawn && redrawn.a === e.a && redrawn.b === e.b) style.opacity = 0.25; // the road being redrawn stays faded
+			const line = L.polyline(edgeXY(e).map((p) => ll(p[0], p[1])), { renderer: R.roads, bubblingMouseEvents: false, ...style });
+			line.on('click', (ev) => pick(ev, () => fullEdge(e).then(selectEdge).catch((x) => toast(x.message, true))));
 			e.line = line;
 			G.roads.addLayer(line);
 		}
-		setCount('roads', S.edges.length);
 	}
 
 	function restyleRoads() {
@@ -376,17 +498,38 @@
 		arrival: { radius: 4, color: '#f5f3ff', fillColor: '#a855f7' },
 		spot: { radius: 3, color: '#1f2937', fillColor: '#a3e635' },
 		edit: { radius: 5, color: '#083344', fillColor: '#22d3ee' },
+		grid: { radius: 2, color: '#0f172a', fillColor: '#94a3b8' },
+		quest: { radius: 4, color: '#1f2937', fillColor: '#fb923c' },
 	};
 
-	function drawNodes() {
+	/** The nodes in the view (padded): drawn again only when the view leaves the box drawn last or the grid nodes come or go. */
+	function drawNodes(force) {
+		if (!map) return;
+		if (!map.hasLayer(G.nodes)) {
+			if (NODES_VIEW.box) G.nodes.clearLayers();
+			NODES_VIEW.box = null;
+			setCount('nodes', S.nodes.size || '');
+			return;
+		}
+		const grid = map.getZoom() >= NODE_GRID_ZOOM;
+		const key = grid ? 'grid' : 'hubs';
+		if (!force && NODES_VIEW.key === key && boxHolds(NODES_VIEW.box, viewBox(0))) return;
+		const box = viewBox(GRAPH_PAD);
 		G.nodes.clearLayers();
+		let shown = 0;
 		for (const n of S.nodes.values()) {
+			if ((n.kind === 'grid' && !grid) || n.x < box[0] || n.x > box[2] || n.y < box[1] || n.y > box[3]) continue;
 			const st = NODE_STYLE[n.kind] || NODE_STYLE.spot;
 			const m = L.circleMarker(ll(n.x, n.y), { renderer: R.nodes, weight: 1, fillOpacity: 0.95, bubblingMouseEvents: false, ...st });
+			m.bindTooltip(nodeTip(n), { className: 'lbl', direction: 'top' });
 			m.on('click', (ev) => pick(ev, () => selectNode(n)));
 			G.nodes.addLayer(m);
+			shown++;
 		}
-		setCount('nodes', S.nodes.size);
+		NODES_VIEW.box = box;
+		NODES_VIEW.key = key;
+		setCount('nodes', shown + ' из ' + S.nodes.size + (grid ? '' : ' (сетка — крупнее ' + NODE_GRID_ZOOM + ')'));
+		restack('nodes');
 	}
 
 	/** A click on a map object: in the drawing / A-B modes it is a click on the map there. */
@@ -413,18 +556,272 @@
 		setCount('tps', S.tps.length);
 	}
 
+	/*
+	 * 11.12 (owner quiz 11.12: "where is which zone - not named, not divided, like on an outline map"): every hunting zone is its
+	 * circle (the KB radius, every zone has one) - a thin line and a light fill in a colour of its own (by id, the same on every
+	 * load), dashed when more than 30 % of its monsters are aggressive. The circle takes no clicks (zones overlap and cover the map):
+	 * the zone under the mouse is named in the bar above the map and outlined, a click on the map names it in the point card, the dot
+	 * in the centre opens the zone.
+	 */
+	const zoneColor = (id) => 'hsl(' + Math.round((id * 137.508) % 360) + ', 80%, 62%)';
+	const zoneRadius = (z) => Math.max(300, z.r);
+	const zoneShort = (z) => z.name.replace(/\s*\([^)]*\)\s*$/, ''); // the region in brackets is the nearest town, not the zone
+
 	async function loadZones() {
 		S.zones = await api('api/zones');
 		G.zones.clearLayers();
 		for (const z of S.zones) {
-			const color = z.aggro > 0.3 ? '#f87171' : '#60a5fa';
-			G.zones.addLayer(L.circle(ll(z.x, z.y), { radius: Math.max(300, z.r), renderer: R.under, color, weight: 1, fillOpacity: 0.06, interactive: false }));
+			const color = zoneColor(z.id);
+			G.zones.addLayer(L.circle(ll(z.x, z.y), { radius: zoneRadius(z), renderer: R.under, color, weight: 1.2, opacity: 0.85, fillColor: color, fillOpacity: 0.05, dashArray: z.aggro > 0.3 ? '6 4' : null, interactive: false }));
 			const c = L.circleMarker(ll(z.x, z.y), { renderer: R.main, radius: 5, color: '#0b1220', weight: 1, fillColor: color, fillOpacity: 1, bubblingMouseEvents: false });
-			c.bindTooltip(z.name + ' (' + z.min + '–' + z.max + ')', { className: 'lbl', direction: 'top' });
+			c.bindTooltip(zoneShort(z) + ' · #' + z.id + ' · ' + z.min + '–' + z.max + ' ур.', { className: 'lbl', direction: 'top' });
 			c.on('click', (ev) => pick(ev, () => selectZone(z)));
 			G.zones.addLayer(c);
 		}
 		setCount('zones', S.zones.length);
+		G.hover.clearLayers(); // the zones are new objects: the outline under the mouse is drawn again on the next move
+		HOVER.zone = null;
+	}
+
+	/** The zones whose circle holds the point, the one the point is deepest in first. */
+	function zonesAt(x, y) {
+		const out = [];
+		for (const z of S.zones) {
+			const d = Math.hypot(z.x - x, z.y - y) / zoneRadius(z);
+			if (d <= 1) out.push([d, z]);
+		}
+		return out.sort((a, b) => a[0] - b[0]).map((p) => p[1]);
+	}
+
+	const HOVER = { zone: null };
+	function zoneAt(x, y) {
+		if (!map || !map.hasLayer(G.zones)) return null;
+		return zonesAt(x, y)[0] || null;
+	}
+
+	function hoverZone(z) {
+		if (HOVER.zone === z) return;
+		HOVER.zone = z;
+		G.hover.clearLayers();
+		if (z) G.hover.addLayer(L.circle(ll(z.x, z.y), { radius: zoneRadius(z), renderer: R.sel, color: zoneColor(z.id), weight: 3, opacity: 0.95, fill: false, interactive: false }));
+	}
+
+	// ------------------------------------------------------------------ labels (11.12, owner quiz 11.12)
+	/*
+	 * Names on the map: towns always, the Seven Signs dungeons from zoom LABEL_ZOOM.dungeon, hunting zones from LABEL_ZOOM.zone. Drawn
+	 * again on every move: the more important first (towns, dungeons, then the bigger zones), a label that would cover one already
+	 * placed is left out - closer, more of them fit.
+	 */
+	// 11.12b: an area of one world square is named from the zoom of the zone names; bigger areas at every zoom.
+	const LABEL_ZOOM = { dungeon: -4, zone: -3, region: -3 };
+	// [px per letter, px of height, px from the point to the label's middle] - a guess for the overlap test; the shift must match
+	// map.css .mlbl (a town label sits above its gatekeeper's diamond, a zone label under the zone's dot).
+	const LABEL_FONT = { town: [7.6, 18, -17], dng: [6.3, 15, 0], zone: [6, 14, 13], 'lbl-region': [6.6, 15, 0], 'lbl-region big': [8.6, 18, 0] };
+	S.labels = { towns: [], dungeons: [] };
+
+	async function loadLabels() {
+		try {
+			S.labels = await api('api/labels');
+		} catch (e) {
+			S.labels = { towns: [], dungeons: [] }; // A game server older than the page: zone names only.
+		}
+		drawLabels();
+	}
+
+	function drawLabels() {
+		if (!map) return;
+		G.labels.clearLayers();
+		G.regionNames.clearLayers();
+		const names = map.hasLayer(G.labels);
+		const areas = map.hasLayer(G.regions); // 11.12b: the area names share the overlap test, but go with the area layer
+		if (!names) setCount('labels', '');
+		if (!names && !areas) return;
+		const zoom = map.getZoom();
+		const cand = [];
+		const area = (a) => ({ cls: a.size >= 3 ? 'lbl-region big' : 'lbl-region', text: a.name, x: a.x, y: a.y, color: a.text, group: G.regionNames });
+		if (names) for (const t of S.labels.towns) cand.push({ cls: 'town', text: t.name, x: t.x, y: t.y });
+		if (names && zoom >= LABEL_ZOOM.dungeon) {
+			for (const d of S.labels.dungeons) cand.push({ cls: 'dng', text: d.name + ' · ' + d.min + '–' + d.max, x: d.x, y: d.y });
+		}
+		if (areas) for (const a of S.regions) if (a.size > 1) cand.push(area(a));
+		if (names && zoom >= LABEL_ZOOM.zone) {
+			for (const z of [...S.zones].sort((a, b) => b.r - a.r)) cand.push({ cls: 'zone', text: zoneShort(z) + ' · ' + z.min + '–' + z.max, x: z.x, y: z.y, color: zoneColor(z.id) });
+		}
+		if (areas && zoom >= LABEL_ZOOM.region) for (const a of S.regions) if (a.size === 1) cand.push(area(a));
+		const size = map.getSize();
+		const placed = [];
+		let shown = 0;
+		for (const c of cand) {
+			const p = map.latLngToContainerPoint(ll(c.x, c.y));
+			const [perChar, height, dy] = LABEL_FONT[c.cls];
+			const w = c.text.length * perChar + 10;
+			const r = [p.x - w / 2, p.y + dy - height / 2, p.x + w / 2, p.y + dy + height / 2];
+			if (r[2] < 0 || r[0] > size.x || r[3] < 0 || r[1] > size.y) continue;
+			if (placed.some((q) => r[0] < q[2] + 4 && r[2] + 4 > q[0] && r[1] < q[3] + 2 && r[3] + 2 > q[1])) continue;
+			placed.push(r);
+			if (!c.group) shown++;
+			const span = h('span', { style: c.color ? 'color:' + c.color : null }, c.text);
+			(c.group || G.labels).addLayer(L.marker(ll(c.x, c.y), { pane: 'p-labels', interactive: false, keyboard: false, icon: L.divIcon({ className: 'mlbl ' + c.cls, html: span, iconSize: null }) }));
+		}
+		if (names) setCount('labels', shown + ' из ' + cand.filter((c) => !c.group).length);
+	}
+
+	// ------------------------------------------------------------------ world areas and peace zones (11.12, owner quiz 11.12b)
+	/*
+	 * Areas: the names the client shows on entering a place (kb\zone_names.json through /api/regions). A record is one world square
+	 * (tile) of 32768 x 32768; a name may hold several squares, a square several names. Drawn like a contour map: per name, the
+	 * squares joined by a side make one area, its outline is the squares' sides with no square of the same area behind them; no fill.
+	 * Only the surface records (zTop >= REGION_SURFACE_Z): the underground ones (catacombs, zTop about -5000) wait for a relief layer.
+	 * Surface records carry zTop 29998 or 30000; the highest capped one is 12000 (Tower of Insolence: 14th Floor) - the bar sits between.
+	 * Peace zones: the town peace zone polygons of the live server (/api/peace), lightly filled, no names (the towns are named).
+	 * Both are asked once: the file and the zones do not change while the server runs.
+	 */
+	const REGION_SURFACE_Z = 25000;
+	// The world square of tile (tx, ty) starts at ((tx - 20) * 32768, (ty - 18) * 32768) - the formula of _meta.world.
+	const REGION_SPAN = 32768;
+	const REGION_TILE_X0 = 20;
+	const REGION_TILE_Y0 = 18;
+	S.regions = []; // one per area: { name, size (squares), x, y (label point), text (label colour) }
+	let regionsAsked = false;
+	let peaceAsked = false;
+
+	/** A stable hue of a name: the same area has the same colour on every load. */
+	function nameHue(name) {
+		let v = 0;
+		for (let i = 0; i < name.length; i++) v = (v * 31 + name.charCodeAt(i)) >>> 0;
+		return Math.round((v * 137.508) % 360);
+	}
+
+	/** The surface records grouped by name (one per name and square), then split into areas of squares joined by a side. */
+	function regionAreas(records) {
+		const byName = new Map();
+		for (const r of records) {
+			if (!r || typeof r.name !== 'string' || !Array.isArray(r.tile) || r.tile.length < 2 || !(r.zTop >= REGION_SURFACE_Z)) continue;
+			if (!byName.has(r.name)) byName.set(r.name, new Set());
+			byName.get(r.name).add(r.tile[0] + ',' + r.tile[1]); // a Set: the same name in the same square twice counts once
+		}
+		const out = [];
+		for (const [name, cells] of byName) {
+			const left = new Set(cells);
+			for (const start of cells) {
+				if (!left.has(start)) continue;
+				left.delete(start);
+				const comp = [start];
+				for (let i = 0; i < comp.length; i++) {
+					const [x, y] = comp[i].split(',').map(Number);
+					for (const k of [x + 1 + ',' + y, x - 1 + ',' + y, x + ',' + (y + 1), x + ',' + (y - 1)]) {
+						if (!left.has(k)) continue;
+						left.delete(k);
+						comp.push(k);
+					}
+				}
+				out.push({ name, cells: comp.map((c) => c.split(',').map(Number)) });
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * The outline of an area in square corners: every side with no square of the area behind it, turned the same way round the area,
+	 * chained into closed rings (the outer one and one per hole). Corners where nothing turns are left out.
+	 */
+	function regionRings(cells) {
+		const has = new Set(cells.map((c) => c[0] + ',' + c[1]));
+		const from = new Map(); // corner -> the ends of the sides that start there
+		const side = (a, b) => {
+			const k = a[0] + ',' + a[1];
+			if (!from.has(k)) from.set(k, []);
+			from.get(k).push(b);
+		};
+		for (const [x, y] of cells) {
+			if (!has.has(x + ',' + (y - 1))) side([x, y], [x + 1, y]);
+			if (!has.has(x + 1 + ',' + y)) side([x + 1, y], [x + 1, y + 1]);
+			if (!has.has(x + ',' + (y + 1))) side([x + 1, y + 1], [x, y + 1]);
+			if (!has.has(x - 1 + ',' + y)) side([x, y + 1], [x, y]);
+		}
+		const rings = [];
+		for (const [k, ends] of from) {
+			while (ends.length) {
+				// As many sides come into every corner as go out of it: a walk from a corner can only stop back at that corner.
+				const start = k.split(',').map(Number);
+				const ring = [start];
+				let cur = ends.pop();
+				while (cur[0] !== start[0] || cur[1] !== start[1]) {
+					ring.push(cur);
+					const next = from.get(cur[0] + ',' + cur[1]);
+					if (!next || !next.length) break;
+					cur = next.pop();
+				}
+				const n = ring.length;
+				const bends = ring.filter((p, i) => {
+					const a = ring[(i + n - 1) % n];
+					const b = ring[(i + 1) % n];
+					return !((a[0] === p[0] && p[0] === b[0]) || (a[1] === p[1] && p[1] === b[1]));
+				});
+				if (bends.length >= 3) rings.push(bends);
+			}
+		}
+		return rings;
+	}
+
+	const regionCorner = (p) => ll((p[0] - REGION_TILE_X0) * REGION_SPAN, (p[1] - REGION_TILE_Y0) * REGION_SPAN);
+
+	async function loadRegions() {
+		if (regionsAsked) return;
+		regionsAsked = true;
+		let data = null;
+		try {
+			data = await api('api/regions');
+		} catch (e) {
+			data = null; // A game server older than the page: no areas.
+		}
+		G.regions.clearLayers();
+		G.regions.addLayer(G.regionNames);
+		S.regions = [];
+		for (const a of regionAreas(data && Array.isArray(data.regions) ? data.regions : [])) {
+			const hue = nameHue(a.name);
+			const rings = regionRings(a.cells).map((r) => r.map(regionCorner));
+			if (!rings.length) continue;
+			G.regions.addLayer(L.polygon(rings, { renderer: R.under, color: 'hsl(' + hue + ', 55%, 45%)', weight: 1.5, opacity: 0.75, fill: false, interactive: false }));
+			// The label: the middle of the area's squares; if that falls outside the area (an L-shaped one), the centre of its nearest square.
+			let lx = 0;
+			let ly = 0;
+			for (const c of a.cells) {
+				lx += c[0] + 0.5;
+				ly += c[1] + 0.5;
+			}
+			lx /= a.cells.length;
+			ly /= a.cells.length;
+			if (!a.cells.some((c) => c[0] === Math.floor(lx) && c[1] === Math.floor(ly))) {
+				let best = a.cells[0];
+				for (const c of a.cells) if (Math.hypot(c[0] + 0.5 - lx, c[1] + 0.5 - ly) < Math.hypot(best[0] + 0.5 - lx, best[1] + 0.5 - ly)) best = c;
+				lx = best[0] + 0.5;
+				ly = best[1] + 0.5;
+			}
+			S.regions.push({ name: a.name, size: a.cells.length, x: Math.round((lx - REGION_TILE_X0) * REGION_SPAN), y: Math.round((ly - REGION_TILE_Y0) * REGION_SPAN), text: 'hsl(' + hue + ', 55%, 72%)' });
+		}
+		S.regions.sort((a, b) => b.size - a.size); // the bigger areas get their names placed first
+		setCount('regions', S.regions.length);
+		drawLabels();
+	}
+
+	async function loadPeace() {
+		if (peaceAsked) return;
+		peaceAsked = true;
+		let zones = null;
+		try {
+			zones = await api('api/peace');
+		} catch (e) {
+			zones = null; // A game server older than the page: no peace zones.
+		}
+		G.peace.clearLayers();
+		let n = 0;
+		for (const z of Array.isArray(zones) ? zones : []) {
+			if (!z || !Array.isArray(z.pts) || z.pts.length < 3) continue;
+			G.peace.addLayer(L.polygon(z.pts.map((p) => ll(p[0], p[1])), { renderer: R.under, color: '#4da3ff', weight: 1.2, opacity: 0.85, fillColor: '#4da3ff', fillOpacity: 0.15, interactive: false }));
+			n++;
+		}
+		setCount('peace', n);
 	}
 
 	async function loadLearned() {
@@ -725,8 +1122,11 @@
 		closeCard();
 		S.sel = { kind: 'node', n };
 		G.sel.addLayer(L.circleMarker(ll(n.x, n.y), { renderer: R.sel, radius: 12, color: '#fff', weight: 2, fill: false, interactive: false }));
-		let roads = 0;
-		for (const e of S.edges) if (e.a === n.id || e.b === n.id) roads++;
+		let roads = n.deg;
+		if (roads === undefined) {
+			roads = 0;
+			for (const e of S.edges) if (e.a === n.id || e.b === n.id) roads++;
+		}
 		card('Узел #' + n.id, [
 			['что', KIND_RU[n.kind] || n.kind],
 			['имя', nodeLabel(n)],
@@ -760,8 +1160,11 @@
 		closeCard();
 		S.sel = { kind: 'zone', z };
 		for (const s of z.spots) G.sel.addLayer(L.circleMarker(ll(s[0], s[1]), { renderer: R.sel, radius: 3 + Math.min(6, s[2] / 3), color: '#fff', weight: 1, fillColor: '#60a5fa', fillOpacity: 0.9, interactive: false }));
-		card(z.name, [
+		G.sel.addLayer(L.circle(ll(z.x, z.y), { radius: zoneRadius(z), renderer: R.sel, color: zoneColor(z.id), weight: 3, opacity: 0.95, fill: false, interactive: false }));
+		card(zoneShort(z), [
+			['зона', '#' + z.id + (z.region ? ' · рядом ' + z.region : '')],
 			['уровни', z.min + '–' + z.max + ' (медиана ' + z.med + ')'],
+			['радиус', fmt(z.r)],
 			['агрессивных', Math.round(z.aggro * 100) + '%'],
 			['центр', z.x + ', ' + z.y],
 			['точек спавна', z.spots.length],
@@ -871,10 +1274,12 @@
 		} catch (e) {
 			toast(e.message, true);
 		}
+		const inZones = zonesAt(x, y);
 		card('Точка', [
 			['x, y', x + ', ' + y],
 			['z', r.geo ? r.z + ' (верхний слой геодаты)' : 'нет геодаты'],
 			['район', r.area],
+			inZones.length ? ['зоны', inZones.slice(0, 3).map((z) => zoneShort(z) + ' #' + z.id).join('; ') + (inZones.length > 3 ? '; ещё ' + (inZones.length - 3) : '')] : null,
 		], [
 			btn('Новая дорога отсюда', () => startDraw([x, y, r.geo ? r.z : null]), 'primary'),
 			btn('A отсюда', () => setAB('a', x, y, r.geo ? r.z : null)),
@@ -947,7 +1352,12 @@
 	}
 
 	function cancelDraft() {
-		if (S.draft && S.draft.edge && S.draft.edge.line) S.draft.edge.line.setStyle(edgeStyle(S.draft.edge));
+		if (S.draft && S.draft.edge) {
+			// The edges may have been asked again meanwhile (the view moved): restore the line drawn now for the same pair.
+			const was = S.draft.edge;
+			for (const e of S.edges) if (e.line && e.a === was.a && e.b === was.b) e.line.setStyle(edgeStyle(e));
+			if (was.line) was.line.setStyle(edgeStyle(was));
+		}
 		S.draft = null;
 		G.draft.clearLayers();
 		$('#draftBar').classList.add('hidden');
@@ -1774,7 +2184,8 @@
 		$('#graphInfo').textContent = S.meta.graph;
 		fillGm();
 		await loadTps(); // first: the town nodes are named by their gatekeepers
-		await Promise.all([loadGraph(), loadZones(), loadLearned(), loadProblems(), loadDisputed(), loadDoors(), loadEdits()]);
+		await Promise.all([loadGraph(), loadZones(), loadLearned(), loadProblems(), loadDisputed(), loadDoors(), loadEdits(), loadRegions(), loadPeace()]);
+		await loadLabels(); // after the zones: their names are labels too
 		restack();
 		await refreshBots();
 		status('готово · правок ' + S.edits.length + ' · выученных путей ' + S.learned.routes.length + ' · тупиков ' + S.problems.length);
