@@ -46,6 +46,8 @@ tools/reach_test/out/
 # Классы, собранные прогонами харнессов (run.ps1 собирает заново)
 tools/*_test/build/
 tools/reach_test/build_check/
+# Рабочие файлы макетника панелей (владелец рисует локально; решение 11.12)
+tools/panel_editor/work/
 # Рабочие файлы генерации графа дорог (RouteGen; итог — kb/routes.json)
 work_grid/
 

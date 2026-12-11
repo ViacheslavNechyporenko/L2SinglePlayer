@@ -431,7 +431,33 @@ pause
   }
   # 30.11: the language models first, when they are installed (llm\start_llm.bat skips a model that already runs) - the launcher
   # written here before started only Login and Game, and a fresh install had silent bots until the models were started by hand.
-  $all = "@echo off`r`nif exist `"%~dp0llm\start_llm.bat`" if exist `"%~dp0llm\bin\llama-server.exe`" start `"L2 LLM launcher`" `"%~dp0llm\start_llm.bat`"`r`nstart `"`" `"%~dp0run\login.bat`"`r`ntimeout /t 5 >nul`r`nstart `"`" `"%~dp0run\game.bat`"`r`n"
+  # 11.12 (ADR-0050): the launcher refuses a second start (ports 2106 / 7777 busy) - two game servers on one database froze the
+  # world and corrupted item saves on 11.12. Keep this template equal to the project root's start_server.bat.
+  $all = (@(
+    '@echo off',
+    'rem Starts: local LLM (if the chat model is not running yet - llm\start_llm.bat opens its own windows) -> Login server -> Game server.',
+    'rem 11.12 (ADR-0050): refuse a second start - two game servers on one database freeze the world and corrupt item saves.',
+    'set "L2_BUSY="',
+    'netstat -ano | findstr /c:":2106 " | findstr /c:"LISTENING" >nul',
+    'if not errorlevel 1 set "L2_BUSY=1"',
+    'netstat -ano | findstr /c:":7777 " | findstr /c:"LISTENING" >nul',
+    'if not errorlevel 1 set "L2_BUSY=1"',
+    'if defined L2_BUSY (',
+    '  echo.',
+    '  echo SERVER IS ALREADY RUNNING - port 2106 or 7777 is busy - second start refused.',
+    '  echo If the server is really stopped, wait a few seconds and run this file again.',
+    '  echo.',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    'netstat -ano | findstr /c:":8080 " | findstr /c:"LISTENING" >nul',
+    'if errorlevel 1 (',
+    '  if exist "%~dp0llm\start_llm.bat" start "L2 LLM launcher" "%~dp0llm\start_llm.bat"',
+    ')',
+    'start "" "%~dp0run\login.bat"',
+    'timeout /t 5 >nul',
+    'start "" "%~dp0run\game.bat"'
+  ) -join "`r`n") + "`r`n"
   [IO.File]::WriteAllText((Join-Path $Root 'start_server.bat'), $all, [Text.Encoding]::ASCII)
   Log "Launchers: start_server.bat, run\login.bat, run\game.bat (JDK: $Jdk)"
 

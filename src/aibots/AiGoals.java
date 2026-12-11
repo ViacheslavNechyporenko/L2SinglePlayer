@@ -4,13 +4,13 @@
  */
 package org.l2jmobius.gameserver.aibots;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
@@ -199,10 +199,15 @@ public final class AiGoals
 	private Mode _behaviorReturn = Mode.HUNT;
 	private String _behaviorReturnPlayer;
 	private volatile String _modePlayer; // ASSIST / FOLLOW target
-	private final Deque<Step> _plan = new ArrayDeque<>();
+	/**
+	 * 11.12 (ADR-0050): a concurrent deque - {@link #hasStep()} / {@link #stepPlayer()} read it without the monitor (they are called for
+	 * ANOTHER bot while the caller holds its own goals monitor: deadlock 11.12). Every change still goes under this object's monitor.
+	 */
+	private final Deque<Step> _plan = new ConcurrentLinkedDeque<>();
 	/** R5-S: commanded steps done successfully, newest last: [player, time, step] - remember_skill turns them into a skill. */
 	private final java.util.List<Object[]> _history = new java.util.ArrayList<>();
-	private Step _current;
+	/** 11.12 (ADR-0050): volatile - read without the monitor by {@link #hasStep()} / {@link #stepPlayer()}; written under the monitor. */
+	private volatile Step _current;
 	private long _currentStarted;
 	private AiErrand _errand;
 	/** Phase 2: the buff deal of the current step (sell_buffs / buy_buffs). */
@@ -259,8 +264,14 @@ public final class AiGoals
 		return _mode;
 	}
 
-	/** N1: a plan step asked by a player (errand, teleport, follow...) is running or waiting - the watchdog leaves the bot alone. */
-	synchronized boolean hasStep()
+	/**
+	 * N1: a plan step asked by a player (errand, teleport, follow...) is running or waiting - the watchdog leaves the bot alone.
+	 * <p>
+	 * 11.12 (ADR-0050): lock-free read - called for ANOTHER bot while the caller holds its own goals monitor (deadlock 11.12).
+	 * The writers keep a step visible while it moves between the queue and {@link #_current} (tick: current first, then poll;
+	 * setPlan: the new steps first, then the old current dropped), so a reader never sees "no step" in the middle of a change.
+	 */
+	boolean hasStep()
 	{
 		return (_current != null) || !_plan.isEmpty();
 	}
@@ -270,10 +281,15 @@ public final class AiGoals
 		return _modePlayer;
 	}
 
-	/** Core 15.11f: whose request (a plan step) the bot runs now or has queued next; null = none (AiBuffs.freeForPlayer). */
-	synchronized String stepPlayer()
+	/**
+	 * Core 15.11f: whose request (a plan step) the bot runs now or has queued next; null = none (AiBuffs.freeForPlayer).
+	 * <p>
+	 * 11.12 (ADR-0050): lock-free read - called for ANOTHER bot while the caller holds its own goals monitor (deadlock 11.12).
+	 */
+	String stepPlayer()
 	{
-		final Step step = _current != null ? _current : _plan.peek();
+		final Step current = _current; // One read of the volatile: it may be dropped between the check and the use.
+		final Step step = current != null ? current : _plan.peek();
 		return step == null ? null : step.player();
 	}
 
@@ -371,18 +387,26 @@ public final class AiGoals
 			deal.fail("попросили другое");
 			_bot.event("plan", "бросил сделку с " + deal.player + " - попросили другое");
 		}
-		_plan.clear();
+		// 11.12 (ADR-0050): the new steps go in before the old queue and the old current go out - the lock-free readers (hasStep /
+		// stepPlayer, called for this bot by another bot) never see an empty plan in the middle of a replacement. Same end state as before.
+		final int old = _plan.size();
+		int added = 0;
+		for (Step step : clean)
+		{
+			if (added < MAX_STEPS)
+			{
+				_plan.addLast(step);
+				added++;
+			}
+		}
+		for (int i = 0; i < old; i++)
+		{
+			_plan.pollFirst();
+		}
 		_current = null;
 		_errand = null;
 		_deal = null;
 		_power = null; // A running power still ends (journal, witnesses); its outcome is not reported any more.
-		for (Step step : clean)
-		{
-			if (_plan.size() < MAX_STEPS)
-			{
-				_plan.add(step);
-			}
-		}
 	}
 
 	private boolean isCurrentMode(Step step)
@@ -524,7 +548,10 @@ public final class AiGoals
 				finish(next, "plan", "не пошёл в город по просьбе " + next.player() + ": сейчас " + _bot.getCombat().busyText() + " — уйду только после окончания");
 				return;
 			}
-			_current = _plan.poll();
+			// 11.12 (ADR-0050): current first, then out of the queue (the same step - all writers hold this monitor): a lock-free
+			// reader (hasStep / stepPlayer) sees the step in one place or both, never in neither.
+			_current = next;
+			_plan.poll();
 			_currentStarted = System.currentTimeMillis();
 			if (dbg())
 			{
