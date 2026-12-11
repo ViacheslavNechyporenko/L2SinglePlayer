@@ -5,47 +5,47 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="324" count="1" /> <!-- Tears of Fairy -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="325" count="1" /> <!-- Horn of Glory -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="326" count="1" /> <!-- Heathen's Book -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="327" count="1" /> <!-- Hex Doll -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="328" count="1" /> <!-- Candle of Wisdom -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="329" count="1" /> <!-- Blessed Branch -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="330" count="1" /> <!-- Phoenix Feather -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="331" count="1" /> <!-- Cerberus Eye -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="332" count="1" /> <!-- Scroll of Destruction -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="333" count="1" /> <!-- Claws of Black Dragon -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="334" count="1" /> <!-- Three Eyed Crow's Feather -->
 	</item>
 </list>

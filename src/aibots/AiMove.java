@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.actor.instance.Guard;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.geoengine.pathfinding.GeoLocation;
@@ -120,6 +121,19 @@ final class AiMove
 	private boolean _routeTried;
 	private int _routeFailures;
 	private final java.util.Set<Integer> _skipNodes = new java.util.HashSet<>();
+	/** Core 03.12: the last "a red name does not go to town" line. */
+	private long _redTownLog;
+	/**
+	 * Core 04.12 (user quiz 04.12): a red name on its way to the town guards to die (AiHunt.guardTick) - the town is not refused, the guards
+	 * are no circles to walk round, its road may go through the town.
+	 */
+	private volatile boolean _redTownOk;
+
+	/** Core 04.12: see {@link #_redTownOk}. */
+	void setRedTownOk(boolean ok)
+	{
+		_redTownOk = ok;
+	}
 	private int _npcId; // The goal is this NPC (goNpc): the core's "talk to" walk is tried, a give-up bans it for every bot.
 	private Npc _npc;
 	private String _npcName = "";
@@ -383,6 +397,17 @@ final class AiMove
 			return Result.BLOCKED;
 		}
 		final long now = System.currentTimeMillis();
+		if ((player.getKarma() > 0) && !_redTownOk && AiKarma.inTown(x, y) && !AiKarma.inTown(player.getX(), player.getY()))
+		{
+			// Core 03.12 (user quiz 03.12): a red name does not walk into a town - the guards kill it there and the gatekeepers, merchants and
+			// the warehouse refuse it. Whoever asked gets BLOCKED and chooses something else.
+			if (dbg() && ((now - _redTownLog) > 60_000))
+			{
+				_redTownLog = now;
+				dbg("MOVE", why + ": the goal " + x + "," + y + " is in a town - a red name (karma " + player.getKarma() + ") does not go there");
+			}
+			return Result.BLOCKED;
+		}
 		if (!_hasGoal || (Math.hypot(x - _gx, y - _gy) > SAME_GOAL))
 		{
 			_npc = npc;
@@ -498,7 +523,8 @@ final class AiMove
 			// Core 06.11b: not straight - the exact geodata path (around houses, down the plateau, past closed doors) instead of hops.
 			// 06.11 22:09: a straight way through a camp of aggressive monsters is not straight either.
 			final boolean straight = "direct".equals(reach(player.getX(), player.getY(), player.getZ(), x, y, z, player.getInstanceId()));
-			final int[] camp = straight && avoidsAggro() ? crossing(dangers(player), player.getX(), player.getY(), x, y) : null;
+			final List<int[]> threats = straight ? threats(player) : List.of();
+			final int[] camp = threats.isEmpty() ? null : crossing(threats, player.getX(), player.getY(), x, y);
 			if ((!straight || (camp != null)) && requestGeo(player, -1, straight ? "aggressive monsters on the straight way" : "new goal, no straight way"))
 			{
 				return Result.MOVING;
@@ -512,7 +538,7 @@ final class AiMove
 		{
 			return Result.MOVING;
 		}
-		if (avoidsAggro() && dangerAhead(player, now))
+		if ((avoidsAggro() || (player.getKarma() > 0)) && dangerAhead(player, now))
 		{
 			return Result.MOVING;
 		}
@@ -719,7 +745,7 @@ final class AiMove
 		{
 			join = -1;
 		}
-		final List<int[]> danger = avoidsAggro() ? dangers(player) : List.of();
+		final List<int[]> danger = threats(player);
 		final AiPath.Ticket t = AiPath.request(player.getX(), player.getY(), player.getZ(), tx, ty, tz, arrive, player.getInstanceId(), _geoAvoid, danger, _bot.getName());
 		if (t == null)
 		{
@@ -884,6 +910,46 @@ final class AiMove
 	}
 
 	/**
+	 * Core 03.12: the circles this walk keeps out of - aggressive monsters ({@link #dangers}) on a walk that avoids them, and for a red name
+	 * the guards on every walk (the run 01.12-02.12: 123 red names killed by guards, Eastan of Aden 74 - the guards were no danger at all).
+	 */
+	private List<int[]> threats(Player player)
+	{
+		if (avoidsAggro())
+		{
+			return dangers(player);
+		}
+		return (player.getKarma() > 0) && !_redTownOk ? guards(player) : List.of();
+	}
+
+	/** Core 03.12: a guard's circle for a red name - at least this radius, plus the margin; the weight far above a monster's. */
+	private static final int GUARD_RADIUS = 800;
+	private static final int GUARD_MARGIN = 300;
+	private static final int GUARD_WEIGHT = 100;
+
+	/** Core 03.12: the guards (NPC type Guard - by type, not by name) around a red name: {x, y, radius, weight x 10, objectId}. */
+	private static List<int[]> guards(Player player)
+	{
+		final List<int[]> list = new ArrayList<>();
+		if (player.getKarma() <= 0)
+		{
+			return list;
+		}
+		for (Guard g : World.getVisibleObjectsInRange(player, Guard.class, DANGER_SCAN, g -> !g.isAlikeDead()))
+		{
+			list.add(new int[]
+			{
+				g.getX(),
+				g.getY(),
+				Math.max(GUARD_RADIUS, g.getAggroRange()) + GUARD_MARGIN,
+				GUARD_WEIGHT,
+				g.getObjectId()
+			});
+		}
+		return list;
+	}
+
+	/**
 	 * Aggressive monsters around the bot that would aggro it: {x, y, aggro range + margin, weight x 10, objectId}. Not the ones
 	 * fighting somebody (busy) or the bot (fought, not avoided); a monster 10+ levels lower weighs little, 3+ levels higher double.
 	 */
@@ -912,6 +978,10 @@ final class AiMove
 				diff <= -10 ? 3 : diff >= 3 ? 20 : 10,
 				m.getObjectId()
 			});
+		}
+		if (!_redTownOk)
+		{
+			list.addAll(guards(player)); // Core 03.12: a red name walks round the guards too (Core 04.12: not on its way to them).
 		}
 		_dangerCache = list;
 		_dangerAt = now;
@@ -988,7 +1058,7 @@ final class AiMove
 		{
 			return false;
 		}
-		final List<int[]> dangers = dangers(player);
+		final List<int[]> dangers = threats(player);
 		if (dangers.isEmpty())
 		{
 			return false;
@@ -1095,6 +1165,7 @@ final class AiMove
 		_frozenSince = now;
 		_frozenCount = (now - _lastFrozenAt) < 90_000 ? _frozenCount + 1 : 1;
 		_lastFrozenAt = now;
+		AiWorldHealth.frozen(_bot.getName(), now); // Core 07.12 (user quiz 07.12): many bots frozen at once = a sick world.
 		final org.l2jmobius.gameserver.entity.actor.instance.Door door = AiPath.closedDoorNear(player.getX(), player.getY(), player.getZ(), 80, player.getInstanceId());
 		if (dbg())
 		{
@@ -1424,7 +1495,7 @@ final class AiMove
 	{
 		_routeTried = true;
 		_learnedRoad = false;
-		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel());
+		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel(), (player.getKarma() > 0) && !_redTownOk); // Core 03.12: a red name's road skips the towns (Core 04.12: not on its way to the guards).
 		if (route == null)
 		{
 			_route = null;

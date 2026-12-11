@@ -5,31 +5,31 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="10950" />
+		<ingredient id="57" count="21900" />
 		<production id="626" count="1" /> <!-- Bronze Shield -->
 	</item>
 	<item>
-		<ingredient id="57" count="17500" />
+		<ingredient id="57" count="35000" />
 		<production id="627" count="1" /> <!-- Aspis -->
 	</item>
 	<item>
-		<ingredient id="57" count="26650" />
+		<ingredient id="57" count="53300" />
 		<production id="628" count="1" /> <!-- Hoplon -->
 	</item>
 	<item>
-		<ingredient id="57" count="39200" />
+		<ingredient id="57" count="78400" />
 		<production id="629" count="1" /> <!-- Kite Shield -->
 	</item>
 	<item>
-		<ingredient id="57" count="39200" />
+		<ingredient id="57" count="78400" />
 		<production id="2493" count="1" /> <!-- Brigandine Shield -->
 	</item>
 	<item>
-		<ingredient id="57" count="51500" />
+		<ingredient id="57" count="103000" />
 		<production id="630" count="1" /> <!-- Square Shield -->
 	</item>
 	<item>
-		<ingredient id="57" count="51500" />
+		<ingredient id="57" count="103000" />
 		<production id="2494" count="1" /> <!-- Plate Shield -->
 	</item>
 </list>

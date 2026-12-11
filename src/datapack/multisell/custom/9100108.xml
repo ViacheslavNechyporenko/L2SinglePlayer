@@ -5,23 +5,23 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="384" />
+		<ingredient id="57" count="768" />
 		<production id="253" count="1" /> <!-- Spiked Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="6250" />
+		<ingredient id="57" count="12500" />
 		<production id="254" count="1" /> <!-- Iron Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="27050" />
+		<ingredient id="57" count="54100" />
 		<production id="255" count="1" /> <!-- Fox Claw Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="68000" />
+		<ingredient id="57" count="136000" />
 		<production id="256" count="1" /> <!-- Cestus -->
 	</item>
 	<item>
-		<ingredient id="57" count="122000" />
+		<ingredient id="57" count="244000" />
 		<production id="257" count="1" /> <!-- Viper Fang -->
 	</item>
 </list>

@@ -5,35 +5,35 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="384" />
+		<ingredient id="57" count="768" />
 		<production id="1" count="1" /> <!-- Short Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="6250" />
+		<ingredient id="57" count="12500" />
 		<production id="3" count="1" /> <!-- Broadsword -->
 	</item>
 	<item>
-		<ingredient id="57" count="27050" />
+		<ingredient id="57" count="54100" />
 		<production id="66" count="1" /> <!-- Gladius -->
 	</item>
 	<item>
-		<ingredient id="57" count="27050" />
+		<ingredient id="57" count="54100" />
 		<production id="67" count="1" /> <!-- Orcish Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="27050" />
+		<ingredient id="57" count="54100" />
 		<production id="122" count="1" /> <!-- Handmade Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="68000" />
+		<ingredient id="57" count="136000" />
 		<production id="2" count="1" /> <!-- Long Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="68000" />
+		<ingredient id="57" count="136000" />
 		<production id="120" count="1" /> <!-- Sword of Reflection -->
 	</item>
 	<item>
-		<ingredient id="57" count="122000" />
+		<ingredient id="57" count="244000" />
 		<production id="68" count="1" /> <!-- Falchion -->
 	</item>
 </list>

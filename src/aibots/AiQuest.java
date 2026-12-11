@@ -129,7 +129,10 @@ final class AiQuest
 	 * Levels past the profession level after which a bot still without the proofs buys the profession. N1: was 4 - 31.10 night,
 	 * 109 quests given up and 12 done; bots 21-28 still without a profession.
 	 */
-	private static final int PROF_QUEST_GRACE = 2;
+	/** Core 03.12 (user quiz 03.12: "up to 25 they strive for it with the quest; failed - buy it"): the quest from the profession level -1 up to +5 (was +2). */
+	private static final int PROF_QUEST_GRACE = 5;
+	/** Core 03.12: the profession quests start this many levels before the profession level (was 2: "at 19 the bot drops everything else"). */
+	static final int PROF_QUEST_BEFORE = 1;
 	/** Core 07.11: an NPC missing at its place this many times in a row drops the quest (and bans the NPC for every bot). */
 	private static final int NOT_SPAWNED_DROP = 5;
 	private final java.util.Map<Integer, Integer> _notSpawned = new java.util.concurrent.ConcurrentHashMap<>();
@@ -245,21 +248,8 @@ final class AiQuest
 			return false;
 		}
 		final int tier = player.getPlayerClass().level();
-		if ((tier == _profTier) && Boolean.TRUE.equals(_profByQuest) && (player.getLevel() >= AiBrain.professionLevel(tier)) && (AiBrain.professionFee(tier) > 0))
-		{
-			// Core 07.11 (07.11 night: "EARN by quest (quests ~44 min x 0 adena/min hunting = 0 vs fee 50000)" for every bot - the 1st
-			// profession came at Lv 30-44): the profession is due and the fee is in the bag - buy it.
-			final AiQuestPlan.Change c = targetChange(player);
-			final int reserve = AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena());
-			if (((c == null) || !hasAll(player, c.items())) && (player.getAdena() >= (AiBrain.professionFee(tier) + reserve)))
-			{
-				_profByQuest = false;
-				if (dbg())
-				{
-					dbg("PROFESSION: the fee is in the bag (" + player.getAdena() + ") - buys it instead of the quests");
-				}
-			}
-		}
+		// Core 03.12 (user quiz 03.12): no "the fee is in the bag - buy it" any more (Core 07.11) - the class quests first up to the
+		// profession level +PROF_QUEST_GRACE whatever the bag holds, then the fee (saved for, the warehouse too: AiBrain.professionFund).
 		if ((tier == _profTier) && (_profByQuest != null))
 		{
 			if (_profByQuest && (player.getLevel() >= (AiBrain.professionLevel(tier) + PROF_QUEST_GRACE)))
@@ -304,22 +294,11 @@ final class AiQuest
 			final double perMin = KILLS_PER_MIN * (zone == null ? 0 : AiData.zoneAdenaPerKill(zone.id()));
 			final double lost = minutes * perMin;
 			final int reserve = AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena());
-			// Core 07.11: with the fee in the bag the profession is bought (time is worth more than the fee - "0 adena/min" was the
-			// estimate of a bot without a zone); without it the class quests run while the fund grows, whichever comes first.
-			byQuest = player.getAdena() < (fee + reserve);
-			why = String.format("quests ~%.0f min x %.0f adena/min hunting = %.0f vs fee %d, adena %d (reserve %d)", minutes, perMin, lost, fee, player.getAdena(), reserve);
-			// R4: the career strategy may overrule the calculation (QUEST: earn it; BUY: buy it when the adena is there).
-			final String method = _bot.getCareer().professionMethod();
-			if ("QUEST".equals(method) && !byQuest)
-			{
-				byQuest = true;
-				why += "; career strategy QUEST";
-			}
-			else if ("BUY".equals(method) && byQuest && (player.getAdena() >= (fee + reserve)))
-			{
-				byQuest = false;
-				why += "; career strategy BUY";
-			}
+			// Core 03.12 (user quiz 03.12: "from 19 the bot forgets every other quest and goes for the profession quest, up to 25 it strives
+			// for it; failed - it buys it, saving the money"): the class quests first whatever the bag holds and whatever the career strategy;
+			// at the profession level +PROF_QUEST_GRACE without the proofs - the fee (above). Was (Core 07.11): the fee in the bag - bought.
+			byQuest = true;
+			why = String.format("quests first (quiz 03.12): ~%.0f min x %.0f adena/min hunting = %.0f vs fee %d, adena %d (reserve %d); the fee from Lv %d", minutes, perMin, lost, fee, player.getAdena(), reserve, change.level() + PROF_QUEST_GRACE);
 		}
 		_profTier = tier;
 		_profByQuest = byQuest;
@@ -514,6 +493,16 @@ final class AiQuest
 						break;
 					}
 				}
+			}
+			if ((_active != null) && !_active.kinds().contains("prof1") && !_active.kinds().contains("prof2") && (proofPick(player) != null))
+			{
+				// Core 03.12 (user quiz 03.12): from the profession level -1 every other quest waits - the profession quest now.
+				_bot.event("quest", "откладываю квест «" + _active.name() + "» - сначала профессия");
+				if (dbg())
+				{
+					dbg("QUEST #" + _active.id() + " " + _active.name() + ": put aside - the profession quest comes first (Lv " + player.getLevel() + ")");
+				}
+				end();
 			}
 			if (_active == null)
 			{
@@ -1247,6 +1236,46 @@ final class AiQuest
 
 	// ---------------------------------------------------------------- choice / end
 
+	/**
+	 * Core 03.12: the profession quest the bot would take now (the profession level -{@value #PROF_QUEST_BEFORE} .. +{@value #PROF_QUEST_GRACE},
+	 * the quest way chosen, a proof quest open to it), or {@code null}.
+	 */
+	AiQuestPlan.Plan proofPick(Player player)
+	{
+		final AiQuestPlan.Change change = targetChange(player);
+		final int level = player.getLevel();
+		if ((change == null) || (level < (change.level() - PROF_QUEST_BEFORE)) || !change.complete() || !prefersQuest())
+		{
+			return null;
+		}
+		for (AiQuestPlan.Plan p : proofQuests(player, change))
+		{
+			final QuestState pq = player.getQuestState(p.script());
+			if (!_banned.containsKey(p.id()) && !stalledToAll(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
+			{
+				return p; // Core 04.12: a quest closed for every bot neither is taken nor keeps the bot out of a party (professionFocus).
+			}
+		}
+		return null;
+	}
+
+	/** Core 03.12: the bot is busy with its profession quest now (AiGroup: no party for it). */
+	boolean professionFocus()
+	{
+		final Player player = _bot.getPlayer();
+		return (player != null) && (proofPick(player) != null);
+	}
+
+	/**
+	 * Core 03.12 (user quiz 03.12): the profession is due and not taken - level of it reached (20 / 40 / 76), the class still the one
+	 * before. AiHunt hunts 5 levels lower meanwhile (the skills of the class before are weaker).
+	 */
+	static boolean professionLate(Player player)
+	{
+		final int tier = player.getPlayerClass().level();
+		return !player.isSubClassActive() && (tier < 3) && (AiBrain.professionFee(tier) >= 0) && (player.getLevel() >= AiBrain.professionLevel(tier));
+	}
+
 	private AiQuestPlan.Plan choose(Player player)
 	{
 		final long now = System.currentTimeMillis();
@@ -1255,15 +1284,17 @@ final class AiQuest
 		final int classId = player.getPlayerClass().getId();
 		// 1. Profession quests the bot decided to do (from 2 levels before the profession level).
 		final AiQuestPlan.Change change = targetChange(player);
-		if ((change != null) && (level >= (change.level() - 2)) && change.complete() && prefersQuest())
+		if ((change != null) && (level >= (change.level() - PROF_QUEST_BEFORE)) && change.complete() && prefersQuest())
 		{
 			final List<AiQuestPlan.Plan> proofs = proofQuests(player, change);
-			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id())) && (level >= change.level()))
+			// Core 04.12 (user quiz 04.12; 04.12 run: 14 of 22 second-profession quests closed for everybody, the bots still took them, walked
+			// half the map and dropped them at the closed step - 302 times): a quest closed for every bot (stalledToAll) counts as given up.
+			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id()) || stalledToAll(p.id())) && (level >= change.level()))
 			{
-				_profByQuest = false; // Every proof quest failed: buy it now (AiReflex).
+				_profByQuest = false; // Every proof quest failed or is closed: buy it now (AiReflex).
 				if (dbg())
 				{
-					dbg("PROFESSION: every proof quest given up - buys it");
+					dbg("PROFESSION: every proof quest given up or closed for every bot - buys it");
 				}
 				_bot.onLevelUp();
 				return null;
@@ -1271,7 +1302,7 @@ final class AiQuest
 			for (AiQuestPlan.Plan p : proofs)
 			{
 				final QuestState pq = player.getQuestState(p.script());
-				if (!_banned.containsKey(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
+				if (!_banned.containsKey(p.id()) && !stalledToAll(p.id()) && (level >= p.min()) && (((pq != null) && !pq.isCreated()) || (offered(p, player) != Boolean.FALSE)))
 				{
 					if (dbg())
 					{
@@ -1386,7 +1417,7 @@ final class AiQuest
 		final int wished = Math.min(o.count(), wish.missing().getOrDefault(o.item(), 0) + wish.stock().getOrDefault(o.item(), 0));
 		// Core 16.11d: at the market's price (an A / S recipe is worth millions to the bots and the players - kb/market_prices.json).
 		final long market = AiBazaarBot.value(o.item());
-		final long unit = market > 0 ? market : AiCraft.unitValue(o.item());
+		final long unit = market > 0 ? market : AiCraftChain.unitValue(o.item());
 		return o.adena() + (long) ((wished * unit * WISHED_WEIGHT) + ((o.count() - wished) * unit * SPARE_WEIGHT));
 	}
 
@@ -1521,9 +1552,9 @@ final class AiQuest
 			final boolean random = "random".equals(q.mode());
 			if (dbg())
 			{
-				dbg("QUEST #" + plan.id() + " " + plan.name() + ": reward " + (random ? "random (" + q.options().size() + " kinds)" : AiCraft.names(List.of(o.item())) + " x" + o.count()) + " (" + (o.cost() > 0 ? o.cost() : q.need()) + " of " + have + " quest items, value " + bestValue + ")");
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": reward " + (random ? "random (" + q.options().size() + " kinds)" : AiCraftChain.names(List.of(o.item())) + " x" + o.count()) + " (" + (o.cost() > 0 ? o.cost() : q.need()) + " of " + have + " quest items, value " + bestValue + ")");
 			}
-			_bot.event("quest", "сдал" + _bot.getPersona().g("", "а") + " добытое по квесту «" + plan.name() + "»" + (random ? " - награда наугад" : ": " + AiCraft.names(List.of(o.item())) + " x" + o.count()));
+			_bot.event("quest", "сдал" + _bot.getPersona().g("", "а") + " добытое по квесту «" + plan.name() + "»" + (random ? " - награда наугад" : ": " + AiCraftChain.names(List.of(o.item())) + " x" + o.count()));
 			return best;
 		}
 		for (String e : others)

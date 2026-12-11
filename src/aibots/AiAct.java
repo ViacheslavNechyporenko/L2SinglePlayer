@@ -81,6 +81,13 @@ final class AiAct
 
 	private static final Map<String, Dialog> DIALOGS = new ConcurrentHashMap<>();
 
+	/** Core 06.12 (owner quiz 06.12): the last button a bot pressed - when, at which NPC, its label and command (the RIFT debug line). */
+	record Choice(long time, String npcName, String label, String command)
+	{
+	}
+
+	private static final Map<String, Choice> CHOICES = new ConcurrentHashMap<>();
+
 	/** Social actions of RequestSocialAction (ids 2..13): words a player uses -> id. */
 	private static final Object[][] EMOTES =
 	{
@@ -186,6 +193,20 @@ final class AiAct
 	}
 
 	/**
+	 * Core 06.12 (owner quiz 06.12): the last button the bot pressed in a dialog, short - "«label» at NPC (command) N s ago" - or "-" (the
+	 * RIFT debug line: how the bot got into the Dimensional Rift).
+	 */
+	static String lastChoice(AiBot bot)
+	{
+		final Choice c = CHOICES.get(bot.getName());
+		if (c == null)
+		{
+			return "-";
+		}
+		return "«" + c.label() + "» at " + c.npcName() + " (" + c.command() + ") " + ((System.currentTimeMillis() - c.time()) / 1000) + " s ago";
+	}
+
+	/**
 	 * Clicks the NPC like a player: the first click selects it, the second one talks (NpcClick: first-talk event of a script or
 	 * the NPC's chat window). The window comes back through the hook H5 - sometimes a moment later (scripts answer async).
 	 * @return {@code null} if clicked, else why not
@@ -249,6 +270,17 @@ final class AiAct
 		final String from = AiBot.pos(me);
 		final int adena = me.getAdena();
 		final String action = o.action();
+		if (!action.startsWith("link ") && AiSignsRules.riftEntry(action))
+		{
+			// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.
+			final String command = action.replaceFirst("^bypass\\s+(-h\\s+)?", "").trim();
+			if (AiDebugLog.on(bot.getName()))
+			{
+				AiDebugLog.log(bot.getName(), "RIFT", "refused «" + o.label() + "» at " + d.npcName() + " (" + command + ")");
+			}
+			return "не выбрал «" + o.label() + "»: в Разлом между мирами боты пока не ходят (временно)";
+		}
+		CHOICES.put(bot.getName(), new Choice(before, d.npcName(), o.label(), action.startsWith("link ") ? action : action.replaceFirst("^bypass\\s+(-h\\s+)?", "").trim()));
 		if (action.startsWith("link "))
 		{
 			final NpcHtmlMessage msg = new NpcHtmlMessage(d.npcObjectId());
@@ -622,7 +654,7 @@ final class AiAct
 		{
 			return "не в игре";
 		}
-		final Item item = World.getFirstVisibleObjectInRange(me, Item.class, PICKUP_RANGE, i -> i.isSpawned() && (!i.isProtected() || (i.getOwnerId() == me.getObjectId())));
+		final Item item = World.getFirstVisibleObjectInRange(me, Item.class, PICKUP_RANGE, i -> i.isSpawned() && AiPkDrop.free(i, me)); // Core 03.12
 		if (item == null)
 		{
 			return "поднимать нечего - рядом на земле ничего моего нет";
@@ -632,7 +664,12 @@ final class AiAct
 			me.getAI().setIntentionPickUp(item); // Walks there and picks it up, like a click on the item.
 			return "иду поднимать " + item.getName();
 		}
+		final AiPkDrop.Drop drop = AiPkDrop.of(item);
 		me.doPickupItem(item);
+		if ((drop != null) && !item.isSpawned())
+		{
+			AiPkDrop.onPicked(bot, me, drop); // Core 03.12: a player's death drop - its own, a friend's (give back?), a stranger's.
+		}
 		return "поднял " + item.getName();
 	}
 

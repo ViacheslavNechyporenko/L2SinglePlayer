@@ -60,13 +60,24 @@ final class AiMeet
 		volatile boolean prepared;
 		final java.util.List<AiErrand> errands = new java.util.ArrayList<>();
 		int errand;
+		/**
+		 * Core 03.12 (user quiz 03.12): {@link Bring#RETURN} - the donor brings back what fell out of the asker at its death (no money);
+		 * {@link Bring#SUPPLY} - the donor brings a red name its potions / shots from its own bag for {@code amount}. {@code null} - an
+		 * adena hand-over or a sale. The asker lives on (hunts) while the donor is far.
+		 */
+		final Bring bring;
 
 		Meeting(AiBot asker, AiBot donor, int amount, String purpose)
 		{
-			this(asker, donor, amount, purpose, null, -1);
+			this(asker, donor, amount, purpose, null, -1, null);
 		}
 
 		Meeting(AiBot asker, AiBot donor, int amount, String purpose, Map<Integer, Integer> goods, int town)
+		{
+			this(asker, donor, amount, purpose, goods, town, null);
+		}
+
+		Meeting(AiBot asker, AiBot donor, int amount, String purpose, Map<Integer, Integer> goods, int town, Bring bring)
 		{
 			this.asker = asker;
 			this.donor = donor;
@@ -74,6 +85,7 @@ final class AiMeet
 			this.purpose = purpose;
 			this.goods = goods;
 			this.town = town;
+			this.bring = bring;
 			prepared = goods == null;
 		}
 
@@ -97,8 +109,19 @@ final class AiMeet
 		}
 	}
 
+	/** Core 03.12: what a bringing meeting carries (see {@link Meeting#bring}). */
+	enum Bring
+	{
+		RETURN,
+		SUPPLY
+	}
+
 	/** The meeting gives up after this long. */
 	static final long MEET_MS = 6 * 60_000;
+	/** Core 03.12: a bringing meeting gives up after this long (the donor may walk across a region). */
+	static final long BRING_MS = 20 * 60_000;
+	/** Core 03.12: the asker of a bringing meeting goes on with its life until the donor is this close, then waits for it. */
+	static final int BRING_HOLD = 1500;
 	/** Core 14.11: a sale gives up after this long (the seller flies to the town and goes to its warehouse first). */
 	static final long SALE_MS = 15 * 60_000;
 	/** The trade window opens within this distance (AiSocial.giveAdena: 150). */
@@ -183,6 +206,23 @@ final class AiMeet
 		return m;
 	}
 
+	/**
+	 * Core 03.12 (user quiz 03.12): {@code donor} brings {@code goods} (already in its bag) to {@code asker} wherever it is, for
+	 * {@code price} adena (0 - a gift / a return). Nothing else of either bot is cancelled - the caller checks that both are free.
+	 */
+	static Meeting startBring(AiBot asker, AiBot donor, Map<Integer, Integer> goods, int price, Bring bring, String purpose)
+	{
+		final Meeting m = new Meeting(asker, donor, price, purpose, new java.util.LinkedHashMap<>(goods), -1, bring);
+		ACTIVE.put(key(asker), m);
+		ACTIVE.put(key(donor), m);
+		LAST.remove(key(asker));
+		log(asker, "BRING START (" + bring + "): " + donor.getName() + " brings " + AiMarket.describe(goods) + (price > 0 ? " for " + price : "") + " - " + purpose);
+		log(donor, "BRING START (" + bring + "): brings " + AiMarket.describe(goods) + " to " + asker.getName() + (price > 0 ? " for " + price : "") + " - " + purpose);
+		donor.event(bring == Bring.RETURN ? "help" : "trade", purpose + ": несу " + asker.getName() + " " + AiMarket.describe(goods));
+		asker.event(bring == Bring.RETURN ? "help" : "trade", donor.getName() + " несёт мне " + AiMarket.describe(goods) + " (" + purpose + ")");
+		return m;
+	}
+
 	/** The running meeting of this bot, or {@code null}. */
 	static Meeting of(AiBot bot)
 	{
@@ -233,6 +273,10 @@ final class AiMeet
 		if (!success)
 		{
 			m.donor.event(m.sale() ? "trade" : "help", m.sale() ? "сделка с " + m.asker.getName() + " сорвалась: " + why : "не получилось передать " + m.asker.getName() + " адену: " + why);
+		}
+		if (m.bring == Bring.RETURN)
+		{
+			AiPkDrop.onReturnEnd(m.donor, m.asker, success); // Core 04.12: the finder's debt goes only when the things were handed over.
 		}
 	}
 
@@ -321,7 +365,7 @@ final class AiMeet
 			end(m, false, "у " + m.asker.getName() + " больше нет " + m.amount + " адены", true);
 			return false;
 		}
-		final long limit = m.sale() ? SALE_MS : MEET_MS;
+		final long limit = m.bring != null ? BRING_MS : m.sale() ? SALE_MS : MEET_MS;
 		if ((now - m.created) > limit)
 		{
 			end(m, false, "не встретились за " + (limit / 60_000) + " мин", false);
@@ -332,6 +376,12 @@ final class AiMeet
 		if (goals.hasStep() || (goals.getMode() != AiGoals.Mode.HUNT))
 		{
 			_status = "встреча с " + other.getName() + " ждёт: сначала просьба игрока";
+			return false;
+		}
+		// 2b. Core 03.12: a bringing meeting - the asker lives on (hunts, washes its karma) until the donor is near.
+		if ((m.bring != null) && asker && (me.calculateDistance3D(other) > BRING_HOLD))
+		{
+			_status = other.getName() + " несёт мне " + AiMarket.describe(m.goods) + ", ещё " + (int) me.calculateDistance3D(other);
 			return false;
 		}
 		// 3. Attacked: fight back first - no trade in a fight, and running on only collects more monsters.
@@ -461,7 +511,7 @@ final class AiMeet
 			}
 		}
 		final int left = (int) me.calculateDistance2D(other);
-		_status = asker ? "иду к " + other.getName() + " за " + m.amount + " адены (" + m.purpose + "), ещё " + left : "иду навстречу " + other.getName() + ", передам " + m.amount + " адены, ещё " + left;
+		_status = m.sale() ? "несу " + other.getName() + " " + AiMarket.describe(m.goods) + ", ещё " + left : asker ? "иду к " + other.getName() + " за " + m.amount + " адены (" + m.purpose + "), ещё " + left : "иду навстречу " + other.getName() + ", передам " + m.amount + " адены, ещё " + left;
 	}
 
 	/** Core 14.11: the buyer of a sale stands still in town while the seller comes. */
@@ -481,6 +531,20 @@ final class AiMeet
 	 */
 	private void prepare(Player me, Meeting m)
 	{
+		if (m.bring != null)
+		{
+			// Core 03.12: a bringing meeting carries what is in the bag - no warehouse, no town; what was used up meanwhile is not brought.
+			m.goods.replaceAll((id, n) -> (int) Math.min(n, me.getInventory().getInventoryItemCount(id, -1, false)));
+			m.goods.values().removeIf(n -> n <= 0);
+			if (m.goods.isEmpty())
+			{
+				end(m, false, "у " + m.donor.getName() + " не осталось того, что нёс", false);
+				return;
+			}
+			m.prepared = true;
+			log(_bot, "BRING: " + AiMarket.describe(m.goods) + " in the bag - goes to " + m.asker.getName());
+			return;
+		}
 		if (m.errands.isEmpty() && (m.errand == 0))
 		{
 			if (m.town >= 0)
@@ -561,6 +625,11 @@ final class AiMeet
 				return;
 			}
 			final String list = AiMarket.describe(m.goods);
+			if (m.bring != null)
+			{
+				afterBring(m, list, now);
+				return;
+			}
 			AiSocial.sayNear(donor, pick("Держи, " + list + ".", "Вот, всё как договаривались.", "Забирай. Будет ещё - пиши."));
 			AiSocial.sayNear(asker, pick("Спасибо, " + m.donor.getName() + "!", "Отлично, то что надо.", "Спасибо, деньги перевёл" + m.asker.getPersona().g("", "а") + "."));
 			m.asker.getPersona().remember("купил" + m.asker.getPersona().g("", "а") + " у " + m.donor.getName() + " " + list + " за " + m.amount + " адены - принёс" + m.donor.getPersona().g("", "ла") + " сам" + m.donor.getPersona().g("", "а"), m.donor.getName());
@@ -596,6 +665,36 @@ final class AiMeet
 		m.asker.event("help", "получил" + m.asker.getPersona().g("", "а") + " " + got + " адены от " + m.donor.getName() + " (" + m.purpose + ")");
 		m.donor.event("help", "передал" + m.donor.getPersona().g("", "а") + " " + got + " адены " + m.asker.getName() + " (" + m.purpose + ")");
 		end(m, true, "передал " + got + " адены за " + ((now - m.created) / 1000) + " с", false);
+	}
+
+	/** Core 03.12: words, memories and the end of a bringing meeting that went through. */
+	private static void afterBring(Meeting m, String list, long now)
+	{
+		final Player donor = m.donor.getPlayer();
+		final Player asker = m.asker.getPlayer();
+		final AiPersona d = m.donor.getPersona();
+		final AiPersona a = m.asker.getPersona();
+		if (m.bring == Bring.RETURN)
+		{
+			AiSocial.sayNear(donor, pick("Держи, " + m.asker.getName() + ", это твоё - подобрал" + d.g("", "а") + " после того боя.", "Вот, " + list + ". Не разбрасывайся так больше.", "Твоё, забирай. Своих не бросаем."));
+			AiSocial.sayNear(asker, pick("Спасибо, " + m.donor.getName() + "! Думал" + a.g("", "а") + ", с концами.", "Ох, выручил" + d.g("", "а") + "! Должок за мной.", "Вот это по-нашему. Спасибо!"));
+			a.remember(m.donor.getName() + " подобрал" + d.g("", "а") + " и вернул" + d.g("", "а") + " мне то, что выпало при смерти: " + list, m.donor.getName());
+			a.adjust(m.donor.getName(), 15, 10, null);
+			d.remember("вернул" + d.g("", "а") + " " + m.asker.getName() + " выпавшее при смерти: " + list, m.asker.getName());
+			m.asker.event("help", m.donor.getName() + " вернул" + d.g("", "а") + " мне выпавшее: " + list);
+			m.donor.event("help", "вернул" + d.g("", "а") + " " + m.asker.getName() + " выпавшее: " + list);
+			LOGGER_INFO(m.donor.getName() + " returned " + list + " to " + m.asker.getName() + " (dropped at a death).");
+			end(m, true, "вернул " + list + " за " + ((now - m.created) / 1000) + " с", false);
+			return;
+		}
+		AiSocial.sayNear(donor, pick("Держи, " + list + ". Отмывайся давай.", "Вот банки, " + m.asker.getName() + ". Не помри.", "Принес" + d.g("", "ла") + ", как просил" + a.g("", "а") + "."));
+		AiSocial.sayNear(asker, pick("Спасибо, " + m.donor.getName() + "! В город мне сейчас никак.", "Выручил" + d.g("", "а") + ", спасибо!", "Вовремя, спасибо."));
+		a.remember(m.donor.getName() + " принес" + d.g("", "ла") + " мне " + list + (m.amount > 0 ? " за " + m.amount + " адены" : "") + ", пока я был" + a.g("", "а") + " с красным именем", m.donor.getName());
+		d.remember("принес" + d.g("", "ла") + " " + m.asker.getName() + " " + list + " - " + a.g("ему", "ей") + " с красным именем в город нельзя", m.asker.getName());
+		m.asker.event("trade", m.donor.getName() + " принес" + d.g("", "ла") + " " + list + (m.amount > 0 ? " за " + m.amount : ""));
+		m.donor.event("trade", "принес" + d.g("", "ла") + " " + m.asker.getName() + " " + list + (m.amount > 0 ? " за " + m.amount : ""));
+		LOGGER_INFO(m.donor.getName() + " brought " + list + " to the red name " + m.asker.getName() + " for " + m.amount + " adena.");
+		end(m, true, "принёс " + list + " за " + ((now - m.created) / 1000) + " с", false);
 	}
 
 	private static String pick(String... options)

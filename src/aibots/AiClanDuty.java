@@ -162,6 +162,12 @@ final class AiClanDuty
 				bot.go(t.getX(), t.getY(), t.getZ(), ARRIVE, "ждёт " + t.getName() + " у города");
 				return true;
 			}
+			if (bot.getCombat().leftWhite(t))
+			{
+				// Core 03.12 (user quiz 03.12 "white"): he did not answer the first hit and has no flag - a kill would give karma.
+				end(bot, "цель не ответила на удар и без флага - дальше бить нельзя, будет карма");
+				return false;
+			}
 			if ((d.kind == Kind.PRESSURE) && !d.said && !d.demand.isEmpty())
 			{
 				d.said = true;

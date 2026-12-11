@@ -5,47 +5,47 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="19550" />
+		<ingredient id="57" count="39100" />
 		<production id="413" count="1" /> <!-- Puma Skin Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="31250" />
+		<ingredient id="57" count="62500" />
 		<production id="414" count="1" /> <!-- Lion Skin Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="31300" />
+		<ingredient id="57" count="62600" />
 		<production id="391" count="1" /> <!-- Puma Skin Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="47600" />
+		<ingredient id="57" count="95200" />
 		<production id="415" count="1" /> <!-- Mithril Banded Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="47600" />
+		<ingredient id="57" count="95200" />
 		<production id="416" count="1" /> <!-- Reinforced Leather Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="49950" />
+		<ingredient id="57" count="99900" />
 		<production id="392" count="1" /> <!-- Lion Skin Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="70000" />
+		<ingredient id="57" count="140000" />
 		<production id="417" count="1" /> <!-- Manticore Skin Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="76000" />
+		<ingredient id="57" count="152000" />
 		<production id="393" count="1" /> <!-- Mithril Banded Mail -->
 	</item>
 	<item>
-		<ingredient id="57" count="76000" />
+		<ingredient id="57" count="152000" />
 		<production id="394" count="1" /> <!-- Reinforced Leather Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="112000" />
+		<ingredient id="57" count="224000" />
 		<production id="395" count="1" /> <!-- Manticore Skin Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="214500" />
+		<ingredient id="57" count="429000" />
 		<production id="396" count="1" /> <!-- Salamander Skin Mail -->
 	</item>
 </list>

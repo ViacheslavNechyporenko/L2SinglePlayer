@@ -313,9 +313,16 @@ final class AiFestival
 		return AiSocial.findNpc(me, ORACLE_RANGE, x -> x instanceof FestivalGuide) != null;
 	}
 
-	/** To a priest of the side (Giran first when the town has none), the priest's "Oracle" button. */
+	/**
+	 * To a priest of the side (Giran first when the town has none), the priest's "Oracle" button. Core 05.12 (user quiz 05.12, round 2:
+	 * "before the festival it stocks up"): first the consumables below 75 % of their stock (AiRevive.prepSupplies - the GM shop / a merchant).
+	 */
 	private static boolean gatherTick(AiBot bot, Player me, Team t)
 	{
+		if (!inOracle(me) && AiRevive.prepSupplies(bot, me, "фестивалем"))
+		{
+			return true;
+		}
 		if (inOracle(me))
 		{
 			if (t.leader.equals(bot.getName().toLowerCase()))

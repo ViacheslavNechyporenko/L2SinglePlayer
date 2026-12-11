@@ -8,6 +8,7 @@
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.List;
+import java.util.Locale;
 
 import org.l2jmobius.gameserver.config.FeatureConfig;
 import org.l2jmobius.gameserver.entity.actor.Player;
@@ -58,8 +59,86 @@ public final class AiSignsRules
 		new Dungeon("Catacomb of the Forbidden Path", false, 12521, -248481, -9585, 75, 80, "CatacombOfTheForbiddenPath"));
 	// @formatter:on
 
+	// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.
+	// The Dimensional Rift (db_installer/sql/game/dimensional_rift.sql): type 0 room 1 - the box of the whole rift (the waiting hall and
+	// every room), type 0 room 0 - the waiting hall (a peace zone) and its spot. Bots do not enter it; one found inside walks out.
+	public static final int RIFT_MIN_X = -120576;
+	public static final int RIFT_MAX_X = -109024;
+	public static final int RIFT_MIN_Y = -187328;
+	public static final int RIFT_MAX_Y = -172880;
+	public static final int RIFT_MIN_Z = -6816;
+	public static final int RIFT_MAX_Z = -6240;
+	public static final int RIFT_HALL_MIN_X = -115440;
+	public static final int RIFT_HALL_MAX_X = -114160;
+	public static final int RIFT_HALL_MIN_Y = -182160;
+	public static final int RIFT_HALL_MAX_Y = -178048;
+	public static final int RIFT_HALL_X = -114790;
+	public static final int RIFT_HALL_Y = -180576;
+	public static final int RIFT_HALL_Z = -6752;
+	/** Rift Post 31488-31493 (in the waiting hall), Dimensional Gate Keeper 31494-31507 (kb/npcs.json). */
+	public static final int RIFT_POST_FIRST = 31488;
+	public static final int RIFT_POST_LAST = 31493;
+	public static final int RIFT_NPC_LAST = 31507;
+	/** The Rift Post's way out (data/html/default/31488.htm: {@code bypass -h Script OracleTeleport Return}). */
+	public static final String RIFT_RETURN_LABEL = "I want to go back to my world.";
+
 	private AiSignsRules()
 	{
+	}
+
+	/** TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented. Inside the box of the Dimensional Rift (hall or room). */
+	public static boolean inRift(int x, int y, int z)
+	{
+		return (x >= RIFT_MIN_X) && (x <= RIFT_MAX_X) && (y >= RIFT_MIN_Y) && (y <= RIFT_MAX_Y) && (z >= RIFT_MIN_Z) && (z <= RIFT_MAX_Z);
+	}
+
+	/** TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented. Inside the rift's waiting hall (the Rift Posts stand there). */
+	public static boolean inRiftHall(int x, int y, int z)
+	{
+		return (x >= RIFT_HALL_MIN_X) && (x <= RIFT_HALL_MAX_X) && (y >= RIFT_HALL_MIN_Y) && (y <= RIFT_HALL_MAX_Y) && (z >= RIFT_MIN_Z) && (z <= RIFT_MAX_Z);
+	}
+
+	/** TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented. A Rift Post (31488-31493). */
+	public static boolean riftPost(int npcId)
+	{
+		return (npcId >= RIFT_POST_FIRST) && (npcId <= RIFT_POST_LAST);
+	}
+
+	/** TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented. A Rift Post or a Dimensional Gate Keeper (31488-31507). */
+	public static boolean riftNpc(int npcId)
+	{
+		return (npcId >= RIFT_POST_FIRST) && (npcId <= RIFT_NPC_LAST);
+	}
+
+	/**
+	 * TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented. A dialog command that puts a player into the
+	 * Dimensional Rift - the bots do not press it: {@code npc_<objectId>_EnterRift ...} (Rift Post), {@code Script OracleTeleport
+	 * Dimensional / 5.htm / zigurratDimensional} (scripts/ai/others/OracleTeleport), {@code Script Q00635_IntoTheDimensionalRift TELEPORT}.
+	 * Case and the spaces around do not matter; a leading {@code bypass} / {@code bypass -h} is skipped. The way out ({@code Script
+	 * OracleTeleport Return}) and the Blood Offering ({@code Festival}) are not entries.
+	 */
+	public static boolean riftEntry(String command)
+	{
+		if (command == null)
+		{
+			return false;
+		}
+		final String c = command.trim().toLowerCase(Locale.ROOT).replaceFirst("^bypass\\s+(-h\\s+)?", "").trim();
+		if (c.startsWith("npc_"))
+		{
+			final int end = c.indexOf('_', 5); // As AiAct.choose cuts it: any object id (an unreplaced %objectId% too) - the NPC gets the tail.
+			return (end >= 0) && c.substring(end + 1).trim().startsWith("enterrift");
+		}
+		final String[] words = c.split("\\s+");
+		if ((words.length < 3) || !words[0].equals("script"))
+		{
+			return false;
+		}
+		if (words[1].equals("oracleteleport"))
+		{
+			return words[2].equals("dimensional") || words[2].equals("5.htm") || words[2].equals("zigurratdimensional");
+		}
+		return words[1].equals("q00635_intothedimensionalrift") && words[2].equals("teleport");
 	}
 
 	/** The dungeon of a datapack spawn file name ("NecropolisOfWorship"), or {@code null}. */

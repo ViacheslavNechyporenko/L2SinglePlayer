@@ -38,6 +38,8 @@ NOT_FOR_BOTS = {
 	# Core 18.11 (18.11 run: 36 % of the bots' time on quests, 5 handed in): two plans that eat hours and never finish.
 	115: "The Other Side of Truth: cond 7 needs Sculpture 32021 (link Sculpture-04.htm) THEN a different sculpture (32077, link Sculpture-04a.htm); the plan has one talk step - 30 bots took it, 0 done, 19 % of all bot time",
 	371: "Shriek of Ghosts: its monsters (20818 / 20820 / 20824) live on the upper floors of the Tower of Insolence (z -592 .. 988); bots stood at the ground floor (z -5096) at 2D distance 83 from the spot - 10 % of all bot time, 0 urns",
+	# Core 07.12b (user quiz 07.12): closed for the bots for now.
+	344: "TEMPORARY (owner quiz 07.12): 1000 years, the End of Lamentation - 33 bots took it in one night, 32 gave it up 3 s later; no road from Gilmore (Dragon Valley) to the quest monsters; open again when the quests are reworked",
 }
 ACTION_CALLS = re.compile(r"\b(startQuest|setCond|giveItems|takeItems|exitQuest|giveAdena|addExpAndSp|rewardItems|giveItemRandomly|setPlayerClass|setMemoState|set\()")
 # Core 07.11d: calls that change the player or the world. A quest whose onTalk does any of them in the State.CREATED branch (or outside

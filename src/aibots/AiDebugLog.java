@@ -65,7 +65,7 @@ public final class AiDebugLog
 		"LogPrompts = True", //
 		"# Size of one file in MB and how many files to keep (debug.log + debug.1.log ...).", //
 		"MaxFileMb = 50", //
-		"MaxFiles = 10", //
+		"MaxFiles = 40", // Core 07.12 (user quiz 07.12): a night of 200 bots - up to ~2 GB; was 10 (67 minutes of the run of 07.12).
 		"");
 
 	private static volatile boolean _enabled = false;
@@ -74,7 +74,7 @@ public final class AiDebugLog
 	private static volatile int _stateEvery = 1;
 	private static volatile boolean _prompts = true;
 	private static volatile long _maxBytes = 50L * 1024 * 1024;
-	private static volatile int _maxFiles = 10;
+	private static volatile int _maxFiles = 40;
 
 	private static final LinkedBlockingQueue<String> QUEUE = new LinkedBlockingQueue<>(QUEUE_LIMIT);
 	private static final AtomicLong DROPPED = new AtomicLong();
@@ -192,7 +192,7 @@ public final class AiDebugLog
 					case "stateevery" -> _stateEvery = Math.max(1, parseInt(value, 1));
 					case "logprompts" -> _prompts = Boolean.parseBoolean(value);
 					case "maxfilemb" -> _maxBytes = Math.max(1, parseInt(value, 50)) * 1024L * 1024L;
-					case "maxfiles" -> _maxFiles = Math.max(1, parseInt(value, 10));
+					case "maxfiles" -> _maxFiles = Math.max(1, parseInt(value, 40));
 					default ->
 					{
 					}

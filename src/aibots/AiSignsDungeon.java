@@ -14,6 +14,7 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.entity.World;
+import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.zone.ZoneId;
@@ -86,6 +87,31 @@ final class AiSignsDungeon
 	}
 
 	private static final Map<String, Outing> OUTINGS = new ConcurrentHashMap<>();
+
+	// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.
+	/** Core 06.12: a Rift Post is looked for this far in the rift's waiting hall (the hall is 1 280 x 4 112). */
+	private static final int RIFT_POST_RANGE = 4500;
+	/** Core 06.12: the Rift Post is talked to from this close (as AiSigns' stops). */
+	private static final int RIFT_TALK_DISTANCE = 180;
+	/** Core 06.12: a room of the rift - a Scroll of Escape / unstuck (both lead to the hall) at most this often (ms). */
+	private static final long RIFT_ESCAPE_GAP_MS = 30_000L;
+	/** Core 06.12: this many failures at the Rift Post in a row - back to the hall's spot, then the post again. */
+	private static final int RIFT_FAILS = 3;
+
+	/** Core 06.12 (owner quiz 06.12): a bot found in the Dimensional Rift, walking out (memory only). TEMPORARY until the rift is implemented. */
+	private static final class RiftStay
+	{
+		long since;
+		long lastEscape;
+		long clickedAt;
+		int clicks;
+		int fails;
+		int tries;
+		int escapes;
+		boolean toHall;
+	}
+
+	private static final Map<String, RiftStay> RIFTS = new ConcurrentHashMap<>();
 
 	private AiSignsDungeon()
 	{
@@ -437,6 +463,177 @@ final class AiSignsDungeon
 		if (!bot.useEscapeScroll("Seven Signs dungeon outing over (" + end.key + ")"))
 		{
 			bot.teleportToTown("Seven Signs dungeon outing over (" + end.key + ") - no Scroll of Escape, /unstuck");
+		}
+	}
+
+	// ---------------------------------------------------------------- the Dimensional Rift (TEMPORARY)
+
+	private static void riftDbg(AiBot bot, String message)
+	{
+		AiDebugLog.log(bot.getName(), "RIFT", message);
+	}
+
+	/**
+	 * Core 06.12 (owner quiz 06.12 "do not let in + lead out"). TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is
+	 * implemented. A bot found in the Dimensional Rift walks out like a player: from a room - a Scroll of Escape, else /unstuck (both lead
+	 * to the rift's waiting hall, map region rift_bitween_worlds); in the hall - to the nearest Rift Post, its window, "I want to go back to
+	 * my world." ({@code Script OracleTeleport Return}). {@value #RIFT_FAILS} failures in a row - back to the hall's spot, then the post
+	 * again. AiBot's brain tick, after the fights and the panic run.
+	 * @return {@code true} - the bot is in the rift (alive): nothing else this tick
+	 */
+	static boolean riftTick(AiBot bot, Player me)
+	{
+		final String key = bot.getName().toLowerCase();
+		if (!AiSignsRules.inRift(me.getX(), me.getY(), me.getZ()))
+		{
+			final RiftStay gone = RIFTS.isEmpty() ? null : RIFTS.remove(key);
+			if ((gone != null) && (gone.since > 0))
+			{
+				final long seconds = (System.currentTimeMillis() - gone.since) / 1000;
+				LOGGER.info("AiSigns: " + bot.getName() + " left the Dimensional Rift after " + seconds + " s, " + gone.tries + " tries at the Rift Post, " + gone.escapes + " escapes.");
+				if (dbg(bot))
+				{
+					riftDbg(bot, "left the rift after " + seconds + " s, " + gone.tries + " tries (" + gone.escapes + " escapes from a room), now at " + AiBot.pos(me));
+				}
+			}
+			return false;
+		}
+		if (me.isDead())
+		{
+			return false; // The death's own logic rises it (in the rift - in its hall).
+		}
+		final long now = System.currentTimeMillis();
+		final RiftStay st = RIFTS.computeIfAbsent(key, k -> new RiftStay());
+		final boolean hall = AiSignsRules.inRiftHall(me.getX(), me.getY(), me.getZ());
+		if (st.since == 0)
+		{
+			st.since = now;
+			final String how = AiAct.lastChoice(bot);
+			LOGGER.info("AiSigns: " + bot.getName() + " found in the Dimensional Rift at " + AiBot.pos(me) + " (" + (hall ? "waiting hall" : "a room") + "), last dialog choice " + how + " - walks out (owner quiz 06.12, temporary).");
+			if (dbg(bot))
+			{
+				riftDbg(bot, "FOUND inside at " + AiBot.pos(me) + " (" + (hall ? "waiting hall" : "a room") + "), mode " + bot.getGoals().getMode() + ", last choice " + how + " - walking out");
+			}
+		}
+		if (me.isTeleporting() || bot.isEscaping())
+		{
+			return true;
+		}
+		if (!hall)
+		{
+			if ((now - st.lastEscape) < RIFT_ESCAPE_GAP_MS)
+			{
+				return true;
+			}
+			st.lastEscape = now;
+			st.escapes++;
+			final String why = "Dimensional Rift: out of a room to the waiting hall (owner quiz 06.12)";
+			final boolean quiet = !me.isInCombat() && !bot.isUnderAttack();
+			final boolean scroll = quiet && bot.useEscapeScroll(why);
+			if (!scroll)
+			{
+				bot.teleportToTown(why + " - /unstuck");
+			}
+			if (dbg(bot))
+			{
+				riftDbg(bot, "ROOM at " + AiBot.pos(me) + ": " + (scroll ? "Scroll of Escape" : "/unstuck") + " to the waiting hall" + (quiet ? "" : " (something hits me)") + ", escape " + st.escapes);
+			}
+			return true;
+		}
+		if (st.toHall)
+		{
+			final AiMove.Result r = bot.getMove().go(AiSignsRules.RIFT_HALL_X, AiSignsRules.RIFT_HALL_Y, AiSignsRules.RIFT_HALL_Z, 150, "отходит к середине зала Разлома");
+			if (r == AiMove.Result.MOVING)
+			{
+				return true;
+			}
+			st.toHall = false;
+			st.fails = 0;
+			if (dbg(bot))
+			{
+				riftDbg(bot, "HALL SPOT " + (r == AiMove.Result.ARRIVED ? "reached" : "blocked") + " at " + AiBot.pos(me) + " - looking for a Rift Post again");
+			}
+			return true;
+		}
+		final Npc post = AiSocial.findNpc(me, RIFT_POST_RANGE, n -> AiSignsRules.riftPost(n.getId()));
+		if (post == null)
+		{
+			riftFail(bot, st, "no Rift Post within " + RIFT_POST_RANGE + " of " + AiBot.pos(me));
+			return true;
+		}
+		if (me.calculateDistance3D(post) > RIFT_TALK_DISTANCE)
+		{
+			st.clickedAt = 0;
+			st.clicks = 0;
+			if (bot.getMove().goNpc(post, RIFT_TALK_DISTANCE - 60, "идёт к " + post.getName() + " - выйти из Разлома") == AiMove.Result.BLOCKED)
+			{
+				riftFail(bot, st, "cannot walk up to " + post.getName() + " at " + AiBot.pos(post));
+			}
+			return true;
+		}
+		me.stopMove(null);
+		// The window comes async (hook H5, the script's first-talk) - wait for it on the next ticks, like AiSigns' window stops.
+		final AiAct.Dialog dialog = st.clickedAt > 0 ? AiAct.dialogSince(bot, st.clickedAt) : null;
+		final boolean windowHere = (dialog != null) && (dialog.npcObjectId() == post.getObjectId());
+		switch (AiSigns.windowStep(System.currentTimeMillis(), st.clickedAt, st.clicks, windowHere))
+		{
+			case CLICK:
+			{
+				AiAct.closeDialog(bot); // An old window is not the answer to this click.
+				st.clickedAt = System.currentTimeMillis(); // Before the click: the window may come in the same millisecond.
+				st.clicks++;
+				final String why = AiAct.click(bot, post);
+				if (why != null)
+				{
+					riftFail(bot, st, "click on " + post.getName() + " refused: " + why);
+				}
+				return true;
+			}
+			case WAIT:
+			{
+				return true;
+			}
+			case ACT:
+			{
+				st.tries++;
+				st.clickedAt = 0;
+				st.clicks = 0;
+				final String out = AiAct.choose(bot, AiSignsRules.RIFT_RETURN_LABEL);
+				if (!me.isTeleporting() && AiSignsRules.inRift(me.getX(), me.getY(), me.getZ()))
+				{
+					riftFail(bot, st, post.getName() + " did not take me out: " + out);
+					return true;
+				}
+				AiAct.closeDialog(bot);
+				if (dbg(bot))
+				{
+					riftDbg(bot, "RETURN at " + post.getName() + " (try " + st.tries + "): " + out);
+				}
+				return true;
+			}
+			default: // FAIL
+			{
+				st.tries++;
+				riftFail(bot, st, post.getName() + " did not answer (no window after " + AiSigns.WINDOW_CLICKS + " clicks)");
+				return true;
+			}
+		}
+	}
+
+	/** Core 06.12 (TEMPORARY until the rift is implemented): one failure at the Rift Post; {@value #RIFT_FAILS} in a row - back to the hall's spot. */
+	private static void riftFail(AiBot bot, RiftStay st, String why)
+	{
+		st.fails++;
+		st.clickedAt = 0;
+		st.clicks = 0;
+		AiAct.closeDialog(bot);
+		if (st.fails >= RIFT_FAILS)
+		{
+			st.toHall = true;
+		}
+		if (dbg(bot))
+		{
+			riftDbg(bot, "FAIL " + st.fails + "/" + RIFT_FAILS + ": " + why + (st.toHall ? " - back to the hall's spot " + AiSignsRules.RIFT_HALL_X + "," + AiSignsRules.RIFT_HALL_Y + "," + AiSignsRules.RIFT_HALL_Z + ", then the post again" : " - again"));
 		}
 	}
 }

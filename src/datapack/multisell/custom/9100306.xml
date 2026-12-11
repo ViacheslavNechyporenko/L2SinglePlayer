@@ -5,23 +5,23 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="1145000" />
+		<ingredient id="57" count="2290000" />
 		<production id="281" count="1" /> <!-- Crystallized Ice Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="282" count="1" /> <!-- Elemental Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="1435000" />
+		<ingredient id="57" count="2870000" />
 		<production id="285" count="1" /> <!-- Noble Elven Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="2150000" />
+		<ingredient id="57" count="4300000" />
 		<production id="283" count="1" /> <!-- Akat Long Bow -->
 	</item>
 	<item>
-		<ingredient id="57" count="3065000" />
+		<ingredient id="57" count="6130000" />
 		<production id="286" count="1" /> <!-- Eminence Bow -->
 	</item>
 </list>

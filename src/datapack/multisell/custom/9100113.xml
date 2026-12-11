@@ -5,75 +5,75 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="3" />
+		<ingredient id="57" count="7" />
 		<production id="1121" count="1" /> <!-- Apprentice's Shoes -->
 	</item>
 	<item>
-		<ingredient id="57" count="18" />
+		<ingredient id="57" count="37" />
 		<production id="35" count="1" /> <!-- Cloth Shoes -->
 	</item>
 	<item>
-		<ingredient id="57" count="18" />
+		<ingredient id="57" count="37" />
 		<production id="36" count="1" /> <!-- Leather Sandals -->
 	</item>
 	<item>
-		<ingredient id="57" count="18" />
+		<ingredient id="57" count="37" />
 		<production id="48" count="1" /> <!-- Short Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="27" />
+		<ingredient id="57" count="55" />
 		<production id="41" count="1" /> <!-- Cloth Cap -->
 	</item>
 	<item>
-		<ingredient id="57" count="303" />
+		<ingredient id="57" count="607" />
 		<production id="1119" count="1" /> <!-- Short Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="303" />
+		<ingredient id="57" count="607" />
 		<production id="1122" count="1" /> <!-- Cotton Shoes -->
 	</item>
 	<item>
-		<ingredient id="57" count="303" />
+		<ingredient id="57" count="607" />
 		<production id="1129" count="1" /> <!-- Crude Leather Shoes -->
 	</item>
 	<item>
-		<ingredient id="57" count="455" />
+		<ingredient id="57" count="911" />
 		<production id="42" count="1" /> <!-- Leather Cap -->
 	</item>
 	<item>
-		<ingredient id="57" count="1325" />
+		<ingredient id="57" count="2650" />
 		<production id="37" count="1" /> <!-- Leather Shoes -->
 	</item>
 	<item>
-		<ingredient id="57" count="1325" />
+		<ingredient id="57" count="2650" />
 		<production id="49" count="1" /> <!-- Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="1990" />
+		<ingredient id="57" count="3980" />
 		<production id="43" count="1" /> <!-- Wooden Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="3385" />
+		<ingredient id="57" count="6770" />
 		<production id="38" count="1" /> <!-- Low Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="3385" />
+		<ingredient id="57" count="6770" />
 		<production id="50" count="1" /> <!-- Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="5100" />
+		<ingredient id="57" count="10200" />
 		<production id="44" count="1" /> <!-- Leather Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="6150" />
+		<ingredient id="57" count="12300" />
 		<production id="39" count="1" /> <!-- Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="6150" />
+		<ingredient id="57" count="12300" />
 		<production id="51" count="1" /> <!-- Bracer -->
 	</item>
 	<item>
-		<ingredient id="57" count="9200" />
+		<ingredient id="57" count="18400" />
 		<production id="1148" count="1" /> <!-- Hard Leather Helmet -->
 	</item>
 </list>

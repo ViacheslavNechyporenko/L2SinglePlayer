@@ -5,23 +5,23 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="5285" count="1" /> <!-- Heavy Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="204750" />
+		<ingredient id="57" count="409500" />
 		<production id="7880" count="1" /> <!-- Steel Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="124" count="1" /> <!-- Two-Handed Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="698100" />
+		<ingredient id="57" count="1396200" />
 		<production id="7881" count="1" /> <!-- Titan Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="70" count="1" /> <!-- Claymore -->
 	</item>
 </list>

@@ -1,0 +1,220 @@
+# Шмот по классам: оружие + СА, сеты, щиты, бижутерия по грейдам. ЧЕРНОВИК 06.12 — на сверку владельцу (задача 3 квиза 06.12).
+# Правится руками. Код его пока не читает: логику одевания по этой таблице делает следующая задача (STATUS «Следующая сессия»).
+# Каждое имя предмета, сета и СА сверено с kb\gear.json, kb\armor_sets.json, kb\special_abilities.json (bestow) скриптом проверки.
+#
+# Формат:
+#   [СЕМЬЯ] ENUM ENUM ... [< РОДИТЕЛЬ]   - классы (ENUM как в class_profiles.txt); строк, которых нет, семья берёт у родителя
+#   ГРЕЙД | слот | goal: ... | ok: ... | метки | пояснение
+#     слот  - weapon / armor (сет по нагруднику) / shield / jewel (ожерелье; серьга; кольцо) / dream (эпик)
+#     goal  - цель грейда: ради неё бот крафтит и покупает. Любая вещь из goal = цель достигнута, менять одну на другую не надо
+#     ok    - годится, пока нет цели: носить, не продавать, но и не копить на неё. По порядку — от лучшего
+#     Предмет [СА1/СА2] - СА по предпочтению; [*] - любое СА или без СА; без скобок - у вещи СА не бывает (D-грейд, дуалы)
+#     метки - g: есть в найденном гайде; d: следует из данных датапака / ядра; m: моё предложение, нужна ваша сверка
+#   ?N вопрос владельцу (внизу файла)
+#
+# Общие правила (предложение для задачи 2):
+#   - Грейд ниже рабочего: всё из goal прошлого грейда — тоже ok (носим, пока не сделали своё).
+#   - Ниже 20 ур. (без грейда) — как сейчас в class_gear.json, без правок.
+#   - Вещь вне таблицы (выпала, подарили, купили) — ok, если она не хуже ok-списка по формуле класса (?15); иначе — на продажу.
+#   - Запечатанные A / S вещи (Sealed ...) — та же вещь после распечатки у кузнеца Маммона.
+#
+# Факты, на которых стоит таблица (d):
+#   - СА Acumen: скорость каста x1.15 (skill 3047). Mana Up: макс. MP x1.3 (3014). Conversion: MP x1.6, HP x0.6 (3048).
+#     «M. Atk.» = Magic Power: +76..139 (C/B) / +153..167 (A/S) М.Атк плоско, расход MP x1.15 (3077 / 3073). Empower: +20..31 плоско (3076 / 3072).
+#   - Ядро: М.Атк = оружие x INT^2 x уровень^2 (FuncMAtkMod, порядок 1), потом бафы (mul, порядок 20), потом плоские добавки (add, порядок 30).
+#     Значит +167 на 76 ур. (М.Атк ~1500) = ~+11 % М.Атк. Урон нюка растёт как корень М.Атк: ~+5 % урона за +15 % маны.
+#     Acumen +15 % каста = +15 % кастов в секунду. Для хила М.Атк ещё слабее (только корень в бонусе) — каст важнее вдвойне.
+#   - Мастерства из датапака (skill_learn): дуалы — только Gladiator / Duelist и Bladedancer / Spectral Dancer; Sword Singer / Sword Muse — меч + щит,
+#     без дуалов; Bounty Hunter / Fortune Seeker и Warsmith / Maestro — дробящее и копья, без кинжалов и мечей; Tyrant — кулаки;
+#     Destroyer / Titan — двуручное; лёгкую броню мастерят все маги, кроме нюкеров (у Elemental Master в датапаке только роба).
+
+# ---------------------------------------------------------------- МАГИ
+
+[NUKER] MAGE WIZARD SORCERER ARCHMAGE ELVEN_MAGE ELVEN_WIZARD SPELLSINGER MYSTIC_MUSE DARK_MAGE DARK_WIZARD SPELLHOWLER STORM_SCREAMER NECROMANCER SOULTAKER
+D | weapon | goal: Ghost Staff; Atuba Hammer; Atuba Mace | ok: Staff of Life; Vajra Wands; Ancient Reagent; Goat Head Staff | d | на D СА нет — решает М.Атк (79 / 72)
+D | armor | goal: Tunic of Knowledge | ok: Mithril Tunic; Tunic of Devotion | d | как сейчас: М.Атк +10 %
+C | weapon | goal: Homunkulus's Sword [Acumen]; Inferno Staff [Acumen]; Club of Nature [Acumen] | ok: Sword of Whispering Death [M. Atk.]; Ecliptic Sword [M. Atk.]; Ghoul's Staff [*]; Deadman's Staff [*]; Demon's Staff [*]; Pa'agrian Axe [*] | g,d | ?1 случай подписчика: Хома Acumen (101) лучше посоха Mana Up (122): корень(101) x 1.15 > корень(122)
+C | armor | goal: Karmian Tunic | ok: Demon's Tunic; Divine Tunic | g,d | Karmian: каст +15 %; Demon's: INT +4, HP -270
+B | weapon | goal: Wizard's Tear [Acumen]; Sword of Valhalla [Acumen]; Spell Breaker [Acumen] | ok: Wizard's Tear [M. Atk.]; Staff of Evil Spirits [*]; Kaim Vanul's Bones [*]; Sprite's Staff [*] | g,d | Valhalla Acumen — дешёвая замена (гайд кардинала)
+B | armor | goal: Avadon Robe | ok: Tunic of Zubei; Blue Wolf Tunic; Tunic of Doom | d,m | Avadon: каст +15 %; Zubei: М.Атк +10 %
+A | weapon | goal: Sword of Miracles [Acumen]; Branch of the Mother Tree [Acumen]; Daimon Crystal [Acumen] | ok: Dasparion's Staff [Acumen]; Flaming Dragon Skull [Acumen]; Spiritual Eye [Acumen]; Sword of Miracles [M. Atk.]; Elemental Sword [M. Atk.]; Themis' Tongue [*]; Cabrio's Hand [*] | g,d | гайд: «Acumen SA all the way», SoM / Branch
+A | armor | goal: Dark Crystal Robe | ok: Majestic Robe; Robe of Nightmare; Tallum Tunic | g,d | гайд: «DC robe set is OP», «casting speed is most important»; Tallum: INT -2
+S | weapon | goal: Arcana Mace [Acumen] | ok: Branch of the Mother Tree [Acumen]; Sword of Miracles [Acumen]; Daimon Crystal [Acumen]; Imperial Staff [*]; Arcana Mace [*] | g,d | ваше: Аркана Acumen лучше Imperial с любым СА; A-оружие с Acumen по формуле не хуже Imperial без него
+S | armor | goal: Major Arcana Robe | ok: Dark Crystal Robe; Majestic Robe | m | ?4 MA: М.Атк +17 %, без каста
+
+[HEALER] CLERIC BISHOP CARDINAL ORACLE ELDER EVA_SAINT SHILLIEN_ORACLE SHILLIEN_ELDER SHILLIEN_SAINT < NUKER
+D | armor | goal: Mithril Tunic; Tunic of Knowledge | ok: Tunic of Devotion | d | как сейчас
+C | weapon | goal: Homunkulus's Sword [Acumen]; Club of Nature [Acumen]; Inferno Staff [Acumen] | ok: Mace of Underworld [Mana Up]; Homunkulus's Sword [Conversion]; Ghoul's Staff [Mana Up]; Crystal Staff [Mana Up] | g,d,m | ?2 гайд бишопа: Acumen; Mana Up / Conversion — спорят
+C | armor | goal: Karmian Tunic | ok: Divine Tunic | d,m | ?2 сейчас первая Divine (MP +171)
+B | weapon | goal: Sword of Valhalla [Acumen]; Spell Breaker [Acumen]; Wizard's Tear [Acumen] | ok: Kaim Vanul's Bones [Mana Up]; Wizard's Tear [Conversion]; Staff of Evil Spirits [*] | g,d | хилу М.Атк почти не важна — цена решает
+B | armor | goal: Avadon Robe; Blue Wolf Tunic | ok: Tunic of Zubei; Tunic of Doom | d,m | Avadon: каст +15 %; Blue Wolf: MP +206, WIT +3 (тоже каст)
+A | weapon | goal: Sword of Miracles [Acumen]; Daimon Crystal [Acumen]; Branch of the Mother Tree [Acumen] | ok: Dasparion's Staff [Acumen]; Flaming Dragon Skull [Acumen]; Spiritual Eye [Acumen]; Daimon Crystal [Mana Up]; Cabrio's Hand [Mana Up]; Themis' Tongue [Mana Up] | g,d | гайд: «arcana mace with acumen / som with acumen»
+A | armor | goal: Tallum Tunic; Majestic Robe | ok: Dark Crystal Robe | g,d | все три: каст +15 %; Tallum: WIT +2, М.Защ +8 %; Majestic: MP +240
+S | weapon | goal: Arcana Mace [Acumen] | ok: Sword of Miracles [Acumen]; Daimon Crystal [Acumen]; Branch of the Mother Tree [Acumen]; Arcana Mace [*]; Imperial Staff [*] | g,d | ваше: SoM Acumen хилу лучше Imperial
+S | armor | goal: Major Arcana Robe | ok: Majestic Robe; Tallum Tunic | m | ?4 хилу каст A-робы, возможно, ценнее
+
+[BUFFER] ORC_MAGE ORC_SHAMAN OVERLORD DOMINATOR WARCRYER DOOMCRYER PROPHET HIEROPHANT < HEALER
+B | armor | goal: Blue Wolf Tunic; Avadon Robe | ok: Tunic of Doom; Tunic of Zubei | m | ?3 баферу MP; как сейчас
+A | armor | goal: Majestic Robe; Tallum Tunic | ok: Dark Crystal Robe | m | ?3 как сейчас
+
+[SUMMONER] WARLOCK ARCANA_LORD ELEMENTAL_SUMMONER ELEMENTAL_MASTER PHANTOM_SUMMONER SPECTRAL_MASTER < HEALER
+C | armor | goal: Karmian Tunic; Divine Tunic | ok: Demon's Tunic | m | ?3 бьёт пет; самому — каст (призыв, хил пета) и MP
+B | armor | goal: Blue Wolf Tunic; Avadon Robe | ok: Tunic of Doom | m | ?3 как сейчас
+A | armor | goal: Majestic Robe; Dark Crystal Robe | ok: Tallum Tunic | m | ?3 как сейчас
+
+# ---------------------------------------------------------------- ТАНКИ (меч / дробящее + щит, тяжёлая)
+
+[TANK] KNIGHT PALADIN PHOENIX_KNIGHT DARK_AVENGER HELL_KNIGHT ELVEN_FIGHTER ELVEN_KNIGHT TEMPLE_KNIGHT EVA_TEMPLAR DARK_FIGHTER PALUS_KNIGHT SHILLIEN_KNIGHT SHILLIEN_TEMPLAR
+D | weapon | goal: Elven Long Sword; Bonebreaker | ok: Sword of Revolution; Tarbar; Morning Star; Heavy Bone Club; Skull Breaker | d | на D СА нет
+D | shield | goal: Brigandine Shield | ok: Square Shield; Plate Shield; Kite Shield; Hoplon | d | с сетом Brigandine: HP +20
+D | armor | goal: Brigandine Tunic | ok: Mithril Breastplate | d | как сейчас
+C | weapon | goal: Yaksa Mace [Health] | ok: Samurai Longsword [Haste/Focus]; Sword of Limit [Health]; Sword of Nightmare [Health]; Sword of Delusion [Health]; War Axe [Health] | g,m | ?5 гайд паладина: «health weapon… yaksa mace»
+C | shield | goal: Full Plate Shield | ok: Composite Shield; Tower Shield; Knight's Shield | d | с сетом Full Plate: защита щитом +5.26 %
+C | armor | goal: Full Plate Armor | ok: Composite Armor; Chain Mail Shirt | d | HP +270; как сейчас
+B | weapon | goal: Deadman's Glory [Health]; Art of Battle Axe [Health] | ok: Sword of Damascus [Haste/Focus]; Heavy War Axe [Health]; Keshanberk [Focus] | m | ?5
+B | shield | goal: Doom Shield | ok: Avadon Shield; Zubei's Shield | d | с сетом Doom: защита щитом +24 %
+B | armor | goal: Doom Plate Armor | ok: Avadon Breastplate; Zubei's Breastplate | g,d | гайд: «Doom hwy is the best for pally»; HP +320, CON +3
+A | weapon | goal: Sirra's Blade [Health]; Barakiel's Axe [Health]; Dark Legion's Edge [Health] | ok: Sirra's Blade [Haste]; Elysian [Health]; Tallum Blade [Haste]; Meteor Shower [Focus] | m | ?5
+A | shield | goal: Dark Crystal Shield; Shield of Nightmare | ok: Doom Shield; Avadon Shield | d | DC: щит +18 %; NM: отражение 5 % урона
+A | armor | goal: Dark Crystal Breastplate; Armor of Nightmare | ok: Majestic Plate Armor; Tallum Plate Armor | g,m | ?5 гайды спорят: DC (хил +4 %), NM (рейды), MJ (стан -50 %)
+S | weapon | goal: Forgotten Blade [Health]; Basalt Battlehammer [Health] | ok: Forgotten Blade [Focus/Haste]; Sirra's Blade [Health] | g | гайд: «FB health»
+S | shield | goal: Imperial Crusader Shield | ok: Dragon Shield; Dark Crystal Shield | d
+S | armor | goal: Imperial Crusader Breastplate | ok: Dark Crystal Breastplate; Armor of Nightmare | g | гайд: «IC set is the best choice, +Con / P.def / Hp»
+
+[SWORD_SINGER] SWORD_SINGER SWORD_MUSE < TANK
+C | weapon | goal: Samurai Longsword [Haste/Focus] | ok: Yaksa Mace [Health]; Tsurugi [Haste]; Caliburs [Focus] | d,m | ?6 дуалы не мастерят — меч + щит
+B | weapon | goal: Sword of Damascus [Haste/Focus] | ok: Deadman's Glory [Haste]; Art of Battle Axe [Haste]; Keshanberk [Focus] | m | ?6
+A | weapon | goal: Sirra's Blade [Haste]; Barakiel's Axe [Haste] | ok: Dark Legion's Edge [*]; Tallum Blade [Haste] | m | ?6
+S | weapon | goal: Forgotten Blade [Haste/Focus] | ok: Basalt Battlehammer [*]; Sirra's Blade [Haste] | m | ?6
+
+# ---------------------------------------------------------------- БЛИЖНИЙ БОЙ
+
+[DUELIST] GLADIATOR DUELIST
+D | weapon | goal: Bastard Sword*Elven Sword; Spinebone Sword*Elven Sword | ok: Claymore | d | любой D-дуал с той же П.Атк — то же самое
+D | armor | goal: Brigandine Tunic | ok: Mithril Breastplate | d
+C | weapon | goal: Katana*Katana; Shamshir*Shamshir; Spirit Sword*Spirit Sword | ok: Berserker Blade [Focus/Haste]; Samurai Longsword [Focus] | d | любой C-дуал 190
+C | armor | goal: Full Plate Armor | ok: Plated Leather; Composite Armor | m | ?7
+B | weapon | goal: Samurai Long Sword*Samurai Long Sword | ok: Caliburs*Samurai Long Sword; Tsurugi*Samurai Long Sword; Great Sword [Focus] | d
+B | armor | goal: Blue Wolf Breastplate | ok: Doom Plate Armor; Leather Armor of Doom; Zubei's Breastplate | m | ?7 Blue Wolf: скорость +7, STR +3
+A | weapon | goal: Damascus * Tallum Blade; Damascus*Damascus | ok: Keshanberk*Damascus; Keshanberk*Keshanberk; Sword of Ipos [Focus/Haste] | d
+A | armor | goal: Tallum Plate Armor; Majestic Plate Armor | ok: Armor of Nightmare; Dark Crystal Leather Armor | m | ?7 Tallum: скорость атаки +8 %; MJ: П.Атк +4 %, стан -50 %
+S | weapon | goal: Tallum Blade*Dark Legion's Edge | ok: Heaven's Divider [Focus/Haste]; Damascus * Tallum Blade | d
+S | armor | goal: Imperial Crusader Breastplate; Draconic Leather Armor | ok: Tallum Plate Armor; Majestic Plate Armor | m | ?7
+
+[DANCER] BLADEDANCER SPECTRAL_DANCER < DUELIST
+C | armor | goal: Full Plate Armor | ok: Composite Armor | d | лёгкую не мастерят
+B | armor | goal: Blue Wolf Breastplate; Doom Plate Armor | ok: Zubei's Breastplate | d,m
+A | armor | goal: Tallum Plate Armor; Majestic Plate Armor | ok: Armor of Nightmare; Dark Crystal Breastplate | d,m
+S | armor | goal: Imperial Crusader Breastplate | ok: Tallum Plate Armor; Majestic Plate Armor | d | на S тяжёлый — только IC
+
+[POLEARM] WARLORD DREADNOUGHT
+D | weapon | goal: Glaive | ok: War Pick; Winged Spear | d
+D | armor | goal: Brigandine Tunic | ok: Mithril Breastplate | d
+C | weapon | goal: Orcish Poleaxe [Wide Blow] | ok: Orcish Poleaxe [Critical Stun]; Widow Maker [Wide Blow]; Poleaxe [Wide Blow]; Scorpion [*] | g | ?8 Wide Blow — шире замах, для «паровозов» (испанский гайд, l2.cl)
+C | armor | goal: Full Plate Armor | ok: Composite Armor; Plated Leather | m
+B | weapon | goal: Lance [Towering Blow] | ok: Lance [Critical Stun]; Great Axe [*] | g,m | ?8 на B Wide Blow нет; Towering Blow = дальше удар (гайд BH: Lance Towering Blow)
+B | armor | goal: Blue Wolf Breastplate | ok: Doom Plate Armor; Zubei's Breastplate | m
+A | weapon | goal: Tallum Glaive [Wide Blow/Health]; Tiphon's Spear [Critical Stun/Wild Blow] | ok: Halberd [Wide Blow/Haste] | g | гайды: Tallum Glaive Health — лучшее A для Dread; «tiphon/halberd with wide blow»
+A | armor | goal: Tallum Plate Armor | ok: Majestic Plate Armor; Armor of Nightmare; Leather Armor of Nightmare | g | гайд: «Tallum heavy for attack speed», MJ heavy от стана, NM light для паровозов
+S | weapon | goal: Saint Spear [Health/Haste] | ok: Saint Spear [Guidance]; Tallum Glaive [*] | g | гайды: «saint spear health»; Haste — для паровозов
+S | armor | goal: Imperial Crusader Breastplate | ok: Draconic Leather Armor; Tallum Plate Armor | g | гайд: «IC if pre kamael»
+
+[WARRIOR] FIGHTER WARRIOR < POLEARM
+
+[DESTROYER] ORC_FIGHTER ORC_RAIDER DESTROYER TITAN
+D | weapon | goal: Claymore | ok: Titan Sword; Titan Hammer; Two-Handed Sword | d
+D | armor | goal: Brigandine Tunic | ok: Mithril Breastplate | d
+C | weapon | goal: Berserker Blade [Focus/Haste]; Dwarven Hammer [Health] | ok: Pa'agrian Sword [Focus]; Karik Horn [Focus/Haste] | m | ?9
+C | armor | goal: Full Plate Armor | ok: Composite Armor; Plated Leather | m
+B | weapon | goal: Guardian Sword [Health]; Star Buster [Haste/Health] | ok: Great Sword [Focus]; Ice Storm Hammer [Focus] | m | ?9
+B | armor | goal: Doom Plate Armor; Blue Wolf Breastplate | ok: Zubei's Breastplate; Leather Armor of Doom | m | как сейчас, порядок наоборот
+A | weapon | goal: Sword of Ipos [Focus/Haste]; Behemoth's Tuning Fork [Focus] | ok: Dragon Slayer [Health]; Doom Crusher [Health]; Infernal Master [Focus]; Destroyer Hammer [Haste] | m | ?9
+A | armor | goal: Majestic Plate Armor; Armor of Nightmare | ok: Tallum Plate Armor; Dark Crystal Leather Armor | m | как сейчас
+S | weapon | goal: Heaven's Divider [Focus/Haste]; Dragon Hunter Axe [Health] | ok: Sword of Ipos [*]; Behemoth's Tuning Fork [*] | m | ?9
+S | armor | goal: Imperial Crusader Breastplate | ok: Draconic Leather Armor; Majestic Plate Armor | m | ?9
+
+[FIST] ORC_MONK TYRANT GRAND_KHAVATARI
+D | weapon | goal: Scallop Jamadhr | ok: Bich'Hwa | d
+D | armor | goal: Reinforced Leather Shirt; Manticore Skin Shirt | ok: Clan Oath Brigandine | d | как сейчас
+C | weapon | goal: Great Pata [Rsk. Haste/Critical Drain] | ok: Fisted Blade [Haste]; Knuckle Duster [Haste] | m | у Fisted Blade есть простой Haste, но П.Атк 169 против 190
+C | armor | goal: Plated Leather | ok: Theca Leather Armor; Mithril Shirt | d | STR +4
+B | weapon | goal: Bellion Cestus [Rsk. Haste/Critical Drain] | ok: Arthro Nail [Rsk. Haste] | m
+B | armor | goal: Leather Armor of Doom | ok: Zubei's Leather Shirt | d | П.Атк +2.7 %, DEX +3
+A | weapon | goal: Sobekk's Hurricane [Haste] | ok: Sobekk's Hurricane [Rsk. Haste]; Dragon Grinder [Health]; Blood Tornado [Focus/Haste] | g | гайд Тирана: Focus / Haste — урон, Health — PvP
+A | armor | goal: Dark Crystal Leather Armor | ok: Leather Armor of Nightmare; Tallum Leather Armor | d | П.Атк и скорость атаки +4 %
+S | weapon | goal: Demon Splinter [Focus] | ok: Demon Splinter [Health]; Sobekk's Hurricane [*] | g
+S | armor | goal: Draconic Leather Armor | ok: Dark Crystal Leather Armor | d
+
+[DAGGER] ROGUE TREASURE_HUNTER ADVENTURER ELVEN_SCOUT PLAINS_WALKER WIND_RIDER ASSASSIN ABYSS_WALKER GHOST_HUNTER
+D | weapon | goal: Mithril Dagger | ok: Maingauche; Cursed Maingauche | d
+D | armor | goal: Reinforced Leather Shirt; Manticore Skin Shirt | ok: Clan Oath Brigandine | d | как сейчас
+C | weapon | goal: Crystal Dagger [Critical Damage]; Dark Screamer [Focus] | ok: Grace Dagger [Focus]; Crystal Dagger [*]; Stiletto [*] | g | ?10 гайд BH: Dark Screamer Focus, Crystal Dagger Crit Damage
+C | armor | goal: Plated Leather | ok: Theca Leather Armor; Mithril Shirt | g | гайд BH: Plated Leather с кинжалом
+B | weapon | goal: Demon's Dagger [Critical Damage]; Kris [Focus] | ok: Demon's Dagger [*]; Kris [Back Blow] | g,m | ?10 гайд BH: Kris Focus
+B | armor | goal: Leather Armor of Doom | ok: Zubei's Leather Shirt | g | гайд BH: лёгкий Doom для соло
+A | weapon | goal: Naga Storm [Focus]; Soul Separator [Critical Damage] | ok: Naga Storm [Critical Damage]; Bloody Orchid [Focus/Back Blow] | g | ?10 l2vika: Naga Focus; гайд BH: Soul Separator Crit Damage
+A | armor | goal: Dark Crystal Leather Armor | ok: Leather Armor of Nightmare; Tallum Leather Armor | d,m | как сейчас
+S | weapon | goal: Angel Slayer [Critical Damage/Haste] | ok: Angel Slayer [*]; Naga Storm [Focus] | g,m | ?10 гайд BH: Angel Slayer Haste
+S | armor | goal: Draconic Leather Armor | ok: Dark Crystal Leather Armor | g
+
+[ARCHER] HAWKEYE SAGITTARIUS SILVER_RANGER MOONLIGHT_SENTINEL PHANTOM_RANGER GHOST_SENTINEL
+D | weapon | goal: Light Crossbow | ok: Reinforced Long Bow; Gastraphetes | d | Light Crossbow быстрее (293)
+D | armor | goal: Manticore Skin Shirt; Reinforced Leather Shirt | ok: Clan Oath Brigandine | d | как сейчас
+C | weapon | goal: Eminence Bow [Cheap Shot/Guidance] | ok: Akat Long Bow [Guidance]; Noble Elven Bow [Cheap Shot]; Elemental Bow [*] | g | ?11 гайд Hawkeye: Eminence Cheap Shot (и он же: «Cheap Shot не нужен с C4»)
+C | armor | goal: Plated Leather | ok: Theca Leather Armor; Mithril Shirt | g | гайд: «лучший бонус для мобов до S»
+B | weapon | goal: Bow of Peril [Cheap Shot/Guidance] | ok: Dark Elven Long Bow [*] | g | ?11
+B | armor | goal: Leather Armor of Doom | ok: Plated Leather; Zubei's Leather Shirt | g | сейчас первым стоит Zubei
+A | weapon | goal: Shyeed's Bow [Focus]; Soul Bow [Cheap Shot] | ok: Carnage Bow [*]; Shyeed's Bow [Cheap Shot] | g | ?11 гайды: Shyeed Focus (2010), Carnage / Soul Bow (Goha); Carnage быстрее
+A | armor | goal: Majestic Leather Armor | ok: Dark Crystal Leather Armor | g,d | П.Атк +8 % с луком
+S | weapon | goal: Draconic Bow [Focus] | ok: Shining Bow; Shyeed's Bow [*] | g
+S | armor | goal: Draconic Leather Armor | ok: Majestic Leather Armor | g
+
+# ---------------------------------------------------------------- ГНОМЫ
+
+[BOUNTY_HUNTER] SCAVENGER BOUNTY_HUNTER FORTUNE_SEEKER
+D | weapon | goal: Bonebreaker; Glaive | ok: Tarbar; Heavy Bone Club; War Pick | g,d | ?12 гайд BH: Tarbar, War Pick; кинжал не мастерят
+D | shield | goal: Brigandine Shield | ok: Square Shield; Plate Shield | g | гайд BH 20-40: Brigandine + щит
+D | armor | goal: Brigandine Tunic | ok: Reinforced Leather Shirt; Manticore Skin Shirt | g | ?12
+C | weapon | goal: Yaksa Mace [Health]; War Axe [Haste] | ok: Orcish Poleaxe [Wide Blow]; Dwarven Hammer [Health]; Big Hammer [Haste] | g | гайд BH 40-52
+C | shield | goal: Full Plate Shield | ok: Composite Shield | g
+C | armor | goal: Full Plate Armor | ok: Plated Leather; Composite Armor | g | гайд BH: Full Plate с молотом / копьём
+B | weapon | goal: Art of Battle Axe [Haste] | ok: Deadman's Glory [Haste/Health]; Lance [Towering Blow]; Star Buster [Haste] | g | гайд BH 52-61
+B | shield | goal: Doom Shield | ok: Avadon Shield | g
+B | armor | goal: Doom Plate Armor | ok: Leather Armor of Doom; Avadon Breastplate | g | гайд BH: Doom тяжёлый + щит (лёгкий — соло с кинжалом)
+A | weapon | goal: Barakiel's Axe [Haste/Focus]; Elysian [Health]; Meteor Shower [Focus] | ok: Tallum Glaive [Wide Blow] | g,m | гайд BH 61-76: Meteor Shower Focus, Tallum Glaive Wide Blow
+A | shield | goal: Dark Crystal Shield; Shield of Nightmare | ok: Doom Shield | m
+A | armor | goal: Tallum Plate Armor | ok: Majestic Plate Armor | g | гайд BH 61-76
+S | weapon | goal: Basalt Battlehammer [Health] | ok: Saint Spear [Haste]; Dragon Hunter Axe [*] | g | гайд BH 76-80
+S | armor | goal: Draconic Leather Armor | ok: Imperial Crusader Breastplate; Tallum Plate Armor | g | гайд BH 76-80
+
+[WARSMITH] DWARVEN_FIGHTER ARTISAN WARSMITH MAESTRO < BOUNTY_HUNTER
+A | armor | goal: Dark Crystal Breastplate; Majestic Plate Armor | ok: Tallum Plate Armor | m | ?13 как сейчас
+S | armor | goal: Imperial Crusader Breastplate | ok: Dark Crystal Breastplate | m | ?13
+S | shield | goal: Imperial Crusader Shield | ok: Dragon Shield | m
+
+# ---------------------------------------------------------------- БИЖУТЕРИЯ (все классы одинаково: решает М.Защ)
+
+[JEWELS] ALL
+D | jewel | goal: Necklace of Darkness; Omen Beast's Eye Earring; Mithril Ring | ok: Elven Necklace; Elven Earring; Elven Ring; Tiger's Eye Earring | d | топ D по М.Защ, крафтятся
+C | jewel | goal: Necklace of Seal; Nassen's Earring; Ring of Seal | ok: Blessed Necklace; Blessed Earring; Blessed Ring; Necklace of Mermaid; Earring of Seal; Ring of Ages | d
+B | jewel | goal: Necklace of Black Ore; Earring of Black Ore; Ring of Black Ore | ok: Adamantite Necklace; Adamantite Earring; Adamantite Ring; Sage's Necklace; Sage's Ring; Paradia Necklace; Paradia Earring; Paradia Ring | d | без крафта Paradia / Elemental / Holy Spirit — та же М.Защ
+A | jewel | goal: Majestic Necklace; Majestic Earring; Majestic Ring | ok: Phoenix Necklace; Phoenix Earring; Phoenix Ring; Cerberus Necklace; Cerberus Earring; Cerberus Ring | d | крафт — запечатанные (Sealed ...), распечатка у кузнеца Маммона
+S | jewel | goal: Tateossian Necklace; Tateossian Earring; Tateossian Ring | ok: Majestic Necklace; Majestic Earring; Majestic Ring | d
+* | dream | goal: Ring of Queen Ant; Ring of Core; Earring of Orfen; Necklace of Frintezza; Earring of Zaken; Earring of Antharas; Ring of Baium; Necklace of Valakas | ok: - | g | эпик: носить, если есть; купить на Рынке, если по средствам; целью крафта не бывает (квиз 06.12)
+
+# ---------------------------------------------------------------- ВОПРОСЫ ВЛАДЕЛЬЦУ
+?1 Маги: Acumen — цель на каждом грейде, оружие с большей М.Атк без Acumen — только «пока нет лучшего». Согласны?
+?2 Хилы: скорость каста (Acumen, Karmian / Avadon / Tallum) или мана (Mana Up, Divine / Blue Wolf / Majestic)? Предлагаю каст — цель, мана — замена.
+?3 Бафферы и саммонеры: тоже Acumen или им важнее Mana Up? Сеты брони у них — как сейчас?
+?4 S-роба: Major Arcana (М.Атк +17 %) или A-роба с кастом +15 % (DC / Majestic / Tallum)? По формуле каст ценнее; у MA выше защита.
+?5 Танки: СА Health у всех или Dark Avenger / Hell Knight и Shillien Knight / Templar — Haste / Focus? A-сет: DC, Nightmare или Majestic?
+?6 Sword Singer / Sword Muse: меч + щит + тяжёлая (дуалы не мастерят). СА — Haste / Focus или Health?
+?7 Gladiator / Duelist: тяжёлая (Blue Wolf → Tallum / MJ → IC) или лёгкая (Doom → DC → Draconic)? Мастерят обе.
+?8 Warlord / Dreadnought: Wide Blow (паровозы) или Critical Stun / Health?
+?9 Destroyer / Titan: двуручный меч (Focus) или двуручный молот (Health)? На S — IC или Draconic?
+?10 Кинжалы: Critical Damage или Focus (Naga Storm, Angel Slayer)?
+?11 Лучники: Cheap Shot (мана) или Focus / Guidance? На A — Shyeed's Focus или Soul Bow Cheap Shot?
+?12 Bounty Hunter / Fortune Seeker: молот (и копьё запасным), тяжёлая до A, Draconic на S — как в гайде BH; кинжал и меч убрать (нет мастерства)?
+?13 Warsmith / Maestro: молот + щит + тяжёлая, меч убрать?
+?14 Бижутерия: одна таблица на всех по М.Защ; эпики — только мечта (носить, купить по средствам, не крафтить). Ок?
+?15 Для задачи 2: не менять одну вещь из goal на другую того же грейда; вещь вне таблицы — формулой класса (маги: корень М.Атк x каст; бойцы: П.Атк x скорость x СА). Ок?

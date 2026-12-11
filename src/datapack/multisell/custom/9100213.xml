@@ -5,103 +5,103 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="10450" />
+		<ingredient id="57" count="20900" />
 		<production id="40" count="1" /> <!-- Leather Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="10450" />
+		<ingredient id="57" count="20900" />
 		<production id="604" count="1" /> <!-- Crafted Leather Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="15650" />
+		<ingredient id="57" count="31300" />
 		<production id="45" count="1" /> <!-- Bone Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="16650" />
+		<ingredient id="57" count="33300" />
 		<production id="605" count="1" /> <!-- Leather Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="16650" />
+		<ingredient id="57" count="33300" />
 		<production id="1123" count="1" /> <!-- Blue Buckskin Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="25000" />
+		<ingredient id="57" count="50000" />
 		<production id="46" count="1" /> <!-- Bronze Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="25400" />
+		<ingredient id="57" count="50800" />
 		<production id="63" count="1" /> <!-- Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="25400" />
+		<ingredient id="57" count="50800" />
 		<production id="553" count="1" /> <!-- Iron Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="606" count="1" /> <!-- Rip Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="1124" count="1" /> <!-- Boots of Power -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2424" count="1" /> <!-- Manticore Skin Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2425" count="1" /> <!-- Brigandine Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2426" count="1" /> <!-- Elven Mithril Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2448" count="1" /> <!-- Manticore Skin Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2449" count="1" /> <!-- Brigandine Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="37350" />
+		<ingredient id="57" count="74700" />
 		<production id="2450" count="1" /> <!-- Mithril Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="38100" />
+		<ingredient id="57" count="76200" />
 		<production id="47" count="1" /> <!-- Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="61" count="1" /> <!-- Mithril Plate Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="607" count="1" /> <!-- Ogre Power Gauntlets -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="1125" count="1" /> <!-- Assault Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="2427" count="1" /> <!-- Salamander Skin Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="2428" count="1" /> <!-- Plate Boots -->
 	</item>
 	<item>
-		<ingredient id="57" count="48900" />
+		<ingredient id="57" count="97800" />
 		<production id="2451" count="1" /> <!-- Sage's Worn Gloves -->
 	</item>
 	<item>
-		<ingredient id="57" count="56000" />
+		<ingredient id="57" count="112000" />
 		<production id="2411" count="1" /> <!-- Brigandine Helmet -->
 	</item>
 	<item>
-		<ingredient id="57" count="73500" />
+		<ingredient id="57" count="147000" />
 		<production id="2412" count="1" /> <!-- Plate Helmet -->
 	</item>
 </list>

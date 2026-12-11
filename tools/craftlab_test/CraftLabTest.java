@@ -100,12 +100,22 @@ public class CraftLabTest
 		return new AiBrain.Snapshot(level, p, 1_000_000, new HashMap<>(), wh, wear(p, level, worn), 0, false, 0, 0, 0, false, 0, 0, 0, 0);
 	}
 
+	/** Core 06.12c: the jewels have their own grade (AiCraft.jewelTarget - by the means) and are no set part: checked in CraftChainTest. */
+	static boolean jewel(String slot)
+	{
+		return slot.equals("neck") || slot.equals("ear") || slot.equals("finger");
+	}
+
+	/** The grades of the armor / weapon / shield candidates (the jewels apart - Core 06.12c). */
 	static Set<Integer> grades(List<AiCraft.Target> t)
 	{
 		final Set<Integer> g = new HashSet<>();
 		for (AiCraft.Target x : t)
 		{
-			g.add(AiData.getGear(x.item()).grade());
+			if (!jewel(AiData.getGear(x.item()).slot()))
+			{
+				g.add(AiData.getGear(x.item()).grade());
+			}
 		}
 		return g;
 	}
@@ -115,7 +125,7 @@ public class CraftLabTest
 		for (AiCraft.Target x : t)
 		{
 			final String slot = AiData.getGear(x.item()).slot();
-			if (!slot.equals("weapon") && !slot.equals("shield") && !set.contains(x.item()))
+			if (!slot.equals("weapon") && !slot.equals("shield") && !jewel(slot) && !set.contains(x.item()))
 			{
 				System.out.println("     not of the set: " + x.name());
 				return false;
@@ -295,17 +305,21 @@ public class CraftLabTest
 			}
 			System.out.println("     per level " + perLevel);
 			check(perLevel.keySet().equals(Set.of(51, 60, 69, 75)), "levels 51 / 60 / 69 / 75");
-			System.out.println("T13 arrows free in the GM shop (Silver / Mithril only in Dion / Goddard, Shining nowhere)");
+			System.out.println("T13 arrows in the GM shop (Silver / Mithril only in Dion / Goddard, Shining nowhere) - Core 05.12: paid, the reference price");
 			final AiBrain.Profile ap = profile("ARCHER");
 			final Map<Integer, Integer> archBag = new HashMap<>(Map.of(1539, 1000, 5592, 200, 1465, 10000, 736, 4, 737, 5));
 			final AiBrain.Snapshot arch = new AiBrain.Snapshot(69, ap, 0, archBag, new HashMap<>(), wear(ap, 69, kit("ARCHER", B, true, false)), B, true, 0, 0, 0, false, 0, 0, 0, 0);
 			final String need = AiBrain.tripNeed(arch);
 			System.out.println("     tripNeed with 0 adena: " + need);
-			check((need != null) && need.contains("стрел"), "an archer with 0 arrows and 0 adena goes for arrows");
+			check(need == null, "an archer with 0 arrows and 0 adena does not go for arrows (nothing to pay with - Core 05.12)");
 			final AiBrain.TripPlan tp = AiBrain.planTrip(arch);
 			System.out.println("     plan: " + tp.supplies() + " - " + tp.reason());
-			check(tp.supplies().getOrDefault(1343, 0) >= (AiBrain.ARROW_STOCK / 2), "Silver Arrow x" + tp.supplies().getOrDefault(1343, 0) + " planned without money");
-			check(AiBrain.isGmFree(1343) && AiBrain.isGmFree(1344) && AiBrain.isGmFree(1345), "Silver / Mithril / Shining arrows are GM-shop free");
+			check(tp.supplies().getOrDefault(1343, 0) == 0, "no Silver Arrows planned without money (Core 05.12: nothing is free)");
+			final AiBrain.Snapshot archRich = new AiBrain.Snapshot(69, ap, 2_000_000, archBag, new HashMap<>(), wear(ap, 69, kit("ARCHER", B, true, false)), B, true, 0, 0, 0, false, 0, 0, 0, 0);
+			final String needRich = AiBrain.tripNeed(archRich);
+			System.out.println("     tripNeed with 2 000 000 adena: " + needRich);
+			check((needRich != null) && needRich.contains("Silver Arrow"), "with money it goes for its arrows");
+			check(AiBrain.isGmShopItem(1343) && AiBrain.isGmShopItem(1344) && AiBrain.isGmShopItem(1345) && (AiBrain.gmBotPrice(1343) == 7) && (AiBrain.gmBotPrice(1345) == 10), "Silver / Mithril / Shining arrows - GM shop, reference price");
 			System.out.println("T14 behind the level (26.11c): Lv76 in C, no B piece -> A at once (armor and weapon), never S");
 			String normal = null;
 			String bpath = null;

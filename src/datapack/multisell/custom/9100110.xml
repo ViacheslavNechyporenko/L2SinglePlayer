@@ -5,19 +5,19 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="9950" />
+		<ingredient id="57" count="19900" />
 		<production id="32" count="1" /> <!-- Piece Bone Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="15350" />
+		<ingredient id="57" count="30700" />
 		<production id="34" count="1" /> <!-- Bronze Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="15900" />
+		<ingredient id="57" count="31800" />
 		<production id="25" count="1" /> <!-- Piece Bone Breastplate -->
 	</item>
 	<item>
-		<ingredient id="57" count="24600" />
+		<ingredient id="57" count="49200" />
 		<production id="26" count="1" /> <!-- Bronze Breastplate -->
 	</item>
 </list>

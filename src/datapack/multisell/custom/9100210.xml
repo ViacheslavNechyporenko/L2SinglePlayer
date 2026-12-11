@@ -5,67 +5,67 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="26100" />
+		<ingredient id="57" count="52200" />
 		<production id="376" count="1" /> <!-- Iron Plate Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="41650" />
+		<ingredient id="57" count="83300" />
 		<production id="377" count="1" /> <!-- Scale Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="41750" />
+		<ingredient id="57" count="83500" />
 		<production id="347" count="1" /> <!-- Ring Mail Breastplate -->
 	</item>
 	<item>
-		<ingredient id="57" count="63500" />
+		<ingredient id="57" count="127000" />
 		<production id="59" count="1" /> <!-- Mithril Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="63500" />
+		<ingredient id="57" count="127000" />
 		<production id="378" count="1" /> <!-- Compound Scale Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="63500" />
+		<ingredient id="57" count="127000" />
 		<production id="379" count="1" /> <!-- Dwarven Scale Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="66500" />
+		<ingredient id="57" count="133000" />
 		<production id="348" count="1" /> <!-- Scale Mail -->
 	</item>
 	<item>
-		<ingredient id="57" count="91500" />
+		<ingredient id="57" count="183000" />
 		<production id="58" count="1" /> <!-- Mithril Breastplate -->
 	</item>
 	<item>
-		<ingredient id="57" count="91500" />
+		<ingredient id="57" count="183000" />
 		<production id="349" count="1" /> <!-- Compound Scale Mail -->
 	</item>
 	<item>
-		<ingredient id="57" count="91500" />
+		<ingredient id="57" count="183000" />
 		<production id="350" count="1" /> <!-- Dwarven Scale Mail -->
 	</item>
 	<item>
-		<ingredient id="57" count="93500" />
+		<ingredient id="57" count="187000" />
 		<production id="2377" count="1" /> <!-- Mithril Scale Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="93500" />
+		<ingredient id="57" count="187000" />
 		<production id="2378" count="1" /> <!-- Brigandine Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="101500" />
+		<ingredient id="57" count="203000" />
 		<production id="351" count="1" /> <!-- Blast Plate -->
 	</item>
 	<item>
-		<ingredient id="57" count="122000" />
+		<ingredient id="57" count="244000" />
 		<production id="380" count="1" /> <!-- Plate Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="149500" />
+		<ingredient id="57" count="299000" />
 		<production id="352" count="1" /> <!-- Brigandine Tunic -->
 	</item>
 	<item>
-		<ingredient id="57" count="195500" />
+		<ingredient id="57" count="391000" />
 		<production id="353" count="1" /> <!-- Half Plate Armor -->
 	</item>
 </list>

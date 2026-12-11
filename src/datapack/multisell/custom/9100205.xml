@@ -5,47 +5,47 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="220" count="1" /> <!-- Crafted Dagger -->
 	</item>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="221" count="1" /> <!-- Assassin Knife -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="222" count="1" /> <!-- Poniard Dagger -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="223" count="1" /> <!-- Kukuri -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="238" count="1" /> <!-- Dagger of Mana -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="239" count="1" /> <!-- Mystic Knife -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="240" count="1" /> <!-- Conjurer's Knife -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="241" count="1" /> <!-- Shilen Knife -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="224" count="1" /> <!-- Maingauche -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="1660" count="1" /> <!-- Cursed Maingauche -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="225" count="1" /> <!-- Mithril Dagger -->
 	</item>
 </list>

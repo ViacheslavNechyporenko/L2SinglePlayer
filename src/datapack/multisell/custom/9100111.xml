@@ -5,55 +5,55 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="46" />
+		<ingredient id="57" count="92" />
 		<production id="28" count="1" /> <!-- Pants -->
 	</item>
 	<item>
-		<ingredient id="57" count="73" />
+		<ingredient id="57" count="147" />
 		<production id="21" count="1" /> <!-- Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="760" />
+		<ingredient id="57" count="1520" />
 		<production id="29" count="1" /> <!-- Leather Pants -->
 	</item>
 	<item>
-		<ingredient id="57" count="1215" />
+		<ingredient id="57" count="2430" />
 		<production id="22" count="1" /> <!-- Leather Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="2485" />
+		<ingredient id="57" count="4970" />
 		<production id="30" count="1" /> <!-- Hard Leather Pants -->
 	</item>
 	<item>
-		<ingredient id="57" count="2485" />
+		<ingredient id="57" count="4970" />
 		<production id="2386" count="1" /> <!-- Wooden Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="3980" />
+		<ingredient id="57" count="7960" />
 		<production id="23" count="1" /> <!-- Wooden Breastplate -->
 	</item>
 	<item>
-		<ingredient id="57" count="6350" />
+		<ingredient id="57" count="12700" />
 		<production id="31" count="1" /> <!-- Bone Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="6350" />
+		<ingredient id="57" count="12700" />
 		<production id="412" count="1" /> <!-- Cotton Pants -->
 	</item>
 	<item>
-		<ingredient id="57" count="10150" />
+		<ingredient id="57" count="20300" />
 		<production id="24" count="1" /> <!-- Bone Breastplate -->
 	</item>
 	<item>
-		<ingredient id="57" count="10150" />
+		<ingredient id="57" count="20300" />
 		<production id="390" count="1" /> <!-- Cotton Shirt -->
 	</item>
 	<item>
-		<ingredient id="57" count="11500" />
+		<ingredient id="57" count="23000" />
 		<production id="33" count="1" /> <!-- Hard Leather Gaiters -->
 	</item>
 	<item>
-		<ingredient id="57" count="18450" />
+		<ingredient id="57" count="36900" />
 		<production id="27" count="1" /> <!-- Hard Leather Shirt -->
 	</item>
 </list>

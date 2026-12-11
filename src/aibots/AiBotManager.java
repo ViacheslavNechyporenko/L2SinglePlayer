@@ -110,6 +110,7 @@ public class AiBotManager
 
 		AiDebugLog.init();
 		AiData.loadKb();
+		plugAutoPlayTarget(); // Core 04.12c: the socket of core hook H17 - the bots' choice of the autoplay's new target.
 		// Core 19.11 (user 19.11: "the healer killed in focus lies and waits for the allies' resurrection"): an offline-play player (a bot) is
 		// no longer logged out 10 s after death (Custom\OfflinePlay.ini OfflinePlayLogoutOnDeath - set here at run time, the ini stays).
 		org.l2jmobius.gameserver.config.custom.OfflinePlayConfig.OFFLINE_PLAY_LOGOUT_ON_DEATH = false;
@@ -118,6 +119,8 @@ public class AiBotManager
 		AiPanel.installBoard(); // Core 07.11: the GM panel is the GM's Alt+B Home page.
 		AiBazaar.init(); // Core 15.11e: the Market (lots, history, login messages).
 		AiLearned.load(); // R4-fix: learned routes and dead-end reports.
+		AiDisputed.load(); // Core 07.12 (user quiz 07.12): traps and dead ends noted in a sick world (route_disputed.json).
+		AiWorldHealth.start(() -> (int) _bots.values().stream().filter(AiBot::isSpawned).count(), AiBotManager::coreStopping); // Core 07.12: deadlock / frozen bots / shutdown detector (own daemon thread).
 		AiMap.start(AiLife.mapPort()); // U4: the route map editor at http://127.0.0.1:<MapPort>/ (life.ini; 0 = off).
 		AiClan.init(); // Core 18.11c: clans, wars, alliances, raids, halls, sieges (clans.json).
 		AiFestival.init(); // Core 19.11b: the Festival of Darkness teams of the bots (the coordinator, every minute).
@@ -201,6 +204,7 @@ public class AiBotManager
 				}
 				if (isBot(victim))
 				{
+					AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
 					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
 					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
@@ -230,6 +234,7 @@ public class AiBotManager
 			return;
 		}
 		AiRival.onPlayerKilled(target.asPlayer()); // Core 17.11c: a side of a fight over a place may have fallen (to anyone).
+		AiPkDrop.onPlayerDeath(target.asPlayer(), event.getAttacker()); // Core 03.12: what fell out of him (a bot or a live player).
 		final AiBot bot = _bots.get(target.getName().toLowerCase());
 		if ((bot != null) && (bot.getPlayer() == target))
 		{
@@ -376,6 +381,69 @@ public class AiBotManager
 	 * {@code retired.txt} and are not given again.
 	 * @return lines for the GM
 	 */
+	/**
+	 * Core 03.12 (user quiz 03.12: "the siege Warsmiths only on the test sieges, and remove the old ones"): one bot leaves for good - out of its
+	 * clan (AiClanCore.remove), out of the world and of active.txt, the character deleted (the core's own deletion), its Market lots
+	 * forgotten, its memory to {@code data/aibots/archive/<time>/memory}. Only a bot of this manager ({@code aibot_} account).
+	 * @return what happened (for the log / the GM)
+	 */
+	public synchronized String deleteBot(String name, String why)
+	{
+		final AiBot bot = _bots.get(name.toLowerCase());
+		if (bot == null)
+		{
+			return name + ": not a bot of this server - kept";
+		}
+		final Player p = bot.getPlayer();
+		final int objectId = p != null ? p.getObjectId() : org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().getIdByName(name);
+		for (org.l2jmobius.gameserver.entity.clan.Clan clan : org.l2jmobius.gameserver.data.sql.ClanTable.getInstance().getClans())
+		{
+			if ((clan.getClanMember(name) != null) && (clan.getClanMember(name).getObjectId() == clan.getLeaderId()))
+			{
+				return name + ": the leader of the clan " + clan.getName() + " - kept";
+			}
+		}
+		for (org.l2jmobius.gameserver.entity.clan.Clan clan : org.l2jmobius.gameserver.data.sql.ClanTable.getInstance().getClans())
+		{
+			if (clan.getClanMember(name) != null)
+			{
+				AiClanCore.remove(clan, name, false);
+			}
+		}
+		if (bot.isSpawned())
+		{
+			bot.despawn();
+		}
+		_bots.remove(name.toLowerCase());
+		saveActiveList();
+		if (objectId > 0)
+		{
+			final Player still = World.getPlayer(objectId);
+			if (still != null)
+			{
+				org.l2jmobius.gameserver.network.Disconnection.of(still).storeAndDelete();
+			}
+			org.l2jmobius.gameserver.network.GameClient.deleteCharByObjId(objectId);
+			AiBazaar.forget(java.util.Set.of(objectId), List.of(name));
+		}
+		try
+		{
+			final Path f = AiPersona.DIR.resolve(name.toLowerCase() + ".json");
+			if (Files.exists(f))
+			{
+				final Path archive = Path.of("data", "aibots", "archive", java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")), "memory");
+				Files.createDirectories(archive);
+				Files.move(f, archive.resolve(f.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+		}
+		catch (Exception e)
+		{
+			LOGGER.warning("AiBotManager: " + name + " - the memory file was not archived: " + e.getMessage());
+		}
+		LOGGER.info("AiBotManager: " + name + " deleted (" + why + ").");
+		return name + " deleted (" + why + ")";
+	}
+
 	public synchronized List<String> wipe()
 	{
 		final List<String> out = new ArrayList<>();
@@ -559,6 +627,116 @@ public class AiBotManager
 		return AiCraftLab.questItemBonus(player);
 	}
 
+	/**
+	 * Core 04.12c (user quiz 05.12; colleague 04.12: the first H17 named this class, so after building dev and switching to main / stage -
+	 * a module without the method - the core did not compile): core hook H17 is a socket - the field {@code AutoPlayTaskManager.AIBOTS_TARGET}
+	 * (H17a) the autoplay calls when it is set (H17b). The module plugs {@link #autoPlayTarget} into it here, by reflection: a core without the
+	 * hook (setup 09 not run yet) still runs - the bots then keep the core's choice.
+	 * @return {@code true} if plugged in
+	 */
+	static boolean plugAutoPlayTarget()
+	{
+		try
+		{
+			final java.util.function.BiFunction<Player, Creature, Creature> target = AiBotManager::autoPlayTarget;
+			org.l2jmobius.gameserver.taskmanagers.AutoPlayTaskManager.class.getField("AIBOTS_TARGET").set(null, target);
+			LOGGER.info("AiBotManager: the autoplay target socket (core hook H17) is plugged in - a bot fights the monsters on it, its pet and its party first.");
+			return true;
+		}
+		catch (NoSuchFieldException e)
+		{
+			LOGGER.warning("AiBotManager: the core has no hook H17 (AutoPlayTaskManager.AIBOTS_TARGET) - run setup 09; until then the autoplay of the bots takes the nearest monster.");
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBotManager: the autoplay target socket (core hook H17) could not be plugged in", e);
+		}
+		return false;
+	}
+
+	/** Core 07.12: Shutdown._shutdownMode and its GM_SHUTDOWN / GM_RESTART values, read once ({@link #coreStopping}). */
+	private static volatile java.lang.reflect.Field _shutdownMode;
+	private static volatile int[] _stopModes;
+	private static volatile boolean _shutdownLooked;
+
+	/**
+	 * Core 07.12 (review of 07.12): the core counts down to a shutdown or a restart (GM, scheduled, RestartOnDeadlock - Shutdown.run():
+	 * the countdown, then disconnectAllCharacters, and only then System.exit and the JVM shutdown hooks). Reads the private
+	 * {@code Shutdown._shutdownMode} by reflection; ABORT (a cancelled countdown) is {@code false} again. No such field - one warning,
+	 * always {@code false}.
+	 */
+	static boolean coreStopping()
+	{
+		if (!_shutdownLooked)
+		{
+			synchronized (AiBotManager.class)
+			{
+				if (!_shutdownLooked)
+				{
+					try
+					{
+						final Class<?> c = org.l2jmobius.gameserver.Shutdown.class;
+						final java.lang.reflect.Field gmShutdown = c.getDeclaredField("GM_SHUTDOWN");
+						final java.lang.reflect.Field gmRestart = c.getDeclaredField("GM_RESTART");
+						final java.lang.reflect.Field mode = c.getDeclaredField("_shutdownMode");
+						gmShutdown.setAccessible(true);
+						gmRestart.setAccessible(true);
+						mode.setAccessible(true);
+						_stopModes = new int[]
+						{
+							gmShutdown.getInt(null),
+							gmRestart.getInt(null)
+						};
+						_shutdownMode = mode;
+					}
+					catch (Exception e)
+					{
+						LOGGER.warning("AiBotManager: cannot read Shutdown._shutdownMode / GM_SHUTDOWN / GM_RESTART (" + e + ") - a shutdown countdown is seen only by the JVM shutdown hook.");
+					}
+					_shutdownLooked = true;
+				}
+			}
+		}
+		final java.lang.reflect.Field mode = _shutdownMode;
+		final int[] stop = _stopModes;
+		if ((mode == null) || (stop == null))
+		{
+			return false;
+		}
+		try
+		{
+			final int now = mode.getInt(null);
+			return (now == stop[0]) || (now == stop[1]);
+		}
+		catch (Exception e)
+		{
+			return false;
+		}
+	}
+
+	/**
+	 * Core 04.12b, through the socket of core hook H17 ({@link #plugAutoPlayTarget}; AutoPlayTaskManager, the autoplay's new target): a bot
+	 * takes a monster that fights it, its pet or a party mate first (AiHunt.autoPlayTarget; user 04.12, quiz 04.12b); everyone else keeps the
+	 * core's choice.
+	 */
+	public static Creature autoPlayTarget(Player player, Creature picked)
+	{
+		final AiBot bot = (player == null) ? null : getInstance().getBot(player.getName());
+		if ((bot == null) || (bot.getPlayer() != player))
+		{
+			return picked;
+		}
+		try
+		{
+			return bot.getHunt().autoPlayTarget(player, picked);
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBotManager: the autoplay target of " + player.getName() + " failed", e);
+			return picked;
+		}
+	}
+
 	public boolean isBot(Player player)
 	{
 		if (player == null)
@@ -613,6 +791,17 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Ты меня только что бил — какая пати?" : "Сначала бьёшь, потом в пати зовёшь? Нет.");
 				return;
 			}
+			if (!buffDeal && (bot != null) && AiChronicle.feud(target, requestor) && (Rnd.nextDouble() < AiChronicle.FEUD_REFUSAL))
+			{
+				// Core 03.12 (user quiz 03.12): elves and dark elves - a refusal for the race ~1 time in 6, the rest is in words.
+				if (AiDebugLog.on(target.getName()))
+				{
+					AiDebugLog.log(target.getName(), "PARTY", "declined " + requestor.getName() + ": the old feud of the races (1 in 6)");
+				}
+				AiSocial.declinePartyInvite(requestor);
+				AiSocial.whisper(target, requestor, AiChronicle.feudRefusal(target));
+				return;
+			}
 			// Core 17.11 (user quiz: "not always, but most of the time"): raid / siege / event / own fight - no; else by character, ~85%.
 			if (!buffDeal && !target.isInParty() && (bot != null) && (bot.getCombat().isGroupBusy() || (Rnd.nextDouble() > Math.min(0.95, 0.7 + (AiBuffs.socialOf(bot) * 0.3)))))
 			{
@@ -646,6 +835,11 @@ public class AiBotManager
 			else if (bot != null)
 			{
 				LOGGER.info("AiBotManager: " + target.getName() + " joined the party of " + requestor.getName() + ".");
+				final String grumble = target.isInParty() ? AiChronicle.feudInParty(target, target.getParty().getMembers()) : null;
+				if (grumble != null)
+				{
+					AiSocial.say(target, ChatType.PARTY, grumble);
+				}
 				askPartyForHelp(bot, requestor);
 			}
 		}, 1500 + Rnd.get(2500)); // A human needs a moment to click "accept".
@@ -2170,7 +2364,7 @@ public class AiBotManager
 				case "list":
 				{
 					final List<AiBot> bots = getBots();
-					gm.sendMessage("AI bots: " + bots.size() + "; LLM: " + _llm.laneText() + "; learned routes " + AiLearned.routeCount() + ", dead ends " + AiLearned.problemCount());
+					gm.sendMessage("AI bots: " + bots.size() + "; LLM: " + _llm.laneText() + "; learned routes " + AiLearned.routeCount() + ", dead ends " + AiLearned.problemCount() + ", disputed " + AiDisputed.count() + (AiWorldHealth.sick() ? " (world sick: " + AiWorldHealth.why() + ")" : ""));
 					for (AiBot bot : bots)
 					{
 						gm.sendMessage(bot.describe());
@@ -2287,8 +2481,9 @@ public class AiBotManager
 				}
 				case "smiths":
 				{
-					// Core 27.11 (user quiz 27.11): //aibot smiths - a Warsmith 76 for every bot clan without one, now.
-					gm.sendMessage(AiSocial.transliterate(AiSiegeSmith.run(gm)));
+					// Core 27.11 (user quiz 27.11): //aibot smiths. Core 03.12 (user quiz 03.12): Warsmiths only for a test siege (its page, button
+					// Warsmiths) - this command deletes the old permanent ones and a test's leftovers.
+					gm.sendMessage(AiSocial.transliterate(AiSiegeSmith.cleanup()));
 					return true;
 				}
 				case "craftlab":
@@ -2493,8 +2688,9 @@ public class AiBotManager
 					if ("reload".equalsIgnoreCase(arg))
 					{
 						AiLearned.load();
+						AiDisputed.load(); // Core 07.12 (user quiz 07.12).
 					}
-					gm.sendMessage("Learned routes: " + AiLearned.routeCount() + ", dead ends: " + AiLearned.problemCount() + " (data\\aibots\\route_problems.json)");
+					gm.sendMessage("Learned routes: " + AiLearned.routeCount() + ", dead ends: " + AiLearned.problemCount() + " (data\\aibots\\route_problems.json), disputed: " + AiDisputed.count() + " (route_disputed.json)");
 					for (String line : AiLearned.describeRoutes(10))
 					{
 						gm.sendMessage("  " + line);

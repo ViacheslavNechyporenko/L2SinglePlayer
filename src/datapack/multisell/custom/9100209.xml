@@ -5,55 +5,55 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="101" count="1" /> <!-- Scroll of Wisdom -->
 	</item>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="312" count="1" /> <!-- Branch of Life -->
 	</item>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="313" count="1" /> <!-- Temptation of Abyss -->
 	</item>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="314" count="1" /> <!-- Proof of Revenge -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="315" count="1" /> <!-- Divine Tome -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="316" count="1" /> <!-- Sage's Blood -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="317" count="1" /> <!-- Tome of Blood -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="318" count="1" /> <!-- Crucifix of Blood -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="319" count="1" /> <!-- Eye of Infinity -->
 	</item>
 	<item>
-		<ingredient id="57" count="760000" />
+		<ingredient id="57" count="1520000" />
 		<production id="320" count="1" /> <!-- Blue Crystal Skull -->
 	</item>
 	<item>
-		<ingredient id="57" count="760000" />
+		<ingredient id="57" count="1520000" />
 		<production id="321" count="1" /> <!-- Demon Fangs -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="322" count="1" /> <!-- Vajra Wands -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="323" count="1" /> <!-- Ancient Reagent -->
 	</item>
 </list>

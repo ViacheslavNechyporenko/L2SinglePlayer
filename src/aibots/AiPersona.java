@@ -933,7 +933,7 @@ final class AiPersona
 		final String raceText = AiChronicle.raceText(_race);
 		if (!raceText.isEmpty())
 		{
-			sb.append("Твой народ: ").append(AiChronicle.cut(raceText, 520)).append('\n');
+			sb.append("Твой народ: ").append(AiChronicle.cut(raceText, 520)).append(AiChronicle.FEUD_RULE).append('\n'); // Core 03.12
 		}
 		sb.append("Характер: ").append(traitsText()).append(". Мат: ").append(swearingText()).append('.');
 		if (!_speech.isBlank())

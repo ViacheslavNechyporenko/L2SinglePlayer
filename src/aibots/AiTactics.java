@@ -357,6 +357,12 @@ final class AiTactics
 	/** Core 19.11c: magic level this far below the bot's level - the skill is obsolete (a spell misses 51 % at 15, 37 % at 14). */
 	static final int OBSOLETE_GAP = 14;
 
+	/** Core 03.12: {@code s} is as strong as the strongest single target damage skill of its kind the bot knows. */
+	static boolean bestOfKind(Player me, Skill s)
+	{
+		return s.isDamage() && (s.getPower() > 0) && (s.getPower() >= bestPower(me, magicKind(s)));
+	}
+
 	/** User 18-19.11: an obsolete damage skill (the "never" list, or far weaker than the best of its kind at the bot's levels). */
 	static boolean weak(Player me, Profile pr, Skill s)
 	{
@@ -366,7 +372,9 @@ final class AiTactics
 		}
 		// Core 19.11c (user 19.11: "нубские скиллы, которые никогда не пройдут"): the skill's magic level is far below the bot's - a spell
 		// misses a target of the bot's level 1.3^gap % of its casts, a debuff loses 2 points of chance a level (Formulas, checked 19.11).
-		if ((s.getMagicLevel() > 0) && ((me.getLevel() - s.getMagicLevel()) >= OBSOLETE_GAP) && ((s.isMagic() && s.isDamage()) || (s.isDebuff() && AiTacticsOdds.rolls(s))))
+		// Core 03.12 (user quiz 03.12: "a mage without the 2nd profession hits with the hands"): the best damage skill of its kind the bot knows
+		// is never obsolete - an old nuke beats the staff (the class quests or the fee bring the new ones; AiHunt hunts lower meanwhile).
+		if ((s.getMagicLevel() > 0) && ((me.getLevel() - s.getMagicLevel()) >= OBSOLETE_GAP) && ((s.isMagic() && s.isDamage() && !bestOfKind(me, s)) || (s.isDebuff() && AiTacticsOdds.rolls(s))))
 		{
 			return true;
 		}

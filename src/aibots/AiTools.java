@@ -279,9 +279,15 @@ final class AiTools
 				{
 					return new Checked(null, "talk_npc без target: напиши имя NPC");
 				}
-				if (AiKb.findNpcs(tgt, 1).isEmpty())
+				final List<AiKb.Npc> npcs = AiKb.findNpcs(tgt, 1);
+				if (npcs.isEmpty())
 				{
 					return new Checked(null, "NPC «" + tgt + "» не найден в базе - уточни имя через kb");
+				}
+				if (AiSignsRules.riftNpc(npcs.get(0).id()))
+				{
+					// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.
+					return new Checked(null, "к " + npcs.get(0).name() + " не пойду: это NPC Разлома между мирами, а туда боты пока не ходят (временно) - выбери другое дело");
 				}
 				return new Checked(new AiGoals.Step(action, player, 0, 0, tgt, null), null);
 			}

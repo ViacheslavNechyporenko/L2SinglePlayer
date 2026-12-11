@@ -5,55 +5,55 @@
 		<npc>50100</npc>
 	</npcs>
 	<item>
-		<ingredient id="57" count="204500" />
+		<ingredient id="57" count="409000" />
 		<production id="123" count="1" /> <!-- Saber -->
 	</item>
 	<item>
-		<ingredient id="57" count="204750" />
+		<ingredient id="57" count="409500" />
 		<production id="7885" count="1" /> <!-- Priest Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="69" count="1" /> <!-- Bastard Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="125" count="1" /> <!-- Spinebone Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="322000" />
+		<ingredient id="57" count="644000" />
 		<production id="126" count="1" /> <!-- Artisan's Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="358000" />
+		<ingredient id="57" count="716000" />
 		<production id="83" count="1" /> <!-- Sword of Magic -->
 	</item>
 	<item>
-		<ingredient id="57" count="358000" />
+		<ingredient id="57" count="716000" />
 		<production id="143" count="1" /> <!-- Sword of Mystic -->
 	</item>
 	<item>
-		<ingredient id="57" count="358000" />
+		<ingredient id="57" count="716000" />
 		<production id="144" count="1" /> <!-- Sword of Occult -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="127" count="1" /> <!-- Crimson Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="483500" />
+		<ingredient id="57" count="967000" />
 		<production id="130" count="1" /> <!-- Elven Sword -->
 	</item>
 	<item>
-		<ingredient id="57" count="698100" />
+		<ingredient id="57" count="1396200" />
 		<production id="7886" count="1" /> <!-- Sword of Magic Fog -->
 	</item>
 	<item>
-		<ingredient id="57" count="700000" />
+		<ingredient id="57" count="1400000" />
 		<production id="129" count="1" /> <!-- Sword of Revolution -->
 	</item>
 	<item>
-		<ingredient id="57" count="900000" />
+		<ingredient id="57" count="1800000" />
 		<production id="2499" count="1" /> <!-- Elven Long Sword -->
 	</item>
 </list>

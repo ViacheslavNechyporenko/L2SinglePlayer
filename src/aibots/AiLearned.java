@@ -27,7 +27,12 @@ import java.util.logging.Logger;
  * a learned route to it lifts the ban.</li>
  * <li><b>Dead ends</b> {@code data\aibots\route_problems.json}: a goal not reached in {@value #PROBLEM_MINUTES} min - bot, target,
  * start, the walked path and where it stood still - for the user (route editor, U4) or to lead the bot himself.</li>
+ * <li><b>Traps</b> (N1, in learned_routes.json): places a bot could not walk out of; the road edges over them are avoided.</li>
  * </ul>
+ * Core 07.12 (user quiz 07.12): a trap or a dead end noted while the world is sick ({@link AiWorldHealth#sick}: a deadlock, many bots
+ * frozen at once, the shutdown) is <b>disputed</b> - it goes to {@link AiDisputed} (route_disputed.json), the bots do not use it; the user
+ * confirms it in the map editor ({@link #confirmTrap}, {@link #confirmProblem}) or deletes it. A real trap can be deleted there too
+ * ({@link #removeTrap}). In a healthy world the records are real at once.
  */
 final class AiLearned
 {
@@ -36,8 +41,10 @@ final class AiLearned
 	private static final Path PROBLEMS_FILE = Path.of("data", "aibots", "route_problems.json");
 	static final int BAN_HOURS = 3;
 	static final int PROBLEM_MINUTES = 10;
-	/** A route counts as leading to a goal when it ends this close to it. */
-	private static final int END_NEAR = 350;
+	/** A route counts as leading to a goal (and a dead end as being at a goal) when it ends this close to it. */
+	static final int END_NEAR = 350;
+	/** A trap counts as the same place within {@value AiRoutes#TRAP_RADIUS} and this height difference. */
+	static final int TRAP_DZ = 400;
 	/** The bot joins a route at a point this close to it (farther = the route does not help from here). */
 	private static final int JOIN_NEAR = 3000;
 	/** Trail points are kept this far apart. */
@@ -153,7 +160,7 @@ final class AiLearned
 			boolean known = false;
 			for (int[] t : TRAPS)
 			{
-				known |= (Math.hypot(t[0] - seed[0], t[1] - seed[1]) <= AiRoutes.TRAP_RADIUS) && (Math.abs(t[2] - seed[2]) <= 400);
+				known |= (Math.hypot(t[0] - seed[0], t[1] - seed[1]) <= AiRoutes.TRAP_RADIUS) && (Math.abs(t[2] - seed[2]) <= TRAP_DZ);
 			}
 			if (!known)
 			{
@@ -215,25 +222,61 @@ final class AiLearned
 
 	/**
 	 * N1: a bot stood at (x, y, z) unable to walk out (AiBot watchdog). Saved once per place ({@value AiRoutes#TRAP_RADIUS}); the
-	 * road edges over it are avoided by every bot.
-	 * @return {@code true} if it is a new trap
+	 * road edges over it are avoided by every bot. Core 07.12: in a sick world it is disputed (AiDisputed) and not used.
+	 * @return {@code true} if it is a new real trap
 	 */
 	static boolean addTrap(int x, int y, int z, String bot)
 	{
 		ensureLoaded();
+		if (hasTrap(x, y, z))
+		{
+			return false;
+		}
+		if (AiWorldHealth.sick())
+		{
+			AiDisputed.trap(x, y, z, bot, AiWorldHealth.why()); // Core 07.12 (user quiz 07.12): not used until the user confirms it.
+			return false;
+		}
+		return storeTrap(x, y, z, (int) (System.currentTimeMillis() / 1000), bot + " could not walk out");
+	}
+
+	/**
+	 * Core 07.12 (user quiz 07.12): a disputed trap confirmed in the map editor becomes real, the usual way.
+	 * @param time when it was noted, unix seconds
+	 * @return {@code false} if a real trap is already there
+	 */
+	static synchronized boolean confirmTrap(int x, int y, int z, int time, String bot)
+	{
+		ensureLoaded();
+		if (hasTrap(x, y, z))
+		{
+			return false;
+		}
+		return storeTrap(x, y, z, time, "confirmed in the map editor, noted by " + bot);
+	}
+
+	/** @return {@code true} if a real trap is within {@value AiRoutes#TRAP_RADIUS} and {@value #TRAP_DZ} in height */
+	static boolean hasTrap(int x, int y, int z)
+	{
+		ensureLoaded();
 		for (int[] t : TRAPS)
 		{
-			if ((Math.hypot(t[0] - x, t[1] - y) <= AiRoutes.TRAP_RADIUS) && (Math.abs(t[2] - z) <= 400))
+			if ((Math.hypot(t[0] - x, t[1] - y) <= AiRoutes.TRAP_RADIUS) && (Math.abs(t[2] - z) <= TRAP_DZ))
 			{
-				return false;
+				return true;
 			}
 		}
+		return false;
+	}
+
+	private static boolean storeTrap(int x, int y, int z, int time, String how)
+	{
 		TRAPS.add(new int[]
 		{
 			x,
 			y,
 			z,
-			(int) (System.currentTimeMillis() / 1000)
+			time
 		});
 		while (TRAPS.size() > MAX_TRAPS)
 		{
@@ -241,7 +284,33 @@ final class AiLearned
 		}
 		saveRoutes();
 		final int edges = AiRoutes.trapAdded(x, y, z);
-		LOGGER.info("AiLearned: TRAP at " + x + "," + y + "," + z + " (" + bot + " could not walk out) - " + edges + " road edge(s) over it avoided from now on.");
+		LOGGER.info("AiLearned: TRAP at " + x + "," + y + "," + z + " (" + how + ") - " + edges + " road edge(s) over it avoided from now on.");
+		return true;
+	}
+
+	/**
+	 * Core 07.12 (user quiz 07.12): the user deleted a real trap in the map editor (the trap at exactly this point). The caller builds the
+	 * road graph again (AiData.reloadRoutes) so the edges over it are no longer avoided. A seed trap comes back at the next load.
+	 * @return {@code true} if one was removed
+	 */
+	static synchronized boolean removeTrap(int x, int y, int z)
+	{
+		ensureLoaded();
+		int[] found = null;
+		for (int[] t : TRAPS)
+		{
+			if ((t[0] == x) && (t[1] == y) && (t[2] == z))
+			{
+				found = t;
+				break;
+			}
+		}
+		if ((found == null) || !TRAPS.remove(found))
+		{
+			return false;
+		}
+		saveRoutes();
+		LOGGER.info("AiLearned: trap at " + x + "," + y + "," + z + " deleted in the map editor.");
 		return true;
 	}
 
@@ -597,16 +666,58 @@ final class AiLearned
 			stuck.add(List.of((double) p[0], (double) p[1], (double) p[2]));
 		}
 		m.put("stuck", stuck);
+		if (AiWorldHealth.sick())
+		{
+			// Core 07.12 (user quiz 07.12): noted in a sick world - disputed, not used until the user confirms it.
+			final String why = AiWorldHealth.why();
+			AiDisputed.problem(m, why);
+			LOGGER.info("AiLearned: dead end (disputed: " + why + ") - " + bot + " could not reach " + target + " at " + tx + "," + ty + "," + tz + " in " + (ms / 60_000) + " min (route_disputed.json).");
+			return;
+		}
 		PROBLEMS.add(m);
 		while (PROBLEMS.size() > MAX_PROBLEMS)
 		{
 			PROBLEMS.remove(0);
 		}
+		saveProblems();
+		LOGGER.info("AiLearned: dead end - " + bot + " could not reach " + target + " at " + tx + "," + ty + "," + tz + " in " + (ms / 60_000) + " min (route_problems.json).");
+	}
+
+	/**
+	 * Core 07.12 (user quiz 07.12): a disputed dead end confirmed in the map editor becomes a real record (without id, why, n, last).
+	 * @return {@code false} if the same record (time, bot, target point) is already real
+	 */
+	static synchronized boolean confirmProblem(Map<String, Object> disputed)
+	{
+		ensureLoaded();
+		final Map<String, Object> m = new LinkedHashMap<>(disputed);
+		m.remove("id");
+		m.remove("why");
+		m.remove("n");
+		m.remove("last");
+		for (Map<String, Object> p : PROBLEMS)
+		{
+			if (String.valueOf(p.get("time")).equals(String.valueOf(m.get("time"))) && String.valueOf(p.get("bot")).equals(String.valueOf(m.get("bot"))) && (AiData.getInt(p, "x") == AiData.getInt(m, "x")) && (AiData.getInt(p, "y") == AiData.getInt(m, "y")))
+			{
+				return false;
+			}
+		}
+		PROBLEMS.add(m);
+		while (PROBLEMS.size() > MAX_PROBLEMS)
+		{
+			PROBLEMS.remove(0);
+		}
+		saveProblems();
+		LOGGER.info("AiLearned: dead end of " + m.get("bot") + " at " + AiData.getInt(m, "x") + "," + AiData.getInt(m, "y") + " confirmed in the map editor.");
+		return true;
+	}
+
+	private static void saveProblems()
+	{
 		final Map<String, Object> root = new LinkedHashMap<>();
 		root.put("comment", "Dead ends of the AI bots (R4-fix U3): a goal not reached in " + PROBLEM_MINUTES + " min. Fix the way in the route editor or lead the bot there yourself (\"иди за мной, покажу\" ... \"вот он\").");
 		root.put("problems", new ArrayList<Object>(PROBLEMS));
 		write(PROBLEMS_FILE, root);
-		LOGGER.info("AiLearned: dead end - " + bot + " could not reach " + target + " at " + tx + "," + ty + "," + tz + " in " + (ms / 60_000) + " min (route_problems.json).");
 	}
 
 	/** @return {@code true} if some bot reported a dead end at this point (a player walking there teaches the way) */
@@ -656,10 +767,7 @@ final class AiLearned
 		{
 			return false;
 		}
-		final Map<String, Object> root = new LinkedHashMap<>();
-		root.put("comment", "Dead ends of the AI bots (R4-fix U3): a goal not reached in " + PROBLEM_MINUTES + " min. Fix the way in the route editor or lead the bot there yourself (\"иди за мной, покажу\" ... \"вот он\").");
-		root.put("problems", new ArrayList<Object>(PROBLEMS));
-		write(PROBLEMS_FILE, root);
+		saveProblems();
 		LOGGER.info("AiLearned: dead end at " + x + "," + y + " (" + time + ") removed in the map editor.");
 		return true;
 	}

@@ -16,7 +16,7 @@ import java.util.Set;
 /**
  * Stage 2 brain (deterministic, cheap - runs every few seconds for every bot):
  * <ul>
- * <li>town trip: money for the road first (AiRoutes.travelReserve), then potions, SoE and shots for {@value #SUPPLY_HOURS} hours;</li>
+ * <li>town trip: money for the road first (AiRoutes.travelReserve), then the consumables by AiSupply (Core 05.12: hours of the bot's own use, paid), SoE;</li>
  * <li>profession choice: stable per bot (from its name), so the server gets a mix of all classes.</li>
  * </ul>
  * Later (stage 2+): utility scores with needs (consumables, adena, quests, party), learning from kill speed and deaths.
@@ -27,49 +27,26 @@ public final class AiBrain
 	 * Class Manager fees - defaults (server rule, also used by the Class Manager NPC script custom/LiveServer). Core 07.11b (user
 	 * 07.11): the 3rd profession is sold too; players and bots pay different prices; the fees in force come from life.ini
 	 * (ProfessionFee1..3 - players, BotProfessionFee1..3 - bots, {@link AiLife}), read by {@link #professionFee(int, boolean)}.
+	 * Core 05.12 (user quiz 05.12: no bot discounts): the bots pay the 1st and 2nd like the players; the 3rd - 50 000 000 (the players'
+	 * 1 000 000 000 means "by the Saga quests", which the bots cannot do yet - STATUS).
+	 * Core 07.12b (user quiz 07.12): the 2nd and the 3rd profession cost half for everyone - 250 000 and 500 000 000 for the players,
+	 * 250 000 and 25 000 000 for the bots (the same numbers as AiLife.DEFAULT_CONFIG and step 10).
 	 */
 	public static final int PROFESSION_FEE_1 = 50_000;
-	public static final int PROFESSION_FEE_2 = 500_000;
-	public static final int PROFESSION_FEE_3 = 1_000_000_000;
+	public static final int PROFESSION_FEE_2 = 250_000;
+	public static final int PROFESSION_FEE_3 = 500_000_000;
 	public static final int BOT_PROFESSION_FEE_1 = 50_000;
-	public static final int BOT_PROFESSION_FEE_2 = 100_000;
-	public static final int BOT_PROFESSION_FEE_3 = 5_000_000;
+	public static final int BOT_PROFESSION_FEE_2 = 250_000;
+	public static final int BOT_PROFESSION_FEE_3 = 25_000_000;
 	
 	/** Warehouse fee per deposited item (AiSocial.deposit, like SendWareHouseDepositList). */
 	private static final int WAREHOUSE_FEE = 30;
-	/** Percent of the free adena (after potions, SoE, the road and the fee reserve) a trip may spend on shots / arrows. */
-	private static final int SHOT_SHARE = 70;
-	/** Core 06.11: potions bought before the shots (the rest up to 20 after them). */
-	private static final int MIN_POTIONS = 6;
-	/** Shots / arrows are bought for this many hours of hunting (R1): no more 587 soulshots for a level-11 orc. */
-	private static final int SUPPLY_HOURS = 2;
-	/** Shots used per hour of hunting: a fighter fires one per hit, a mage one per cast. */
-	private static final int SOULSHOTS_PER_HOUR = 300;
-	private static final int SPIRITSHOTS_PER_HOUR = 150;
-	private static final int ARROWS_PER_HOUR = 400; // Core 26.11b: arrows are free (ARROW_STOCK) - kept for the record of the old plan.
 	/**
-	 * Core 15.11 (user 15.11: "soulshots and blessed spiritshots of every grade free for the bots in the GM shop, the player cannot buy
-	 * them there; the bots take at least 10 000 and go for more at about 300"): a bot tops its weapon-grade shots up to this...
+	 * Core 05.12 (user quiz 05.12): the consumables - shots, arrows, the pet's supplies, ore, Cursed Bone, Energy Stone, HP / CP potions -
+	 * are planned by {@link AiSupply} (hours of the bot's own measured use, all paid at the reference price). Gone: the free GM shop
+	 * shots / arrows / potions / crystals of Core 15.11 - 26.11b and the ore at 1 adena of Core 15.11b (SHOT_STOCK 10 000, ARROW_STOCK
+	 * 3 000, GHP_STOCK 1 000, CP_STOCK 200, ORE_STOCK 500 / 2 000, AiPet CRYSTAL_STOCK 2 000).
 	 */
-	public static final int SHOT_STOCK = 10_000;
-	/** ...and goes to town for them below this. */
-	public static final int SHOT_REFILL_AT = 300;
-	/**
-	 * Core 15.11b (user 15.11: "the bots buy Soul Ore and Spirit Ore 500 each; when they run out they do not fly to town for them -
-	 * they top them up on the next important trip; 1 adena for the bots, the old price for the players"): the stock of an ore that
-	 * only the bot's buffs burn (Greater Might / Shield, Clarity, chants, Mana Regeneration, prophecies)...
-	 */
-	public static final int ORE_STOCK = 500;
-	/**
-	 * ...and of an ore its fight skills burn (user: "Spellsinger and others have important attack skills on these resources - they must
-	 * buy more, a couple of thousand"): Aura Flash (Sorcerer / Spellsinger / Spellhowler), Major Heal / Major Group Heal and Turn Undead
-	 * (Bishop / Elder), Banish Undead / Seraph (Paladin / Dark Avenger / Shillien Knight - Soul Ore), Erase, Betray.
-	 */
-	public static final int COMBAT_ORE_STOCK = 2_000;
-	/** Ore is topped up on a trip when less than this share (%) of the stock is left - never a reason for a trip of its own. */
-	public static final int ORE_REFILL_PCT = 90;
-	/** What one ore costs a bot at any merchant that sells it (players pay the merchant's price). */
-	public static final int BOT_ORE_PRICE = 1;
 	/** Percent of the free adena (after the road reserve) put into the warehouse on every town trip for future crafts (user rule). */
 	public static final int SAVE_SHARE = 40;
 	/** Smaller savings are not worth the warehouse fee. */
@@ -127,12 +104,8 @@ public final class AiBrain
 	 */
 	public static int professionFund(int tier, int level, int weaponGrade)
 	{
-		// The 3rd profession (Lv 76) is saved for with an A grade weapon - S comes later, from drops / crafts.
-		final int required = tier == 1 ? gradeForLevel(level) : tier >= 2 ? Math.min(4, gradeForLevel(level)) : 0;
-		if (weaponGrade < required)
-		{
-			return 0;
-		}
+		// Core 03.12 (user quiz 03.12: "the money for the profession first, from the warehouse too"): the fee is saved for whatever the weapon
+		// (was: the 2nd only with a weapon of the level's grade, the 3rd with an A one).
 		return professionFund(tier, level);
 	}
 	
@@ -334,6 +307,11 @@ public final class AiBrain
 
 	/** Core 14.11: score bonus of a weapon with a special ability over the same weapon without it. */
 	private static final long SA_BONUS = 20_000L;
+	/**
+	 * Core 06.12c (owner quiz 06.12): an epic jewel (AiGearGift.EPIC) over any jewel of its grade - below {@link #PLAN_SET_BONUS_2}, so
+	 * {@link #wornSet} never takes a jewel for a part of a set, and below a grade step, so a higher grade still wins.
+	 */
+	static final long EPIC_BONUS = 200_000_000L;
 
 	private static long rawScore(AiData.Gear g, Profile p)
 	{
@@ -380,7 +358,8 @@ public final class AiBrain
 			case "ear":
 			case "finger":
 			{
-				return grade + (st[3] * 1_000L) + (g.price() / 1_000) + 1;
+				// Core 06.12c (owner quiz 06.12: "an epic is a dream - swap the Tateossian for it"): an epic beats any jewel of its grade.
+				return grade + (st[3] * 1_000L) + (g.price() / 1_000) + 1 + (AiGearGift.EPIC.contains(g.id()) ? EPIC_BONUS : 0);
 			}
 			default:
 			{
@@ -477,12 +456,12 @@ public final class AiBrain
 	 * @param travelReserve adena kept for the gatekeeper to the next hunting zone (AiRoutes.travelReserve)
 	 * @param deathPenalty death penalty level (R4-fix2: removed with Scroll: Recovery from the grocer)
 	 * @param professionFund N1: the Class Manager fee of a profession due within a few levels ({@link #professionFund}), 0 = none
-	 * @param oreStock Core 15.11b: ore item ({@link #SOUL_ORE} / {@link #SPIRIT_ORE}) -> the stock the bot keeps of it ({@link #ORE_STOCK}
-	 *            or {@link #COMBAT_ORE_STOCK}, AiSocial.oreStock); empty when no skill of the bot burns ore
+	 * @param reagents Core 05.12: what the bot's skills and pet burn (ore, Cursed Bone, Energy Stone, crystals, the pet's shots) -> its
+	 *            group and use per hour before the meter knows it (AiSocial.reagents); empty when nothing
 	 */
-	public record Snapshot(int level, Profile profile, int adena, Map<Integer, Integer> bag, Map<Integer, Integer> wh, long[] worn, int weaponGrade, boolean bow, int junk, int toStore, int tradeables, boolean full, long minutesSinceMarket, int travelReserve, int deathPenalty, int professionFund, Map<Integer, Integer> oreStock)
+	public record Snapshot(int level, Profile profile, int adena, Map<Integer, Integer> bag, Map<Integer, Integer> wh, long[] worn, int weaponGrade, boolean bow, int junk, int toStore, int tradeables, boolean full, long minutesSinceMarket, int travelReserve, int deathPenalty, int professionFund, Map<Integer, AiSupply.Use> reagents)
 	{
-		/** The snapshot without the Core 15.11 facts (harnesses): no skill burns ore. */
+		/** The snapshot without the skills' reagents (harnesses). */
 		public Snapshot(int level, Profile profile, int adena, Map<Integer, Integer> bag, Map<Integer, Integer> wh, long[] worn, int weaponGrade, boolean bow, int junk, int toStore, int tradeables, boolean full, long minutesSinceMarket, int travelReserve, int deathPenalty, int professionFund)
 		{
 			this(level, profile, adena, bag, wh, worn, weaponGrade, bow, junk, toStore, tradeables, full, minutesSinceMarket, travelReserve, deathPenalty, professionFund, Map.of());
@@ -491,7 +470,7 @@ public final class AiBrain
 		/** Core 08.11: the same bag taken as not full (a town trip could not lighten it - AiTrip waits before trying again). */
 		public Snapshot withoutFull()
 		{
-			return new Snapshot(level, profile, adena, bag, wh, worn, weaponGrade, bow, junk, toStore, tradeables, false, minutesSinceMarket, travelReserve, deathPenalty, professionFund, oreStock);
+			return new Snapshot(level, profile, adena, bag, wh, worn, weaponGrade, bow, junk, toStore, tradeables, false, minutesSinceMarket, travelReserve, deathPenalty, professionFund, reagents);
 		}
 
 		/** Core 15.11: adena in the warehouse. */
@@ -562,7 +541,7 @@ public final class AiBrain
 		1344,
 		1345
 	};
-	/** Core 15.11: blessed spiritshots No grade .. S - the mages' shot now (free for bots in the GM shop, like the soulshots). */
+	/** Core 15.11: blessed spiritshots No grade .. S - the mages' shot (Core 05.12: bought like everything else). */
 	private static final int[] BLESSED_SPIRITSHOTS =
 	{
 		3947,
@@ -574,19 +553,17 @@ public final class AiBrain
 	};
 	public static final int SOUL_ORE = 1785;
 	public static final int SPIRIT_ORE = 3031;
-	/** Core 15.11: the GM shop NPC - bots take their shots there for free. */
+	/** The GM shop NPC (Core 05.12: it sells the consumables to the bots and the players alike, at the reference price). */
 	public static final int GM_SHOP_NPC = 50100;
 
 	/**
 	 * Core 27.11f (user 27.11: "two mages fighting with their fists for half an hour"; quiz round 7): Mana Potion (skill 10001: +100 MP at
-	 * once, reuse 0.5 s) - every bot buys it in the GM shop at {@value #MANA_PRICE} (was 20 000 and for the Bishops only), drinks it only
-	 * in a fight with players, in a siege and at a raid boss (AiRaid.drinkMana), never on a hunt.
+	 * once, reuse 0.5 s) - sold in the GM shop at {@value #MANA_PRICE} (was 20 000 and for the Bishops only), drunk in a fight with
+	 * players, in a siege and at a raid boss (AiRaid.drinkMana). Core 07.12b (user quiz 07.12): a mystic buys them as a line of the
+	 * consumables (AiSupply.catalogue) and on a hunt drinks one only in a fight it cannot leave at AiMana.REST_AT of MP (AiHunt.manaFight).
 	 */
 	public static final int MANA_POTION = 728;
 	public static final int MANA_PRICE = 3_000;
-	/** Every trip tops the potions up to this many, paying at most {@value #MANA_SHARE_PCT} % of the trip's free cash (never the bank). */
-	public static final int MANA_STOCK = 20;
-	public static final int MANA_SHARE_PCT = 10;
 	/** Before a real siege (not the GM's test): a caster tops up to {@value #MANA_SIEGE_CASTER}, a fighter to {@value #MANA_SIEGE_FIGHTER} - bag money only. */
 	public static final int MANA_SIEGE_CASTER = 500;
 	public static final int MANA_SIEGE_FIGHTER = 200;
@@ -595,16 +572,25 @@ public final class AiBrain
 	/** The one-time gift to every bot on the server (AiRevive.manaGift). */
 	public static final int MANA_GIFT = 500;
 
-	/** Core 27.11f: what a bot pays the GM shop for an item sold there to bots for adena (the Mana Potion), else -1. */
+	/**
+	 * Core 05.12 (user quiz 05.12, round 3: "one price for everybody"): the consumables of the GM shop - shots and arrows of every grade,
+	 * the pet's shots, the crystals D - S, Soul / Spirit Ore, Cursed Bone, Energy Stone, Einhasad's Holy Water, Phoenix Blood, the
+	 * Summoning Crystal, Greater Healing / CP Potion, the Mana Potion, Gemstone C - sold to bots and players at the reference price
+	 * (AiSupply.price; the Mana Potion - {@value #MANA_PRICE}). The same list is on its pages "Shots / Arrows" and "Ore / Potions"
+	 * (kb/tools/gen_gmshop.py GM_CONSUMABLES).
+	 */
+	private static final Set<Integer> GM_CONSUMABLES = Set.of(1835, 1463, 1464, 1465, 1466, 1467, 2509, 2510, 2511, 2512, 2513, 2514, 3947, 3948, 3949, 3950, 3951, 3952, 17, 1341, 1342, 1343, 1344, 1345, 6645, 6646, 6647, 1458, 1459, 1460, 1461, 1462, 1785, 3031, 2508, 5589, 8874, 8873, 8615, 1539, 5592, 728, 2131);
+
+	/** Core 05.12: what one piece costs in the GM shop (bots and players) - the reference price, the Mana Potion {@value #MANA_PRICE}; -1 - not sold there. */
 	public static int gmBotPrice(int itemId)
 	{
-		return isGmFree(itemId) ? 0 : itemId == MANA_POTION ? MANA_PRICE : -1;
+		return isGmShopItem(itemId) ? AiSupply.price(itemId) : -1;
 	}
 
-	/** Core 27.11f: an item a bot gets in the GM shop - free (shots, GHP, CP potions...) or for adena (the Mana Potion). */
+	/** Core 05.12: a consumable the GM shop sells (to everybody, for adena). */
 	public static boolean isGmShopItem(int itemId)
 	{
-		return gmBotPrice(itemId) >= 0;
+		return GM_CONSUMABLES.contains(itemId);
 	}
 
 	/** Core 27.11f: the bot's mana potions before a real siege - casters {@value #MANA_SIEGE_CASTER}, fighters {@value #MANA_SIEGE_FIGHTER}. */
@@ -620,12 +606,12 @@ public final class AiBrain
 	}
 
 	/**
-	 * Core 15.11b (user: "1 adena for the bots, the old price for the players"): what a bot pays a merchant for one item - the ore costs
-	 * {@value #BOT_ORE_PRICE}, everything else the merchant's price.
+	 * What a bot pays a merchant for one item: the merchant's price. Core 05.12 (user quiz 05.12: no discounts): the ore costs the bots
+	 * what it costs the players (Core 15.11b sold it to them at 1 adena).
 	 */
 	public static int botPrice(int itemId, int merchantPrice)
 	{
-		return isOre(itemId) ? BOT_ORE_PRICE : merchantPrice;
+		return merchantPrice;
 	}
 
 	/** Core 15.11: the name of a supply item (supplies.json), or "item N". */
@@ -639,12 +625,12 @@ public final class AiBrain
 		return sup == null ? "item " + itemId : sup.name();
 	}
 
-	/** Core 15.11: soulshots / blessed spiritshots of any grade - free for bots in the GM shop. */
-	public static boolean isFreeShot(int itemId)
+	/** Soulshots / blessed spiritshots of any grade and the pet's shots (Core 05.12: was isFreeShot - nothing is free any more). */
+	public static boolean isShot(int itemId)
 	{
 		if (AiPet.isPetShot(itemId))
 		{
-			return true; // Core 15.11e (user): Beast Soulshot / Spiritshot - free for bots in the GM shop too.
+			return true;
 		}
 		for (int i = 0; i < SOULSHOTS.length; i++)
 		{
@@ -675,7 +661,7 @@ public final class AiBrain
 		return (mage ? BLESSED_SPIRITSHOTS : SOULSHOTS)[Math.max(0, Math.min(5, grade))];
 	}
 	/** Items that always stay in the bag (used while hunting). */
-	private static final java.util.Set<Integer> BAG_SUPPLIES = new java.util.HashSet<>(List.of(SOE, 1060, 1061, 1539, 1835, 1463, 1464, 1465, 1466, 1467, 2509, 2510, 2511, 2512, 2513, 2514, 3947, 3948, 3949, 3950, 3951, 3952, 17, 1341, 1342, 1343, 1344, 1345, SOUL_ORE, SPIRIT_ORE, 57, HASTE_POTION, ALACRITY_POTION, MAGIC_HASTE_POTION, 8594, 8595, 8596, 8597, 8598, 8599, AiPet.BEAST_SOULSHOT, AiPet.BEAST_SPIRITSHOT, AiPet.BLESSED_BEAST_SPIRITSHOT, AiRevive.RES_SCROLL, AiRevive.BLESSED_RES_SCROLL, AiSignsRules.ANCIENT_ADENA, AiSignsRules.BLANK_SCROLL, 6360, 6361, 6362, 5901, 5591, 5592, MANA_POTION)); // Core 19.11c: CP potions too. // Core 19.11b: the Seven Signs goods stay in the bag. // Core 27.11f: the mana potions.
+	private static final java.util.Set<Integer> BAG_SUPPLIES = new java.util.HashSet<>(List.of(SOE, 1060, 1061, 1539, 1835, 1463, 1464, 1465, 1466, 1467, 2509, 2510, 2511, 2512, 2513, 2514, 3947, 3948, 3949, 3950, 3951, 3952, 17, 1341, 1342, 1343, 1344, 1345, SOUL_ORE, SPIRIT_ORE, 57, HASTE_POTION, ALACRITY_POTION, MAGIC_HASTE_POTION, 8594, 8595, 8596, 8597, 8598, 8599, AiPet.BEAST_SOULSHOT, AiPet.BEAST_SPIRITSHOT, AiPet.BLESSED_BEAST_SPIRITSHOT, AiRevive.RES_SCROLL, AiRevive.BLESSED_RES_SCROLL, AiSignsRules.ANCIENT_ADENA, AiSignsRules.BLANK_SCROLL, 6360, 6361, 6362, 5901, 5591, 5592, MANA_POTION, 2508, 5589, 8874, 8873, 8615)); // Core 19.11c: CP potions too. Core 05.12: Cursed Bone, Energy Stone, Holy Water, Phoenix Blood, Summoning Crystal. // Core 19.11b: the Seven Signs goods stay in the bag. // Core 27.11f: the mana potions.
 	private static final int MARKET_EVERY_MINUTES = 45;
 
 	/** Core 28.11b: an item of the bag supplies (potions, shots, arrows, scrolls of escape, ore...) - AiBag keeps the ones of the bot's grade. */
@@ -687,7 +673,7 @@ public final class AiBrain
 	/** @return the shot item id for the weapon grade (spiritshots for mages) */
 	public static int shotFor(Profile p, int weaponGrade)
 	{
-		// Core 15.11 (user): the mages fire blessed spiritshots - free for bots in the GM shop like the soulshots.
+		// Core 15.11 (user): the mages fire blessed spiritshots.
 		return shotOf(p.mage(), weaponGrade);
 	}
 
@@ -721,41 +707,25 @@ public final class AiBrain
 		return ARROWS[Math.max(0, Math.min(5, weaponGrade))];
 	}
 	
-	/** Core 17.11 (user): Greater Healing Potion - free for the bots in the GM shop (2 000 for players), from {@value #GHP_LEVEL}. */
+	/** Core 17.11 (user): Greater Healing Potion from {@value #GHP_LEVEL} (Core 05.12: paid like everything else, AiSupply). */
 	public static final int GHP = 1539;
 	public static final int GHP_LEVEL = 40;
-	/** Core 17.11 (user quiz): every trip tops the stock up to this many; below {@value #GHP_URGENT} the trip is urgent. */
-	public static final int GHP_STOCK = 1000;
-	public static final int GHP_URGENT = 50;
-	/** Core 19.11c (user 19.11 quiz): Greater CP Potion (200 CP) - free for the bots in the GM shop like the GHP, drunk in PvP. */
+	/** Core 19.11c (user 19.11 quiz): Greater CP Potion (200 CP), drunk in PvP (Core 05.12: paid, AiSupply group CP). */
 	public static final int CP_POTION = 5592;
 	/** CP Potion (50 CP) - drunk when there is no greater one (bought by players / looted). */
 	public static final int CP_POTION_SMALL = 5591;
-	/** Every trip from {@value #GHP_LEVEL} tops the CP potions up to this many (not urgent: PvP is rare). */
-	public static final int CP_STOCK = 200;
 
-	/** HP potion for the level: Lesser Healing below 20, Healing below {@value #GHP_LEVEL}, Greater Healing from it (GM shop, free for bots). */
+	/** HP potion for the level: Lesser Healing below 20, Healing below {@value #GHP_LEVEL}, Greater Healing from it (GM shop). */
 	public static int potionFor(int level)
 	{
 		return level < 20 ? 1060 : level < GHP_LEVEL ? 1061 : GHP;
 	}
 
-	/** Core 17.11: what a bot takes free in the GM shop - its shots (rule C9) and, from {@value #GHP_LEVEL}, Greater Healing Potions. */
-	/** Core 18.11d (user quiz 18.11 #2): Gemstone C for the siege headquarters - free for bots in the bot shop, never sold to anyone. */
+	/** Core 18.11d (user quiz 18.11 #2): Gemstone C for the siege headquarters (Core 05.12: bought in the GM shop, AiSiege). */
 	public static final int GEMSTONE_C = 2131;
 
-	public static boolean isGmFree(int itemId)
-	{
-		return (itemId == GHP) || (itemId == CP_POTION) || (itemId == GEMSTONE_C) || isFreeShot(itemId) || isFreeArrow(itemId);
-	}
-
-	/**
-	 * Core 26.11b (user 26.11, the craft lab: "for the test the GM shop gives arrows of every grade free, like the shots; later arrows,
-	 * shots and the rest are crafted"): Silver / Mithril Arrows are sold only in Dion and Goddard, Shining Arrows by nobody - a B+ archer
-	 * walked to the Giran shops for arrows again and again with 0 of them. Arrows of every grade - free for bots in the GM shop
-	 * (temporary: STATUS "Следующая сессия" - supplies crafted).
-	 */
-	public static boolean isFreeArrow(int itemId)
+	/** An arrow of any grade (Core 05.12: was isFreeArrow). */
+	public static boolean isArrow(int itemId)
 	{
 		for (int a : ARROWS)
 		{
@@ -767,15 +737,6 @@ public final class AiBrain
 		return false;
 	}
 
-	/** Core 26.11b: the free arrows are topped up to this many (below half - into the plan; a trip below {@value #NEED_SHOTS_PCT} %). */
-	public static final int ARROW_STOCK = 3_000;
-
-	/** Core 17.11: the Greater Healing Potions the bot carries (0 below {@value #GHP_LEVEL} - it does not use them yet). */
-	static int ghpHeld(Snapshot s)
-	{
-		return s.level() < GHP_LEVEL ? Integer.MAX_VALUE : s.bag().getOrDefault(GHP, 0);
-	}
-	
 	// ---------------------------------------------------------------- what to do with each item
 	
 	/** KEEP = bag, STORE = warehouse, TRADE = warehouse and private store, SELL = NPC shop (or crystals). */
@@ -923,9 +884,12 @@ public final class AiBrain
 	 * The bot's craft goal and what is still missing (item id -> count). Core 14.11 (AiCraft): {@code recipe} - the recipe of the goal
 	 * (0 = none), {@code item} - the piece worn in the end, {@code keep} - every ingredient of the goal (kept, never sold); Core 26.11b:
 	 * {@code stock} - the recipes and key parts of the next grade the bot hoards before it may wear it (S from Lv 70; the quests, the
-	 * Market), all of the next grade's ingredients are in {@code keep} too.
+	 * Market), all of the next grade's ingredients are in {@code keep} too. Core 06.12c (owner quiz 06.12, AiCraftChain): {@code missing} - the
+	 * goal's leaves of the Resource Crafter chain; {@code make} - the intermediates the Resource Crafter makes, the goal's first, then the
+	 * plan's; {@code plan} - item -> count the whole plan (the goal, the other pieces of the set, the weapon, the jewels) takes from the stocks:
+	 * kept by count, only the surplus over it is sold.
 	 */
-	public record Wish(Map<Integer, Integer> missing, List<String> targets, int recipe, int item, java.util.Set<Integer> keep, Map<Integer, Integer> stock)
+	public record Wish(Map<Integer, Integer> missing, List<String> targets, int recipe, int item, java.util.Set<Integer> keep, Map<Integer, Integer> stock, Map<Integer, Integer> make, Map<Integer, Integer> plan)
 	{
 		public Wish(Map<Integer, Integer> missing, List<String> targets)
 		{
@@ -936,6 +900,12 @@ public final class AiBrain
 		public Wish(Map<Integer, Integer> missing, List<String> targets, int recipe, int item, java.util.Set<Integer> keep)
 		{
 			this(missing, targets, recipe, item, keep, Map.of());
+		}
+
+		/** Core 06.12c: a goal without the chain (no intermediates to make, no plan kept by count). */
+		public Wish(Map<Integer, Integer> missing, List<String> targets, int recipe, int item, java.util.Set<Integer> keep, Map<Integer, Integer> stock)
+		{
+			this(missing, targets, recipe, item, keep, stock, Map.of(), Map.of());
 		}
 
 		public java.util.Set<Integer> items()
@@ -967,9 +937,18 @@ public final class AiBrain
 	 */
 	public static Wish wishlist(Snapshot s, String bot)
 	{
+		return wishlist(s, bot, -1);
+	}
+
+	/**
+	 * Core 06.12c (owner quiz 06.12: "the jewels by the means"): the craft goal with the bot's income.
+	 * @param income adena per hour the bot earns (AiSupply.Rates.income; below 0 - not known yet)
+	 */
+	public static Wish wishlist(Snapshot s, String bot, double income)
+	{
 		if ((s.profile() != null) && !s.profile().role().isEmpty() && (AiData.gearPlan(s.profile().role(), MIN_CRAFT_GRADE) != null))
 		{
-			return AiCraft.wish(s, bot);
+			return AiCraft.wish(s, bot, income);
 		}
 		return topWishlist(s);
 	}
@@ -1101,81 +1080,41 @@ public final class AiBrain
 
 	public static TripPlan planTrip(Snapshot s)
 	{
-		return planTrip(s, SAVE_SHARE);
+		return planTrip(s, SAVE_SHARE, AiSupply.Rates.NONE);
+	}
+
+	/** Without the bot's meter (harnesses): the consumables by their default use. */
+	public static TripPlan planTrip(Snapshot s, int saveShare)
+	{
+		return planTrip(s, saveShare, AiSupply.Rates.NONE);
 	}
 
 	/**
 	 * @param saveShare share (%) of the free adena saved for crafts on this trip - from the career strategy (AiCareer.saveShare, R4)
+	 * @param rates Core 05.12: the bot's measured use of its consumables and its income (AiSupply.Meter)
 	 */
-	public static TripPlan planTrip(Snapshot s, int saveShare)
+	public static TripPlan planTrip(Snapshot s, int saveShare, AiSupply.Rates rates)
 	{
 		final Profile p = s.profile();
 		final Map<Integer, Integer> buy = new LinkedHashMap<>();
 		// 0. Money for the road first (R1): the gatekeeper to the next hunting zone is never spent on supplies.
 		final int cash0 = Math.max(0, s.adena() - s.travelReserve());
-		// Core 08.11: the essentials (first potions, shots, arrows, escape scrolls) may be paid from the warehouse too - the bank is
-		// the gear fund, but a player does not hunt without shots while 300 000 lie in the warehouse. The planner works with the cash
-		// plus the bank for them; what the bag cannot pay is taken out before the shop (TripPlan.supplyFromBank).
+		// Core 08.11: the essentials may be paid from the warehouse too - Core 05.12: only the first hour of HP potions, shots / arrows
+		// and the pet's supplies (AiSupply.BANK_HOURS); what the bag cannot pay is taken out before the shop (TripPlan.supplyFromBank).
 		final int bank0 = s.wh().getOrDefault(57, 0);
 		int budget = cash0 + bank0;
 		final StringBuilder why = new StringBuilder();
 		final Map<Integer, Integer> counts = new HashMap<>(s.bag());
 		s.wh().forEach((k, v) -> counts.merge(k, v, Integer::sum));
-		// 1. Supplies (only what NPC shops sell; graded shots are crafted in Giran from ore + crystals).
-		// Core 06.11 (10 of 15 mages bought no spiritshot in 32 min; Pervin and Seror went to town for spiritshots and came back
-		// with an earring and a ring): a few potions to survive, then the shots - they are the damage - then the rest of the potions.
-		final boolean ghp = s.level() >= GHP_LEVEL;
-		if (ghp)
+		// 1. Core 05.12 (user quiz 05.12): the consumables - HP / CP potions, the weapon's shots, the bow's arrows, the pet's supplies, the
+		// reagents of the skills - in hours of the bot's own use, every one paid at its price, at most SupplySharePercent % of the bag
+		// beyond the first hour (AiSupply.plan). Was: Core 06.11 - 27.11b free shots / arrows / potions / crystals and 1-adena ore.
+		final AiSupply.Plan supplies = AiSupply.plan(s, rates, cash0, bank0, false);
+		supplies.buy().forEach((k, v) -> buy.merge(k, v, Integer::sum));
+		budget -= (int) Math.min(Integer.MAX_VALUE, supplies.cost());
+		if (!supplies.why().isEmpty())
 		{
-			// Core 17.11 (user quiz): Greater Healing Potions are free for the bots in the GM shop - every trip tops them up to GHP_STOCK.
-			final int have = s.bag().getOrDefault(GHP, 0);
-			if (have < GHP_STOCK)
-			{
-				buy.put(GHP, GHP_STOCK - have);
-				why.append(' ').append(itemName(GHP)).append(" x").append(GHP_STOCK - have).append(" (GM shop, free)");
-			}
-			final int cp = s.bag().getOrDefault(CP_POTION, 0); // Core 19.11c: CP potions for PvP, free in the GM shop.
-			if (cp < CP_STOCK)
-			{
-				buy.put(CP_POTION, CP_STOCK - cp);
-				why.append(' ').append(itemName(CP_POTION)).append(" x").append(CP_STOCK - cp).append(" (GM shop, free)");
-			}
-		}
-		else
-		{
-			budget = want(buy, s.bag(), potionFor(s.level()), MIN_POTIONS, budget, why);
-		}
-		// Shots and arrows: enough for SUPPLY_HOURS of hunting, at most SHOT_SHARE of what is left after the fee reserve
-		// (warehouse fees): 29.10 log - Ignos spent 3017 of 3022 adena on 431 soulshots, then could not pay the warehouse.
-		final int feeReserve = WAREHOUSE_FEE * (s.toStore() + 2);
-		final int shotBudget = (Math.max(0, budget - feeReserve) * SHOT_SHARE) / 100;
-		int left = shotBudget;
-		final int shot = shotFor(p, s.weaponGrade());
-		// Core 15.11 (user): soulshots / blessed spiritshots are free for bots in the GM shop - the stock is topped up to
-		// SHOT_STOCK whenever it is below half of it (beginner shots of a No grade weapon count). No money is planned for them.
-		final int shotsHave = shotsHeld(s.bag(), p, s.weaponGrade());
-		if (shotsHave < (SHOT_STOCK / 2))
-		{
-			buy.put(shot, SHOT_STOCK - shotsHave);
-			why.append(' ').append(itemName(shot)).append(" x").append(SHOT_STOCK - shotsHave).append(" (GM shop, free)");
-		}
-		if (s.bow())
-		{
-			// Core 26.11b (user): arrows of every grade free for bots in the GM shop, like the shots - no money planned.
-			final int arrow = arrowFor(s.weaponGrade());
-			final int arrowsHave = s.bag().getOrDefault(arrow, 0);
-			if (arrowsHave < (ARROW_STOCK / 2))
-			{
-				buy.put(arrow, ARROW_STOCK - arrowsHave);
-				why.append(' ').append(itemName(arrow)).append(" x").append(ARROW_STOCK - arrowsHave).append(" (GM shop, free)");
-			}
-		}
-		budget -= shotBudget - left;
-		final Map<Integer, Integer> afterFirst = new HashMap<>(s.bag());
-		buy.forEach((k, v) -> afterFirst.merge(k, v, Integer::sum));
-		if (!ghp)
-		{
-			budget = want(buy, afterFirst, potionFor(s.level()), 20, budget, why, true);
+			why.append(' ').append(supplies.why());
 		}
 		budget = want(buy, s.bag(), SOE, 4, budget, why); // R4-fix2: 4 (bought below 2) - the escape scroll saves lives now (AiHunt.panic).
 		if (s.level() >= 20)
@@ -1207,20 +1146,8 @@ public final class AiBrain
 		{
 			why.append(" (").append(supplyFromBank).append(" from the bank for supplies)");
 		}
-		// Core 27.11f (user quiz 27.11, round 7: "20 as a rule; they economise, do not spend much on them"): mana potions of the GM shop
-		// (MANA_PRICE for bots) topped up to MANA_STOCK on any trip - at most MANA_SHARE_PCT % of this trip's free cash, never the bank;
-		// they never start a trip (tripNeed does not look at them).
-		final int manaHave = s.bag().getOrDefault(MANA_POTION, 0);
-		if (manaHave < MANA_STOCK)
-		{
-			final int mana = (int) Math.min(MANA_STOCK - manaHave, (((long) budget * MANA_SHARE_PCT) / 100) / MANA_PRICE);
-			if (mana > 0)
-			{
-				buy.put(MANA_POTION, mana);
-				budget -= mana * MANA_PRICE;
-				why.append(' ').append(itemName(MANA_POTION)).append(" x").append(mana).append(" (GM shop, ").append(MANA_PRICE).append(" for bots)");
-			}
-		}
+		// Core 07.12b (user quiz 07.12): the mana potions are a line of the consumables (AiSupply.catalogue, the mystics, along the way
+		// only) - the old top-up to 20 of every class here (Core 27.11f) is gone: two buyers in one trip.
 		// 0b. Savings for future crafts (user rule): SAVE_SHARE% of the free adena goes to the warehouse on every trip,
 		// supplies and gear are bought from the rest. Before this rule shots took up to 70% and nothing was ever saved.
 		// R4-fix2: no weapon or no body armor - gear first, the bank waits (30.10: bots ran naked while 40% went to the warehouse).
@@ -1234,38 +1161,6 @@ public final class AiBrain
 		if (s.travelReserve() > 0)
 		{
 			why.append(" (").append(s.travelReserve()).append(" kept for the road)");
-		}
-		// Core 15.11b (user 15.11: "Soul Ore and Spirit Ore 500 each, 1 adena for the bots; when they run out - no trip, top them up on
-		// the next important one"; "Spellsinger and others have attack skills on them - a couple of thousand"): every ore a skill of the
-		// bot burns is topped up to its stock on any trip once less than ORE_REFILL_PCT of it is left. It never starts a trip (tripNeed
-		// does not look at it); a bot without ore skips the skills that need it (AiBuffs.hasReagents in the buffs and in the fight).
-		for (Map.Entry<Integer, Integer> e : new java.util.TreeMap<>(s.oreStock()).entrySet())
-		{
-			final int have = s.bag().getOrDefault(e.getKey(), 0);
-			final AiData.Supply ore = AiData.getSupply(e.getKey());
-			if ((ore == null) || ore.sellers().isEmpty() || ((have * 100) >= (e.getValue() * ORE_REFILL_PCT)))
-			{
-				continue;
-			}
-			// Core 16.11 (user): a summoner's crystals are free for the bots - the whole stock, no budget.
-			final int price = AiPet.isPetCrystal(e.getKey()) ? 0 : BOT_ORE_PRICE;
-			final int n = price == 0 ? e.getValue() - have : Math.min(e.getValue() - have, budget / price);
-			if (n > 0)
-			{
-				buy.put(e.getKey(), n);
-				budget -= n * price;
-				why.append(' ').append(ore.name()).append(" x").append(n).append(" (").append(price == 0 ? "GM shop, free for bots" : price + " adena for bots").append(", stock ").append(e.getValue()).append(')');
-			}
-		}
-		// Core 15.11e (user): the pet's shots - free for bots in the GM shop like their own (stock AiPet.stock, topped up below half).
-		for (Map.Entry<Integer, Integer> e : new java.util.TreeMap<>(s.oreStock()).entrySet())
-		{
-			final int have = s.bag().getOrDefault(e.getKey(), 0);
-			if (AiPet.isPetShot(e.getKey()) && (have < (e.getValue() / 2)))
-			{
-				buy.put(e.getKey(), e.getValue() - have);
-				why.append(' ').append(e.getKey() == AiPet.BEAST_SOULSHOT ? "Beast Soulshot" : "Blessed Beast Spiritshot").append(" x").append(e.getValue() - have).append(" (GM shop, free)");
-			}
 		}
 
 		// 2. Gear: crafts first (bag + warehouse), then the GM shop.
@@ -1413,7 +1308,8 @@ public final class AiBrain
 			}
 			budget = Math.max(0, budget - s.professionFund()); // Not spent on buff potions below.
 		}
-		// A weapon of a higher grade bought now needs its shots right away (sold in the GM shop up to C).
+		// A weapon of a higher grade bought now needs its shots right away - Core 05.12: one hour of them at the GM shop's price, from what
+		// the bag keeps after the gear (the full stock comes with the next trip, the meter knows the new grade by then).
 		int newWeaponGrade = s.weaponGrade();
 		for (int id : gm)
 		{
@@ -1423,15 +1319,16 @@ public final class AiBrain
 				newWeaponGrade = Math.max(newWeaponGrade, g.grade());
 			}
 		}
-		if (newWeaponGrade > s.weaponGrade())
+		if ((newWeaponGrade > s.weaponGrade()) && (p != null))
 		{
-			// Core 15.11: the shots of the new grade - free in the GM shop, the full stock.
 			final int newShot = shotFor(p, newWeaponGrade);
-			final int newHave = s.bag().getOrDefault(newShot, 0);
-			if (newHave < (SHOT_STOCK / 2))
+			final int perHour = AiSupply.nice(p.mage() ? AiSupply.SPIRITSHOTS_PER_HOUR : AiSupply.SOULSHOTS_PER_HOUR);
+			final int n = Math.min(Math.max(0, perHour - s.bag().getOrDefault(newShot, 0)), budget / Math.max(1, AiSupply.price(newShot)));
+			if (n > 0)
 			{
-				buy.put(newShot, SHOT_STOCK - newHave);
-				why.append(' ').append(itemName(newShot)).append(" x").append(SHOT_STOCK - newHave).append(" (GM shop, free)");
+				buy.merge(newShot, n, Integer::sum);
+				budget -= n * AiSupply.price(newShot);
+				why.append(' ').append(itemName(newShot)).append(" x").append(n).append(" (the new weapon's grade)");
 			}
 		}
 		// R4-fix2: buff potions last - only from money left after supplies and gear.
@@ -1441,7 +1338,7 @@ public final class AiBrain
 			budget = want(buy, s.bag(), p.mage() ? MAGIC_HASTE_POTION : ALACRITY_POTION, 4, budget - (BUFF_POTION_BUDGET / 2), why) + (BUFF_POTION_BUDGET / 2);
 		}
 		final Wish wish = wishlist(s);
-		final int resCrafts = resourceCrafts(wish.missing(), counts, Math.max(0, budget / 4)).size();
+		final int resCrafts = AiCraftChain.make(wish.make(), counts, Math.max(0, budget / 4)).crafts().size(); // Core 06.12c: the plan's intermediates.
 		if (resCrafts >= 5)
 		{
 			why.append(" craft ").append(resCrafts).append(" resources for ").append(wish.targets());
@@ -1467,11 +1364,6 @@ public final class AiBrain
 		return new TripPlan(buy, gm, crafts, giran, sell, warehouse || (sell > 0 && s.toStore() > 0), market, why.toString().trim(), saved, fromBank, supplyFromBank);
 	}
 	
-	/** R4-fix P3: below this many HP potions the bot needs town (and may go before the hourly limit when it has none left). */
-	public static final int NEED_POTIONS = 5;
-	/** R4-fix P3: shots / arrows below this share (%) of the 2-hour supply - town is needed. */
-	public static final int NEED_SHOTS_PCT = 15;
-
 	/**
 	 * R4-fix P3: does the bot NEED town? Only for supplies running out or a full bag (the 30.10 log: trips for "Soulshot x3",
 	 * "Lesser Healing Potion x2", "buy Magic Ring"); gear, crafts, the bank and the market are done on the way, when the bot is
@@ -1480,59 +1372,25 @@ public final class AiBrain
 	 */
 	public static String tripNeed(Snapshot s)
 	{
+		return tripNeed(s, AiSupply.Rates.NONE);
+	}
+
+	/**
+	 * Core 05.12 (user quiz 05.12): the consumables by AiSupply - a trip of its own when the weapon's shots / the arrows, the HP potions,
+	 * the pet's supplies or the reagents of an attack skill fall below an eighth of the stock (at least 10 minutes of the bot's own use)
+	 * and the money buys at least 10 minutes of them; the CP potions and the buffs' ore only along the way.
+	 */
+	public static String tripNeed(Snapshot s, AiSupply.Rates rates)
+	{
 		if (s.full())
 		{
 			return "сумка полная";
 		}
-		final Profile p = s.profile();
 		final int free = Math.max(0, s.adena() - s.travelReserve());
-		final boolean canSell = s.junk() > 0;
-		final int potion = potionFor(s.level());
-		if (potion == GHP)
+		final String supplies = AiSupply.need(s, rates, free, s.bank());
+		if (supplies != null)
 		{
-			// Core 17.11 (user quiz): free in the GM shop - below GHP_URGENT the bot goes now, money or not.
-			final int ghp = ghpHeld(s);
-			if (ghp < GHP_URGENT)
-			{
-				return "больших банок осталось " + ghp;
-			}
-		}
-		else
-		{
-			final int potions = s.bag().getOrDefault(1060, 0) + s.bag().getOrDefault(1061, 0);
-			final AiData.Supply potionSupply = AiData.getSupply(potion);
-			if ((potions < NEED_POTIONS) && (potionSupply != null) && ((free >= (potionSupply.price() * NEED_POTIONS)) || canSell))
-			{
-				return "банок осталось " + potions;
-			}
-		}
-		// Core 15.11 (user): shots are free in the GM shop - below SHOT_REFILL_AT the bot goes for a new SHOT_STOCK, money or not.
-		final int shots = shotsHeld(s.bag(), p, s.weaponGrade());
-		if (shots < SHOT_REFILL_AT)
-		{
-			return (p.mage() ? "благословенных зарядов духа" : "зарядов души") + " осталось " + shots;
-		}
-		if (s.bow())
-		{
-			final int arrow = arrowFor(s.weaponGrade());
-			final int arrows = s.bag().getOrDefault(arrow, 0);
-			if (arrows < ((ARROW_STOCK * NEED_SHOTS_PCT) / 100)) // Core 26.11b: free in the GM shop - no money needed.
-			{
-				return "стрел осталось " + arrows;
-			}
-		}
-		// Core 15.11e (user): the pet is a summoner's weapon - its shots (free) and the summon crystals (1 adena) start a trip when low.
-		for (Map.Entry<Integer, Integer> e : s.oreStock().entrySet())
-		{
-			final int have = s.bag().getOrDefault(e.getKey(), 0);
-			if (AiPet.isPetShot(e.getKey()) && (have < SHOT_REFILL_AT))
-			{
-				return "заряды пета: " + (e.getKey() == AiPet.BEAST_SOULSHOT ? "Beast Soulshot" : "Blessed Beast Spiritshot") + " осталось " + have;
-			}
-			if (AiPet.isPetCrystal(e.getKey()) && (have < AiPet.CRYSTAL_REFILL_AT)) // Core 16.11: free - no adena needed.
-			{
-				return "кристаллы на призыв осталось " + have;
-			}
+			return supplies;
 		}
 		// R4-fix2: the death penalty - a Scroll: Recovery of the level's grade. Core 15.11 (user): any level of it, paid from the bag and
 		// the bank (15.11 night: the bag alone paid a B scroll almost never - 10 scrolls read in 5.6 h by 50 bots).
@@ -1579,35 +1437,21 @@ public final class AiBrain
 		return null;
 	}
 
-	/** R4-fix P3: a need so urgent that the hourly limit of own trips does not apply (no potions at all, no shots at all). */
+	/** R4-fix P3: a need so urgent that the hourly limit of own trips does not apply. */
 	public static boolean tripUrgent(Snapshot s)
 	{
-		// R4-fix2b (user): no potions / shots is urgent only after the bot DIED without them (AiCoach -> AiHunt.diedWithoutSupplies,
-		// checked by AiTrip) - a well-dressed bot copes without them; here only a full bag and a heavy death penalty.
-		// Core 15.11: a penalty of 2+ is urgent (level 2 = P. Atk x0.81, P. Def x0.83 - the next deaths come faster), and so are no
-		// shots at all (they are free).
-		final boolean heavyPenalty = (s.deathPenalty() >= 2) && (recoveryAffordable(s) > 0);
-		final boolean noShots = shotsHeld(s.bag(), s.profile(), s.weaponGrade()) < 50;
-		final boolean noGhp = ghpHeld(s) < GHP_URGENT; // Core 17.11 (user quiz): below 50 Greater Healing Potions - now.
-		return s.full() || heavyPenalty || noShots || noGhp || petSuppliesLow(s);
+		return tripUrgent(s, AiSupply.Rates.NONE);
 	}
 
 	/**
-	 * Core 16.11 (user; the 16.11 run: 6 summoners without a pet for 30-45 min - "crystals 0" waited for the 30 min gap between own
-	 * trips): the summon crystals below {@link AiPet#CRYSTAL_REFILL_AT} or the pet's shots below {@link #SHOT_REFILL_AT} - the pet is a
-	 * summoner's weapon, both are free in the GM shop, the trip goes now.
+	 * R4-fix2b (user): no potions / shots is urgent only after the bot DIED without them (AiCoach -> AiHunt.diedWithoutSupplies, checked by
+	 * AiTrip); here a full bag, a heavy death penalty (2+: P. Atk x0.81, P. Def x0.83 - the next deaths come faster) and, Core 05.12,
+	 * less than 10 minutes of a consumable that may start a trip (shots / arrows, HP potions, the pet's supplies, attack reagents).
 	 */
-	public static boolean petSuppliesLow(Snapshot s)
+	public static boolean tripUrgent(Snapshot s, AiSupply.Rates rates)
 	{
-		for (Map.Entry<Integer, Integer> e : s.oreStock().entrySet())
-		{
-			final int have = s.bag().getOrDefault(e.getKey(), 0);
-			if ((AiPet.isPetCrystal(e.getKey()) && (have < AiPet.CRYSTAL_REFILL_AT)) || (AiPet.isPetShot(e.getKey()) && (have < SHOT_REFILL_AT)))
-			{
-				return true;
-			}
-		}
-		return false;
+		final boolean heavyPenalty = (s.deathPenalty() >= 2) && (recoveryAffordable(s) > 0);
+		return s.full() || heavyPenalty || AiSupply.urgent(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
 	}
 
 	/**
@@ -1671,94 +1515,6 @@ public final class AiBrain
 			}
 		}
 		return crafts;
-	}
-	
-	/**
-	 * Intermediate resources for the wish list (Mithril Alloy, Compound Braid, Crafted Leather...) that the Resource Crafter
-	 * can make from what the bot has. @return recipe ids, one entry per craft, in order
-	 */
-	public static List<Integer> resourceCrafts(Map<Integer, Integer> missing, Map<Integer, Integer> counts, int budget)
-	{
-		final List<Integer> crafts = new ArrayList<>();
-		final Map<Integer, Integer> left = new HashMap<>(counts);
-		final int[] money =
-		{
-			budget
-		};
-		for (Map.Entry<Integer, Integer> e : missing.entrySet())
-		{
-			if (resourceRecipe(e.getKey()) == null)
-			{
-				continue;
-			}
-			int got = 0;
-			while ((got < e.getValue()) && (crafts.size() < 80))
-			{
-				final List<Integer> trial = new ArrayList<>();
-				final Map<Integer, Integer> trialLeft = new HashMap<>(left);
-				final int[] trialMoney =
-				{
-					money[0]
-				};
-				final AiData.Recipe r = resourceRecipe(e.getKey());
-				if (!makeOnce(r, trialLeft, trial, trialMoney, 0))
-				{
-					break;
-				}
-				crafts.addAll(trial);
-				left.clear();
-				left.putAll(trialLeft);
-				money[0] = trialMoney[0];
-				got += r.count();
-			}
-		}
-		return crafts;
-	}
-	
-	/** One craft of r, first crafting its missing resource ingredients (up to 3 levels deep). */
-	private static boolean makeOnce(AiData.Recipe r, Map<Integer, Integer> left, List<Integer> crafts, int[] money, int depth)
-	{
-		if ((depth > 3) || (AiSocial.botCraftFee(r.fee()) > money[0]))
-		{
-			return false;
-		}
-		for (int[] ing : r.ingredients())
-		{
-			while (left.getOrDefault(ing[0], 0) < ing[1])
-			{
-				final AiData.Recipe sub = resourceRecipe(ing[0]);
-				if ((sub == null) || !makeOnce(sub, left, crafts, money, depth + 1))
-				{
-					return false;
-				}
-			}
-			left.merge(ing[0], -ing[1], Integer::sum);
-		}
-		money[0] -= AiSocial.botCraftFee(r.fee());
-		crafts.add(r.id());
-		left.merge(r.product(), r.count(), Integer::sum);
-		return true;
-	}
-	
-	/** Resource Crafter recipe that makes this material, or {@code null}. */
-	public static AiData.Recipe resourceRecipe(int itemId)
-	{
-		final AiData.Crafter c = AiData.getCrafter(50110);
-		if (c != null)
-		{
-			for (List<Integer> page : c.pages())
-			{
-				for (int id : page)
-				{
-					final AiData.Recipe r = AiData.getRecipe(id);
-					if ((r != null) && (r.product() == itemId))
-					{
-						return r;
-					}
-				}
-			}
-		}
-		return null;
 	}
 	
 	/** Supply Crafter recipe producing this shot, or {@code null}. */

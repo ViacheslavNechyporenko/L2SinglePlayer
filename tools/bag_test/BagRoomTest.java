@@ -132,7 +132,17 @@ public class BagRoomTest
 		check(AiBag.mustUnload(200, LIMIT), "200/250 (80 %) - unload");
 		check(AiBag.mustUnload(201, LIMIT), "201/250 - unload");
 		check(AiBag.mustUnload(400, LIMIT), "400/250 (over the limit) - unload");
-		check(!AiBag.mustUnload(63, 80) && AiBag.mustUnload(64, 80), "limit 80 (the core's default): 63 no, 64 yes");
+		// Core 03.12 (user quiz 03.12): 20 free slots kept - under them the unload goes whatever the share.
+		check(!AiBag.mustUnload(60, 80) && AiBag.mustUnload(61, 80), "limit 80 (the core's default): 60 no (20 free), 61 yes (19 free)");
+		check(!AiBag.mustUnload(79, 100) && AiBag.mustUnload(80, 100), "limit 100: 80 % first (79 no - 21 free, 80 yes)");
+		check(!AiBag.mustUnload(25, 50) && AiBag.mustUnload(31, 50) && !AiBag.mustUnload(30, 50), "limit 50: the reserve first (30 no - 20 free, 31 yes)");
+		// Core 03.12: the dear items of the map's tab - parsing of the user's text.
+		check(AiBag.parseIds("57, 1234;5678").equals(java.util.Set.of(57, 1234, 5678)), "parseIds: commas and semicolons");
+		check(AiBag.parseIds(" 6579\n6579 , 0, abc 7575 ").equals(java.util.Set.of(6579, 7575)), "parseIds: duplicates, 0 and words dropped");
+		check(AiBag.parseIds("").isEmpty() && AiBag.parseIds(null).isEmpty(), "parseIds: empty / null - nothing");
+		check(AiBag.parseIds("1234567").equals(java.util.Set.of(123456, 7)), "parseIds: 6 digits at most a number (no id above 999999)");
+		check(!AiBag.npcWhenFull(999_999, java.util.Set.of()), "npcWhenFull: an unknown item (no KB) - never the merchant");
+		check(!AiBag.npcWhenFull(1864, java.util.Set.of(1864)), "npcWhenFull: an item of the bot's goals - never the merchant");
 		check(!AiBag.unloadNow(199, LIMIT, T0, 0), "below 80 % - not urgent");
 		check(AiBag.unloadNow(200, LIMIT, T0, 0), "at 80 %, no unload before - urgent, the hourly pause does not hold it");
 		check(AiBag.unloadNow(300, LIMIT, T0, 0), "over the limit - urgent");
