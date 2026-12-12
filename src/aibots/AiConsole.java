@@ -107,6 +107,7 @@ final class AiConsole
 		m.put("SupplySharePercent", Kind.NUMBER);
 		m.put("PanelWidth", Kind.NUMBER);
 		m.put("ClanCrests", Kind.BOOL);
+		m.put("CursedAura", Kind.BOOL);
 		m.put("ClanChatMinutes", Kind.NUMBER);
 		m.put("SiegeHour", Kind.NUMBER);
 		m.put("ClanAnnounce", Kind.BOOL);
