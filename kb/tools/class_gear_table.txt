@@ -1,0 +1,700 @@
+==================================================
+01. NECROMANCER / SOULTAKER
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- C: Karmian Set -> Demon's Set -> Divine Set -> Light/Heavy (нежелательно)
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Dark Crystal Robe Set (альтернатива на каст/оли)
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Apprentice Adventurer's Staff -> Cedar Staff -> Journeyman's Staff -> Willow Staff
+- D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands -> Ancient Reagent / Goat Head Staff -> Tome of Blood / Conjurer's Staff -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Inferno Staff [Acumen] -> Club of Nature [Acumen] -> Sword of Whispering Death [Magic Power/Empower] -> Ecliptic Sword [Magic Power/Empower] -> Crystal Staff [Mana Up] -> Deadman's Staff / Ghoul's Staff / Demon's Staff / Pa'agrian Axe
+- B: Wizard's Tear [Acumen] -> Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Sprite's Staff [Magic Power/Mana Up] -> Staff of Evil Spirits [Magic Power/Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Branch of the Mother Tree [Acumen] -> Daimon Crystal [Acumen] -> Dasparion's Staff [Acumen] -> Flaming Dragon Skull [Acumen] -> Spiritual Eye [Acumen] -> Elemental Sword / Themis' Tongue / Cabrio's Hand
+- S: Arcana Mace [Acumen] -> Imperial Staff [Empower/Magic Hold/MP Regeneration]
+Лучший СА: Acumen -> Empower -> Magic Power -> Mana Up -> Conversion
+Лучший LS: Item Skill: Empower (Active) -> Item Skill: Wild Magic (Active/Passive) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Shadow Flare / Hurricane (оли)
+
+==================================================
+02. SORCERER / ARCHMAGE
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set -> Demon's Set
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Dark Crystal Robe Set (под каст/PvP)
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Apprentice Adventurer's Staff -> Cedar Staff -> Journeyman's Staff -> Willow Staff
+- D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands -> Ancient Reagent / Goat Head Staff -> Tome of Blood -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Inferno Staff [Acumen] -> Club of Nature [Acumen] -> Sword of Whispering Death [Magic Power/Empower] -> Ecliptic Sword [Magic Power/Empower] -> Crystal Staff [Mana Up] -> Deadman's / Ghoul's / Demon's Staff
+- B: Wizard's Tear [Acumen] -> Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Sprite's Staff -> Staff of Evil Spirits
+- A: Sword of Miracles [Acumen] -> Branch of the Mother Tree [Acumen] -> Daimon Crystal [Acumen] -> Dasparion's Staff / Flaming Dragon Skull / Spiritual Eye [Acumen] -> Elemental Sword / Themis' Tongue / Cabrio's Hand
+- S: Arcana Mace [Acumen] -> Imperial Staff [Empower/Magic Hold/MP Regeneration]
+Лучший СА: Acumen -> Empower -> Magic Power -> Mana Up
+Лучший LS: Item Skill: Wild Magic (Active/Passive) -> Item Skill: Empower (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Prominence / Hydro Blast
+
+==================================================
+03. SPELLSINGER / MYSTIC MUSE
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set -> Demon's Set
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Dark Crystal Robe Set (в масс-PvP ради скорости каста кенсела/нюков)
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Apprentice Adventurer's Staff -> Cedar Staff -> Journeyman's Staff -> Willow Staff
+- D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands -> Ancient Reagent / Goat Head Staff -> Tome of Blood -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Inferno Staff [Acumen] -> Club of Nature [Acumen] -> Sword of Whispering Death / Ecliptic Sword [Magic Power/Empower] -> Crystal Staff [Mana Up] -> Deadman's / Ghoul's / Demon's Staff
+- B: Wizard's Tear [Acumen] -> Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Sprite's Staff -> Staff of Evil Spirits
+- A: Sword of Miracles [Acumen] -> Branch of the Mother Tree [Acumen] -> Daimon Crystal [Acumen] -> Dasparion's Staff / Flaming Dragon Skull / Spiritual Eye [Acumen] -> Elemental Sword / Themis' Tongue / Cabrio's Hand
+- S: Arcana Mace [Acumen] -> Imperial Staff [Empower/Magic Hold/MP Regeneration]
+Лучший СА: Acumen -> Empower -> Magic Power -> Mana Up
+Лучший LS: Item Skill: Wild Magic (Active/Passive) -> Item Skill: Empower (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Hydro Blast / Prominence
+
+==================================================
+04. SPELLHOWLER / STORM SCREAMER
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- C: Karmian Set -> Demon's Set (соло-ваншот мобов) -> Divine Set
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Dark Crystal Robe Set -> Tallum Robe Set -> Majestic Robe Set -> Robe of Nightmare Set (соло-фарм без каста)
+- S: Major Arcana Robe Set -> Dark Crystal Robe Set
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Apprentice Adventurer's Staff -> Cedar Staff -> Journeyman's Staff -> Willow Staff
+- D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands -> Ancient Reagent / Goat Head Staff -> Tome of Blood -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Inferno Staff [Acumen] -> Club of Nature [Acumen] -> Sword of Whispering Death / Ecliptic Sword [Magic Power/Empower] -> Crystal Staff [Mana Up] -> Deadman's / Ghoul's / Demon's Staff
+- B: Wizard's Tear [Acumen] -> Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Sprite's Staff -> Staff of Evil Spirits
+- A: Sword of Miracles [Acumen] -> Branch of the Mother Tree [Acumen] -> Daimon Crystal [Acumen] -> Dasparion's Staff / Flaming Dragon Skull / Spiritual Eye [Acumen] -> Elemental Sword / Themis' Tongue / Cabrio's Hand
+- S: Arcana Mace [Acumen] -> Imperial Staff [Empower/Magic Hold/MP Regeneration]
+Лучший СА: Acumen -> Empower -> Magic Power -> Mana Up
+Лучший LS: Item Skill: Empower (Active) -> Item Skill: Wild Magic (Active/Passive) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Hurricane / Shadow Flare
+
+==================================================
+05. BISHOP / CARDINAL
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set -> Plated Leather Set (нежелательно)
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Majestic Robe Set (антистан + каст) -> Tallum Robe Set (каст + М.Деф) -> Dark Crystal Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Majestic Robe Set (в PvP под стан-локом)
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+- D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Inferno Staff [Acumen] -> Mace of Underworld [Mana Up] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Wizard's Tear [Conversion]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Spiritual Eye [Acumen] -> Daimon Crystal [Acumen] -> Branch of the Mother Tree [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up -> MP Regeneration
+Лучший LS: Item Skill: Prayer (Active) -> Item Skill: Heal Empower (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active)
+
+==================================================
+06. ELVEN ELDER / EVA'S SAINT
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Tallum Robe Set -> Majestic Robe Set -> Dark Crystal Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Majestic Robe Set / Tallum Robe Set
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+- D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Inferno Staff [Acumen] -> Mace of Underworld [Mana Up] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Wizard's Tear [Conversion]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Spiritual Eye [Acumen] -> Daimon Crystal [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up -> MP Regeneration
+Лучший LS: Item Skill: Prayer (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Prominence / Hydro Blast / Hurricane / Stone / Solar Flare / Shadow Flare / Aura Flare (оли)
+
+==================================================
+07. SHILLIEN ELDER / SHILLIEN SAINT
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set
+- B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Tallum Robe Set -> Majestic Robe Set -> Dark Crystal Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Majestic Robe Set / Tallum Robe Set
+Оружие:
+- NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+- D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Inferno Staff [Acumen] -> Mace of Underworld [Mana Up] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Spell Breaker [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Wizard's Tear [Conversion]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Spiritual Eye [Acumen] -> Daimon Crystal [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up -> MP Regeneration
+Лучший LS: Item Skill: Prayer (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Spell Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Empower (Active)
+
+==================================================
+08. PROPHET / HIEROPHANT
+==================================================
+Броня:
+- NG: Devotion Set -> Leather Set -> Bronze Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Brigandine Set (соло-мили)
+- C: Karmian Set -> Divine Set -> Plated Leather Set (соло-мили)
+- B: Blue Wolf Robe Set -> Avadon Robe Set -> Blue Wolf Heavy Set (соло-мили)
+- A: Majestic Robe Set -> Tallum Robe Set -> Dark Crystal Robe Set -> Tallum Plate Set (соло-мили)
+- S: Major Arcana Robe Set -> Imperial Crusader Set (танк-саппорт)
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Mace of Underworld [Mana Up] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Daimon Crystal [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up
+Лучший LS: Item Skill: Spell Clarity (Active) -> Item Skill: Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Battle Roar (Active)
+
+==================================================
+09. WARCRYER / DOOMCRYER
+==================================================
+Броня:
+- NG: Devotion Set -> Bronze Set -> Leather Set
+- D: Brigandine Set (кач) / Mithril Tunic Set (бафф) -> Tunic of Knowledge Set
+- C: Karmian Set (бафф/маг) / Plated Leather Set (соло-кач с руки) -> Full Plate Set -> Divine Set
+- B: Blue Wolf Robe Set (бафф) / Blue Wolf Heavy Set (мили-кач) -> Avadon Robe Set -> Doom Plate Set
+- A: Majestic Robe Set (бафф/антистан) -> Tallum Robe Set -> Tallum Plate Set (мили-кач) -> Dark Crystal Robe Set
+- S: Major Arcana Robe Set -> Imperial Crusader Set
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Yaksa Mace [Health] (мили) -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Deadman's Glory [Health] (мили) -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Barakiel's Axe [Haste/Health] (мили) -> Cabrio's Hand [Conversion]
+- S: Arcana Mace [Acumen] -> Basalt Battlehammer [Health] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up (в мили — Health/Haste)
+Лучший LS: Item Skill: Refresh (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Battle Roar (Active)
+
+==================================================
+10. OVERLORD / DOMINATOR
+==================================================
+Броня:
+- NG: Devotion Set -> Bronze Set -> Leather Set
+- D: Mithril Tunic Set -> Brigandine Set -> Tunic of Knowledge Set
+- C: Karmian Set -> Divine Set -> Full Plate Set
+- B: Blue Wolf Robe Set -> Avadon Robe Set -> Doom Plate Set (масс-PvP)
+- A: Majestic Robe Set (антистан + каст дебаффов) -> Tallum Robe Set -> Armor of Nightmare Set / Majestic Plate Set (в масс-PvP под ассист)
+- S: Major Arcana Robe Set -> Imperial Crusader Set (масс-PvP/осады под таргет)
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Mace of Underworld [Mana Up] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Spiritual Eye [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up
+Лучший LS: Item Skill: Refresh / Spell Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Spell Clarity (Active) -> Item Skill: Shield / Magic Barrier (Active)
+
+==================================================
+11. WARLOCK / ARCANA LORD
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Reinforced Leather Set (мили с котом)
+- C: Karmian Set -> Divine Set -> Plated Leather Set (мили-кач с котом)
+- B: Blue Wolf Robe Set -> Avadon Robe Set -> Leather Armor of Doom Set (кач с котом)
+- A: Majestic Robe Set -> Tallum Robe Set -> Dark Crystal Robe Set -> Dark Crystal Leather Set (кач с котом)
+- S: Major Arcana Robe Set -> Draconic Leather Set (оли/кач с котом)
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Homunkulus's Sword [Conversion] -> Crystal Dagger [Critical Damage] (оли)
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Cabrio's Hand [Conversion/Mana Up] -> Naga Storm [Focus] / Bloody Orchid [Focus] (оли)
+- S: Arcana Mace [Acumen] -> Angel Slayer [Haste/Critical Damage] (оли) -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up (на оли-пушке — Focus/Haste)
+Лучший LS: Item Skill: Spell Clarity (Active) -> Item Skill: Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Shield / Magic Barrier (Active)
+
+==================================================
+12. ELEMENTAL SUMMONER / ELEMENTAL MASTER
+==================================================
+(В датапаке нет пассивки на Light Armor — только Robe!)
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+- C: Karmian Set -> Divine Set
+- B: Blue Wolf Robe Set -> Avadon Robe Set -> Zubei's Robe Set -> Robe of Doom Set
+- A: Majestic Robe Set -> Tallum Robe Set -> Dark Crystal Robe Set -> Robe of Nightmare Set
+- S: Major Arcana Robe Set -> Majestic Robe Set / Dark Crystal Robe Set
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Homunkulus's Sword [Conversion] -> Mace of Underworld [Mana Up]
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Daimon Crystal [Acumen] -> Cabrio's Hand [Conversion/Mana Up]
+- S: Arcana Mace [Acumen] -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up
+Лучший LS: Item Skill: Spell Clarity (Active) -> Item Skill: Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Wild Magic / Empower (Active)
+
+==================================================
+13. PHANTOM SUMMONER / SPECTRAL MASTER
+==================================================
+Броня:
+- NG: Devotion Set -> Cotton Set -> Leather Set
+- D: Mithril Tunic Set -> Tunic of Knowledge Set -> Reinforced Leather Set
+- C: Karmian Set -> Divine Set -> Plated Leather Set (мили с тенью)
+- B: Blue Wolf Robe Set -> Avadon Robe Set -> Leather Armor of Doom Set (мили с тенью)
+- A: Majestic Robe Set -> Tallum Robe Set -> Dark Crystal Robe Set -> Dark Crystal Leather Set
+- S: Major Arcana Robe Set -> Draconic Leather Set (кач/оли)
+Оружие:
+- C: Homunkulus's Sword [Acumen] -> Club of Nature [Acumen] -> Homunkulus's Sword [Conversion]
+- B: Sword of Valhalla [Acumen] -> Wizard's Tear [Acumen] -> Kaim Vanul's Bones [Mana Up] -> Staff of Evil Spirits [Bodily Blessing]
+- A: Sword of Miracles [Acumen] -> Flaming Dragon Skull [Acumen] -> Cabrio's Hand [Conversion/Mana Up] -> Naga Storm [Focus] (оли)
+- S: Arcana Mace [Acumen] -> Angel Slayer [Haste/Critical Damage] (оли) -> Imperial Staff [MP Regeneration]
+Лучший СА: Acumen -> Conversion -> Mana Up
+Лучший LS: Item Skill: Spell Clarity (Active) -> Item Skill: Refresh (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Shield / Magic Barrier (Active)
+
+==================================================
+14. PALADIN / PHOENIX KNIGHT
+==================================================
+Броня:
+- NG: Bronze Set -> Hard Leather Set
+- D: Brigandine Set -> Mithril Breastplate Set -> Composite / Chain Mail
+- C: Full Plate Set -> Composite Armor Set -> Chain Mail Set
+- B: Doom Plate Set -> Avadon Plate Set -> Zubei's Plate Set -> Blue Wolf Heavy Set (кач)
+- A: Majestic Plate Set (антистан + урон/точность) -> Armor of Nightmare Set (РБ/оли/рефлект/CON+2) -> Tallum Plate Set (кач/скорость атаки) -> Dark Crystal Heavy Set (только против паралича/медузы)
+- S: Imperial Crusader Set -> Majestic Plate Set (под антистан в PvP)
+Оружие:
+- NG: Brandish / Gladius / Orcish Sword / Club -> Broad Sword -> Short Sword
+- D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar -> Morning Star / Heavy Bone Club
+- C: Yaksa Mace [Health] -> Samurai Longsword [Focus/Haste] -> Sword of Limit / Nightmare / Delusion / War Axe [Health]
+- B: Deadman's Glory [Health] -> Art of Battle Axe [Health] -> Sword of Damascus [Focus/Haste] -> Heavy War Axe [Health] -> Keshanberk [Focus]
+- A: Sirra's Blade [Health] -> Barakiel's Axe [Health] -> Dark Legion's Edge [Health] -> Elysian [Health] -> Tallum Blade [Haste] -> Meteor Shower [Focus]
+- S: Forgotten Blade [Health] -> Basalt Battlehammer [Health] -> Forgotten Blade [Focus/Haste] (кач/икона)
+Лучший СА: Health -> Focus -> Haste
+Лучший LS: Item Skill: Battle Roar (Active) -> Item Skill: Reflect Damage (Active/Passive) -> Item Skill: Celestial Shield (Active) -> Item Skill: Shield / Magic Barrier (Active/Passive)
+
+==================================================
+15. DARK AVENGER / HELL KNIGHT
+==================================================
+Броня:
+- NG: Bronze Set -> Hard Leather Set
+- D: Brigandine Set -> Mithril Breastplate Set -> Composite / Chain Mail
+- C: Full Plate Set -> Composite Armor Set -> Chain Mail Set
+- B: Doom Plate Set -> Avadon Plate Set -> Zubei's Plate Set -> Blue Wolf Heavy Set (кач)
+- A: Majestic Plate Set (антистан + урон/точность) -> Armor of Nightmare Set (РБ/оли/рефлект/CON+2) -> Tallum Plate Set (кач) -> Dark Crystal Heavy Set (только против медузы/паралича)
+- S: Imperial Crusader Set -> Majestic Plate Set (под антистан)
+Оружие:
+- NG: Brandish / Gladius / Orcish Sword / Club -> Broad Sword -> Short Sword
+- D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar -> Morning Star / Heavy Bone Club
+- C: Yaksa Mace [Health] -> Samurai Longsword [Focus/Haste] -> Sword of Limit / Nightmare / Delusion / War Axe [Health]
+- B: Deadman's Glory [Health] -> Art of Battle Axe [Health] -> Sword of Damascus [Focus/Haste] -> Heavy War Axe [Health]
+- A: Sirra's Blade [Health] -> Barakiel's Axe [Health] -> Dark Legion's Edge [Health] -> Elysian [Health] -> Tallum Blade [Haste] -> Meteor Shower [Focus]
+- S: Forgotten Blade [Health] -> Basalt Battlehammer [Health] -> Forgotten Blade [Focus/Haste]
+Лучший СА: Health -> Focus -> Haste
+Лучший LS: Item Skill: Battle Roar (Active) -> Item Skill: Reflect Damage (Active/Passive) -> Item Skill: Refresh (Active) -> Item Skill: Celestial Shield (Active)
+
+==================================================
+16. TEMPLE KNIGHT / EVA'S TEMPLAR
+==================================================
+Броня:
+- NG: Bronze Set -> Hard Leather Set
+- D: Brigandine Set -> Mithril Breastplate Set
+- C: Full Plate Set -> Composite Armor Set -> Chain Mail Set
+- B: Doom Plate Set -> Avadon Plate Set -> Zubei's Plate Set -> Blue Wolf Heavy Set
+- A: Armor of Nightmare Set (CON+2 + рефлект + урон) -> Majestic Plate Set (антистан) -> Dark Crystal Heavy Set (хил +4%, CON+2) -> Tallum Plate Set (кач)
+- S: Imperial Crusader Set -> Armor of Nightmare Set / Majestic Plate Set
+Оружие:
+- NG: Brandish / Gladius / Club -> Broad Sword -> Short Sword
+- D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar
+- C: Yaksa Mace [Health] -> Samurai Longsword [Focus/Haste] -> Sword of Limit / Nightmare / Delusion [Health]
+- B: Deadman's Glory [Health] -> Sword of Damascus [Focus/Haste] -> Art of Battle Axe [Health] -> Keshanberk [Focus]
+- A: Sirra's Blade [Health] -> Dark Legion's Edge [Health] -> Barakiel's Axe [Health] -> Tallum Blade [Haste]
+- S: Forgotten Blade [Health] -> Basalt Battlehammer [Health] -> Forgotten Blade [Focus/Haste]
+Лучший СА: Health -> Haste -> Focus
+Лучший LS: Item Skill: Refresh (Active) -> Item Skill: Battle Roar (Active) -> Item Skill: Reflect Damage (Active/Passive) -> Item Skill: Celestial Shield (Active)
+
+==================================================
+17. SHILLIEN KNIGHT / SHILLIEN TEMPLAR
+==================================================
+Броня:
+- NG: Bronze Set -> Hard Leather Set
+- D: Brigandine Set -> Mithril Breastplate Set
+- C: Full Plate Set -> Composite Armor Set -> Chain Mail Set
+- B: Doom Plate Set -> Blue Wolf Heavy Set (кач/STR+3) -> Avadon Plate Set -> Zubei's Plate Set
+- A: Majestic Plate Set (антистан + урон) -> Armor of Nightmare Set (CON+2 + рефлект) -> Tallum Plate Set (кач/скорость) -> Dark Crystal Heavy Set
+- S: Imperial Crusader Set -> Majestic Plate Set
+Оружие:
+- NG: Brandish / Gladius / Club -> Broad Sword -> Short Sword
+- D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar
+- C: Yaksa Mace [Health] -> Samurai Longsword [Focus/Haste] -> Sword of Limit / Nightmare / Delusion [Health]
+- B: Deadman's Glory [Health] -> Sword of Damascus [Focus/Haste] -> Art of Battle Axe [Health] -> Keshanberk [Focus]
+- A: Sirra's Blade [Health] -> Barakiel's Axe [Health] -> Dark Legion's Edge [Health] -> Tallum Blade [Haste] -> Flaming Dragon Skull [Acumen] (на маг-нюки/кубики/дебаффы в оли)
+- S: Forgotten Blade [Health] -> Basalt Battlehammer [Health] -> Forgotten Blade [Focus/Haste] -> Arcana Mace [Acumen] (оли-свап)
+Лучший СА: Health -> Focus -> Haste
+Лучший LS: Item Skill: Battle Roar (Active) -> Item Skill: Refresh (Active) -> Item Skill: Empower / Wild Magic (Active, на маг-палку) -> Item Skill: Reflect Damage (Active/Passive)
+
+==================================================
+18. SWORDSINGER / SWORD MUSE
+==================================================
+(Дуалы не мастерит — одноручный меч/блант + щит!)
+Броня:
+- C: Full Plate Set -> Composite Armor Set -> Plated Leather Set
+- B: Blue Wolf Heavy Set -> Doom Plate Set -> Zubei's Plate Set -> Avadon Plate Set
+- A: Tallum Plate Set -> Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Heavy Set
+- S: Imperial Crusader Set -> Majestic Plate Set / Tallum Plate Set
+Оружие:
+- C: Samurai Longsword [Focus/Haste] -> Yaksa Mace [Health] -> Tsurugi [Haste] -> Caliburs [Focus]
+- B: Sword of Damascus [Focus/Haste] -> Deadman's Glory [Health] -> Keshanberk [Focus]
+- A: Sirra's Blade [Haste] -> Dark Legion's Edge [Rsk. Focus/Health] -> Tallum Blade [Haste]
+- S: Forgotten Blade [Haste/Focus/Health] -> Basalt Battlehammer [Health]
+Лучший СА: Focus / Haste (кач) -> Health (PvP/танк)
+Лучший LS: Item Skill: Refresh (Active) -> Item Skill: Battle Roar (Active) -> Item Skill: Celestial Shield (Active) -> Item Skill: Might / Focus (Active/Passive)
+
+==================================================
+19. BLADEDANCER / SPECTRAL DANCER
+==================================================
+(Лёгкую броню не мастерит — только Heavy и дуалы!)
+Броня:
+- C: Full Plate Set -> Composite Armor Set
+- B: Blue Wolf Heavy Set -> Doom Plate Set -> Zubei's Plate Set -> Avadon Plate Set
+- A: Tallum Plate Set -> Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Heavy Set
+- S: Imperial Crusader Set -> Majestic Plate Set / Tallum Plate Set
+Оружие:
+- C: Katana*Katana / Shamshir*Shamshir / Spirit Sword*Spirit Sword -> Raid Sword*Raid Sword
+- B: Samurai Long Sword*Samurai Long Sword -> Caliburs*Samurai Long Sword / Tsurugi*Samurai Long Sword
+- A: Damascus*Tallum Blade -> Damascus*Damascus -> Keshanberk*Damascus -> Keshanberk*Keshanberk
+- S: Tallum Blade*Dark Legion's Edge
+Лучший СА: у дуалов СА нет (бонус с +4)
+Лучший LS: Item Skill: Refresh (Active) -> Item Skill: Might / Duel Might (Active/Passive) -> Item Skill: Focus (Active/Passive) -> Item Skill: Battle Roar (Active)
+
+==================================================
+20. GLADIATOR / DUELIST
+==================================================
+Броня:
+- D: Brigandine Set -> Mithril Breastplate Set
+- C: Full Plate Set -> Plated Leather Set -> Composite Armor Set
+- B: Blue Wolf Heavy Set -> Doom Plate Set -> Leather Armor of Doom Set -> Zubei's Plate Set
+- A: Tallum Plate Set -> Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Leather Set
+- S: Imperial Crusader Set -> Draconic Leather Set (только под скорость зарядки/атаки)
+Оружие:
+- D: Bastard Sword*Elven Sword / Spinebone Sword*Elven Sword -> Claymore
+- C: Katana*Katana / Shamshir*Shamshir / Spirit Sword*Spirit Sword -> Berserker Blade [Focus/Haste]
+- B: Samurai Long Sword*Samurai Long Sword -> Caliburs*Samurai Long Sword / Tsurugi*Samurai Long Sword
+- A: Damascus*Tallum Blade -> Damascus*Damascus -> Keshanberk*Damascus
+- S: Tallum Blade*Dark Legion's Edge
+Лучший СА: у дуалов СА нет (бонус с +4)
+Лучший LS: Item Skill: Duel Might (Active/Passive) -> Item Skill: Might (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active) -> Item Skill: Battle Roar (Active)
+
+==================================================
+21. WARLORD / DREADNOUGHT
+==================================================
+Броня:
+- D: Brigandine Set -> Mithril Breastplate Set
+- C: Full Plate Set -> Plated Leather Set -> Composite Armor Set
+- B: Blue Wolf Heavy Set -> Doom Plate Set -> Zubei's Plate Set -> Leather Armor of Doom Set
+- A: Tallum Plate Set -> Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Heavy Set
+- S: Imperial Crusader Set -> Draconic Leather Set -> Tallum Plate Set
+Оружие:
+- D: Glaive -> War Pick -> Winged Spear
+- C: Orcish Poleaxe [Wide Blow] -> Orcish Poleaxe [Critical Stun] -> Widow Maker [Wide Blow] -> Poleaxe [Wide Blow] -> Scorpion [Critical Stun]
+- B: Lance [Towering Blow] -> Lance [Critical Stun] -> Great Axe [Critical Stun]
+- A: Tallum Glaive [Wide Blow/Health] -> Tiphon's Spear [Critical Stun/Wild Blow] -> Halberd [Wide Blow/Haste]
+- S: Saint Spear [Health/Haste/Guidance]
+Лучший СА: Wide Blow (до S) -> Health (S/PvP) -> Haste (парики)
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Might / Duel Might (Active/Passive) -> Item Skill: Battle Roar (Active) -> Item Skill: Refresh (Active)
+
+==================================================
+22. DESTROYER / TITAN
+==================================================
+Броня:
+- D: Brigandine Set -> Mithril Breastplate Set
+- C: Full Plate Set -> Plated Leather Set -> Composite Armor Set
+- B: Blue Wolf Heavy Set -> Doom Plate Set -> Zubei's Plate Set -> Leather Armor of Doom Set
+- A: Majestic Plate Set -> Tallum Plate Set -> Armor of Nightmare Set -> Dark Crystal Leather Set
+- S: Imperial Crusader Set -> Draconic Leather Set (под лимиты/ДПС)
+Оружие:
+- D: Claymore -> Titan Sword / Titan Hammer
+- C: Berserker Blade [Focus/Haste] -> Dwarven Hammer [Health] -> Pa'agrian Sword [Focus] -> Karik Horn [Focus/Haste]
+- B: Guardian Sword [Health] -> Star Buster [Haste/Health] -> Great Sword [Focus] -> Ice Storm Hammer [Focus]
+- A: Sword of Ipos [Focus/Haste] -> Behemoth's Tuning Fork [Focus/Health] -> Dragon Slayer [Health] -> Doom Crusher [Health] -> Infernal Master [Focus] -> Destroyer Hammer [Haste]
+- S: Heaven's Divider [Focus/Haste] -> Dragon Hunter Axe [Health] (плюс Saint Spear [Haste] и Cursed Staff / Staff of Evil Spirits [Bodily Blessing])
+Лучший СА: Focus -> Haste -> Health
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Might / Duel Might (Active/Passive) -> Item Skill: Refresh (Active) -> Item Skill: Battle Roar (Active)
+
+==================================================
+23. TYRANT / GRAND KHAVATARI
+==================================================
+Броня:
+- D: Reinforced Leather Set -> Manticore Skin Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Zubei's Light Set -> Avadon Light Set -> Blue Wolf Light Set
+- A: Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set -> Majestic Leather Set
+- S: Draconic Leather Set
+Оружие:
+- D: Scallop Jamadhr -> Bich'Hwa -> Bagh-Nakh
+- C: Great Pata [Rsk. Haste/Critical Drain] -> Fisted Blade [Haste] -> Knuckle Duster [Haste] -> Chakram [Critical Poison]
+- B: Bellion Cestus [Rsk. Haste/Critical Drain] -> Arthro Nail [Rsk. Haste]
+- A: Sobekk's Hurricane [Haste/Rsk. Haste/Critical Drain] -> Dragon Grinder [Health/Rsk. Evasion] -> Blood Tornado [Focus/Haste]
+- S: Demon Splinter [Focus/Health/Critical Stun]
+Лучший СА: Focus / Haste -> Health -> Rsk. Haste
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Duel Might / Might (Active/Passive) -> Item Skill: Battle Roar (Active) -> Item Skill: Refresh (Active)
+
+==================================================
+24. TREASURE HUNTER / ADVENTURER
+==================================================
+Броня:
+- D: Reinforced Leather Set -> Manticore Skin Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Zubei's Light Set -> Avadon Light Set -> Blue Wolf Light Set
+- A: Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set -> Majestic Leather Set
+- S: Draconic Leather Set
+Оружие:
+- D: Mithril Dagger -> Maingauche / Cursed Maingauche -> Poniard Dagger
+- C: Crystal Dagger [Critical Damage] -> Dark Screamer [Focus] -> Grace Dagger [Focus] -> Stiletto [Critical Bleed]
+- B: Demon's Dagger [Critical Damage] -> Kris [Focus/Back Blow/Evasion]
+- A: Naga Storm [Focus/Critical Damage] -> Soul Separator [Critical Damage/Guidance] -> Bloody Orchid [Focus/Back Blow]
+- S: Angel Slayer [Critical Damage/Haste/HP Drain]
+Лучший СА: Critical Damage -> Focus -> Haste
+Лучший LS: Item Skill: Duel Might (Active/Passive) -> Item Skill: Might (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active) -> Item Skill: Focus (Active/Passive) -> Item Skill: Agility (Active/Passive)
+
+==================================================
+25. PLAINS WALKER / WIND RIDER
+==================================================
+Броня:
+- D: Reinforced Leather Set -> Manticore Skin Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Zubei's Light Set -> Avadon Light Set -> Blue Wolf Light Set
+- A: Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set -> Majestic Leather Set
+- S: Draconic Leather Set
+Оружие:
+- D: Mithril Dagger -> Maingauche / Cursed Maingauche -> Poniard Dagger
+- C: Crystal Dagger [Critical Damage] -> Dark Screamer [Focus] -> Grace Dagger [Focus] -> Stiletto [Critical Bleed]
+- B: Demon's Dagger [Critical Damage] -> Kris [Focus/Back Blow/Evasion]
+- A: Naga Storm [Focus/Critical Damage] -> Soul Separator [Critical Damage/Guidance] -> Bloody Orchid [Focus/Back Blow]
+- S: Angel Slayer [Critical Damage/Haste/HP Drain]
+Лучший СА: Critical Damage -> Focus -> Haste
+Лучший LS: Item Skill: Duel Might (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active) -> Item Skill: Might (Active/Passive) -> Item Skill: Focus (Active/Passive) -> Item Skill: Agility (Active/Passive)
+
+==================================================
+26. ABYSS WALKER / GHOST HUNTER
+==================================================
+Броня:
+- D: Reinforced Leather Set -> Manticore Skin Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Zubei's Light Set -> Avadon Light Set -> Blue Wolf Light Set
+- A: Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set -> Majestic Leather Set
+- S: Draconic Leather Set
+Оружие:
+- D: Mithril Dagger -> Maingauche / Cursed Maingauche -> Poniard Dagger
+- C: Crystal Dagger [Critical Damage] -> Dark Screamer [Focus] -> Grace Dagger [Focus] -> Stiletto [Critical Bleed]
+- B: Demon's Dagger [Critical Damage] -> Kris [Focus/Back Blow/Evasion]
+- A: Naga Storm [Focus/Critical Damage] -> Soul Separator [Critical Damage/Guidance] -> Bloody Orchid [Focus/Back Blow]
+- S: Angel Slayer [Critical Damage/Haste/HP Drain]
+Лучший СА: Critical Damage -> Focus -> Haste
+Лучший LS: Item Skill: Duel Might (Active/Passive) -> Item Skill: Might (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active) -> Item Skill: Focus (Active/Passive) -> Item Skill: Celestial Shield (Active)
+
+==================================================
+27. HAWKEYE / SAGITTARIUS
+==================================================
+Броня:
+- D: Manticore Skin Set -> Reinforced Leather Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Plated Leather Set -> Zubei's Light Set -> Avadon Light Set
+- A: Majestic Leather Set -> Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set
+- S: Draconic Leather Set -> Majestic Leather Set (под антистан в масс-PvP)
+Оружие:
+- D: Light Crossbow -> Reinforced Long Bow -> Gastraphetes -> Elven Bow
+- C: Eminence Bow [Cheap Shot/Guidance] -> Akat Long Bow [Guidance] -> Noble Elven Bow [Cheap Shot] -> Elemental Bow [Guidance]
+- B: Bow of Peril [Cheap Shot/Guidance/Quick Recovery] -> Dark Elven Long Bow [Evasion/Critical Bleed]
+- A: Shyeed's Bow [Focus/Cheap Shot/Quick Recovery] -> Soul Bow [Cheap Shot/Quick Recovery] -> Carnage Bow [Light/Mana Up]
+- S: Draconic Bow [Focus/Cheap Shot/Critical Slow]
+Лучший СА: Focus (A/S) -> Cheap Shot (C/B) -> Guidance -> Quick Recovery
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Duel Might / Might (Active/Passive) -> Item Skill: Guidance (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active)
+
+==================================================
+28. SILVER RANGER / MOONLIGHT SENTINEL
+==================================================
+Броня:
+- D: Manticore Skin Set -> Reinforced Leather Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Plated Leather Set -> Zubei's Light Set -> Avadon Light Set
+- A: Majestic Leather Set -> Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set
+- S: Draconic Leather Set -> Majestic Leather Set
+Оружие:
+- D: Light Crossbow -> Reinforced Long Bow -> Gastraphetes -> Elven Bow
+- C: Eminence Bow [Cheap Shot/Guidance] -> Akat Long Bow [Guidance] -> Noble Elven Bow [Cheap Shot] -> Elemental Bow [Guidance]
+- B: Bow of Peril [Cheap Shot/Guidance/Quick Recovery] -> Dark Elven Long Bow [Evasion/Critical Bleed]
+- A: Shyeed's Bow [Focus/Cheap Shot/Quick Recovery] -> Soul Bow [Cheap Shot/Quick Recovery] -> Carnage Bow [Light/Mana Up]
+- S: Draconic Bow [Focus/Cheap Shot/Critical Slow]
+Лучший СА: Focus (A/S) -> Cheap Shot (C/B) -> Guidance -> Quick Recovery
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Duel Might / Might (Active/Passive) -> Item Skill: Guidance (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active)
+
+==================================================
+29. PHANTOM RANGER / GHOST SENTINEL
+==================================================
+Броня:
+- D: Manticore Skin Set -> Reinforced Leather Set -> Clan Oath Light Set
+- C: Plated Leather Set -> Theca Leather Set -> Mithril Light Set
+- B: Leather Armor of Doom Set -> Plated Leather Set -> Zubei's Light Set -> Avadon Light Set
+- A: Majestic Leather Set -> Dark Crystal Leather Set -> Leather Armor of Nightmare Set -> Tallum Leather Set
+- S: Draconic Leather Set -> Majestic Leather Set
+Оружие:
+- D: Light Crossbow -> Reinforced Long Bow -> Gastraphetes -> Elven Bow
+- C: Eminence Bow [Cheap Shot/Guidance] -> Akat Long Bow [Guidance] -> Noble Elven Bow [Cheap Shot] -> Elemental Bow [Guidance]
+- B: Bow of Peril [Cheap Shot/Guidance/Quick Recovery] -> Dark Elven Long Bow [Evasion/Critical Bleed]
+- A: Shyeed's Bow [Focus/Cheap Shot/Quick Recovery] -> Soul Bow [Cheap Shot/Quick Recovery] -> Carnage Bow [Light/Mana Up]
+- S: Draconic Bow [Focus/Cheap Shot/Critical Slow]
+Лучший СА: Focus (A/S) -> Cheap Shot (C/B) -> Guidance -> Quick Recovery
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Duel Might / Might (Active/Passive) -> Item Skill: Guidance (Active/Passive) -> Item Skill: Refresh / Skill Refresh (Active)
+
+==================================================
+30. BOUNTY HUNTER / FORTUNE SEEKER
+==================================================
+(Мастерит только дробящее и копья — мечей и кинжалов в пассивках нет!)
+Броня:
+- D: Brigandine Set -> Mithril Breastplate Set -> Reinforced Leather Set
+- C: Full Plate Set -> Plated Leather Set -> Composite Armor Set
+- B: Doom Plate Set -> Blue Wolf Heavy Set -> Leather Armor of Doom Set -> Zubei's Plate Set
+- A: Tallum Plate Set -> Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Heavy Set
+- S: Draconic Leather Set (макс. ДПС на фарме) -> Imperial Crusader Set (танковка/PvP)
+Оружие:
+- D: Bonebreaker / Glaive -> Tarbar / Heavy Bone Club -> War Pick
+- C: Yaksa Mace [Health] -> War Axe [Haste] -> Orcish Poleaxe [Wide Blow] -> Dwarven Hammer [Health] -> Big Hammer [Haste]
+- B: Art of Battle Axe [Haste/Health] -> Deadman's Glory [Haste/Health] -> Lance [Towering Blow] -> Star Buster [Haste/Health]
+- A: Barakiel's Axe [Haste/Focus/Health] -> Elysian [Health] -> Meteor Shower [Focus] -> Tallum Glaive [Wide Blow/Health] -> Behemoth's Tuning Fork [Focus/Health]
+- S: Basalt Battlehammer [Health] -> Saint Spear [Haste/Health] -> Dragon Hunter Axe [Health] (плюс Tallum Blade*Dark Legion's Edge на кач)
+Лучший СА: Haste / Focus (кач) -> Health (танк/PvP) -> Wide Blow (A пика) / Haste (S пика)
+Лучший LS: Item Skill: Focus (Active/Passive) -> Item Skill: Might / Duel Might (Active/Passive) -> Item Skill: Battle Roar (Active) -> Item Skill: Refresh (Active)
+
+==================================================
+31. WARSMITH / MAESTRO
+==================================================
+(Мастерит только дробящее и копья — мечей в пассивках нет!)
+Броня:
+- D: Brigandine Set -> Mithril Breastplate Set -> Reinforced Leather Set
+- C: Full Plate Set -> Plated Leather Set -> Composite Armor Set
+- B: Doom Plate Set -> Blue Wolf Heavy Set -> Zubei's Plate Set -> Avadon Plate Set
+- A: Majestic Plate Set -> Armor of Nightmare Set -> Dark Crystal Heavy Set -> Tallum Plate Set
+- S: Imperial Crusader Set -> Draconic Leather Set
+Оружие:
+- D: Bonebreaker / Glaive -> Tarbar / Heavy Bone Club -> War Pick
+- C: Yaksa Mace [Health] -> War Axe [Haste] -> Orcish Poleaxe [Wide Blow] -> Dwarven Hammer [Health]
+- B: Art of Battle Axe [Haste/Health] -> Deadman's Glory [Haste/Health] -> Lance [Towering Blow] -> Star Buster [Haste/Health]
+- A: Barakiel's Axe [Haste/Focus/Health] -> Elysian [Health] -> Meteor Shower [Focus] -> Tallum Glaive [Wide Blow/Health]
+- S: Basalt Battlehammer [Health] -> Saint Spear [Haste/Health] -> Dragon Hunter Axe [Health]
+Лучший СА: Health -> Haste / Focus
+Лучший LS: Item Skill: Battle Roar (Active) -> Item Skill: Refresh (Active) -> Item Skill: Focus / Might / Duel Might (Active/Passive) -> Item Skill: Celestial Shield (Active)
+
+
+==================================================
+00. ОБЩАЯ БИЖУТЕРИЯ И ЭПИК (ВСЕ КЛАССЫ)
+==================================================
+(Решает чистый M.Def, кроме эпика)
+- NG: Necklace of Anguish / Blue Coral Ring / Red Crescent Earring -> Necklace of Magic -> Apprentice's Earring / Magic Ring
+- D: Necklace of Darkness + Omen Beast's Eye Earring + Mithril Ring -> Elven Necklace / Elven Earring / Elven Ring -> Tiger's Eye Earring
+- C: Necklace of Seal + Nassen's Earring + Ring of Seal -> Blessed Necklace / Blessed Earring / Blessed Ring -> Necklace of Mermaid / Earring of Seal / Ring of Ages
+- B: Necklace of Black Ore + Earring of Black Ore + Ring of Black Ore -> Adamantite Necklace / Earring / Ring -> Sage's / Paradia Set
+- A: Majestic Necklace + Majestic Earring + Majestic Ring -> Phoenix Necklace / Earring / Ring -> Cerberus Set
+- S: Tateossian Necklace + Tateossian Earring + Tateossian Ring -> Majestic Set
+- Эпик (по приоритету ценности): Necklace of Valakas -> Earring of Antharas -> Ring of Baium -> Earring of Zaken -> Necklace of Frintezza -> Ring of Queen Ant -> Earring of Orfen -> Ring of Core
+
+==================================================
+БАЗОВЫЕ И 1-Е ПРОФЕССИИ (1–40 УР.)
+==================================================
+
+32. HUMAN FIGHTER / WARRIOR / KNIGHT / ROGUE
+- Warrior (1-я профа под Глада / ВЛа):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set -> Mithril Breastplate Set
+  Оружие NG: Brandish / Gladius -> Broad Sword -> Short Sword
+  Оружие D: Bastard Sword*Elven Sword / Claymore (Глад) | Glaive -> War Pick (ВЛ) | Elven Long Sword (одноруч)
+- Human Knight (1-я профа под Паладина / ДА):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set (+ Brigandine Shield) -> Mithril Breastplate Set
+  Оружие NG: Brandish / Gladius / Club -> Broad Sword
+  Оружие D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar
+- Rogue (1-я профа под ТХ / Хавка):
+  Броня NG: Hard Leather Set -> Leather Set
+  Броня D: Manticore Skin Set (лук) / Reinforced Leather Set (нож) -> Clan Oath Light Set
+  Оружие NG: Bow / Cedar Staff / Dagger -> Short Bow
+  Оружие D: Light Crossbow -> Reinforced Long Bow (лук) | Mithril Dagger -> Maingauche (нож)
+
+33. HUMAN MYSTIC / WIZARD / CLERIC
+- Human Wizard (1-я профа под Сорка / Некра / Варлока):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
+- Cleric (1-я профа под Бишопа / ПП):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+
+34. ELVEN FIGHTER / ELVEN KNIGHT / ELVEN SCOUT
+- Elven Knight (1-я профа под ТК / СвСа):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set (+ Brigandine Shield) -> Mithril Breastplate Set
+  Оружие NG: Brandish / Gladius -> Broad Sword
+  Оружие D: Elven Long Sword / Bonebreaker -> Sword of Revolution / Tarbar
+- Elven Scout (1-я профа под ПВ / Сырка):
+  Броня NG: Hard Leather Set -> Leather Set
+  Броня D: Manticore Skin Set (лук) / Reinforced Leather Set (нож) -> Clan Oath Light Set
+  Оружие NG: Bow / Dagger -> Short Bow
+  Оружие D: Light Crossbow -> Reinforced Long Bow (лук) | Mithril Dagger -> Maingauche (нож)
+
+35. ELVEN MYSTIC / ELVEN WIZARD / ELVEN ORACLE
+- Elven Wizard (1-я профа под ММа / Коня):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
+- Elven Oracle (1-я профа под ЕЕ):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+
+36. DARK FIGHTER / PALUS KNIGHT / ASSASSIN
+- Palus Knight (1-я профа под ШК / БД):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set -> Mithril Breastplate Set
+  Оружие NG: Brandish / Gladius -> Broad Sword
+  Оружие D: Elven Long Sword / Bonebreaker (ШК) | Bastard Sword*Elven Sword (БД) -> Sword of Revolution / Tarbar
+- Assassin (1-я профа под АВ / ФРа):
+  Броня NG: Hard Leather Set -> Leather Set
+  Броня D: Manticore Skin Set (лук) / Reinforced Leather Set (нож) -> Clan Oath Light Set
+  Оружие NG: Bow / Dagger -> Short Bow
+  Оружие D: Light Crossbow -> Reinforced Long Bow (лук) | Mithril Dagger -> Maingauche (нож)
+
+37. DARK MYSTIC / DARK WIZARD / SHILLIEN ORACLE
+- Dark Wizard (1-я профа под СХа / ФСа):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
+- Shillien Oracle (1-я профа под ШЕ):
+  Броня NG: Devotion Set -> Cotton Set
+  Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
+  Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
+  Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
+
+38. ORC FIGHTER / ORC RAIDER / ORC MONK
+- Orc Raider (1-я профа под Дестра):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set -> Mithril Breastplate Set
+  Оружие NG: Two-Handed Sword / Orcish Sword / Club -> Broad Sword
+  Оружие D: Claymore -> Titan Sword / Titan Hammer -> Glaive (парики)
+- Orc Monk (1-я профа под Тиранта):
+  Броня NG: Hard Leather Set -> Leather Set
+  Броня D: Reinforced Leather Set -> Manticore Skin Set -> Clan Oath Light Set
+  Оружие NG: Spiked Gloves / Cestus
+  Оружие D: Scallop Jamadhr -> Bich'Hwa -> Bagh-Nakh
+
+39. ORC MYSTIC / ORC SHAMAN
+- Orc Shaman (1-я профа под ОЛа / Варка):
+  Броня NG: Devotion Set -> Bronze Set -> Leather Set
+  Броня D: Mithril Tunic Set / Tunic of Knowledge Set -> Brigandine Set (мили-кач)
+  Оружие NG: Voodoo Doll -> Mage Staff -> Club (мили)
+  Оружие D: Ghost Staff -> Atuba Hammer -> Bonebreaker (мили-кач)
+
+40. DWARVEN FIGHTER / SCAVENGER / ARTISAN
+- Scavenger & Artisan (1-е профы под Спойлера / Крафтера):
+  Броня NG: Bronze Set -> Hard Leather Set
+  Броня D: Brigandine Set (+ Brigandine Shield) -> Mithril Breastplate Set -> Reinforced Leather Set
+  Оружие NG: Club / Brandish -> Broad Sword
+  Оружие D: Bonebreaker / Glaive -> Tarbar / Heavy Bone Club -> War Pick

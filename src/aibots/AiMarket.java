@@ -104,7 +104,7 @@ final class AiMarket
 			final Map<String, Map<Integer, Integer>> all = new HashMap<>();
 			for (AiBot b : AiBotManager.getInstance().getBots())
 			{
-				if (b.isSpawned() && (b.getPlayer() != null))
+				if (b.isSpawned() && (b.getPlayer() != null) && !AiCompanion.serving(b)) // Companion (09.12, owner quiz): on service her surplus is not for sale.
 				{
 					final Map<Integer, Integer> s = surplusOf(b);
 					if (!s.isEmpty())
@@ -134,7 +134,7 @@ final class AiMarket
 	static boolean free(AiBot b)
 	{
 		final Player p = b.getPlayer();
-		return b.isSpawned() && (p != null) && !p.isDead() && !p.isInParty() && (AiMeet.of(b) == null) && !b.getBuffs().isDealing() && !b.getGoals().hasStep() && (b.getGoals().getMode() == AiGoals.Mode.HUNT) && !b.getGoals().isOnTrip() && !b.isEscaping() && !p.isInCombat();
+		return b.isSpawned() && (p != null) && !p.isDead() && !p.isInParty() && (AiMeet.of(b) == null) && !b.getBuffs().isDealing() && !b.getGoals().hasStep() && (b.getGoals().getMode() == AiGoals.Mode.HUNT) && !b.getGoals().isOnTrip() && !b.isEscaping() && !p.isInCombat() && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she leaves for no sale.
 	}
 
 	/** One possible deal: the seller, the goods (id -> count) from the buyer's list it holds, their value, its way in seconds. */

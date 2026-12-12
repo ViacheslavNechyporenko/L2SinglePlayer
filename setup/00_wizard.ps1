@@ -8,13 +8,16 @@
 #  00_wizard.bat            the window (Russian or English - the button in the corner; remembered in logs\00_wizard_lang.txt)
 #  00_wizard.ps1 -Check     no window: the same steps and states as text (for a report or a quick look)
 #  00_wizard.ps1 -SmokeTest the window is built, every step and both languages are shown once, then it closes by itself (03.12: at the
-#                           first and the smallest size of the window every button must be wholly visible; no git ls-remote)
+#                           first and the smallest size of the window every button must be wholly visible; no git ls-remote;
+#                           04.12: and the view of a window whose files changed on disk - no button, the line seen whole)
+# 04.12 (owner's quiz): the window remembers its files at its start (Get-L2WizardPrint); when a step has changed them on disk (an
+# update, a switch to another branch, an undo), the buttons of the steps are hidden and the window asks to be opened again.
 # 02.12: step 8 "Update" - the branch and commit of the project, whether the main repository has newer (git ls-remote, at most once in
 # 10 minutes, the Check button asks again), buttons for its three branches (setup\23_update.bat -Branch ...) and the undo (23_update_undo.bat).
 # While step 23 or step 09 runs (setup\logs\23_update.lock / 09_build_bots.lock held - from this window or not), every button but
 # "open a folder" waits; the locks are probed at the click.
 # 02.12 (round 6): this file is the window and its buttons; the state of the PC, the steps, the texts (T), the log view and the locks
-# are in setup\00_wizard_steps.ps1 (dot-sourced below).
+# are in setup\00_wizard_steps.ps1 (dot-sourced below). 10.12 (owner's quiz): step 9 "Voice and companions" - setup\00_wizard_voice.ps1.
 param([switch]$Check, [switch]$SmokeTest, [string]$Lang = '')
 $ErrorActionPreference = 'Continue'
 $Setup = $PSScriptRoot
@@ -31,9 +34,72 @@ $script:HashMemo = @{}
 # 03.12: the state of client\system\Fire.dll by the length / time of Fire.dll, nosleep.dll there or not, the length / time of its backup -
 # Get-L2FireView parses the PE again only when one of them changes.
 $script:FireMemo = @{}
-# A step may replace this very file (step 23): the window then says so.
-$WizardFile = $MyInvocation.MyCommand.Path
-$WizardStamp = if ($WizardFile -and (Test-Path -LiteralPath $WizardFile)) { (Get-Item -LiteralPath $WizardFile).LastWriteTimeUtc } else { $null }
+# 03.12: whether a downloaded tip of a branch is ahead of HEAD or not ("<head>|<tip>" -> Age, Behind; Get-L2UpdateState) - two commits
+# never change their relation, git is asked once per pair.
+$script:AgeMemo = @{}
+# 10.12 (owner's quiz): Python of this PC for step 4 (Get-L2PyView: @{ Key; At; View }, dropped by the Check button) and the count of
+# the quests of kb\l2db_quests.json by its length / time ("<full path>|<length>|<ticks>" -> count; Get-L2L2dbCount).
+$script:PyMemo = $null
+$script:L2dbMemo = @{}
+
+# 04.12 (owner's quiz): the print of the files this window loads at its start - this file and the ones dot-sourced or read below
+# (UpdateWizardTest checks that the list matches them). A step may replace them (step 23: an update, a switch to another branch, an
+# undo): the window then keeps its old code, so it hides the buttons of the steps and asks to open the wizard again. SHA-256 of each
+# file with CRLF read as LF - a change of the line ends only (a ZIP install becoming a git copy, ADR-0020 / ADR-0024) is no change;
+# 'none' - no such file, 'unreadable' - it could not be read. One string: two prints are compared with -cne.
+function Get-L2WizardPrint {
+  param($SetupDir)
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $hasher = [Security.Cryptography.SHA256]::Create()
+  $printParts = @()
+  try {
+    # In the order of loading, this file last.
+    foreach ($partName in '19_find_mariadb.ps1', '00_wizard_text.json', '00_wizard_steps.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '27_python_find.ps1', '23_world.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1', '00_wizard.ps1') {
+      $partFile = Join-Path $SetupDir $partName
+      $mark = 'none'
+      if (Test-Path -LiteralPath $partFile -PathType Leaf) {
+        $mark = 'unreadable'
+        # Shared access, three tries (as Read-L2Text): a file another program writes right now is still read.
+        for ($attempt = 0; $attempt -lt 3; $attempt++) {
+          $stream = $null
+          try {
+            $stream = New-Object IO.FileStream($partFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $content = New-Object IO.MemoryStream
+            $stream.CopyTo($content)
+            # Latin-1 maps every byte to one char and back: only the CRLF pairs change.
+            $flat = $latin.GetBytes($latin.GetString($content.ToArray()).Replace("`r`n", "`n"))
+            $mark = [BitConverter]::ToString($hasher.ComputeHash($flat)).Replace('-', '')
+            break
+          } catch { Start-Sleep -Milliseconds 150 } finally { if ($stream) { $stream.Dispose() } }
+        }
+      }
+      $printParts += "$partName=$mark"
+    }
+  } finally { $hasher.Dispose() }
+  return ($printParts -join ';')
+}
+
+# 04.12 (owner's quiz): whether the files of this window changed on disk since its start (Get-L2State - WizardStale). The smoke test
+# never compares them; it shows the stale view only when it sets $script:ForceStale itself.
+function Test-L2WizardStale {
+  param()
+  if ($SmokeTest) { return [bool]$script:ForceStale }
+  if (-not $script:WizardPrint) { return $false }
+  return ((Get-L2WizardPrint $Setup) -cne $script:WizardPrint)
+}
+
+# 04.12 (owner's quiz): the status line of a window whose files changed on disk - short: the label is one line of 520 px, 324 px in
+# the smallest window (the smoke test measures it); the whole text with the name of the wizard is the first line of every step.
+function Get-L2StaleStatus {
+  param()
+  return (T 'wizard_stale_status')
+}
+
+# Taken before the files are loaded: a file replaced while they load shows as a change, never as the state at the start (taken once
+# more after the loading only when a file could not be read - below).
+$script:ForceStale = $false
+$script:WizardStale = $false
+$script:WizardPrint = if ($SmokeTest) { '' } else { Get-L2WizardPrint $Setup }
 [void][IO.Directory]::CreateDirectory($Logs)
 . (Join-Path $Setup '19_find_mariadb.ps1')
 
@@ -64,20 +130,72 @@ function Read-L2Text {
   return $null
 }
 
+# 10.12 (owner's quiz): Python of this PC for step 4 (Get-L2PythonState of setup\27_python_find.ps1): @{ State = ok | old | store |
+# none; Version; Path }. The window builds its view many times (the smoke test more than ten) - the answer is kept in $script:PyMemo
+# while its stamp is the same: the length / time of the record of step 27 and of the logs of steps 27 and 12 (a run of step 12 or 27,
+# from this window or not, changes them - the view after it asks again). Asked again after 60 s anyway (a Python installed by hand)
+# and after the Check button (it drops the memo and the answers of the probed files). Never throws: a failure is 'none', not kept.
+function Get-L2PyView {
+  param()
+  $stamps = foreach ($partPath in (Get-L2PyStatePath $Setup), (Join-Path $Logs '27_python.log'), (Join-Path $Logs '12_l2db_import.log')) {
+    if (Test-Path -LiteralPath $partPath -PathType Leaf) { $partItem = Get-Item -LiteralPath $partPath; "$($partItem.Length)/$($partItem.LastWriteTimeUtc.Ticks)" }
+    else { 'none' }
+  }
+  $memoKey = $stamps -join '|'
+  $kept = $script:PyMemo
+  if (($kept -is [hashtable]) -and ($kept.Key -ceq $memoKey) -and (((Get-Date) - $kept.At).TotalSeconds -lt 60)) { return $kept.View }
+  try { $seen = Get-L2PythonState } catch { return [pscustomobject]@{ State = 'none'; Version = ''; Path = '' } }
+  $script:PyMemo = @{ Key = $memoKey; At = (Get-Date); View = $seen }
+  return $seen
+}
+
+# 10.12 (owner's quiz): how many quests the quest help of step 12 holds - the keys of "quests" in kb\l2db_quests.json; 0 when there
+# is no file, it is not JSON or has no "quests" object. Kept in $script:L2dbMemo by the length / time of the file; a file that could
+# not be read (held by step 12 writing it) is not kept. Never throws.
+function Get-L2L2dbCount {
+  param($JsonFile)
+  try {
+    if (-not (Test-Path -LiteralPath $JsonFile -PathType Leaf)) { return 0 }
+    $fileItem = Get-Item -LiteralPath $JsonFile
+    $memoKey = "$($fileItem.FullName)|$($fileItem.Length)|$($fileItem.LastWriteTimeUtc.Ticks)"
+    if (($script:L2dbMemo -is [hashtable]) -and $script:L2dbMemo.ContainsKey($memoKey)) { return $script:L2dbMemo[$memoKey] }
+    $jsonText = Read-L2Text $JsonFile
+    if ($null -eq $jsonText) { return 0 }
+    $questCount = 0
+    try {
+      $parsed = ConvertFrom-Json $jsonText
+      if (($parsed -is [Management.Automation.PSCustomObject]) -and ($parsed.quests -is [Management.Automation.PSCustomObject])) { $questCount = @($parsed.quests.PSObject.Properties).Count }
+    } catch { $questCount = 0 }
+    if ($script:L2dbMemo -is [hashtable]) { $script:L2dbMemo[$memoKey] = $questCount }
+    return $questCount
+  } catch { return 0 }
+}
+
 # ---------------------------------------------------------------- the state of the PC and the steps (setup\00_wizard_steps.ps1)
 . (Join-Path $Setup '00_wizard_steps.ps1')
 # 03.12: the record of the last build of step 09 (Compare-L2BuildRecord - step 4 "Bot module").
 . (Join-Path $Setup '09_build_record.ps1')
 # 03.12: the PE functions of step 22 (Get-L2FireState, Test-L2GameRunning - step 6 "Client").
 . (Join-Path $Setup '22_client_fire_pe.ps1')
+# 10.12 (owner's quiz): where Python 3 is (setup\27_python_find.ps1 - Get-L2PythonState, step 4 "Bot module": the l2db.ru button).
+. (Join-Path $Setup '27_python_find.ps1')
+# 03.12 (owner's quiz): the copies of the bots' world (setup\23_world.ps1 - Get-L2WorldCopies, Get-L2LeaveCopy) and the windows of
+# the switch to an older branch and of the return of the bots' data (setup\00_wizard_world.ps1).
+. (Join-Path $Setup '23_world.ps1')
+. (Join-Path $Setup '00_wizard_world.ps1')
+# 10.12 (owner's quiz, ADR-0045): step 9 "Voice and companions" - the voice helper, its engines, the page, the guide.
+. (Join-Path $Setup '00_wizard_voice.ps1')
+# 04.12 (owner's quiz): a file that could not be read at the start (an antivirus scanning it) would make the window stale for good -
+# the print is taken once more now that the files are loaded; a file still unreadable stays so.
+if ($script:WizardPrint -match '=unreadable(;|$)') { $script:WizardPrint = Get-L2WizardPrint $Setup }
 
 # 02.12: a step of setup\ started from the window is still running - another action must wait for it (two steps at once could
-# build over an update, or update under a build). Opening a folder never waits; a server started from here (start_server.bat,
-# not under setup\) does not block the steps. $HeldLocks (Get-L2HeldLocks at the click): step 23 or 09 runs - from this window or
-# not (a second window, the wizard opened again) - and every action but opening a folder waits, the server too.
+# build over an update, or update under a build). Opening a folder (10.12: or a page / a file - kind open) never waits; a server
+# started from here (start_server.bat, not under setup\) does not block the steps. $HeldLocks (Get-L2HeldLocks at the click): step 23
+# or 09 runs - from this window or not (a second window, the wizard opened again) - and every action but opening waits, the server too.
 function Test-L2ClickBlocked {
   param($ClickAct, $RunningAct, [bool]$RunningAlive, $SetupDir, $HeldLocks)
-  if ($ClickAct.Kind -eq 'folder') { return $false }
+  if ($ClickAct.Kind -in 'folder', 'open') { return $false }
   if (@($HeldLocks | Where-Object { $_ }).Count -gt 0) { return $true }
   if ((-not $RunningAlive) -or (-not $RunningAct)) { return $false }
   $setupPrefix = ([IO.Path]::GetFullPath("$SetupDir")).TrimEnd('\') + '\'
@@ -92,20 +210,35 @@ function Get-L2WizardName {
   return '00_wizard.bat'
 }
 
+# 10.12: kind open that started nothing (refused, or Windows has no program) says so in the status line - open_failed.
 function Start-L2Action {
   param($act)
+  if ($act.Kind -eq 'open') { if (-not (Start-L2OpenAction $act)) { $lblStatus.Text = (T 'open_failed' $act.Label) }; return $null }
   if ($act.Kind -eq 'folder') {
     [void][IO.Directory]::CreateDirectory($act.File)
     Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$($act.File)`""
     return $null
   }
   if (-not (Test-Path -LiteralPath $act.File)) { return $null }
+  $launchArgs = $act.Args
   if ($act.Kind -eq 'confirm') {
     $answer = [System.Windows.Forms.MessageBox]::Show($act.Question, (T 'title'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return $null }
   }
+  # 03.12 (owner's quiz): a switch to an older branch asks about the bots' world; the return of the bots' data asks for the copy.
+  elseif ($act.Kind -eq 'world') {
+    $launchArgs = Show-L2WorldDialog (New-L2SwitchDialog $act) 'Read-L2SwitchDialog'
+    if (-not $launchArgs) { return $null }
+  }
+  elseif ($act.Kind -eq 'restore') {
+    $launchArgs = Show-L2WorldDialog (New-L2RestoreDialog $act) 'Read-L2RestoreDialog'
+    if (-not $launchArgs) { return $null }
+  }
+  # 04.12 (owner's quiz): the files of the window may have changed while the question was open (a step run elsewhere) - asked again
+  # right before the start; stale - the view again, the short status line, nothing started.
+  if (Test-L2WizardStale) { Update-L2View; $lblStatus.Text = (Get-L2StaleStatus); return $null }
   $launch = @{ FilePath = $act.File; WorkingDirectory = (Split-Path -Parent $act.File); PassThru = $true }
-  if ($act.Args) { $launch.ArgumentList = $act.Args }
+  if ($launchArgs) { $launch.ArgumentList = $launchArgs }
   return (Start-Process @launch)
 }
 
@@ -141,7 +274,8 @@ $anchorRight = [System.Windows.Forms.AnchorStyles]::Right
 $form = New-Object System.Windows.Forms.Form
 $form.ClientSize = New-Object System.Drawing.Size(1040, 660)
 # 03.12: 600 high (was 560) - the Russian step 8 with "Update: ... - current" takes four rows of buttons at the smallest width, and
-# the log under them keeps its 30 px.
+# the log under them keeps its 30 px. Review 03.12: still 600 with the fifth button "Return the bots' data from a copy" (five rows in
+# Russian) - the text of the step gives up height then (Set-L2ButtonRows; it scrolls), a 1366 x 768 screen at 125 % has room for it.
 $form.MinimumSize = New-Object System.Drawing.Size(860, 600)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
@@ -211,11 +345,15 @@ $timer.Interval = 2000
 
 # 03.12 (owner's finding: the Russian step 8 had no "Switch: Experimental (dev)" - the second row of buttons was cut off): the strip
 # of buttons is as high as its rows at the width it has now (after the buttons change and when the window is resized); the log title
-# and the log go below it, the log gets shorter.
+# and the log go below it, the log gets shorter. Review 03.12: when the log would get less than 30 px, the text of the step above the
+# strip gives up height first (down to 80 px - it has a scroll bar).
 function Set-L2ButtonRows {
   param()
   $wanted = $panel.GetPreferredSize((New-Object System.Drawing.Size($panel.Width, 0)))
   $panel.Height = [math]::Max(42, $wanted.Height)
+  $infoRoom = $btnLog.Top - 8 - 30 - 2 - $lblLog.Height - 6 - $panel.Height - 6 - $txtInfo.Top
+  $txtInfo.Height = [math]::Max(80, [math]::Min(196, $infoRoom))
+  $panel.Top = $txtInfo.Bottom + 6
   $panel.PerformLayout()
   $lblLog.Top = $panel.Bottom + 6
   $txtLog.Top = $lblLog.Bottom + 2
@@ -233,6 +371,9 @@ function Set-L2Buttons {
     $button.Padding = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
     $button.Tag = $act
     $button.Add_Click({
+      # 04.12 (owner's quiz): the files of the window changed after the view was built (a step run elsewhere) - the old code starts
+      # nothing: the view again (no buttons) and the line that asks to open the wizard again.
+      if (Test-L2WizardStale) { Update-L2View; $lblStatus.Text = (Get-L2StaleStatus); return }
       $alive = [bool]($script:Running -and (-not $script:Running.HasExited))
       $heldNow = @(Get-L2HeldLocks $Logs)
       if (Test-L2ClickBlocked $this.Tag $script:RunningAct $alive $Setup $heldNow) {
@@ -319,8 +460,9 @@ function Get-L2CutHeadings {
   return $found
 }
 
-# -SmokeTest: the longest sets of buttons whatever the PC has - step 8: the three "Switch" and the undo or the put-back of a stopped
-# run (never both - the longer label of the two in this language); step 7: every button of it; 03.12: step 6 - hosts and Fire.dll.
+# -SmokeTest: the longest sets of buttons whatever the PC has - step 8: the three "Switch", the undo or the put-back of a stopped
+# run (never both - the longer label of the two in this language) and the return of the bots' data; step 7: every button of it;
+# 03.12: step 6 - hosts and Fire.dll; 10.12: step 4 - the build and the l2db.ru help; step 9 - voice (Get-L2VoiceWorstActs).
 function Get-L2WorstButtons {
   param()
   $updateSet = @()
@@ -335,6 +477,8 @@ function Get-L2WorstButtons {
   $putBackLabel = T 'a_upd_pending'
   if ($putBackLabel.Length -gt $undoLabel.Length) { $undoLabel = $putBackLabel }
   $updateSet += (New-L2Action $undoLabel $Setup '' 'confirm' '')
+  # 03.12: and the return of the bots' data (a whole copy under backup\).
+  $updateSet += (New-L2Action (T 'a_world_restore') $Setup '' 'restore' '')
   $playSet = @((New-L2Action (T 'a_models') $Setup '' 'run'), (New-L2Action (T 'a_server') $Setup '' 'run'), (New-L2Action (T 'a_game') $Setup '' 'run'), (New-L2Action (T 'a_gm') $Setup '' 'run'))
   foreach ($gbSize in 8, 12, 16) { $playSet += (New-L2Action (T 'a_mem' $gbSize) $Setup '' 'run') }
   # 03.12: step 6 - hosts and the longer of the two Fire.dll buttons.
@@ -342,7 +486,30 @@ function Get-L2WorstButtons {
   $fireUndoLabel = T 'a_fire_undo'
   if ($fireUndoLabel.Length -gt $fireLabel.Length) { $fireLabel = $fireUndoLabel }
   $clientSet = @((New-L2Action (T 'a_client') $Setup '' 'run'), (New-L2Action $fireLabel $Setup '' 'run'))
-  return @(@{ Name = 'update'; Acts = $updateSet }, @{ Name = 'play'; Acts = $playSet }, @{ Name = 'client'; Acts = $clientSet })
+  # 10.12 (owner's quiz): step 4 - the build and the quest help of l2db.ru.
+  $botsSet = @((New-L2Action (T 'a_bots') $Setup '' 'run'), (New-L2Action (T 'a_l2db') $Setup '' 'confirm' ''))
+  return @(@{ Name = 'update'; Acts = $updateSet }, @{ Name = 'play'; Acts = $playSet }, @{ Name = 'client'; Acts = $clientSet }, @{ Name = 'bots'; Acts = $botsSet }, @{ Name = 'voice'; Acts = (Get-L2VoiceWorstActs) })
+}
+
+# -SmokeTest (04.12, owner's quiz): the stale view of the step shown now - no button, the first paragraph is wizard_stale and the whole
+# of it is seen in the text of the step without scrolling; the short status line fits its label.
+function Get-L2StaleViewProblems {
+  param()
+  $found = @()
+  $shownSize = "$($form.Width)x$($form.Height)"
+  $staleLine = T 'wizard_stale' (Get-L2WizardName $Setup)
+  if ($panel.Controls.Count -gt 0) { $found += "a button in the stale view of '$($lblTitle.Text)' ($script:Lang, $shownSize)" }
+  if (-not $txtInfo.Text.StartsWith($staleLine)) { $found += "no stale line first in '$($lblTitle.Text)' ($script:Lang, $shownSize)" }
+  # 8 px: the margins of the text box around its text.
+  $room = New-Object System.Drawing.Size(($txtInfo.ClientSize.Width - 8), 0)
+  $wrap = [System.Windows.Forms.TextFormatFlags]::WordBreak -bor [System.Windows.Forms.TextFormatFlags]::TextBoxControl
+  $tall = [System.Windows.Forms.TextRenderer]::MeasureText($staleLine, $txtInfo.Font, $room, $wrap).Height
+  if ($tall -gt $txtInfo.ClientSize.Height) { $found += "cut stale line ($tall px, the text of the step $($txtInfo.ClientSize.Height) px; $script:Lang, $shownSize)" }
+  # The status line the timer and a click put there: one line, wholly in the label.
+  $lblStatus.Text = (Get-L2StaleStatus)
+  $statusWide = [System.Windows.Forms.TextRenderer]::MeasureText($lblStatus.Text, $lblStatus.Font).Width
+  if ($statusWide -gt $lblStatus.ClientSize.Width) { $found += "cut stale status '$($lblStatus.Text)' ($statusWide px, the status line $($lblStatus.ClientSize.Width) px; $script:Lang, $shownSize)" }
+  return $found
 }
 
 function Show-L2Step {
@@ -369,6 +536,7 @@ function Update-L2View {
   $list.Columns[1].Text = (T 'col_state')
   $keep = if ($list.SelectedIndices.Count -gt 0) { $list.SelectedIndices[0] } else { -1 }
   $pcState = Get-L2State
+  $script:WizardStale = [bool]$pcState.WizardStale
   $script:StepList = @(Get-L2Steps $pcState)
   # 03.12 (owner's quiz): the title says where the project is - the branch and its commit, a ZIP install or a commit.
   $titleTail = Get-L2TitleTail $pcState.Upd
@@ -414,7 +582,8 @@ function Set-L2Language {
 $list.Add_SelectedIndexChanged({ if ($list.SelectedIndices.Count -gt 0) { Show-L2Step $list.SelectedIndices[0] } })
 # The anchors have moved the controls already when Resize comes: the rows of the strip at its new width.
 $form.Add_Resize({ Set-L2ButtonRows })
-$btnRefresh.Add_Click({ $lblStatus.Text = ''; $script:RemoteAt = $null; Update-L2View })
+# 10.12: the Check button asks about Python again too - the memo of the view and the answers of the probed files (27_python_find.ps1).
+$btnRefresh.Add_Click({ $lblStatus.Text = ''; $script:RemoteAt = $null; $script:PyMemo = $null; $script:L2PyMemo = $null; Update-L2View })
 $btnRu.Add_Click({ Set-L2Language 'ru' })
 $btnEn.Add_Click({ Set-L2Language 'en' })
 $btnLog.Add_Click({ if ($script:LogFile -and (Test-Path -LiteralPath $script:LogFile)) { Start-Process -FilePath 'notepad.exe' -ArgumentList "`"$($script:LogFile)`"" } })
@@ -425,16 +594,19 @@ $timer.Add_Tick({
     $timer.Stop()
     Update-L2View
     $lblStatus.Text = (T 'action_done')
-    # Step 23 may have replaced this file: the running window is the old one. A version without this file (02.12: the wizard was
-    # renamed from setup\20_wizard) - the window names the wizard that is there now.
-    if ($WizardStamp -and (-not (Test-Path -LiteralPath $WizardFile))) { $lblStatus.Text = (T 'wizard_moved' (Get-L2WizardName $Setup)) }
-    elseif ($WizardStamp -and ((Get-Item -LiteralPath $WizardFile).LastWriteTimeUtc -ne $WizardStamp)) { $lblStatus.Text = (T 'wizard_updated') }
+    # Step 23 may have replaced the files of this window: it is the old one. 04.12 (owner's quiz): the buttons of the steps are hidden
+    # (Get-L2Steps; their first line names the wizard that is there now - also a version where the wizard has another name, 02.12: it
+    # was setup\20_wizard; the old line of a moved wizard is this one now) and the status line says so shortly (Get-L2StaleStatus).
+    if ($script:WizardStale) { $lblStatus.Text = (Get-L2StaleStatus) }
   }
 })
 
 $failed = $null
 $smokeHidden = @()
 $smokeButtons = 0
+$smokeWindows = 0
+$smokeParts = 0
+$smokeStaleSteps = 0
 try {
   # 03.12: the smoke test does not ask the main repository (git ls-remote) - the window is checked, not the network.
   if ($SmokeTest) { $script:RemoteAt = Get-Date }
@@ -461,6 +633,30 @@ try {
           $smokeButtons += $panel.Controls.Count
           $smokeHidden += @(Get-L2HiddenButtons)
         }
+        # 04.12 (owner's quiz): the view of a window whose files changed on disk - every step once, then the real view again.
+        $script:ForceStale = $true
+        Update-L2View
+        for ($i = 0; $i -lt $script:StepList.Count; $i++) {
+          $list.Items[$i].Selected = $true; Show-L2Step $i
+          $smokeStaleSteps++
+          $smokeHidden += @(Get-L2StaleViewProblems)
+          $smokeHidden += @(Get-L2HiddenButtons)
+        }
+        $script:ForceStale = $false
+        $lblStatus.Text = ''
+      }
+      # 03.12: the windows of the bots' world (00_wizard_world.ps1) with the longest texts, at their first and their smallest size.
+      foreach ($worldWindow in (Get-L2WorstDialogs)) {
+        try {
+          $windowBox = $worldWindow.Dialog.Form
+          foreach ($windowSize in $windowBox.Size, $windowBox.MinimumSize) {
+            $windowBox.Size = $windowSize
+            Set-L2DialogLayout $worldWindow.Dialog
+            $smokeWindows++
+            $smokeParts += $worldWindow.Dialog.Stack.Count + 2
+            $smokeHidden += @(Get-L2DialogProblems $worldWindow.Dialog $worldWindow.Name)
+          }
+        } finally { $worldWindow.Dialog.Form.Dispose() }
       }
     }
     $form.Size = $firstSize
@@ -477,7 +673,7 @@ $form.Dispose()
 if ($SmokeTest) {
   if ($failed) { "SMOKE TEST FAILED: $($failed.Exception.Message) at line $($failed.InvocationInfo.ScriptLineNumber)"; exit 1 }
   if ($smokeHidden.Count -gt 0) { foreach ($hiddenLine in $smokeHidden) { "SMOKE TEST FAILED: $hiddenLine" }; exit 1 }
-  "SMOKE TEST OK: $($script:StepList.Count) steps, languages ru + en, $smokeButtons buttons checked at two sizes of the window"
+  "SMOKE TEST OK: $($script:StepList.Count) steps, languages ru + en, $smokeButtons buttons checked at two sizes of the window, $smokeWindows world windows ($smokeParts parts), $smokeStaleSteps stale steps without buttons"
 } elseif ($failed) {
   [void][System.Windows.Forms.MessageBox]::Show("$($failed.Exception.Message)`n`nline $($failed.InvocationInfo.ScriptLineNumber)", 'L2SinglePlayer')
 }

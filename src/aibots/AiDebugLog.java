@@ -39,7 +39,7 @@ import java.util.logging.Logger;
  * if the disk cannot keep up, lines are dropped and the drop count is written, the game thread never waits.</li>
  * </ul>
  * Categories: SYS STATE MOVE STUCK IDLE ZONE HUNT COMBAT KILL DEATH TELEPORT LEVEL EQUIP MODE PLAN TRIP NPC SHOP WH CRAFT MARKET
- * CHAT LLM PARTY QUEST.
+ * CHAT LLM PARTY QUEST CLOUD VOICE PUPPET POWER WITNESS.
  */
 public final class AiDebugLog
 {
@@ -57,7 +57,7 @@ public final class AiDebugLog
 		"# Bots to log: * = all, or names separated by commas (Darek, Silion). Players' NPC crafting is logged under their own name.", //
 		"Bots = *", //
 		"# Categories: * = all, or a list: SYS,STATE,MOVE,STUCK,IDLE,ZONE,HUNT,COMBAT,KILL,DEATH,TELEPORT,LEVEL,EQUIP,MODE,PLAN,", //
-		"#             TRIP,NPC,SHOP,WH,CRAFT,MARKET,CHAT,LLM,PARTY,QUEST", //
+		"#             TRIP,NPC,SHOP,WH,CRAFT,MARKET,CHAT,LLM,PARTY,QUEST,CLOUD,VOICE,PUPPET,POWER,WITNESS", //
 		"Categories = *", //
 		"# STATE line (position, HP, mode, target...) every N bot ticks (1 tick = 3 s). Changes and STUCK are logged always.", //
 		"StateEvery = 1", //

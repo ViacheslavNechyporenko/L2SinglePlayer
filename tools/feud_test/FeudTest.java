@@ -110,6 +110,82 @@ public class FeudTest
 		check(AiCursed.waveDue(t0, t0 + (45 * MIN), false), "45 min - the next wave");
 		check(AiCursed.waveDue(t0, t0 + (15 * MIN), true), "a new holder - a wave after 15 min");
 
+		// ---- the cursed weapons, owner 10.12: level 21+ only (the core's PlayableAI rule).
+		check(AiCursed.MIN_LEVEL == 21, "the lowest level for the sword and the hunt - 21");
+		check(!AiCursed.strongEnough(20, 15), "Lv 20 does not hunt even a holder of 15");
+		check(AiCursed.strongEnough(21, 15), "Lv 21 hunts a holder of 15");
+		check(AiCursed.strongEnough(21, 26), "Lv 21 hunts a holder of 26 (5 below)");
+		check(!AiCursed.strongEnough(21, 27), "Lv 21 does not hunt a holder of 27 (6 below)");
+		check(!AiCursed.mayPickup(20), "Lv 20 leaves the sword on the ground");
+		check(AiCursed.mayPickup(21), "Lv 21 picks the sword up");
+		check(!AiCursed.mayPickup(1), "Lv 1 leaves the sword on the ground");
+
+		// ---- the cursed weapons, owner 10.12: the holder in a peace zone.
+		check(AiCursed.PEACE_COWARD_MS == (5 * MIN), "5 min in a peace zone - a coward");
+		check((AiCursed.TAUNT_MIN_MS == 30_000L) && (AiCursed.TAUNT_MAX_MS == 80_000L), "a taunt every 30-80 s");
+		check((AiCursed.SPOT_MIN_MS == 8_000L) && (AiCursed.SPOT_MAX_MS == 15_000L), "a new spot every 8-15 s");
+		check((AiCursed.SPOT_MIN_RANGE == 150) && (AiCursed.SPOT_MAX_RANGE == 400), "a spot 150-400 from the holder");
+		check((AiCursed.tauntGapMs(0) == 30_000L) && (AiCursed.tauntGapMs(0.999999) <= 80_000L) && (AiCursed.tauntGapMs(0.999999) >= 79_000L), "taunt gap: roll 0 - 30 s, roll ~1 - 80 s");
+		check((AiCursed.spotGapMs(0) == 8_000L) && (AiCursed.spotGapMs(1) == 15_000L), "spot gap: 8 s - 15 s");
+		check((AiCursed.spotRange(0) == 150) && (AiCursed.spotRange(1) == 400), "spot range: 150 - 400");
+		check(Math.abs(AiCursed.spotAngle("Orard", 0.5) - AiCursed.spotAngle("Orard", 0.5)) < 1e-9, "the same name and roll - the same angle");
+		check(Math.abs(AiCursed.spotAngle("Orard", 1) - AiCursed.spotAngle("Orard", 0)) <= Math.toRadians(2 * AiCursed.SPOT_JITTER_DEG) + 1e-9, "the jitter keeps the angle within its sector");
+		int sectors = 0;
+		final java.util.Set<Integer> seen = new java.util.HashSet<>();
+		for (String n : new String[]
+		{
+			"Orard",
+			"Lirien",
+			"Gortag",
+			"Thalia",
+			"Brannok",
+			"Sefira"
+		})
+		{
+			if (seen.add((int) Math.toDegrees(AiCursed.spotAngle(n, 0.5)) / 30))
+			{
+				sectors++;
+			}
+		}
+		check(sectors >= 3, "six hunters stand in " + sectors + " different 30-degree sectors - around the holder, not in a line");
+		check(AiCursed.TAUNTS.length >= 20, "taunts: " + AiCursed.TAUNTS.length + " (at least 20)");
+		check(AiCursed.FAREWELLS.length >= 5, "farewells: " + AiCursed.FAREWELLS.length + " (at least 5)");
+		check(new java.util.HashSet<>(java.util.Arrays.asList(AiCursed.TAUNTS)).size() == AiCursed.TAUNTS.length, "all taunts differ");
+		check(new java.util.HashSet<>(java.util.Arrays.asList(AiCursed.FAREWELLS)).size() == AiCursed.FAREWELLS.length, "all farewells differ");
+		boolean named = true;
+		for (int i = 0; i < AiCursed.TAUNTS.length; i++)
+		{
+			named &= AiCursed.line(AiCursed.TAUNTS, i, "Zorg").contains("Zorg") && !AiCursed.line(AiCursed.TAUNTS, i, "Zorg").contains("%");
+		}
+		for (int i = 0; i < AiCursed.FAREWELLS.length; i++)
+		{
+			named &= AiCursed.line(AiCursed.FAREWELLS, i, "Zorg").contains("Zorg") && !AiCursed.line(AiCursed.FAREWELLS, i, "Zorg").contains("%");
+		}
+		check(named, "every taunt and farewell names the holder");
+		boolean noRepeat = true;
+		boolean inPool = true;
+		final java.util.Set<Integer> used = new java.util.HashSet<>();
+		int last = -1;
+		final java.util.Random rnd = new java.util.Random(1012);
+		for (int i = 0; i < 2000; i++)
+		{
+			final int next = AiCursed.pickLine(AiCursed.TAUNTS.length, last, rnd.nextDouble());
+			noRepeat &= next != last;
+			inPool &= (next >= 0) && (next < AiCursed.TAUNTS.length);
+			used.add(next);
+			last = next;
+		}
+		check(noRepeat, "2000 taunts in a row - never the same twice in a row");
+		check(inPool && (used.size() == AiCursed.TAUNTS.length), "every taunt is used, none outside the pool (" + used.size() + ")");
+		check((AiCursed.pickLine(20, 19, 0.999999) == 18) && (AiCursed.pickLine(20, 0, 0) == 1), "the edges of the roll skip the last line");
+		check(!AiCursed.cowardDue(0, t0), "not in a peace zone - no coward");
+		check(!AiCursed.cowardDue(t0, t0 + (4 * MIN) + 59_000L), "4:59 in a peace zone - still taunted");
+		check(AiCursed.cowardDue(t0, t0 + (5 * MIN)), "5 min in a peace zone - a coward");
+		check(!AiCursed.waveDue(t0, t0 + (50 * MIN), false, true, true), "left as a coward, still in the zone - no wave even after the gap");
+		check(AiCursed.waveDue(t0, t0 + MIN, false, true, false), "left as a coward, stepped out - a wave at once");
+		check(!AiCursed.waveDue(t0, t0 + MIN, false, false, false), "not a coward - the usual gap");
+		check(AiCursed.waveDue(t0, t0 + (45 * MIN), false, false, true), "not a coward - the usual 45 min");
+
 		// ---- the red names (round 2).
 		check(!AiKarma.washReachable(false, 100, 100), "no wash zone found - no way");
 		check(!AiKarma.washReachable(true, Double.MAX_VALUE, 5000), "a zone without a road (an island) - no way");

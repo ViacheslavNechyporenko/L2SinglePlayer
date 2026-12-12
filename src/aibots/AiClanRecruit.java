@@ -48,7 +48,7 @@ final class AiClanRecruit
 	private static final long PRESS_GAP_MS = 40 * 60_000L;
 	private static final long TRIAL_MS = 10 * 60_000L;
 	private static final Random RND = new Random();
-	private static final Pattern AGREE = Pattern.compile("(?iu)\\b(согласен|согласна|soglasen|soglasna|давай|davai|davaj|ок|ok|ладно|ladno|вступлю|vstuplu|da|да|yes|beru|беру)\\b");
+	private static final Pattern AGREE = Pattern.compile("(?iuU)\\b(согласен|согласна|soglasen|soglasna|давай|davai|davaj|ок|ok|ладно|ladno|вступлю|vstuplu|da|да|yes|beru|беру)\\b"); // 10.12: UNICODE_CHARACTER_CLASS - since JDK 19 a bare \b is ASCII-only and missed the Cyrillic words.
 
 	/** A recruiter's offer to a live player, waiting for his "согласен". */
 	record Offer(int clanId, String recruiter, String bribe, int amount, int itemObjectId, long until)
@@ -369,9 +369,9 @@ final class AiClanRecruit
 		double bestScore = 0;
 		for (Player t : AiClanCore.players())
 		{
-			if ((t.getClanId() == clan.getId()) || (t.getLevel() < 30) || t.isDead() || ((t.getAllyId() > 0) && (t.getAllyId() == clan.getAllyId())) || (clan.isAtWarWith(t.getClanId())) || ((System.currentTimeMillis() - s.num(OFFERED + t.getName(), 0)) < 6 * 3_600_000L) || AiCraftLab.isLab(t.getName()))
+			if ((t.getClanId() == clan.getId()) || (t.getLevel() < 30) || t.isDead() || ((t.getAllyId() > 0) && (t.getAllyId() == clan.getAllyId())) || (clan.isAtWarWith(t.getClanId())) || ((System.currentTimeMillis() - s.num(OFFERED + t.getName(), 0)) < 6 * 3_600_000L) || AiCraftLab.isLab(t.getName()) || AiCompanion.serving(t.getName()))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she is not recruited.
 			}
 			if (t.isClanLeader())
 			{
@@ -473,7 +473,7 @@ final class AiClanRecruit
 			}
 			final long score = AiBrain.score(g, profile, t.getLevel());
 			final int slot = AiBrain.worstSlot(g.slot(), worn);
-			if ((score > 0) && (slot >= 0) && (score > (worn[slot] * 1.1)))
+			if ((score > 0) && (slot >= 0) && (score > (worn[slot] * 1.1)) && AiBrain.slotOpen(profile, g))
 			{
 				return new String[]
 				{
@@ -570,9 +570,9 @@ final class AiClanRecruit
 		final int avg = (int) mine.stream().mapToInt(b -> b.getPlayer().getLevel()).average().orElse(40);
 		for (Player t : AiClanCore.players())
 		{
-			if ((t.getClanId() == clan.getId()) || t.isClanLeader() || (t.getLevel() > (avg + 3)) || (t.getLevel() < (avg - 10)) || ((t.getClanId() > 0) && (clan.isAtWarWith(t.getClanId()) || ((t.getAllyId() > 0) && (t.getAllyId() == clan.getAllyId())))) || PRESS.containsKey(key(t.getName())) || AiCraftLab.isLab(t.getName()))
+			if ((t.getClanId() == clan.getId()) || t.isClanLeader() || (t.getLevel() > (avg + 3)) || (t.getLevel() < (avg - 10)) || ((t.getClanId() > 0) && (clan.isAtWarWith(t.getClanId()) || ((t.getAllyId() > 0) && (t.getAllyId() == clan.getAllyId())))) || PRESS.containsKey(key(t.getName())) || AiCraftLab.isLab(t.getName()) || AiCompanion.serving(t.getName()))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she is not pressed into a clan.
 			}
 			boolean kin = false;
 			for (AiBot b : mine)
@@ -794,7 +794,7 @@ final class AiClanRecruit
 		// User 18.11: sometimes clanless friends of the victim join the squad.
 		for (AiBot b : AiBotManager.getInstance().getBots())
 		{
-			if ((squad.size() < 5) && (b.getPlayer() != null) && (b.getPlayer().getClan() == null) && (b.getPersona().affinity(victim.getName()) >= 40) && (b.getPlayer().getLevel() >= (killer.getLevel() - 5)) && !AiClanDuty.busy(b))
+			if ((squad.size() < 5) && (b.getPlayer() != null) && (b.getPlayer().getClan() == null) && (b.getPersona().affinity(victim.getName()) >= 40) && (b.getPlayer().getLevel() >= (killer.getLevel() - 5)) && !AiClanDuty.busy(b) && !AiCompanion.serving(b)) // Companion (09.12, owner quiz): on service she joins no revenge squad.
 			{
 				squad.add(b);
 			}

@@ -478,7 +478,8 @@ final class AiSignsDungeon
 	 * implemented. A bot found in the Dimensional Rift walks out like a player: from a room - a Scroll of Escape, else /unstuck (both lead
 	 * to the rift's waiting hall, map region rift_bitween_worlds); in the hall - to the nearest Rift Post, its window, "I want to go back to
 	 * my world." ({@code Script OracleTeleport Return}). {@value #RIFT_FAILS} failures in a row - back to the hall's spot, then the post
-	 * again. AiBot's brain tick, after the fights and the panic run.
+	 * again. AiBot's brain tick, before the fight block (owner 10.12: a fight in a room never ended - the rooms respawn aggressive
+	 * monsters - so the walk out now comes first and drops the fight).
 	 * @return {@code true} - the bot is in the rift (alive): nothing else this tick
 	 */
 	static boolean riftTick(AiBot bot, Player me)
@@ -498,9 +499,25 @@ final class AiSignsDungeon
 			}
 			return false;
 		}
+		if (AiCompanion.serving(bot))
+		{
+			return false; // Owner 10.12: a companion on service follows her master - she does not walk out of the rift on her own.
+		}
 		if (me.isDead())
 		{
 			return false; // The death's own logic rises it (in the rift - in its hall).
+		}
+		final AiCombat combat = bot.getCombat();
+		if (combat.isFighting() || combat.isFleeing())
+		{
+			// Owner 10.12: the rift's rooms respawn aggressive monsters - a fighting bot never got to the exit (the call in AiBot now
+			// comes before the fight block). The fight is dropped once here, then the walk out goes on as usual.
+			final boolean fought = combat.isFighting();
+			combat.abandon("in the Dimensional Rift - walking out (owner 10.12)");
+			if (fought && dbg(bot))
+			{
+				riftDbg(bot, "fight dropped at " + AiBot.pos(me) + " - walking out");
+			}
 		}
 		final long now = System.currentTimeMillis();
 		final RiftStay st = RIFTS.computeIfAbsent(key, k -> new RiftStay());

@@ -1,0 +1,298 @@
+{
+  "format": 1,
+  "generator": "tools/litany/clone_build.py",
+  "built": "2026-12-11T16:57:35Z",
+  "source_commit": "e9b7048",
+  "source_dirty": false,
+  "placeholder": "{{PROJECT_ROOT}}",
+  "files": [
+    {
+      "path": "README.md",
+      "target": null,
+      "kind": "doc",
+      "sha256": "efbfa295cf83545c987d785e0d1f5b72c8cda7dc4fd5046d36bcabe312b59240",
+      "placeholder": false,
+      "source": "tools/litany/clone_src/README.md",
+      "tracks": [
+        {
+          "path": "tools/litany/clone_src/README.md",
+          "sha256": "c87b66a9bf3680cb9991aa97ca41d2ca2eb4b1edc68c350c95a0fb70505faf07"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/architect.md",
+      "target": ".claude/agents/architect.md",
+      "kind": "rules",
+      "sha256": "e91972e3e8ad017693e4061fec463cef475e9bf72cadaf79552e314c0c162f62",
+      "placeholder": true,
+      "source": ".claude/agents/architect.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/architect.md",
+          "sha256": "18147159da7289e89955c5a911df8bc38bdc41611bc810cda07f83e906695d1b"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/code-scout.md",
+      "target": ".claude/agents/code-scout.md",
+      "kind": "rules",
+      "sha256": "e01faba085a189f6ad96f9d01c886adb955bb0cabcde1048f959725531f8a986",
+      "placeholder": true,
+      "source": ".claude/agents/code-scout.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/code-scout.md",
+          "sha256": "f37d85504e299c9974aee6c56e281b889cbb11ea10e891089b17a263053887ec"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/harness-runner.md",
+      "target": ".claude/agents/harness-runner.md",
+      "kind": "rules",
+      "sha256": "7e83e8b21e57887996c2bb30ab0efd07fde5445ec8d23eb36e0c2eea77e90212",
+      "placeholder": true,
+      "source": ".claude/agents/harness-runner.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/harness-runner.md",
+          "sha256": "d58381dce15c73ad78d4b1dad40805d45bd26eb9d22ab320693b19767e7ca3e9"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/invariant-reviewer.md",
+      "target": ".claude/agents/invariant-reviewer.md",
+      "kind": "rules",
+      "sha256": "d8cf257a66acc560ce67cb665b99f1958bf74163646195a428b2c46b2e93bd7f",
+      "placeholder": true,
+      "source": ".claude/agents/invariant-reviewer.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/invariant-reviewer.md",
+          "sha256": "43933b6119048509abc13b13da75a5f512f152e793e05e05d5246a70c8dedd0b"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/module-engineer.md",
+      "target": ".claude/agents/module-engineer.md",
+      "kind": "rules",
+      "sha256": "b56f9a3da643991b300a53f0aca8f5441574cfebd555d6ca40cbd8cf09752018",
+      "placeholder": true,
+      "source": ".claude/agents/module-engineer.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/module-engineer.md",
+          "sha256": "67b44d0c479ad5f9f04bb403a2731cbe782abc5c1512d60082ffd3d7cf46f9dc"
+        }
+      ]
+    },
+    {
+      "path": "claude/agents/run-analyst.md",
+      "target": ".claude/agents/run-analyst.md",
+      "kind": "rules",
+      "sha256": "dccc7ba637a404c7cffda2c4bc090fea026b86e05fb163d67941787ff3836ce6",
+      "placeholder": true,
+      "source": ".claude/agents/run-analyst.md",
+      "tracks": [
+        {
+          "path": ".claude/agents/run-analyst.md",
+          "sha256": "f76876c5e4b0f5cbf7eb4e94d5b5dbf55466eeb313ae004ef49a7874285b343d"
+        }
+      ]
+    },
+    {
+      "path": "claude/hooks/guard.py",
+      "target": ".claude/hooks/guard.py",
+      "kind": "rules",
+      "sha256": "ed547d8e37beaee82df07f32ab57746e5c8eb73891732b95c26f09881dfe93aa",
+      "placeholder": false,
+      "source": ".claude/hooks/guard.py",
+      "tracks": [
+        {
+          "path": ".claude/hooks/guard.py",
+          "sha256": "ed547d8e37beaee82df07f32ab57746e5c8eb73891732b95c26f09881dfe93aa"
+        }
+      ]
+    },
+    {
+      "path": "claude/hooks/session_start.py",
+      "target": ".claude/hooks/session_start.py",
+      "kind": "rules",
+      "sha256": "7e309abe841ff3dd2087e295769abef18084e2942a2f6f8b8c40ddf61b74954a",
+      "placeholder": false,
+      "source": ".claude/hooks/session_start.py",
+      "tracks": [
+        {
+          "path": ".claude/hooks/session_start.py",
+          "sha256": "a413c94db1041bce872aa6b930a4ca128db42bd59d194c9a0b653b44667fbe63"
+        }
+      ]
+    },
+    {
+      "path": "claude/hooks/test_guard.py",
+      "target": ".claude/hooks/test_guard.py",
+      "kind": "rules",
+      "sha256": "ebac0074303ac6c7d35034c82ea088f4205b664214c23bc102eaf1dcd6eed10f",
+      "placeholder": false,
+      "source": ".claude/hooks/test_guard.py",
+      "tracks": [
+        {
+          "path": ".claude/hooks/test_guard.py",
+          "sha256": "ebac0074303ac6c7d35034c82ea088f4205b664214c23bc102eaf1dcd6eed10f"
+        }
+      ]
+    },
+    {
+      "path": "claude/rules/litany.md",
+      "target": ".claude/rules/litany.md",
+      "kind": "rules",
+      "sha256": "61bc53c007086f6908bda948b79a16131da0b87f5ee06684e669edfd3b67c91f",
+      "placeholder": true,
+      "source": "tools/litany/clone_src/litany.md",
+      "tracks": [
+        {
+          "path": "tools/litany/clone_src/litany.md",
+          "sha256": "61bc53c007086f6908bda948b79a16131da0b87f5ee06684e669edfd3b67c91f"
+        },
+        {
+          "path": ".claude/rules/litany.md",
+          "sha256": "ced50aa9bdc614640e75d82bca6768a9284a78a8729ae47893c29558ddf6386a"
+        }
+      ]
+    },
+    {
+      "path": "claude/settings.json",
+      "target": ".claude/settings.json",
+      "kind": "rules",
+      "sha256": "a3d24e35e1c952ffb4abb2afa88346b4fc75fb68669e015df9d1efb78a1f3478",
+      "placeholder": false,
+      "source": ".claude/settings.json",
+      "tracks": [
+        {
+          "path": ".claude/settings.json",
+          "sha256": "a3d24e35e1c952ffb4abb2afa88346b4fc75fb68669e015df9d1efb78a1f3478"
+        }
+      ]
+    },
+    {
+      "path": "claude/skills/close-session/SKILL.md",
+      "target": ".claude/skills/close-session/SKILL.md",
+      "kind": "rules",
+      "sha256": "b6abcadf312a02168311b782c9807f14f57409a8f1b06d4171bdac31156f1c3f",
+      "placeholder": true,
+      "source": ".claude/skills/close-session/SKILL.md",
+      "tracks": [
+        {
+          "path": ".claude/skills/close-session/SKILL.md",
+          "sha256": "8b4cc79e37e3499e48d18fe60f293dc44e34f35f238e3c0733f9748e16bc0d60"
+        }
+      ]
+    },
+    {
+      "path": "docs/ADR-0001-litany-triage.md",
+      "target": "docs/litany/ADR-0001-litany-triage.md",
+      "kind": "rules",
+      "sha256": "49488a1dbd454fea8d719b077bbbd94041e79b9e60cc232fc25227336570d69f",
+      "placeholder": false,
+      "source": "docs/litany/ADR-0001-litany-triage.md",
+      "tracks": [
+        {
+          "path": "docs/litany/ADR-0001-litany-triage.md",
+          "sha256": "49488a1dbd454fea8d719b077bbbd94041e79b9e60cc232fc25227336570d69f"
+        }
+      ]
+    },
+    {
+      "path": "docs/ADR-0005-agent-team.md",
+      "target": "docs/litany/ADR-0005-agent-team.md",
+      "kind": "rules",
+      "sha256": "4994004bb7fff92a9e2e5125415a59c5145459dca26557bde55a85d4a98fa989",
+      "placeholder": false,
+      "source": "docs/litany/ADR-0005-agent-team.md",
+      "tracks": [
+        {
+          "path": "docs/litany/ADR-0005-agent-team.md",
+          "sha256": "4994004bb7fff92a9e2e5125415a59c5145459dca26557bde55a85d4a98fa989"
+        }
+      ]
+    },
+    {
+      "path": "docs/README.md",
+      "target": "docs/litany/README.md",
+      "kind": "state",
+      "sha256": "36c722ae8a75ebf779a3264eb293007a4f69858e64591f59f1e835c2d55c7842",
+      "placeholder": true,
+      "source": "tools/litany/clone_src/layer_index.md",
+      "tracks": [
+        {
+          "path": "tools/litany/clone_src/layer_index.md",
+          "sha256": "4b12ff62b73ff0f275b6f9cd738aa57dc9f5cef4e461ef09d112469ab8501d17"
+        },
+        {
+          "path": "docs/litany/README.md",
+          "sha256": "e95a5d7a514203f23824c1c4a0006ae689fe6401acaa112150f419fe0d459249"
+        }
+      ]
+    },
+    {
+      "path": "docs/TEAM.md",
+      "target": "docs/litany/TEAM.md",
+      "kind": "rules",
+      "sha256": "aba18c7dba409f6dee5efed9cf69da27be1f6665cf8607a3c29c596751161e5f",
+      "placeholder": false,
+      "source": "docs/litany/TEAM.md",
+      "tracks": [
+        {
+          "path": "docs/litany/TEAM.md",
+          "sha256": "0a1839e108918bb12ea6619a7223537db8b63861ca4c692f50627a0f30a00c25"
+        }
+      ]
+    },
+    {
+      "path": "docs/prestart-litany.md",
+      "target": "docs/litany/prestart-litany.md",
+      "kind": "rules",
+      "sha256": "94622d100f67e1a25d16a9cd80462f9716a8d139486e28d032ae0ba806be5802",
+      "placeholder": false,
+      "source": "docs/litany/prestart-litany.md",
+      "tracks": [
+        {
+          "path": "docs/litany/prestart-litany.md",
+          "sha256": "94622d100f67e1a25d16a9cd80462f9716a8d139486e28d032ae0ba806be5802"
+        }
+      ]
+    },
+    {
+      "path": "tools/module_map.py",
+      "target": "tools/litany/module_map.py",
+      "kind": "rules",
+      "sha256": "a88560464bb8eede7ef6c243ba990c1d3ba8e05fe940cd5620664466c48c3766",
+      "placeholder": false,
+      "source": "tools/litany/module_map.py",
+      "tracks": [
+        {
+          "path": "tools/litany/module_map.py",
+          "sha256": "a88560464bb8eede7ef6c243ba990c1d3ba8e05fe940cd5620664466c48c3766"
+        }
+      ]
+    },
+    {
+      "path": "tools/team_check.py",
+      "target": "tools/litany/team_check.py",
+      "kind": "rules",
+      "sha256": "31e051a626110d31d40ff9e7fc9fe5821a0ad8bfb31cf686e7a9cf0664007bfe",
+      "placeholder": false,
+      "source": "tools/litany/team_check.py",
+      "tracks": [
+        {
+          "path": "tools/litany/team_check.py",
+          "sha256": "31e051a626110d31d40ff9e7fc9fe5821a0ad8bfb31cf686e7a9cf0664007bfe"
+        }
+      ]
+    }
+  ]
+}

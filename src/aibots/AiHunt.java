@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -1841,19 +1842,34 @@ final class AiHunt
 	 * Core 01.12b (user quiz 01.12: "a dungeon by the working level of the hunt"): the level the bot hunts at - its level with the career
 	 * risk, minus the gear behind the level (a party leader: its worst-geared member), a caster without potions and spiritshots, the
 	 * AiCoach retreat / level cap. {@link #chooseZone} and the Seven Signs dungeon choice (AiSignsDungeon) take their zones by it.
+	 * Owner 10.12 (quiz 10.12: "the bots level too slowly"): a party leader takes the level of the party's SENIOR member (the highest level,
+	 * {@link #partyBase}) with its own career risk, not its own level; the gear behind the level of each member counts less by how far the
+	 * member is below the senior one ({@link #partyLag}). A solo bot - its own level, as before. The other penalties are kept.
 	 */
 	int workLevel(Player player)
 	{
-		int biased = Math.max(1, player.getLevel() + _bot.getCareer().levelBias()); // R4: career risk SAFE -2 / BOLD +2.
-		int lag = gearLag(player);
+		int biased;
+		int lag;
 		if (_bot.getGroup().leadsHunt() && player.isInParty())
 		{
 			// Core 07.11 (user: two mages in No grade, no D weapon, no spiritshots, unbuffed, killed by the ants of the Ant Nest
 			// while the party hunted there): the party hunts for its worst-geared member.
-			for (Player m : player.getParty().getMembers())
+			final List<Player> members = new ArrayList<>(player.getParty().getMembers()); // A copy: a member may leave meanwhile.
+			final int[] levels = new int[members.size()];
+			final int[] lags = new int[members.size()];
+			for (int i = 0; i < levels.length; i++)
 			{
-				lag = Math.max(lag, gearLag(m) - Math.max(0, m.getLevel() - player.getLevel()));
+				final Player m = members.get(i);
+				levels[i] = m.getLevel();
+				lags[i] = gearLag(m);
 			}
+			biased = partyBase(levels, _bot.getCareer().levelBias()); // Owner 10.12: the senior member; R4: career risk SAFE -2 / BOLD +2.
+			lag = partyLag(levels, lags);
+		}
+		else
+		{
+			biased = Math.max(1, player.getLevel() + _bot.getCareer().levelBias()); // R4: career risk SAFE -2 / BOLD +2.
+			lag = gearLag(player);
 		}
 		if (lag > 0)
 		{
@@ -1876,6 +1892,32 @@ final class AiHunt
 			biased = Math.max(1, biased - 1); // R4-fix2b: AiCoach - the monsters were too strong.
 		}
 		return biased;
+	}
+
+	/** Owner 10.12 (pure, harness): the base of a party's working level - the level of its senior member with the career risk, at least 1. */
+	static int partyBase(int[] levels, int careerBias)
+	{
+		int top = 1;
+		for (int level : levels)
+		{
+			top = Math.max(top, level);
+		}
+		return Math.max(1, top + careerBias);
+	}
+
+	/**
+	 * Core 07.11, Owner 10.12 (pure, harness): the gear lag of a party - the worst member's {@link #gearLag}, no discounts: the monsters
+	 * are graded by the senior's level and nobody stands above the senior, so a member's lagging gear always counts in full (a member
+	 * BELOW the senior is at even more risk there - the owner kept the safety penalties, quiz 10.12); 0 for no members.
+	 */
+	static int partyLag(int[] levels, int[] gearLags)
+	{
+		int lag = 0;
+		for (int i = 0; i < gearLags.length; i++)
+		{
+			lag = Math.max(lag, gearLags[i]);
+		}
+		return lag;
 	}
 
 	/** Manual spot first (dropped when outgrown), else a zone for the level that the bot has not failed to reach lately. */
@@ -2740,11 +2782,17 @@ final class AiHunt
 			}
 			return;
 		}
-		if ((target instanceof Monster m) && !m.isAlikeDead() && !engaged(player, m) && (m.getLevel() < (level - GREY_LEVELS)) && !questMobs.contains(m.getId()))
+		if ((target instanceof Monster m) && !m.isAlikeDead() && !engaged(player, m) && !questMobs.contains(m.getId()) && triesBetter(m.getLevel(), level, _betterTriedAt, System.currentTimeMillis()))
 		{
-			// Autoplay picked the nearest monster, a much weaker one: take a better one if there is any.
+			// Autoplay picked the nearest monster, a much weaker one: take a better one if there is any. Owner 10.12 (quiz 10.12): a monster
+			// below the bot's level too - for one not below it within the choice's range (the press of Core 04.12b is handled above); that
+			// search at most once per BETTER_RETRY_MS (a grey one - every tick, as before).
+			if (m.getLevel() >= (level - GREY_LEVELS))
+			{
+				_betterTriedAt = System.currentTimeMillis();
+			}
 			final Monster better = findTarget(player, zone, ENGAGE_RANGE * 2);
-			if (better != null)
+			if ((better != null) && dropsForBetter(m.getLevel(), better.getLevel(), level))
 			{
 				if (dbg())
 				{
@@ -3216,13 +3264,17 @@ final class AiHunt
 
 	/**
 	 * Nearest live monster of a fitting level near a spot of the zone that the bot can walk to (checks the 5 nearest);
-	 * monsters with a spoil list count {@value #SPOIL_TARGET_BONUS} closer (a spoiler's choice).
+	 * monsters with a spoil list count {@value #SPOIL_TARGET_BONUS} closer (a spoiler's choice). Owner 10.12: the ones not below the bot's
+	 * level first ({@link #higherFirst}; the 5 nearest of them, then the 5 nearest lower ones).
 	 */
 	private Monster findTarget(Player player, AiData.Zone zone, int range)
 	{
 		final int level = player.getLevel();
 		final int minLevel = _bot.getGroup().minMobLevel(level, GREY_LEVELS); // Phase 2: a party does not grind grey mobs.
-		final int maxLevel = level + levelAbove(player) + _bot.getGroup().levelBonus(); // R4-fix2: 0 above while weak; a party takes harder ones.
+		final boolean leadsParty = _bot.getGroup().leadsHunt() && player.isInParty();
+		final int[] partyLevels = leadsParty ? new ArrayList<>(player.getParty().getMembers()).stream().mapToInt(Player::getLevel).toArray() : new int[0];
+		// R4-fix2: 0 above while weak; a party takes harder ones. Owner 10.12 (reviewer): a party leader counts from the senior member - its zone is chosen by him.
+		final int maxLevel = capLevel(level, partyLevels, leadsParty) + levelAbove(player) + _bot.getGroup().levelBonus();
 		final Set<Integer> questMobs = (zone != null) && (zone == _questZone) ? _questMobs : Set.of();
 		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, range, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || AiBot.onMe(m, player) || questMobs.contains(m.getId())) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && freeOrMine(m, player) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400))));
 		// R4-fix P3: one at a time - a monster standing in a pack counts farther (30.10: deaths to packs of werewolves).
@@ -3237,15 +3289,108 @@ final class AiHunt
 			found.removeIf(m -> !AiBot.onMe(m, player) && (World.getVisibleObjectsInRange(m, Monster.class, PULL_ONE_RANGE, o -> !o.isAlikeDead() && o.isAggressive() && !AiBot.onMe(o, player)).size() > 0));
 		}
 		found.sort(Comparator.comparingDouble(m -> player.calculateDistance2D(m) - (AiData.isSpoilable(m.getId()) ? SPOIL_TARGET_BONUS : 0) - (questMobs.contains(m.getId()) ? QUEST_TARGET_BONUS : 0) + (crowd.getOrDefault(m, 0) >= 2 ? CROWD_PENALTY : 0)));
-		for (int i = 0; (i < found.size()) && (i < 5); i++)
+		// Owner 10.12 (quiz 10.12): the monsters not below the bot's level first (in the same order, the 5 nearest of them checked), a lower
+		// one (the 5 nearest) only when none of them can be reached; a quest monster and one that fights the bot count with the first.
+		final Predicate<Monster> high = m -> notBelow(m.getLevel(), level) || questMobs.contains(m.getId()) || AiBot.onMe(m, player);
+		final List<Monster> ordered = higherFirst(found, high);
+		int highChecked = 0;
+		int lowChecked = 0;
+		for (Monster m : ordered)
 		{
-			final Monster m = found.get(i);
+			if (high.test(m) ? (highChecked++ >= 5) : (lowChecked++ >= 5))
+			{
+				continue;
+			}
 			if (_bot.getMove().canReach(m.getX(), m.getY(), m.getZ()))
 			{
 				return m;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Owner 10.12 (pure, harness): the autoplay's target of {@code targetLevel} (not hit yet) is dropped for {@code betterLevel} (the choice of
+	 * {@link #findTarget}): a grey one ({@value #GREY_LEVELS}+ below) for any, as before; one below the bot's level only for one not below it.
+	 */
+	static boolean dropsForBetter(int targetLevel, int betterLevel, int level)
+	{
+		if (targetLevel < (level - GREY_LEVELS))
+		{
+			return true;
+		}
+		return !notBelow(targetLevel, level) && notBelow(betterLevel, level);
+	}
+
+	/** Owner 10.12: a target below the bot's level (not grey) is swapped for a better one at most this often (ms) - the search costs. */
+	static final long BETTER_RETRY_MS = 10_000;
+	/** Owner 10.12: when the bot last searched for a better target than a lower (not grey) one, 0 - never. */
+	private long _betterTriedAt;
+
+	/**
+	 * Owner 10.12 (pure, harness): the hunt tick looks for a better target than the autoplay's one of {@code targetLevel}: a grey one
+	 * ({@value #GREY_LEVELS}+ below) every tick, as before; one below the bot's {@code level} only {@value #BETTER_RETRY_MS} ms after the
+	 * last search ({@code lastTry}, 0 - never) - found or not; one not below the level - never.
+	 */
+	static boolean triesBetter(int targetLevel, int level, long lastTry, long now)
+	{
+		if (targetLevel < (level - GREY_LEVELS))
+		{
+			return true;
+		}
+		if (notBelow(targetLevel, level))
+		{
+			return false;
+		}
+		return (lastTry == 0) || ((now - lastTry) >= BETTER_RETRY_MS);
+	}
+
+	/**
+	 * Owner 10.12 (pure, harness; reviewer 10.12): the level the cap of the candidates counts from - a bot leading a party's hunt: the
+	 * senior member's level (the zone is chosen by it, {@link #partyBase} without penalties), else its own level.
+	 */
+	static int capLevel(int ownLevel, int[] partyLevels, boolean leadsParty)
+	{
+		if (!leadsParty)
+		{
+			return ownLevel;
+		}
+		int top = ownLevel;
+		for (int l : partyLevels)
+		{
+			top = Math.max(top, l);
+		}
+		return top;
+	}
+
+	/** Owner 10.12 (pure, harness): a monster of {@code mobLevel} is not below the bot's {@code level} - preferred as a target. */
+	static boolean notBelow(int mobLevel, int level)
+	{
+		return mobLevel >= level;
+	}
+
+	/**
+	 * Owner 10.12 (pure, harness; quiz 10.12: "inside the zone the targets not below the bot's level"): the candidates in their order,
+	 * the {@code high} ones first, the others after them; the order inside each part is kept.
+	 */
+	static <T> List<T> higherFirst(List<T> sorted, Predicate<T> high)
+	{
+		final List<T> out = new ArrayList<>(sorted.size());
+		for (T t : sorted)
+		{
+			if (high.test(t))
+			{
+				out.add(t);
+			}
+		}
+		for (T t : sorted)
+		{
+			if (!high.test(t))
+			{
+				out.add(t);
+			}
+		}
+		return out;
 	}
 
 	// ---------------------------------------------------------------- reflexes (AiReflex)

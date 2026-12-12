@@ -1,0 +1,110 @@
+/* ADR-0037: the settings page "AI and companions" - the same dark look as the route map editor (map.css). */
+:root {
+	--bg: #12171f;
+	--panel: #1a212c;
+	--panel2: #222b38;
+	--line: #2f3a4a;
+	--text: #e6e9ee;
+	--muted: #8d99aa;
+	--accent: #22d3ee;
+	--ok: #4ade80;
+	--bad: #ef4444;
+	--warn: #f59e0b;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; }
+body { min-width: 900px; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+code { background: var(--panel2); padding: 0 3px; border-radius: 3px; font-size: 12px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.top h1 { margin: 0; font-size: 16px; }
+.top .back { text-decoration: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; color: var(--text); background: var(--panel2); }
+.top .back:hover { border-color: #4b5a70; }
+#conn { margin-left: auto; color: var(--muted); }
+#conn.err { color: var(--bad); font-weight: 600; }
+
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px 16px 24px; align-items: start; max-width: 1600px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h2 { margin: 0 0 8px; font-size: 15px; }
+.card h3 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: none; }
+.card p { margin: 0 0 8px; }
+@media (max-width: 1199px) {
+	.cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+.big { font-size: 20px; font-weight: 700; }
+.big.ok { color: var(--ok); }
+.big.bad { color: var(--warn); }
+.err { color: var(--bad); font-weight: 600; white-space: pre-wrap; margin: 6px 0; }
+.err:empty { display: none; }
+.note { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+.note:empty { display: none; }
+.okline { color: var(--ok); white-space: pre-wrap; margin: 6px 0; }
+.okline:empty { display: none; }
+.line { white-space: pre-wrap; margin: 6px 0; word-break: break-word; }
+.line:empty { display: none; }
+
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; cursor: pointer; font: inherit; }
+button:hover { border-color: #4b5a70; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: #0e7490; border-color: #0e7490; }
+button.danger { background: #7f1d1d; border-color: #991b1b; }
+input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; min-width: 0; }
+input.dirty, select.dirty { border-color: var(--warn); }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
+
+.form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.form .f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.form .f.full { grid-column: 1 / -1; }
+.form .f label { color: var(--muted); }
+.form .f .hint { color: var(--muted); font-size: 11px; }
+.row2 { display: flex; gap: 6px; }
+.row2 input { flex: 1; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+
+.switch { appearance: none; -webkit-appearance: none; width: 40px; height: 22px; border-radius: 11px; background: var(--panel2); border: 1px solid var(--line); position: relative; cursor: pointer; flex: none; margin: 0; padding: 0; }
+.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: left .15s, background .15s; }
+.switch:checked { background: #0e7490; border-color: #0e7490; }
+.switch:checked::before { left: 20px; background: var(--text); }
+.switch:disabled { opacity: .5; cursor: default; }
+.mode { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mode:last-of-type { border-bottom: none; }
+.mode label { cursor: pointer; }
+.mode .t { font-weight: 600; }
+.mode .s { color: var(--muted); font-size: 12px; }
+
+.bar { margin: 6px 0; }
+.bar .lbl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.bar .track { height: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; margin-top: 2px; }
+.bar .fill { height: 100%; width: 0; background: var(--ok); }
+.bar .fill.warn { background: var(--warn); }
+.bar .fill.full { background: var(--bad); }
+
+table.grid { border-collapse: collapse; width: 100%; margin: 6px 0; }
+table.grid th, table.grid td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.grid th { color: var(--muted); font-weight: 600; font-size: 12px; }
+table.grid td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* ADR-0038: the temper of a companion / an animated NPC (its name, chosen at random for one service). */
+table.grid td.temper { font-style: italic; white-space: nowrap; }
+.scroll { max-height: 260px; overflow: auto; }
+
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.kv .k { color: var(--muted); }
+.kv .v { word-break: break-word; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.dot.ok { background: var(--ok); }
+.dot.bad { background: var(--bad); }
+
+table.settings td.key { white-space: nowrap; font-weight: 600; }
+table.settings td.val { width: 190px; }
+table.settings td.val input, table.settings td.val select { width: 180px; }
+table.settings td.act { white-space: nowrap; width: 1%; }
+table.settings td.note { color: var(--muted); font-size: 12px; }
+table.settings td.res { font-size: 12px; min-width: 80px; }
+table.settings td.res.ok { color: var(--ok); }
+table.settings td.res.bad { color: var(--bad); font-weight: 600; }

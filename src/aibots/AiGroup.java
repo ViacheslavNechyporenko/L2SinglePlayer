@@ -1370,7 +1370,7 @@ final class AiGroup
 		final List<Player> payers = new ArrayList<>();
 		for (Player m : party.getMembers())
 		{
-			if ((m != p) && AiBotManager.getInstance().isBot(m) && !m.isDead())
+			if ((m != p) && AiBotManager.getInstance().isBot(m) && !m.isDead() && !AiCompanion.serving(m.getName())) // Companion (09.12, owner quiz): on service she pays no bot's hour.
 			{
 				payers.add(m);
 			}
@@ -1636,9 +1636,9 @@ final class AiGroup
 				continue;
 			}
 			final AiBot b = AiBotManager.getInstance().getBot(m.getName());
-			if ((b == null) || !b.getGroup().isManaged())
+			if ((b == null) || !b.getGroup().isManaged() || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she pays no bot's bargain.
 			}
 			final double gain = (party.isLeader(m) ? 10 : 0) + b.getGroup().benefit(m);
 			if (gain > payerGain)

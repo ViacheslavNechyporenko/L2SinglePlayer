@@ -1,0 +1,8 @@
+<!--
+title: Event Manager
+window: npc
+source: src/datapack/scripts/custom/LiveServer/LiveServer.java#eventPage:361
+bypass: talk to NPC 50102 (onFirstTalk)
+desc: TvT / CtF / Deathmatch: next start from the event config.xml ("not scheduled" / "unknown" possible), a Register link when the event script is loaded
+-->
+<html><title>Event Manager</title><body>Server time: 19:42<br><br><font color="LEVEL">Team vs Team</font><br1>Next start: 09.12 20:00<br1><a action="bypass -h Script LiveServer join TvT" goto="other/14_event_manager_closed.htm" does="notifies the event script (Participate): while registration is open the event shows its own page (not a sample), else this message">Register (only while registration is open)</a><br><br><font color="LEVEL">Capture the Flag</font><br1>Next start: 10.12 20:00<br1><a action="bypass -h Script LiveServer join CtF" goto="other/14_event_manager_closed.htm" does="notifies the event script (Participate): while registration is open the event shows its own page (not a sample), else this message">Register (only while registration is open)</a><br><br><font color="LEVEL">Deathmatch</font><br1>Next start: 11.12 21:00<br1><a action="bypass -h Script LiveServer join Deathmatch" goto="other/14_event_manager_closed.htm" does="notifies the event script (Participate): while registration is open the event shows its own page (not a sample), else this message">Register (only while registration is open)</a><br><br><br><font color="808080">Registration opens 10 minutes before the start. Level 40+, at least 4 players.</font></body></html>

@@ -19,16 +19,36 @@
 #     The local branch <branch> has commits that no remote has -> stop. An install from a ZIP: the branch must have a .gitignore;
 #     every file the version has not and its .gitignore does not name (and every untracked file under src) leaves for the backup -
 #     more than -ExtraMaxFiles files or -ExtraMaxMb MB of them is a stop;
-#  5. a new version: server\game\data\aibots is copied to backup\update_<time>\aibots_data; setup\logs\23_update_before.txt gets
-#     the branch and the commit from before (for -Undo), the backup, the new branch and tip;
-#  6. runs step 09 (setup\09_build_bots.ps1 of the new files) when the server is installed; -SkipBuild skips it (the harness).
+#  5. a new version: server\game\data\aibots is copied to backup\update_<time>\aibots_data (without kb\, map\, map_cache\ and
+#     agent.ini - setup\23_world.ps1); setup\logs\23_update_before.txt gets the branch and the commit from before (for -Undo), the
+#     backup, the new branch and tip. Owner's quiz 03.12, before the switch: the log says when the target does not have every commit
+#     of the current version (a return to an older or another version), the world formats of both (setup\world_format.txt of each
+#     commit, no file - 1) go to tx.txt (world_format_from / world_format_to), a target with a smaller one is a warning line;
+#  6. after the switch (an update or a switch, not -Undo; a git copy - the old version is known): every file of the old src\datapack
+#     the new version has not is moved from server\game\data to backup\update_<time>\overlay_removed, and its original from
+#     server\game\data_backup_l2bot (saved once by step 10) is put back - an old overlay script the new code does not compile with
+#     would leave the server without every script (setup\23_update_overlay.ps1). tx.txt of the snapshot says overlay=pending
+#     from its start, done or left:<N> after;
+#     every -Branch run (also an up-to-date one) first finishes the overlay of the last finished operation that is not done (only
+#     while HEAD is its target, else overlay=skipped); files that operation still cannot move away stop the run before anything else;
+#     -WorldCopy <backup\...> (checked before any change - a copy that is not whole stops the run): the soul and the roads of the bots
+#     come back from that copy (Restore-L2World of setup\23_world.ps1 - the world now goes to backup\world_<time> first);
+#  7. runs step 09 (setup\09_build_bots.ps1 of the new files) when the server is installed; -SkipBuild skips it (the harness).
+#     tx.txt of a new version says build=pending (setup\23_update_overlay.ps1) until a step 09 started here finishes (build=done); a later run builds while the
+#     last finished operation is still pending (a build record newer than it counts as built).
+#     Overlay files left (not moved, or moved without their original back, or not checked) - no step 09, FAILED naming them; a failed
+#     return of the bots' data - step 09 still runs, then FAILED naming -RestoreWorld <the copy> to finish it.
 # -Undo: back to the version of 23_update_before.txt, then step 09; the record is removed only after step 09 finished (or was not run).
 #   A git version: the same switch to the old commit (its own snapshot backup\undo_<time>); a ZIP install: the snapshot of the update
 #   is put back as a whole and .git goes. A run that stopped in the middle: -Undo only puts it back (one press - one action).
-# The bots' data copy is never put back by itself - the log says where it is.
-# Log: setup\logs\23_update.log; the last line is "SETUP 23 FINISHED" / "SETUP 23 FAILED: <why>" (-Undo: "SETUP 23 UNDO ...").
+#   The undo touches neither the bots' data nor the overlay - the log says where the copy of the data is.
+# -RestoreWorld <backup\...> [-Ledger]: no git, no build - the bots' data comes back from that copy (the soul, the roads; with -Ledger
+#   the ledger too), with the same checks as an update (the server stopped, the locks of 23 and 09). Only a whole copy under backup\
+#   (Find-L2WorldCopy); a return that stops in the middle says where the world from before it is - the same command finishes it.
+# Log: setup\logs\23_update.log; the last line is "SETUP 23 FINISHED" / "SETUP 23 FAILED: <why>" (-Undo: "SETUP 23 UNDO ...";
+# -RestoreWorld: "SETUP 23 FINISHED - the bots' data is back from <copy> ..." / "SETUP 23 FAILED: <why>").
 param([string]$Branch = '', [switch]$Undo, [string]$RepoUrl = 'https://github.com/ViacheslavNechyporenko/L2SinglePlayer.git', [switch]$SkipBuild,
-  [int]$ExtraMaxFiles = 2000, [int]$ExtraMaxMb = 1024)
+  [int]$ExtraMaxFiles = 2000, [int]$ExtraMaxMb = 1024, [string]$WorldCopy = '', [string]$RestoreWorld = '', [switch]$Ledger)
 $ErrorActionPreference = 'Continue'
 $Root        = Split-Path -Parent $PSScriptRoot
 $LogFile     = Join-Path $PSScriptRoot 'logs\23_update.log'
@@ -46,8 +66,12 @@ function Log {
   Add-Content -LiteralPath $LogFile -Value $Text -Encoding UTF8
 }
 $RestoreFile = Join-Path $PSScriptRoot '23_update_restore.ps1'
+$WorldFile   = Join-Path $PSScriptRoot '23_world.ps1'
+$OverlayFile = Join-Path $PSScriptRoot '23_update_overlay.ps1'
 if (Test-Path -LiteralPath $EngineFile) { . $EngineFile }
 if (Test-Path -LiteralPath $RestoreFile) { . $RestoreFile }
+if (Test-Path -LiteralPath $WorldFile) { . $WorldFile }
+if (Test-Path -LiteralPath $OverlayFile) { . $OverlayFile }
 
 # Step locks of 23 and 09 (setup\logs\23_update.lock, 09_build_bots.lock): the holder keeps the file open for writing and lets others
 # only read it - a second holder is refused, the token inside can be read. A killed holder frees the lock by itself.
@@ -70,11 +94,14 @@ function Test-L2StepLock {
   param($LockPath)
   $state = @{ Held = $false; Token = '' }
   $probe = $null
+  # 10.12 (ADR-0045): no typed catch - once PS 5.1 compiles this function it stops unwrapping the error of New-Object (a held lock read as free).
   try { $probe = New-Object IO.FileStream($LockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-  catch [IO.FileNotFoundException] { return $state }
-  catch [IO.DirectoryNotFoundException] { return $state }
-  catch [IO.IOException] { $state.Held = $true }
-  catch { return $state }
+  catch {
+    $failure = $_.Exception
+    while ((($failure -is [Management.Automation.RuntimeException]) -or ($failure -is [Reflection.TargetInvocationException])) -and $failure.InnerException) { $failure = $failure.InnerException }
+    if (($failure -is [IO.FileNotFoundException]) -or ($failure -is [IO.DirectoryNotFoundException])) { return $state }
+    if ($failure -is [IO.IOException]) { $state.Held = $true } else { return $state }
+  }
   finally { if ($probe) { $probe.Dispose() } }
   if (-not $state.Held) { return $state }
   try {
@@ -223,11 +250,12 @@ function Test-L2BuildOk {
 }
 
 # Step 09 of the files on the disk now, in its own process; it passes the lock of this step with the token. A failure stops this step.
+# Returns $true - step 09 ran and finished; $false - the server is not installed (step 09 is not run).
 function Invoke-L2Build {
   param($RootDir, $LockToken)
   if (-not (Test-Path -LiteralPath (Join-Path $RootDir 'server\game\config'))) {
     Log "`nThe server is not installed yet - finish the wizard steps (step 09 is not run now)."
-    return
+    return $false
   }
   $step09 = Join-Path $RootDir 'setup\09_build_bots.ps1'
   $log09 = Join-Path $RootDir 'setup\logs\09_build_bots.log'
@@ -235,11 +263,12 @@ function Invoke-L2Build {
   Log "`n== Step 09: rebuild the server from the new files (its own log: setup\logs\09_build_bots.log) =="
   $env:L2SP_UPDATE_TOKEN = $LockToken
   try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step09
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step09 | Out-Host
     $exitCode = $LASTEXITCODE
   } finally { Remove-Item -LiteralPath 'Env:\L2SP_UPDATE_TOKEN' -ErrorAction SilentlyContinue }
   if (($exitCode -ne 0) -or (-not (Test-L2BuildOk $log09))) { throw "step 09 failed - see 09_build_bots.log" }
   Log "Step 09 finished."
+  return $true
 }
 
 # A run that stopped in the middle (the pointer is there): its snapshot is put back first. Returns the op of the pointer ('' - none).
@@ -258,10 +287,11 @@ function Complete-L2Pending {
   return "$($pending.op)"
 }
 
-# The update. Returns Changed (the working files changed - step 09 must run) and Undoable (a record of this update is there for -Undo).
+# The update. Returns Changed (the working files changed - step 09 must run), Undoable (a new version is in place, a record of this
+# update is there for -Undo) and Overlay (Invoke-L2Overlay of the new version; $null - not run: no new version, or a ZIP install).
 function Update-L2Project {
   param($RootDir, $BranchName, $Url, $StepMap, $Limits)
-  $outcome = @{ Changed = $false; Undoable = $false }
+  $outcome = @{ Changed = $false; Undoable = $false; Overlay = $null }
   $gitDir = Join-Path $RootDir '.git'
   $madeGit = $false
   try {
@@ -303,6 +333,18 @@ function Update-L2Project {
         throw "Branch $BranchName of the main repository has no .gitignore - a ZIP install cannot be switched to it (its leftovers could not be told from the server, the client and the models)."
       }
     }
+    # Owner's quiz 03.12: a return to an older (or another) version and the world formats of both versions - said before any change.
+    $behindCount = ''
+    if ($old.Sha) {
+      $behindRes = Invoke-L2Git $RootDir @('rev-list', '--count', "$tip..$($old.Sha)")
+      if ($behindRes.Code -eq 0) { $behindCount = $behindRes.Out.Trim() }
+      if ((Invoke-L2Git $RootDir @('merge-base', '--is-ancestor', $old.Sha, $tip)).Code -ne 0) {
+        Log "Note: return to an older (or another) version: $behindCount commit(s) of the current version are not in the target."
+      }
+    }
+    $formatFrom = Get-L2WorldFormat $RootDir $old.Sha
+    $formatTo = Get-L2WorldFormat $RootDir $tip
+    Log "World format (setup\world_format.txt): the current version $formatFrom, the target $formatTo."
     $same = [bool]$old.Sha -and ($old.Sha -eq $tip) -and ($old.Branch -ceq $BranchName)
     $record = $null
     if (-not $same) {
@@ -310,7 +352,12 @@ function Update-L2Project {
         "target=$BranchName", "after=$tip")
     }
     $spec = @{ TargetSha = $tip; TargetRef = "refs/heads/$BranchName"; Policy = $policy; Op = 'update'; Same = $same; StepMap = $StepMap
-      MadeGit = $madeGit; RecordLines = $record; CopyData = (-not $same); MaxFiles = $Limits.Files; MaxMb = $Limits.Mb; Title = "$from -> $BranchName $(Get-L2Short $tip)" }
+      MadeGit = $madeGit; RecordLines = $record; CopyData = (-not $same); MaxFiles = $Limits.Files; MaxMb = $Limits.Mb; Title = "$from -> $BranchName $(Get-L2Short $tip)"
+      TxExtra = @("world_format_from=$formatFrom", "world_format_to=$formatTo") }
+    # A new git version: the overlay is due (Invoke-L2Overlay sets done / left after the switch; a killed run leaves pending).
+    if ($old.Sha -and (-not $same)) { $spec.TxExtra += 'overlay=pending' }
+    # A new version needs step 09 (Get-L2BuildDue): build=pending until a step 09 of this step finishes (Set-L2BuildDone).
+    if (-not $same) { $spec.TxExtra += 'build=pending' }
     $switch = Switch-L2Tree $RootDir $spec
   } catch {
     if ($_.Exception.Data['L2Final']) { throw }
@@ -344,10 +391,15 @@ function Update-L2Project {
   Log "`nUpdated: $from -> $BranchName $(Get-L2Short $tip)"
   if ($old.Sha) {
     $ahead = Invoke-L2Git $RootDir @('rev-list', '--count', "$($old.Sha)..$tip")
-    $behind = Invoke-L2Git $RootDir @('rev-list', '--count', "$tip..$($old.Sha)")
-    Log "  commits new to this folder: $($ahead.Out.Trim()); commits of the old version not in the new one: $($behind.Out.Trim())"
+    Log "  commits new to this folder: $($ahead.Out.Trim()); commits of the old version not in the new one: $behindCount"
   }
   $outcome.Undoable = $true
+  if ($formatTo -lt $formatFrom) {
+    $worldCopyRel = if (Test-Path -LiteralPath (Join-Path $switch.BackupDir 'aibots_data')) { "$($switch.BackupRel)\aibots_data" } else { 'none (there was no server\game\data\aibots)' }
+    Log "WARNING: the world format of the target ($formatTo) is older than the one of the current version ($formatFrom) - an older version may lose what a newer one wrote; the copy of the world - $worldCopyRel"
+  }
+  if ($old.Sha) { $outcome.Overlay = Invoke-L2Overlay $RootDir $switch.BackupDir $switch.BackupRel $old.Sha $tip }
+  else { Log "`nDatapack overlay: not checked - the old version is not known (the first switch of a ZIP install)." }
   return $outcome
 }
 
@@ -434,7 +486,7 @@ function Undo-L2Update {
     if ($updateDir -and (Test-Path -LiteralPath (Join-Path $updateDir 'files'))) { Log "Files moved away by the update are not put back - they are in $updateRel\files" }
   }
   if ($updateDir -and (Test-Path -LiteralPath (Join-Path $updateDir 'aibots_data'))) {
-    Log "The bots' data is NOT put back by itself: the copy from before the update is $updateRel\aibots_data (copy it into server\game\data\aibots by hand while the server is stopped)."
+    Log "The bots' data is NOT put back by itself: the copy from before the update is $updateRel\aibots_data - to put the bots' memory back, use the button 'Return the bots' data from a copy' of step 8 of the wizard, or run setup\23_update.bat -RestoreWorld `"$updateRel`" (the server stopped)."
   }
 }
 
@@ -461,36 +513,111 @@ try {
     Set-Content -LiteralPath $LogFile -Value "23_update $(Get-Date)" -Encoding UTF8
     try {
       # 1. Before any change: the engine, Git, a stopped server, a known branch.
-      foreach ($part in @(@('Switch-L2Tree', '23_update_tree.ps1'), @('Restore-L2Snapshot', '23_update_restore.ps1'))) {
+      foreach ($part in @(@('Switch-L2Tree', '23_update_tree.ps1'), @('Restore-L2Snapshot', '23_update_restore.ps1'), @('Restore-L2World', '23_world.ps1'), @('Resume-L2Overlay', '23_update_overlay.ps1'))) {
         if (-not (Get-Command $part[0] -CommandType Function -ErrorAction SilentlyContinue)) { throw "setup\$($part[1]) is missing - get the files of the project again." }
       }
-      if (-not $Undo -and ($Branch -cnotin 'main', 'stage', 'dev')) { throw "-Branch must be main, stage or dev (got '$Branch')." }
-      if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { throw "Git is not installed - get Git for Windows from git-scm.com/download/win and run again." }
+      if ($RestoreWorld -and ($Undo -or $Branch -or $WorldCopy)) { throw "-RestoreWorld goes alone (with -Ledger or without) - not with -Branch, -Undo or -WorldCopy." }
+      if ($Undo -and $WorldCopy) { throw "-WorldCopy does not go with -Undo (the undo does not touch the bots' data; -WorldCopy goes with -Branch only)." }
+      if ($WorldCopy -and (-not $Branch)) { throw "-WorldCopy goes with -Branch only (the undo does not touch the bots' data)." }
+      if ($Ledger -and (-not $RestoreWorld)) { throw "-Ledger goes with -RestoreWorld only (a switch with -WorldCopy never puts the ledger back)." }
+      if ((-not $Undo) -and (-not $RestoreWorld) -and ($Branch -cnotin 'main', 'stage', 'dev')) { throw "-Branch must be main, stage or dev (got '$Branch')." }
+      if ((-not $RestoreWorld) -and (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue))) { throw "Git is not installed - get Git for Windows from git-scm.com/download/win and run again." }
       $running = Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -match 'GameServer\.jar|LoginServer\.jar' }
       if ($running) { throw "Server is running (java pid $($running.ProcessId -join ', ')). Close the Login and Game server windows and run again." }
       $heldJars = @(Get-L2BusyJars $Root)
       if ($heldJars.Count -gt 0) { throw "Server is running ($($heldJars -join ', ') in use by a program). Close the Login and Game server windows and run again." }
 
-      $pendingOp = Complete-L2Pending $Root $PendingFile
-      if ($Undo -and ($pendingOp -eq 'rollback')) {
+      # -RestoreWorld: no git at all - a run of the update that stopped in the middle is put back by the next update or undo.
+      $pendingOp = if ($RestoreWorld) { '' } else { Complete-L2Pending $Root $PendingFile }
+      if ($RestoreWorld) {
+        # No git, no build: the bots' data comes back from the copy (setup\23_world.ps1); the files of the project are not touched.
+        $found = Find-L2WorldCopy $Root $RestoreWorld
+        if ($found.Problem) { throw "$($found.Problem). Nothing was changed." }
+        $worldRel = Get-L2WorldRel $Root $found.Dir
+        if (Test-Path -LiteralPath $PendingFile) { Log "Note: the last run of the update stopped in the middle - the next update or undo puts its files back (the bots' data is not part of it)." }
+        try { $back = Restore-L2World -RootDir $Root -CopyDir $found.Dir -Ledger:$Ledger -Log ${function:Log} }
+        catch {
+          $worldBackup = "$($_.Exception.Data['L2WorldBackup'])"
+          if (-not $worldBackup) { throw }
+          $ledgerArg = if ($Ledger) { ' -Ledger' } else { '' }
+          throw "returning the bots' data from $worldRel stopped in the middle: $((Get-L2ErrorText $_).TrimEnd('.')). The world from before it is in $worldBackup\aibots_data; run the same command again to finish it (or -RestoreWorld `"$worldBackup`"$ledgerArg to go back)."
+        }
+        Log "`n$Tag FINISHED - the bots' data is back from $worldRel (the world from before it: $($back.BackupRel)\aibots_data). Start the server (start_server.bat)."
+      } elseif ($Undo -and ($pendingOp -eq 'rollback')) {
         # One press - one action: the unfinished run is back, the undo of the last update is the next press.
         Log "`n$Tag FINISHED - the unfinished run is put back; nothing else was undone. Press the undo again to go back to the version before the last update."
       } elseif ($Undo) {
         Undo-L2Update $Root $BeforeFile $StepWritten $Limits
-        if (-not $SkipBuild) { Invoke-L2Build $Root $LockToken }
+        if (-not $SkipBuild) { $null = Invoke-L2Build $Root $LockToken }
         # Only now: a failed step 09 keeps the record, and the undo can be run again.
         try { Remove-Item -LiteralPath $BeforeFile -Force -ErrorAction Stop }
         catch { throw "the undo is done, but setup\logs\23_update_before.txt could not be removed ($(Get-L2ErrorText $_)) - delete it by hand." }
         Log "The record of the update (setup\logs\23_update_before.txt) is removed."
         Log "`n$Tag FINISHED - start the server (start_server.bat)."
       } else {
+        # -WorldCopy: the copy is checked before the switch - a copy that cannot be used stops the run before any change.
+        $worldSource = ''
+        $worldRel = ''
+        if ($WorldCopy) {
+          $found = Find-L2WorldCopy $Root $WorldCopy
+          if ($found.Problem) { throw "-WorldCopy: $($found.Problem). Nothing was changed." }
+          $worldSource = $found.Dir
+          $worldRel = Get-L2WorldRel $Root $worldSource
+          Log "After the switch the bots' memory and roads come back from $worldRel (-WorldCopy; the ledger is not touched)."
+        }
+        # The overlay a killed or failed run left on the last finished operation - before anything else (also when up to date).
+        # Files it could not move away stop the run here: nothing else is done, the same command does that operation again.
+        $overlays = @()
+        $resumed = Resume-L2Overlay $Root
+        if ($resumed) {
+          if (($resumed.Stuck.Count + $resumed.NoStock.Count) -gt 0) {
+            throw "the datapack overlay of the last update ($($resumed.BackupRel)) is not finished: $(Get-L2OverlayLeft @($resumed)) - nothing else was done; fix it and run the same command again."
+          }
+          $overlays += $resumed
+        }
+        # A finished operation whose step 09 never ran after it (tx.txt build=pending, no build record newer than it) - built below.
+        $buildDue = Get-L2BuildDue $Root
         $result = Update-L2Project $Root $Branch $RepoUrl $StepWritten $Limits
-        $changed = [bool]$result.Changed
+        if ($result.Overlay) { $overlays += $result.Overlay }
+        # Order: the overlay (above), the bots' data (a failure is kept for the end line), the build, the end line.
+        $worldError = ''
+        if ($worldSource) {
+          if (-not $result.Undoable) { Log "`nNo new version was put in place - the bots' data is not touched (the copy $worldRel is not used)." }
+          elseif (-not (Test-Path -LiteralPath (Join-Path $Root 'server\game\data'))) { Log "`nThe server is not installed - the bots' data is not touched (the copy $worldRel is not used)." }
+          else {
+            try { $null = Restore-L2World -RootDir $Root -CopyDir $worldSource -Log ${function:Log} }
+            catch {
+              $worldBackup = "$($_.Exception.Data['L2WorldBackup'])"
+              $worldWhy = (Get-L2ErrorText $_).TrimEnd('.')
+              $worldWord = if ($worldBackup) { 'stopped' } else { 'not returned' }
+              Log "  ${worldWord}: $worldWhy"
+              # A backup of the world was made: the return stopped in the middle - the same copy finishes it. No backup: a refusal
+              # before any change (a link in the world, the copy of the world failed) - nothing to finish (review 03.12).
+              if ($worldBackup) { $worldError = "returning the bots' data stopped: $worldWhy (the world from before it is in $worldBackup\aibots_data) - run setup\23_update.bat -RestoreWorld `"$worldRel`" (the server stopped) to finish it." }
+              else {
+                $plainWhy = ($worldWhy -replace '^Nothing was changed: ', '') -replace "\.? The bots' data is not changed$", ''
+                $worldError = "the bots' data was not returned: $plainWhy. The bots' data was not changed."
+              }
+            }
+          }
+        }
+        $overlayText = Get-L2OverlayLeft $overlays
+        if ($overlayText) {
+          throw "the update is done, but $overlayText - step 09 is not run; then run the same command again (it finishes the overlay and runs step 09)$(if ($worldError) { "; $worldError" } else { '.' })"
+        }
+        $changed = [bool]$result.Changed -or [bool]$buildDue
+        if ($buildDue -and (-not $result.Changed) -and (-not $SkipBuild)) { Log "The last update ($($buildDue.Rel)) was not built yet (tx.txt build=pending) - step 09 runs now." }
         # Already up to date, but the last step 09 did not finish (a failed build after an earlier update) - it runs again.
         $lastBuildOk = Test-L2BuildOk (Join-Path $Root 'setup\logs\09_build_bots.log')
         if ((-not $changed) -and (-not $lastBuildOk) -and (-not $SkipBuild)) { Log "The last step 09 did not finish - it runs again." }
-        if (($changed -or (-not $lastBuildOk)) -and (-not $SkipBuild)) { Invoke-L2Build $Root $LockToken }
+        $built = $false
+        if (($changed -or (-not $lastBuildOk)) -and (-not $SkipBuild)) {
+          try { $built = Invoke-L2Build $Root $LockToken }
+          catch { if ($worldError) { throw "$(Get-L2ErrorText $_); $worldError" } else { throw } }
+          if ($built) { Set-L2BuildDone $Root @($buildDue) }
+        }
         if ($result.Undoable) { Log "`nUndo: setup\23_update_undo.bat" }
+        if ($worldError) { throw "the update is done$(if ($built) { ' and built' }), but $worldError" }
         Log "`n$Tag FINISHED - start the server (start_server.bat)."
       }
     } catch {

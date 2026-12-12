@@ -4,11 +4,17 @@
 # 01.12: the client (mariadb.exe / mysql.exe) is found by setup\19_find_mariadb, not taken from "C:\Program Files\MariaDB 12.0";
 # the host and the port are those of the URL line of Database.ini - the database the game server itself uses (3307 when 3306
 # was taken at the install). By hand: 05_admin.bat -MariaDbDir "C:\...\MariaDB".
+# 05.12 (owner's quiz): temporary files in a folder of this run (setup\tmp\05_<PID>_<start>, removed by the finally; a run waiting for
+# the character name longer than an hour keeps its file of l2bot); a client that answers without utf8mb4 - when another usable client
+# is on the PC, the stop names its folder and the command 05_admin.bat -MariaDbDir "<folder>".
 param([string]$MariaDbDir = '')
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Ini     = Join-Path $Root 'server\game\config\Database.ini'
 $Mysql   = $null   # the client of an installed server - found below
+$dbList  = @()     # the servers with a client (empty when the folder is given by hand)
+$dbPick  = $null   # the one whose client is used
+$TmpDir  = $null   # the folder of this run in setup\tmp - removed by the finally
 $LogFile = Join-Path $PSScriptRoot 'logs\05_admin.log'
 . (Join-Path $PSScriptRoot '19_find_mariadb.ps1')
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -48,19 +54,38 @@ try {
     $dbPick = $dbList | Where-Object { $_.Port -eq $dbPort } | Select-Object -First 1
     if (-not $dbPick) { $dbPick = $dbList | Where-Object { $_.Recommended } | Select-Object -First 1 }
     if (-not $dbPick) { $dbPick = $dbList[0] }
+    # 04.12: a client without utf8mb4 (TooOld) cannot run the queries below - any newer client of this PC talks to the same server.
+    if ($dbPick.TooOld) {
+      $newerPick = $dbList | Where-Object { -not $_.TooOld } | Select-Object -First 1
+      if ($newerPick) { Log "The client of $($dbPick.Product) $($dbPick.Version) is too old (no utf8mb4) - using the one of $($newerPick.Product) $($newerPick.Version)."; $dbPick = $newerPick }
+    }
     $Mysql = $dbPick.Client
     Log "Client: $Mysql ($($dbPick.Product) $($dbPick.Version))"
   }
-  $cnf = Join-Path $env:TEMP ("l2cnf_" + [guid]::NewGuid().ToString('N') + '.cnf'); $tmp += $cnf
+  # 04.12: temporary files in setup\tmp (Get-L2TempDir of step 19), not the Windows TEMP - a short 8.3 TEMP broke step 02.
+  # 05.12 (owner's quiz): in a folder of this run; the folders of runs that ended are removed, never one that may go on.
+  $TmpDir = Get-L2TempDir '05' $PSScriptRoot
+  $leftOver = Clear-L2TempDir $TmpDir 60
+  Log "Temporary folder ${TmpDir}: removed $($leftOver.Folders) folder(s) of runs that ended and $($leftOver.Files) file(s) older than 60 min."
+  foreach ($stuckPath in $leftOver.Failed) { Log "WARNING: $stuckPath (left by a run that ended) could not be removed - delete it by hand." }
+  $cnf = Join-Path $TmpDir ("l2cnf_" + [guid]::NewGuid().ToString('N') + '.cnf'); $tmp += $cnf
   [IO.File]::WriteAllText($cnf, "[client]`r`nuser=$user`r`npassword=`"$pass`"`r`n", $Utf8NoBom)
   $pass = $null
   function Q($sql) {
-    $f = Join-Path $env:TEMP ("l2q_" + [guid]::NewGuid().ToString('N') + '.sql'); $script:tmp += $f
+    $f = Join-Path $TmpDir ("l2q_" + [guid]::NewGuid().ToString('N') + '.sql'); $script:tmp += $f
     [IO.File]::WriteAllText($f, $sql, $Utf8NoBom)
     $o = cmd /c "`"$Mysql`" --defaults-extra-file=`"$cnf`" --protocol=TCP --host=$dbHost --port=$dbPort --default-character-set=utf8mb4 -N -B $db < `"$f`" 2>&1"
     $script:rc = $LASTEXITCODE; return $o
   }
   $roster = @(Q "SELECT char_name, account_name, level, accesslevel, online FROM characters ORDER BY lastAccess DESC;")
+  # 04.12: a client without utf8mb4 (its version not known, so not replaced above) - say what it is, not its raw answer.
+  if (($rc -ne 0) -and (Test-L2NoUtf8mb4 $roster)) {
+    # 05.12 (owner's quiz): another usable client of this PC is named with the command that uses it (a folder given by hand - the list
+    # is read now).
+    if ($MariaDbDir) { $dbList = @(Get-L2MariaDb | Where-Object { $_.Client }); $dbPick = [pscustomobject]@{ Dir = $MariaDbDir } }
+    $otherDb = Get-L2DbAlternative $dbList $dbPick
+    throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db 0 '05_admin.bat')
+  }
   if ($rc -ne 0) { throw "Cannot read the database $db at ${dbHost}:$dbPort - $($roster -join ' ')" }
   Log "`nCharacters in DB (name | account | level | accesslevel | online):"
   $roster | ForEach-Object { Log "  $_" }
@@ -77,5 +102,9 @@ try {
   Log "`nSETUP 05 FAILED: $($_.Exception.Message)"
   exit 1
 } finally {
-  foreach ($f in $tmp) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+  foreach ($f in $tmp) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  # 05.12 (owner's quiz): the folder of this run goes after its files; one that cannot go is named (the next run of 02 / 02a / 05 removes it).
+  if ($TmpDir -and [IO.Directory]::Exists($TmpDir)) {
+    try { [IO.Directory]::Delete($TmpDir, $true) } catch { Log "WARNING: the temporary folder $TmpDir could not be removed - the next run of step 02, 02a or 05 removes it, or delete it by hand." }
+  }
 }

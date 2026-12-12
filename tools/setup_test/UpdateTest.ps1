@@ -10,6 +10,17 @@
 #  - owner's quiz 03.12: a file already of the target or different only in line endings is not a local change (an old git copy with
 #    a CRLF ZIP of the target over it, CRLF only, undo, a real edit beside them, missing files, a binary file); each scenario also runs
 #    a spoiled copy of the engine (setup\23_spoil.ps1, untracked in the temporary folder) that the check must catch.
+#  - owner's quiz 03.12 (the bots' world): the copy of the data without kb\ / map\ / map_cache\ / agent.ini, -RestoreWorld (refusals,
+#    a run killed in the middle, -Ledger), -Branch X -WorldCopy (back after a switch, untouched after a failed or rolled back one),
+#    the line of a return to an older version, the world formats in tx.txt and the warning, the old datapack overlay moved away
+#    (with its original back; not by a ZIP switch, not by -Undo); spoiled copies of the step (setup\23_spoil.ps1) for each.
+#  - the review of 03.12: a return that stops in the middle (the end line, the same command finishes it, the backup goes back), a
+#    failed return with -WorldCopy (step 09 still runs, then FAILED), the overlay finished by the next run (killed after the switch,
+#    .tmp of the original, ls-tree failing, left files of both kinds), links in the world, copies that are not whole, paths outside
+#    backup\, -Undo with -WorldCopy. Review 2: an unfinished overlay of the last update stops the run, a build owed by tx.txt
+#    (build=pending) runs later, the .tmp of a failed move goes at once (or is named), HEAD moved away - the overlay not touched.
+# The functions of setup\23_world.ps1 on temporary folders: tools\setup_test\WorldTest.ps1. The overlay and the build owed
+# (setup\23_update_overlay.ps1) run here inside the step; New-SpoiledStepText spoils that file too.
 # The wizard, its texts and the .bat files: tools\setup_test\UpdateWizardTest.ps1.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\UpdateTest.ps1
 $ErrorActionPreference = 'Stop'
@@ -33,6 +44,8 @@ function Get-Body {
 $Step23 = Join-Path $Root 'setup\23_update.ps1'
 $Engine = Join-Path $Root 'setup\23_update_tree.ps1'
 $Restore = Join-Path $Root 'setup\23_update_restore.ps1'
+$World = Join-Path $Root 'setup\23_world.ps1'
+$Overlay = Join-Path $Root 'setup\23_update_overlay.ps1'
 $Utf8 = New-Object Text.UTF8Encoding($false)
 foreach ($fn in 'Invoke-L2Git', 'Split-L2Zero') { Set-Item "function:$fn" (Get-Body $Engine $fn) }
 Set-Item function:Read-L2Manifest (Get-Body $Restore 'Read-L2Manifest')
@@ -71,7 +84,7 @@ function Get-TreeHash {
 $Wrapper = Join-Path $Work 'run23.ps1'
 [IO.File]::WriteAllText($Wrapper, @'
 param([string]$StepFile, [string]$RepoUrl = '', [string]$Branch = '', [switch]$Undo, [switch]$ServerUp, [switch]$Build, [string]$Rules = '',
-  [switch]$AutoCrlf, [switch]$NoAutoCrlf, [int]$ExtraMax = 0, [switch]$Plain)
+  [switch]$AutoCrlf, [switch]$NoAutoCrlf, [int]$ExtraMax = 0, [switch]$Plain, [string]$WorldCopy = '', [string]$RestoreWorld = '', [switch]$Ledger)
 $global:FakeServer = [bool]$ServerUp
 $global:Proj = Split-Path -Parent (Split-Path -Parent $StepFile)
 $global:Holds = @()
@@ -113,6 +126,9 @@ $splat = @{ RepoUrl = $RepoUrl }
 if (-not $Build) { $splat.SkipBuild = $true }
 if ($ExtraMax -gt 0) { $splat.ExtraMaxFiles = $ExtraMax }
 if ($Undo) { $splat.Undo = $true } else { $splat.Branch = $Branch }
+if ($WorldCopy) { $splat.WorldCopy = $WorldCopy }
+if ($RestoreWorld) { $splat.RestoreWorld = $RestoreWorld }
+if ($Ledger) { $splat.Ledger = $true }
 & $StepFile @splat
 '@, $Utf8)
 $script:RuleNo = 0
@@ -160,6 +176,24 @@ function New-SpoiledStep {
   [IO.File]::WriteAllText($spoiledStep, $stepText.Replace($anchor, "Join-Path `$PSScriptRoot '23_spoil_tree.ps1'"), $Utf8)
   return $spoiledStep
 }
+# A spoiled copy of the step itself (its engine and 23_world.ps1 the real ones): setup\23_spoil.ps1 = the step text with $old replaced
+# by $new; when $old is in setup\23_update_overlay.ps1 instead - setup\23_spoil_overlay.ps1 = that text spoiled, and setup\23_spoil.ps1
+# = the step dot-sourcing it. $null when $old is in neither.
+function New-SpoiledStepText {
+  param($proj, $old, $new)
+  $stepText = [IO.File]::ReadAllText($Step23)
+  $spoiledStep = Join-Path $proj 'setup\23_spoil.ps1'
+  if ($stepText.Contains($old)) {
+    [IO.File]::WriteAllText($spoiledStep, $stepText.Replace($old, $new), $Utf8)
+    return $spoiledStep
+  }
+  $overlayText = [IO.File]::ReadAllText($Overlay)
+  $anchor = "Join-Path `$PSScriptRoot '23_update_overlay.ps1'"
+  if ((-not $overlayText.Contains($old)) -or (-not $stepText.Contains($anchor))) { return $null }
+  [IO.File]::WriteAllText((Join-Path $proj 'setup\23_spoil_overlay.ps1'), $overlayText.Replace($old, $new), $Utf8)
+  [IO.File]::WriteAllText($spoiledStep, $stepText.Replace($anchor, "Join-Path `$PSScriptRoot '23_spoil_overlay.ps1'"), $Utf8)
+  return $spoiledStep
+}
 function Lock-TestRead { param($path) return (New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)) }
 function Lock-TestFile { param($path) [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path)); return (New-Object IO.FileStream($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)) }
 function Get-Backup {
@@ -203,7 +237,7 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Invoke-TestGit $null @('init', '-q', $seed) | Out-Null
   Invoke-TestGit $seed @('symbolic-ref', 'HEAD', 'refs/heads/main') | Out-Null
   New-Item -ItemType Directory -Force -Path (Join-Path $seed 'setup') | Out-Null
-  foreach ($partFile in $Step23, $Engine, $Restore) { Copy-Item -LiteralPath $partFile -Destination (Join-Path $seed "setup\$(Split-Path -Leaf $partFile)") }
+  foreach ($partFile in $Step23, $Engine, $Restore, $World, $Overlay) { Copy-Item -LiteralPath $partFile -Destination (Join-Path $seed "setup\$(Split-Path -Leaf $partFile)") }
   $seedV1 = [ordered]@{ '.gitignore' = "/backup/`n**/logs/`nserver/`n*.tmp`n/ign`n"; 'README.txt' = 'v1'; 'old.txt' = 'old'; 'src/aibots/AiBot.java' = "class AiBot {`n  int v = 1;`n}`n"
     'kb/l2db_quests.json' = '{"quests": 1}'; $CyrDoc = 'cyr v1'; 'setup/09_build_bots.ps1' = $Fake09 }
   foreach ($rel in $seedV1.Keys) { Write-TestFile $seed $rel $seedV1[$rel] }
@@ -257,6 +291,9 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Check 'update main: no pointer, no new\, no temporary index, tx.txt state=done' ((-not (Test-Pending $p1)) -and (-not (Test-Path -LiteralPath (Join-Path $bk.FullName 'new'))) -and (-not (Test-Path -LiteralPath (Join-Path $p1 '.git\l2sp_update_index'))) -and ((Get-Content -LiteralPath (Join-Path $bk.FullName 'tx.txt')) -contains 'state=done'))
   Check 'finding 11: every file of files\ is in manifest.txt and in the end of the log, the numbers match' (Test-Manifest $bk.FullName $log)
   Check 'update main: the log has the stages and the commit count; the remote origin is untouched' (($log -match '== Snapshot and switch') -and ($log -match '== Check ==') -and ($log -match '== Record ==') -and ($log -match 'commits new to this folder: 1;') -and ((Invoke-TestGit $p1 @('remote')) -eq 'origin'))
+  $txP1 = @([IO.File]::ReadAllLines((Join-Path $bk.FullName 'tx.txt')))
+  Check '03.12 world: v1 -> v2 (no world_format.txt in either) - tx.txt world_format_from=1, world_format_to=1, the log says so; no warning, no "return" line (v1 is in v2)' (($txP1 -contains 'world_format_from=1') -and ($txP1 -contains 'world_format_to=1') -and ($log -match 'World format \(setup\\world_format\.txt\): the current version 1, the target 1\.') -and (-not ($log -match 'WARNING: the world format')) -and (-not ($log -match 'return to an older')))
+  Check '03.12 overlay: v1 -> v2 without src\datapack - the log says no file of the old overlay is gone' ($log -match 'Datapack overlay: no file of the old src\\datapack is gone from the new version\.')
 
   "== up to date"
   Write-TestFile $p1 'kb/l2db_quests.json' '{"quests": 99}'
@@ -273,6 +310,7 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Check 'undo: HEAD v1 on main, tracked files clean, README v1, new.txt gone' (((Get-Head $p1) -eq $v1) -and ((Get-Branch $p1) -eq 'main') -and (Test-Clean $p1) -and ((Read-TestFile $p1 'README.txt') -eq 'v1') -and (-not (Test-TestFile $p1 'new.txt')))
   Check 'finding 1: the untracked old.txt is in backup\undo_*\files, old.txt of v1 in place' ($ubk -and ((Read-TestFile $ubk.FullName 'files\old.txt') -eq 'mine, made after the update') -and ((Read-TestFile $p1 'old.txt') -eq 'old'))
   Check 'undo: the record is removed; the log names the bots data copy and the files the update moved away' ((-not (Get-Before $p1)) -and ($log -match 'NOT put back by itself.*aibots_data') -and ($log -match 'Files moved away by the update are not put back'))
+  Check '03.12 world: the undo names the button of step 8 and 23_update.bat -RestoreWorld <the backup of the update>; the data itself as it was' (($log -match "use the button 'Return the bots' data from a copy' of step 8 of the wizard, or run setup\\23_update\.bat -RestoreWorld `"backup\\update_\S+`" \(the server stopped\)") -and (Test-TestFile $p1 'server\game\data\aibots\memory\bot.json') -and (-not (Test-Path -Path (Join-Path $p1 'backup\world_*'))))
   Check 'undo: finding 11 for the undo snapshot' (Test-Manifest $ubk.FullName $log)
   $log = Invoke-Step23 $p1 @('-Undo')
   Check 'undo without a record: SETUP 23 UNDO FAILED: Nothing to undo' ((Get-LastLine $log) -match '^SETUP 23 UNDO FAILED: Nothing to undo')
@@ -490,6 +528,9 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Write-TestFile $z1 'local.cfg' 'ignored only by the .gitignore of the branch'
   Write-TestFile $z1 'backup/old/keep.txt' 'keep'
   Write-TestFile $z1 'setup/logs/keep.log' 'keep'
+  Write-TestFile $z1 'setup/tmp/l2cnf_left.cnf' 'left by a closed window of step 02'
+  # 05.12: the folder of a run (setup\tmp\<step>_<PID>_<start>) left by a closed window - inside it too.
+  Write-TestFile $z1 'setup/tmp/02_4242_20261205101010123/l2cnf_run.cnf' 'left by a closed window of step 02 in its run folder'
   Write-TestFile $z1 'server/game/data/aibots/life.ini' 'x=1'
   Write-TestFile $z1 'server/game/config/server.ini' 'x=1'
   Write-TestFile $z1 'foo' 'zip foo'
@@ -508,9 +549,14 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Check 'ZIP: README of the branch, the edited one in files\, the step-12 note' (((Read-TestFile $z1 'README.txt') -eq 'v2') -and ((Read-TestFile $bk.FullName 'files\README.txt') -eq 'zip edit') -and ($log -match 'kb\\l2db_quests\.json was rewritten by step 12'))
   Check 'finding 6: the leftovers outside src left (notes\mine.txt), src leftovers too' (((Read-TestFile $bk.FullName 'files\notes\mine.txt') -eq 'an old file of the install') -and (-not (Test-TestFile $z1 'notes\mine.txt')) -and ((Read-TestFile $bk.FullName 'files\src\aibots\AiOld.java') -eq 'class AiOld { }'))
   Check 'finding 6: ignored files, backup\, setup\logs, local.cfg (ignored by the branch only) and the nested repository stay' ((Test-TestFile $z1 'cache.tmp') -and (Test-TestFile $z1 'local.cfg') -and (Test-TestFile $z1 'backup\old\keep.txt') -and (Test-TestFile $z1 'setup\logs\keep.log') -and (Test-TestFile $z1 'tools\other\a.txt') -and ($log -match 'not touched \(a repository of its own\): tools/other/') -and (Test-TestFile $z1 'server\game\config\server.ini'))
+  # 04.12 (owner's quiz): setup\tmp is not a leftover of the install (the .gitignore of the branch does not name it) - the control is
+  # notes\mine.txt of the check above, a leftover outside src that IS moved.
+  Check '04.12: setup\tmp (the temporary files of steps 02 / 02a / 05) stays in place, not moved to files\' ((Test-TestFile $z1 'setup\tmp\l2cnf_left.cnf') -and (-not (Test-TestFile $bk.FullName 'files\setup\tmp\l2cnf_left.cnf')) -and (-not ($log -match 'setup/tmp/l2cnf_left\.cnf')))
+  Check '05.12: the run folder setup\tmp\02_<PID>_<start> stays in place with its file, not moved to files\' ((Test-TestFile $z1 'setup\tmp\02_4242_20261205101010123\l2cnf_run.cnf') -and (-not (Test-TestFile $bk.FullName 'files\setup\tmp\02_4242_20261205101010123\l2cnf_run.cnf')) -and (-not ($log -match 'setup/tmp/02_4242_')))
   Check 'findings 2 and 7 (ZIP): the things in the way are in files\, the version in place' (((Read-TestFile $bk.FullName 'files\foo') -eq 'zip foo') -and ((Read-TestFile $bk.FullName 'files\baz\x.tmp') -eq 'zip tmp') -and ((Read-TestFile $bk.FullName 'files\ign') -eq 'zip ign') -and ((Read-TestFile $z1 'foo/bar.txt') -eq 'bar of the branch') -and ((Read-TestFile $z1 'baz') -eq 'baz of the branch'))
   $before = Get-Before $z1
-  Check 'ZIP: the record says branch none, commit none, after v2; the data copy; finding 11' ($before -and ($before.branch -eq 'none') -and ($before.commit -eq 'none') -and ($before.after -eq $v2) -and ((Read-TestFile $bk.FullName 'aibots_data\life.ini') -eq 'x=1') -and (Test-Manifest $bk.FullName $log))
+  Check '03.12 overlay: a ZIP install - the overlay is not checked (the old version is not known), the log says so' ($log -match 'Datapack overlay: not checked - the old version is not known \(the first switch of a ZIP install\)\.')
+  Check 'ZIP: the record says branch none, commit none, after v2; the data copy; finding 11'($before -and ($before.branch -eq 'none') -and ($before.commit -eq 'none') -and ($before.after -eq $v2) -and ((Read-TestFile $bk.FullName 'aibots_data\life.ini') -eq 'x=1') -and (Test-Manifest $bk.FullName $log))
   Write-TestFile $z1 'src/aibots/AiOld2.java' 'mine, made after the update'
   [IO.File]::WriteAllText((Join-Path $z1 'setup\logs\fake09_fail.txt'), 'fail', $Utf8)
   $log = Invoke-Step23 $z1 @('-Undo', '-Build')
@@ -522,6 +568,15 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Write-TestFile $z1 'new.txt' 'put here after the undo'
   $log = Invoke-Step23 $z1 @('-Undo', '-Build')
   Check 'ZIP undo again: only step 09 runs, FINISHED, the record removed, new.txt put by hand stays' (((Get-LastLine $log) -match '^SETUP 23 UNDO FINISHED') -and ($log -match 'ZIP install already') -and ($log -match 'Step 09 finished') -and (-not (Get-Before $z1)) -and ((Read-TestFile $z1 'new.txt') -eq 'put here after the undo'))
+
+  # Spoil of the two setup\tmp checks above: the engine without the exclusion of setup/tmp - both files go to files\ as leftovers.
+  $z1t = New-ZipProject 'z1t'
+  Write-TestFile $z1t 'setup/tmp/l2cnf_left.cnf' 'left by a closed window of step 02'
+  Write-TestFile $z1t 'setup/tmp/02_4242_20261205101010123/l2cnf_run.cnf' 'left by a closed window of step 02 in its run folder'
+  $spoiledStep = New-SpoiledStep $z1t ", ':(exclude)setup/tmp'" ''
+  $log = Invoke-Step23 $z1t @('-Branch', 'main') -StepFile "$spoiledStep"
+  $bkT = Get-Backup $z1t
+  Check "04.12 / 05.12 spoil caught (no exclusion of setup/tmp): setup\tmp\l2cnf_left.cnf and the run folder's file moved to files\ ($(Get-LastLine $log))" ($spoiledStep -and $bkT -and (-not (Test-TestFile $z1t 'setup\tmp\l2cnf_left.cnf')) -and (-not (Test-TestFile $z1t 'setup\tmp\02_4242_20261205101010123\l2cnf_run.cnf')) -and (Test-TestFile $bkT.FullName 'files\setup\tmp\l2cnf_left.cnf') -and (Test-TestFile $bkT.FullName 'files\setup\tmp\02_4242_20261205101010123\l2cnf_run.cnf'))
 
   "== ZIP install: stops"
   $z2 = New-ZipProject 'z2'
@@ -1036,8 +1091,508 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
     $view = Get-L2LogView 'step.log'
     Check "finding 4: the log of an undo gives $($pair[1]), not $($pair[2])" ((@($view.Hints) -contains $pair[1]) -and (-not (@($view.Hints) -contains $pair[2])))
   }
+  "== 03.12 the bots' world: the copy of an update has no kb\, map\, map_cache\, agent.ini"
+  $worldNow = [ordered]@{ 'memory\a.json' = 'a now'; 'memory\c.json' = 'c now'; 'chronicle.json' = 'chron now'; 'learned_routes.json' = 'routes now'; 'active.txt' = 'active now'
+    'life.ini' = 'life now'; 'agent.ini' = 'agent now'; 'kb\npcs.json' = 'kb now'; 'map\index.html' = 'map now'; 'map_cache\v2\t.png' = 'tile now'; 'archive\s1\memory\z.json' = 'archive now' }
+  $worldCopyFiles = [ordered]@{ 'memory\a.json' = 'a copy'; 'memory\b.json' = 'b copy'; 'chronicle.json' = 'chron copy'; 'learned_routes.json' = 'routes copy'; 'active.txt' = 'active copy'
+    'life.ini' = 'life copy'; 'agent.ini' = 'agent copy'; 'kb\npcs.json' = 'kb copy' }
+  function Add-TestWorld {
+    param($proj, $copyRel)
+    foreach ($rel in $worldNow.Keys) { Write-TestFile $proj "server\game\data\aibots\$rel" $worldNow[$rel] }
+    if ($copyRel) {
+      foreach ($rel in $worldCopyFiles.Keys) { Write-TestFile $proj "$copyRel\aibots_data\$rel" $worldCopyFiles[$rel] }
+      Write-TestFile $proj "$copyRel\tx.txt" 'time=2000-01-01 00:00:00'
+    }
+  }
+  function Get-WorldHash { param($proj) return (Get-TreeHash (Join-Path $proj 'server\game\data\aibots')) }
+  function Get-WorldBackups { param($proj) return @(Get-ChildItem -LiteralPath (Join-Path $proj 'backup') -Directory -Filter 'world_*' -ErrorAction SilentlyContinue | Sort-Object Name) }
+  function Get-WorldValue { param($proj, $rel) return (Read-TestFile $proj "server\game\data\aibots\$rel") }
+  function Test-WorldFrom {
+    param($proj, [string[]]$fromCopy, [string[]]$asItWas)
+    $wrong = @($fromCopy | Where-Object { (Get-WorldValue $proj $_) -ne $worldCopyFiles[$_] }) + @($asItWas | Where-Object { (Get-WorldValue $proj $_) -ne $worldNow[$_] })
+    return ($wrong.Count -eq 0)
+  }
+  $soulAndRoads = @('memory\a.json', 'memory\b.json', 'chronicle.json', 'learned_routes.json')
+  $notTouched = @('memory\c.json', 'active.txt', 'life.ini', 'agent.ini', 'kb\npcs.json', 'map\index.html', 'map_cache\v2\t.png', 'archive\s1\memory\z.json')
+  $wd = New-Project 'wd' $v1
+  Add-TestWorld $wd ''
+  $log = Invoke-Step23 $wd @('-Branch', 'main')
+  $bk = Get-Backup $wd
+  Check '03.12 world: an update copies the data without kb\, map\, map_cache\, agent.ini; memory\, archive\, life.ini byte for byte; the log says so' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not (@('kb', 'map', 'map_cache', 'agent.ini') | Where-Object { Test-Path -LiteralPath (Join-Path $bk.FullName "aibots_data\$_") })) -and ((Read-TestFile $bk.FullName 'aibots_data\memory\a.json') -eq 'a now') -and ((Read-TestFile $bk.FullName 'aibots_data\archive\s1\memory\z.json') -eq 'archive now') -and ((Read-TestFile $bk.FullName 'aibots_data\life.ini') -eq 'life now') -and ($log -match 'without kb, map, map_cache and agent\.ini\) is copied to backup\\update_'))
+  Check '03.12 world: the data itself as it was after the update' (Test-WorldFrom $wd @() (@($notTouched) + 'memory\a.json', 'chronicle.json'))
+  $wd2 = New-Project 'wd2' $v1
+  Add-TestWorld $wd2 ''
+  $spoiledStep = New-SpoiledStep $wd2 '$copied = Copy-L2WorldData $data (Join-Path $backupDir ''aibots_data'')' 'Copy-Item -LiteralPath $data -Destination (Join-Path $backupDir ''aibots_data'') -Recurse -Force -ErrorAction Stop'
+  $log = Invoke-Step23 $wd2 @('-Branch', 'main') -StepFile "$spoiledStep"
+  Check '03.12 world spoil caught (the whole folder copied, as before 03.12): kb\ in the copy' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (Test-Path -LiteralPath (Join-Path (Get-Backup $wd2).FullName 'aibots_data\kb')))
+
+  "== 03.12 the bots' world: -RestoreWorld <copy> [-Ledger] (no git, no build)"
+  $rw = New-Project 'rw' $v2
+  Add-TestWorld $rw 'backup\update_20000101_000000'
+  New-Item -ItemType Directory -Force -Path (Join-Path $rw 'setup\logs') | Out-Null
+  $worldHash = Get-WorldHash $rw
+  $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000', '-ServerUp')
+  Check 'RestoreWorld with a running Game server: FAILED: Server is running, the data as it was, no backup\world_*' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Server is running') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
+  $rwLogServer = $log
+  $rw2 = New-Project 'rw2' $v2
+  Add-TestWorld $rw2 'backup\update_20000101_000000'
+  $worldHash2 = Get-WorldHash $rw2
+  $spoiledStep = New-SpoiledStepText $rw2 'if ($running) { throw' 'if ($false) { throw'
+  $log = Invoke-Step23 $rw2 @('-RestoreWorld', 'backup\update_20000101_000000', '-ServerUp') -StepFile "$spoiledStep"
+  Check 'RestoreWorld spoil caught (the running server not checked): the data changed' ($spoiledStep -and ((Get-WorldHash $rw2) -ne $worldHash2))
+  $lock23 = Enter-L2StepLock (Join-Path $rw 'setup\logs\23_update.lock') 'x'
+  try { $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000') } finally { $lock23.Dispose() }
+  Check 'RestoreWorld with the 23 lock held: FAILED: Another update is running, the data as it was' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Another update is running') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
+  $lock09 = Enter-L2StepLock (Join-Path $rw 'setup\logs\09_build_bots.lock') ''
+  try { $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000') } finally { $lock09.Dispose() }
+  Check 'RestoreWorld with the 09 lock held: FAILED: Step 09 (build) is running, the data as it was' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Step 09 \(build\) is running') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
+  $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\nope')
+  Check 'RestoreWorld of a missing copy: FAILED: No copy of the bots'' data at backup\nope ... Nothing was changed' (((Get-LastLine $log) -match '^SETUP 23 FAILED: No copy of the bots'' data at backup\\nope .*Nothing was changed\.$') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
+  $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000', '-Branch', 'main')
+  $logLedger = Invoke-Step23 $rw @('-Branch', 'main', '-Ledger')
+  $logUndo = Invoke-Step23 $rw @('-Undo', '-WorldCopy', 'backup\update_20000101_000000')
+  $logUndoBranch = Invoke-Step23 $rw @('-Undo', '-Branch', 'main', '-WorldCopy', 'backup\update_20000101_000000')
+  $logCopyOnly = Invoke-Step23 $rw @('-WorldCopy', 'backup\update_20000101_000000')
+  Check 'wrong combinations: -RestoreWorld with -Branch, -Ledger without -RestoreWorld, -WorldCopy with -Undo (with -Branch or without), -WorldCopy alone - FAILED each, HEAD and the data as they were' (((Get-LastLine $log) -match '^SETUP 23 FAILED: -RestoreWorld goes alone') -and ((Get-LastLine $logLedger) -match '^SETUP 23 FAILED: -Ledger goes with -RestoreWorld only') -and ((Get-LastLine $logUndo) -match '^SETUP 23 UNDO FAILED: -WorldCopy does not go with -Undo') -and ((Get-LastLine $logUndoBranch) -match '^SETUP 23 UNDO FAILED: -WorldCopy does not go with -Undo') -and ((Get-LastLine $logCopyOnly) -match '^SETUP 23 FAILED: -WorldCopy goes with -Branch only') -and ((Get-Head $rw) -eq $v2) -and ((Get-WorldHash $rw) -eq $worldHash))
+  $spoiledStep = New-SpoiledStepText $rw 'if ($Undo -and $WorldCopy) { throw' 'if ($false) { throw'
+  $log = Invoke-Step23 $rw @('-Undo', '-Branch', 'main', '-WorldCopy', 'backup\update_20000101_000000') -StepFile "$spoiledStep"
+  Check 'spoil caught (-Undo with -WorldCopy not refused): no refusal of -WorldCopy with -Undo' ($spoiledStep -and (-not ((Get-LastLine $log) -match '-WorldCopy does not go with -Undo')))
+  Remove-Item -LiteralPath $spoiledStep
+  $logA = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000') -Rules @("^  < `t2`tdie")
+  $wb = @(Get-WorldBackups $rw)
+  Check 'RestoreWorld killed at the 2nd "< <path>": no end line, one backup\world_* with world.txt state=started, copied=yes' ((-not ($logA -match 'SETUP 23 (FINISHED|FAILED)')) -and ($wb.Count -eq 1) -and (@([IO.File]::ReadAllLines((Join-Path $wb[0].FullName 'world.txt'))) -contains 'state=started') -and (@([IO.File]::ReadAllLines((Join-Path $wb[0].FullName 'world.txt'))) -contains 'copied=yes'))
+  $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000')
+  $wb = @(Get-WorldBackups $rw)
+  Check 'RestoreWorld again: SETUP 23 FINISHED - the bots'' data is back from backup\update_20000101_000000 (the world from before it: backup\world_*\aibots_data); the same backup finished' (((Get-LastLine $log) -match "^SETUP 23 FINISHED - the bots' data is back from backup\\update_20000101_000000 \(the world from before it: backup\\world_\S+\\aibots_data\)\. Start the server") -and ($wb.Count -eq 1) -and ($log -match 'stopped in the middle - it is finished now') -and (@([IO.File]::ReadAllLines((Join-Path $wb[0].FullName 'world.txt'))) -contains 'state=done'))
+  Check 'RestoreWorld: the soul and the roads of the copy (a, b, chronicle, learned_routes), memory c, the ledger, the settings, kb, map as they were; the backup holds the world from before' ((Test-WorldFrom $rw $soulAndRoads $notTouched) -and ((Read-TestFile $wb[0].FullName 'aibots_data\chronicle.json') -eq 'chron now') -and (-not (Test-Path -LiteralPath (Join-Path $wb[0].FullName 'aibots_data\kb'))))
+  $rwLogOk = $log
+  $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000', '-Ledger')
+  $wb = @(Get-WorldBackups $rw)
+  Check 'RestoreWorld -Ledger: FINISHED, active.txt of the copy, a second backup\world_* (ledger=yes); life.ini, agent.ini, kb as they were' (((Get-LastLine $log) -match '^SETUP 23 FINISHED - the bots'' data is back') -and ((Get-WorldValue $rw 'active.txt') -eq 'active copy') -and ($wb.Count -eq 2) -and (@([IO.File]::ReadAllLines((Join-Path $wb[1].FullName 'world.txt'))) -contains 'ledger=yes') -and (Test-WorldFrom $rw @() @('life.ini', 'agent.ini', 'kb\npcs.json')))
+  Check 'RestoreWorld: no git and no build - HEAD v2, tracked files clean, no backup\update_* but the copy' (((Get-Head $rw) -eq $v2) -and (Test-Clean $rw) -and (@(Get-ChildItem -LiteralPath (Join-Path $rw 'backup') -Directory -Filter 'update_*').Count -eq 1))
+  [IO.File]::WriteAllText((Join-Path $Logs 'step.log'), $rwLogOk, $Utf8)
+  $view = Get-L2LogView 'step.log'
+  Check 'the wizard reads the log of -RestoreWorld: h_finished (SETUP 23 FINISHED - ...), no h_failed' ((@($view.Hints) -contains 'h_finished') -and (-not (@($view.Hints) -contains 'h_failed')))
+  [IO.File]::WriteAllText((Join-Path $Logs 'step.log'), $rwLogServer, $Utf8)
+  $view = Get-L2LogView 'step.log'
+  Check 'the wizard reads a refused -RestoreWorld: h_failed and h_running' ((@($view.Hints) -contains 'h_failed') -and (@($view.Hints) -contains 'h_running'))
+
+  "== 03.12 the bots' world: -Branch main -WorldCopy <copy>"
+  $wc = New-Project 'wc' $v1
+  Add-TestWorld $wc 'backup\update_20000102_000000'
+  $log = Invoke-Step23 $wc @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000')
+  $wb = @(Get-WorldBackups $wc)
+  $bk = Get-Backup $wc
+  $wcKeys = if ($wb.Count -gt 0) { @([IO.File]::ReadAllLines((Join-Path $wb[0].FullName 'world.txt'))) } else { @() }
+  Check 'WorldCopy: FINISHED at v2; the log says the copy is used; backup\world_* with from=backup\update_20000102_000000, ledger=no, state=done' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Head $wc) -eq $v2) -and ($log -match 'After the switch the bots'' memory and roads come back from backup\\update_20000102_000000') -and ($wb.Count -eq 1) -and ($wcKeys -contains 'from=backup\update_20000102_000000') -and ($wcKeys -contains 'ledger=no') -and ($wcKeys -contains 'state=done'))
+  Check 'WorldCopy: the soul and the roads of the copy; memory c, the ledger (active.txt), the settings, kb, map as they were' (Test-WorldFrom $wc $soulAndRoads $notTouched)
+  Check 'WorldCopy: after the switch - the update backup and the world backup hold the world from before; "== Returning" after "== Commit =="' (((Read-TestFile $bk.FullName 'aibots_data\memory\a.json') -eq 'a now') -and ((Read-TestFile $wb[0].FullName 'aibots_data\memory\a.json') -eq 'a now') -and ($log.IndexOf('== Commit ==') -ge 0) -and ($log.IndexOf('== Returning the bots') -gt $log.IndexOf('== Commit ==')))
+  $wf = New-Project 'wf' $v1
+  Add-TestWorld $wf 'backup\update_20000102_000000'
+  Write-TestFile $wf 'README.txt' 'my edit'
+  $worldHash = Get-WorldHash $wf
+  $log = Invoke-Step23 $wf @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000')
+  Check 'WorldCopy, a switch that stops before any change (Local changes): FAILED, the data as it was, no backup\world_*' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Local changes in tracked files') -and ((Get-WorldHash $wf) -eq $worldHash) -and ((Get-WorldBackups $wf).Count -eq 0))
+  $wr = New-Project 'wr' $v1
+  Add-TestWorld $wr 'backup\update_20000102_000000'
+  $worldHash = Get-WorldHash $wr
+  $held = Lock-TestRead (Join-Path $wr 'README.txt')
+  try { $log = Invoke-Step23 $wr @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000') } finally { $held.Dispose() }
+  Check 'WorldCopy, a switch rolled back (a held file): FAILED ... back as they were, HEAD v1, the data as it was, no backup\world_*' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Files held by a program: README\.txt.*The project files are back as they were') -and ((Get-Head $wr) -eq $v1) -and ((Get-WorldHash $wr) -eq $worldHash) -and ((Get-WorldBackups $wr).Count -eq 0))
+  $wr2 = New-Project 'wr2' $v1
+  Add-TestWorld $wr2 'backup\update_20000102_000000'
+  $worldHash = Get-WorldHash $wr2
+  $spoiledStep = New-SpoiledStepText $wr2 '$result = Update-L2Project $Root $Branch $RepoUrl $StepWritten $Limits' 'if ($worldSource) { $null = Restore-L2World -RootDir $Root -CopyDir $worldSource -Log ${function:Log} }; $result = Update-L2Project $Root $Branch $RepoUrl $StepWritten $Limits'
+  $held = Lock-TestRead (Join-Path $wr2 'README.txt')
+  try { $log = Invoke-Step23 $wr2 @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000') -StepFile "$spoiledStep" } finally { $held.Dispose() }
+  Check 'WorldCopy spoil caught (the data returned before the switch): a rolled back switch leaves the data changed' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FAILED') -and ((Get-WorldHash $wr2) -ne $worldHash))
+  $wl = New-Project 'wl' $v1
+  Add-TestWorld $wl 'backup\update_20000102_000000'
+  $spoiledStep = New-SpoiledStepText $wl '$null = Restore-L2World -RootDir $Root -CopyDir $worldSource -Log ${function:Log}' '$null = Restore-L2World -RootDir $Root -CopyDir $worldSource -Ledger -Log ${function:Log}'
+  $log = Invoke-Step23 $wl @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000') -StepFile "$spoiledStep"
+  Check 'WorldCopy spoil caught (the ledger put back too): active.txt of the copy' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-WorldValue $wl 'active.txt') -eq 'active copy'))
+  $wn = New-Project 'wn' $v1
+  Add-TestWorld $wn ''
+  $worldHash = Get-WorldHash $wn
+  $log = Invoke-Step23 $wn @('-Branch', 'main', '-WorldCopy', 'backup\nope')
+  Check 'WorldCopy of a missing copy: FAILED before any change (-WorldCopy: No copy ... Nothing was changed), HEAD v1, the data as it was, no backup\world_*, no snapshot' (((Get-LastLine $log) -match '^SETUP 23 FAILED: -WorldCopy: No copy of the bots'' data at backup\\nope .*Nothing was changed\.$') -and ((Get-Head $wn) -eq $v1) -and ((Get-WorldHash $wn) -eq $worldHash) -and ((Get-WorldBackups $wn).Count -eq 0) -and (-not (Get-Backup $wn)))
+  $log = Invoke-Step23 $wc @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000')
+  Check 'WorldCopy when already up to date: FINISHED, no new version - the data not touched, no second backup\world_*' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ($log -match 'No new version was put in place - the bots'' data is not touched') -and ((Get-WorldBackups $wc).Count -eq 1))
+
+  "== 03.12 review: a return of the bots' data that stops in the middle"
+  $rf = New-Project 'rf' $v2
+  Add-TestWorld $rf 'backup\update_20000101_000000'
+  $held = Lock-TestRead (Join-Path $rf 'server\game\data\aibots\learned_routes.json')
+  try { $log = Invoke-Step23 $rf @('-RestoreWorld', 'backup\update_20000101_000000') } finally { $held.Dispose() }
+  $stopLine = [regex]::Match((Get-LastLine $log), "^SETUP 23 FAILED: returning the bots' data from backup\\update_20000101_000000 stopped in the middle: [^\r\n]+\. The world from before it is in (backup\\world_\S+)\\aibots_data; run the same command again to finish it \(or -RestoreWorld `"(backup\\world_[^`"\s]+)`" to go back\)\.$")
+  $wb = @(Get-WorldBackups $rf)
+  Check 'RestoreWorld stopped in the middle (learned_routes.json held): FAILED names the copy, the reason, the world backup, the same command, -RestoreWorld <that backup>; chronicle back, learned_routes not' ($stopLine.Success -and ($stopLine.Groups[1].Value -eq $stopLine.Groups[2].Value) -and ($wb.Count -eq 1) -and ($stopLine.Groups[1].Value -eq "backup\$($wb[0].Name)") -and ((Get-WorldValue $rf 'chronicle.json') -eq 'chron copy') -and ((Get-WorldValue $rf 'learned_routes.json') -eq 'routes now'))
+  $log = Invoke-Step23 $rf @('-RestoreWorld', 'backup\update_20000101_000000')
+  $wb = @(Get-WorldBackups $rf)
+  Check 'the same command again finishes it: FINISHED, "it is finished now", the same backup\world_*, the soul and the roads of the copy' (((Get-LastLine $log) -match '^SETUP 23 FINISHED - the bots'' data is back from backup\\update_20000101_000000') -and ($log -match 'stopped in the middle - it is finished now') -and ($wb.Count -eq 1) -and (Test-WorldFrom $rf $soulAndRoads $notTouched))
+  $log = Invoke-Step23 $rf @('-RestoreWorld', $stopLine.Groups[1].Value)
+  Check 'and -RestoreWorld <the world backup> goes back: chronicle, learned_routes, memory a as before the return' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-WorldValue $rf 'chronicle.json') -eq 'chron now') -and ((Get-WorldValue $rf 'learned_routes.json') -eq 'routes now') -and ((Get-WorldValue $rf 'memory\a.json') -eq 'a now'))
+  $rf2 = New-Project 'rf2' $v2
+  Add-TestWorld $rf2 'backup\update_20000101_000000'
+  $spoiledStep = New-SpoiledStepText $rf2 'if (-not $worldBackup) { throw }' 'throw'
+  $held = Lock-TestRead (Join-Path $rf2 'server\game\data\aibots\learned_routes.json')
+  try { $log = Invoke-Step23 $rf2 @('-RestoreWorld', 'backup\update_20000101_000000') -StepFile "$spoiledStep" } finally { $held.Dispose() }
+  Check 'spoil caught (the raw reason only): no "stopped in the middle ... run the same command again"' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FAILED') -and (-not ((Get-LastLine $log) -match 'run the same command again')))
+
+  "== 03.12 review: -WorldCopy whose return of the bots' data fails - step 09 still runs, then FAILED"
+  $wbf = New-Project 'wbf' $v1
+  Add-TestWorld $wbf 'backup\update_20000102_000000'
+  Write-TestFile $wbf 'server\game\config\server.ini' 'x=1'
+  $held = Lock-TestRead (Join-Path $wbf 'server\game\data\aibots\learned_routes.json')
+  try { $log = Invoke-Step23 $wbf @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000', '-Build') } finally { $held.Dispose() }
+  Check 'the switch done (HEAD v2), step 09 ran (Step 09 finished) before the end line' (((Get-Head $wbf) -eq $v2) -and ($log -match 'Step 09 finished\.') -and ($log.IndexOf('Step 09 finished.') -lt $log.IndexOf('SETUP 23 FAILED')) -and ($log.IndexOf('== Returning the bots') -lt $log.IndexOf('Step 09 finished.')))
+  Check 'FAILED: the update is done and built, but returning the bots'' data stopped: <why> (the world from before it is in backup\world_*) - run setup\23_update.bat -RestoreWorld <the copy> (the server stopped) to finish it.' ((Get-LastLine $log) -match "^SETUP 23 FAILED: the update is done and built, but returning the bots' data stopped: [^\r\n]+ \(the world from before it is in backup\\world_\S+\\aibots_data\) - run setup\\23_update\.bat -RestoreWorld `"backup\\update_20000102_000000`" \(the server stopped\) to finish it\.$")
+  $log = Invoke-Step23 $wbf @('-RestoreWorld', 'backup\update_20000102_000000')
+  Check 'the named command finishes it: FINISHED, the same backup\world_*, the soul and the roads of the copy' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ($log -match 'it is finished now') -and (@(Get-WorldBackups $wbf).Count -eq 1) -and (Test-WorldFrom $wbf $soulAndRoads $notTouched))
+  $wbf2 = New-Project 'wbf2' $v1
+  Add-TestWorld $wbf2 'backup\update_20000102_000000'
+  Write-TestFile $wbf2 'server\game\config\server.ini' 'x=1'
+  $spoiledStep = New-SpoiledStepText $wbf2 'Log "  ${worldWord}: $worldWhy"' 'throw $_'
+  $held = Lock-TestRead (Join-Path $wbf2 'server\game\data\aibots\learned_routes.json')
+  try { $log = Invoke-Step23 $wbf2 @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000', '-Build') -StepFile "$spoiledStep" } finally { $held.Dispose() }
+  Check 'spoil caught (the failure of the return stops the run at once): no step 09' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FAILED') -and (-not ($log -match 'Step 09 finished')))
+  # Review 03.12 of the wizard: a return refused before any change (a link in the world - no backup\world_*) is not "stopped": nothing
+  # to finish, the end line says the bots' data was not returned and not changed.
+  $wlkOutside = Join-Path $Work 'outside_wlk'
+  Write-TestFile $wlkOutside 'x.json' 'outside'
+  $wlk = New-Project 'wlk' $v1
+  Add-TestWorld $wlk 'backup\update_20000102_000000'
+  New-Item -ItemType Junction -Path (Join-Path $wlk 'server\game\data\aibots\memory\linked') -Target $wlkOutside | Out-Null
+  $wlkHash = Get-WorldHash $wlk
+  $log = Invoke-Step23 $wlk @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000')
+  $notReturned = "^SETUP 23 FAILED: the update is done, but the bots' data was not returned: server\\game\\data\\aibots\\memory\\linked is a link \(a junction or a symbolic link\) - the world cannot be copied safely[^\r\n]* The bots' data was not changed\.$"
+  Check 'WorldCopy refused before any change (a junction in the world): FAILED: the update is done, but the bots'' data was not returned: <why>. The bots'' data was not changed. - not "stopped", no -RestoreWorld to finish; HEAD v2, the data as it was, no backup\world_*' (((Get-LastLine $log) -match $notReturned) -and (-not ($log -match "returning the bots' data (from [^\r\n]+? )?stopped( in the middle)?:")) -and ((Get-Head $wlk) -eq $v2) -and ((Get-WorldHash $wlk) -eq $wlkHash) -and ((Get-WorldBackups $wlk).Count -eq 0))
+  Check 'WorldCopy refused before any change: the log line of the refusal says "not returned", not "stopped" (review 03.12)' (($log -match '(?m)^  not returned: ') -and (-not ($log -match '(?m)^  stopped: ')))
+  $wlk2 = New-Project 'wlk2' $v1
+  Add-TestWorld $wlk2 'backup\update_20000102_000000'
+  New-Item -ItemType Junction -Path (Join-Path $wlk2 'server\game\data\aibots\memory\linked') -Target $wlkOutside | Out-Null
+  $spoiledStep = New-SpoiledStepText $wlk2 'if ($worldBackup) { $worldError = "returning' 'if ($true) { $worldError = "returning'
+  $log = Invoke-Step23 $wlk2 @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000') -StepFile "$spoiledStep"
+  Check 'spoil caught (no backup told as "stopped"): the refusal reads as a return to finish' ($spoiledStep -and (-not ((Get-LastLine $log) -match $notReturned)) -and ((Get-LastLine $log) -match "returning the bots' data stopped"))
+
+  "== 03.12 review: links in the world, copies that are not whole, paths outside backup\"
+  $outsideDir = Join-Path $Work 'outside_world'
+  Write-TestFile $outsideDir 'x.json' 'outside'
+  $lk = New-Project 'lk' $v1
+  Add-TestWorld $lk ''
+  New-Item -ItemType Junction -Path (Join-Path $lk 'server\game\data\aibots\memory\linked') -Target $outsideDir | Out-Null
+  $log = Invoke-Step23 $lk @('-Branch', 'main')
+  $bk = Get-Backup $lk
+  Check 'the copy of step 23 with a junction in the world: FINISHED, the line names it, it is not in the copy, no aibots_data.part' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ($log -match '(?m)^  not in the copy - a link \(a junction or a symbolic link\), what is behind it is not copied: server\\game\\data\\aibots\\memory\\linked\r?$') -and (-not (Test-Path -LiteralPath (Join-Path $bk.FullName 'aibots_data\memory\linked'))) -and ((Read-TestFile $bk.FullName 'aibots_data\memory\a.json') -eq 'a now') -and (-not (Test-Path -LiteralPath (Join-Path $bk.FullName 'aibots_data.part'))))
+  $lkHash = Get-WorldHash $lk
+  $log = Invoke-Step23 $lk @('-RestoreWorld', "backup\$($bk.Name)")
+  Check 'RestoreWorld with a junction in the world: FAILED: Nothing was changed: server\game\data\aibots\memory\linked is a link - the world cannot be copied safely; no backup\world_*' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Nothing was changed: server\\game\\data\\aibots\\memory\\linked is a link \(a junction or a symbolic link\) - the world cannot be copied safely') -and ((Get-WorldHash $lk) -eq $lkHash) -and ((Get-WorldBackups $lk).Count -eq 0))
+  $lk2 = New-Project 'lk2' $v1
+  Add-TestWorld $lk2 ''
+  New-Item -ItemType Junction -Path (Join-Path $lk2 'server\game\data\aibots\memory\linked') -Target $outsideDir | Out-Null
+  $spoiledStep = New-SpoiledStep $lk2 'foreach ($link in @($copied.Links)) {' 'foreach ($link in @()) {'
+  $log = Invoke-Step23 $lk2 @('-Branch', 'main') -StepFile "$spoiledStep"
+  Check 'spoil caught (the links not named): no line for memory\linked' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not ($log -match 'what is behind it is not copied')))
+  [IO.Directory]::Delete((Join-Path $lk 'server\game\data\aibots\memory\linked'), $false)
+  [IO.Directory]::Delete((Join-Path $lk2 'server\game\data\aibots\memory\linked'), $false)
+  $pt = New-Project 'pt' $v1
+  Add-TestWorld $pt 'backup\update_20000103_000000'
+  Remove-Item -LiteralPath (Join-Path $pt 'backup\update_20000103_000000\tx.txt')
+  Write-TestFile $pt 'backup\world_20000104_000000\aibots_data\chronicle.json' 'cut'
+  [IO.File]::WriteAllLines((Join-Path $pt 'backup\world_20000104_000000\world.txt'), [string[]]@('format=1', 'op=world', 'time=2000-01-04 00:00:00', 'copied=no', 'state=dropped'), $Utf8)
+  Write-TestFile $pt 'backup\update_20000105_000000\tx.txt' 'time=2000-01-05 00:00:00'
+  New-Item -ItemType Junction -Path (Join-Path $pt 'backup\update_20000105_000000\aibots_data') -Target (Join-Path $pt 'server\game\data\aibots') | Out-Null
+  $ptHash = Get-WorldHash $pt
+  $refusals = [ordered]@{
+    'backup\update_20000103_000000' = 'The copy backup\\update_20000103_000000 is not whole \(no tx\.txt beside aibots_data\)\. Nothing was changed\.$'
+    'backup\world_20000104_000000' = 'The copy backup\\world_20000104_000000 is not whole \(world\.txt does not say copied=yes\)\. Nothing was changed\.$'
+    'backup\update_20000105_000000' = 'The copy backup\\update_20000105_000000 cannot be used: backup\\update_20000105_000000\\aibots_data is a link .*Nothing was changed\.$'
+    'backup\..\server\game\data\aibots' = 'No copy of the bots'' data at .*Nothing was changed\.$'
+    'server\game\data\aibots' = 'No copy of the bots'' data at server\\game\\data\\aibots .*Nothing was changed\.$'
+  }
+  foreach ($copyArg in $refusals.Keys) {
+    $log = Invoke-Step23 $pt @('-RestoreWorld', $copyArg)
+    Check "RestoreWorld $copyArg : FAILED $($refusals[$copyArg] -replace '\\(.)', '$1'), the world as it was, no backup\world_* made" (((Get-LastLine $log) -match "^SETUP 23 FAILED: $($refusals[$copyArg])") -and ((Get-WorldHash $pt) -eq $ptHash) -and ((Get-WorldBackups $pt).Count -eq 1))
+  }
+  $log = Invoke-Step23 $pt @('-Branch', 'main', '-WorldCopy', 'backup\update_20000103_000000')
+  Check 'WorldCopy of a copy that is not whole: FAILED -WorldCopy: The copy ... is not whole ... Nothing was changed, HEAD v1, no snapshot' (((Get-LastLine $log) -match '^SETUP 23 FAILED: -WorldCopy: The copy backup\\update_20000103_000000 is not whole .*Nothing was changed\.$') -and ((Get-Head $pt) -eq $v1) -and (@(Get-ChildItem -LiteralPath (Join-Path $pt 'backup') -Directory -Filter 'update_*' | Where-Object { $_.Name -notlike 'update_2000*' }).Count -eq 0) -and ((Get-WorldHash $pt) -eq $ptHash))
+  [IO.Directory]::Delete((Join-Path $pt 'backup\update_20000105_000000\aibots_data'), $false)
+  $spoiledStep = New-SpoiledStepText $pt '$found = Find-L2WorldCopy $Root $RestoreWorld' '$found = @{ Dir = (Join-Path $Root "$RestoreWorld\aibots_data"); Problem = '''' }'
+  $log = Invoke-Step23 $pt @('-RestoreWorld', 'backup\update_20000103_000000') -StepFile "$spoiledStep"
+  Check 'spoil caught (the problem of the copy not checked): the copy that is not whole is returned' ($spoiledStep -and ((Get-WorldHash $pt) -ne $ptHash))
+
+  "== 03.12: a return to an older (or another) version"
+  $rt = New-Project 'rt' $v1
+  Invoke-TestGit $rt @('checkout', '-q', '-B', 'stage', $stageSha) | Out-Null
+  $log = Invoke-Step23 $rt @('-Branch', 'main')
+  Check 'stage -> main (a stage commit is not in main): FINISHED; before the switch the line "Note: return to an older (or another) version: 1 commit(s) of the current version are not in the target."' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Head $rt) -eq $v2) -and ($log -match 'Note: return to an older \(or another\) version: 1 commit\(s\) of the current version are not in the target\.') -and ($log.IndexOf('return to an older') -lt $log.IndexOf('== Snapshot and switch')) -and ($log -match 'commits of the old version not in the new one: 1'))
+  $rt2 = New-Project 'rt2' $v1
+  Invoke-TestGit $rt2 @('checkout', '-q', '-B', 'stage', $stageSha) | Out-Null
+  $spoiledStep = New-SpoiledStepText $rt2 "'--is-ancestor', `$old.Sha, `$tip" "'--is-ancestor', `$tip, `$old.Sha"
+  $log = Invoke-Step23 $rt2 @('-Branch', 'main') -StepFile "$spoiledStep"
+  Check 'spoil caught (the ancestor test turned round): no "return" line on stage -> main' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not ($log -match 'return to an older')))
+
+  "== 03.12: the old datapack overlay, the world formats (setup\world_format.txt)"
+  # The commits are made in a clone of their own (the seed folder is left on the branch of the "eternal M" above).
+  $seedOv = New-Project 'seed_ov' $v2
+  foreach ($name in 'Gone', 'Stock', 'Kept', 'Absent') { Write-TestFile $seedOv "src/datapack/scripts/ov/$name.java" "class $name { }" }
+  Write-TestFile $seedOv 'setup/world_format.txt' "2`r`n"
+  $ov1 = Save-TestCommit $seedOv 'overlay v1, world format 2'
+  foreach ($name in 'Gone', 'Stock', 'Absent') { Remove-Item -LiteralPath (Join-Path $seedOv "src\datapack\scripts\ov\$name.java") }
+  Write-TestFile $seedOv 'src/datapack/scripts/ov/New.java' 'class New { }'
+  Write-TestFile $seedOv 'setup/world_format.txt' "1`r`n"
+  $ov2 = Save-TestCommit $seedOv 'overlay v2, world format 1'
+  Remove-Item -LiteralPath (Join-Path $seedOv 'setup\world_format.txt')
+  $ov3 = Save-TestCommit $seedOv 'no world_format.txt'
+  $BareOv = Join-Path $Work 'overlay.git'
+  Invoke-TestGit $null @('clone', '-q', '--bare', $Bare, $BareOv) | Out-Null
+  Invoke-TestGit $seedOv @('push', '-q', '--force', $BareOv, "${ov2}:refs/heads/main") | Out-Null
+  $BareOv3 = Join-Path $Work 'overlay3.git'
+  Invoke-TestGit $null @('clone', '-q', '--bare', $Bare, $BareOv3) | Out-Null
+  Invoke-TestGit $seedOv @('push', '-q', '--force', $BareOv3, "${ov3}:refs/heads/main") | Out-Null
+  function Add-TestOverlay {
+    param($proj)
+    foreach ($name in 'Gone', 'Stock', 'Kept') { Write-TestFile $proj "server\game\data\scripts\ov\$name.java" "overlay $name" }
+    Write-TestFile $proj 'server\game\data_backup_l2bot\scripts\ov\Stock.java' 'original Stock'
+    Write-TestFile $proj 'server\game\data\aibots\memory\a.json' 'a now'
+  }
+  function Test-OverlayDone {
+    param($proj, $logText)
+    $snap = Get-Backup $proj
+    if (-not $snap) { return $false }
+    $aside = Join-Path $snap.FullName 'overlay_removed'
+    return (((Get-LastLine $logText) -match '^SETUP 23 FINISHED') -and (-not (Test-TestFile $proj 'server\game\data\scripts\ov\Gone.java')) -and ((Read-TestFile $aside 'scripts\ov\Gone.java') -eq 'overlay Gone') -and ((Read-TestFile $proj 'server\game\data\scripts\ov\Stock.java') -eq 'original Stock') -and ((Read-TestFile $aside 'scripts\ov\Stock.java') -eq 'overlay Stock') -and ((Read-TestFile $proj 'server\game\data_backup_l2bot\scripts\ov\Stock.java') -eq 'original Stock') -and ((Read-TestFile $proj 'server\game\data\scripts\ov\Kept.java') -eq 'overlay Kept') -and (-not (Test-TestFile $aside 'scripts\ov\Kept.java')) -and (@([IO.File]::ReadAllLines((Join-Path $snap.FullName 'tx.txt'))) -contains 'overlay=done') -and (@(Get-ChildItem -LiteralPath (Join-Path $proj 'server\game\data') -Recurse -Filter '*.l2stock.tmp').Count -eq 0))
+  }
+  $o1 = New-Project 'o1' $ov1 $BareOv
+  Add-TestOverlay $o1
+  $log = Invoke-Step23 $o1 @('-Branch', 'main') $BareOv
+  $bk = Get-Backup $o1
+  $txO1 = @([IO.File]::ReadAllLines((Join-Path $bk.FullName 'tx.txt')))
+  Check 'overlay: FINISHED at ov2; Gone.java -> backup\update_*\overlay_removed; Stock.java -> overlay_removed and its original from data_backup_l2bot in place; Kept.java untouched' ((Test-OverlayDone $o1 $log) -and ((Get-Head $o1) -eq $ov2))
+  Check 'overlay: a line for each path (Gone, Stock with its original, Absent not on the server), none for Kept; after the switch' (($log -match '(?m)^  moved to backup\\update_\S+\\overlay_removed: game\\data\\scripts\\ov\\Gone\.java') -and ($log -match '(?m)^  moved to backup\\update_\S+\\overlay_removed, the original put back from game\\data_backup_l2bot: game\\data\\scripts\\ov\\Stock\.java') -and ($log -match '(?m)^  not on the server: game\\data\\scripts\\ov\\Absent\.java') -and (-not ($log -match 'ov\\Kept\.java')) -and ($log -match '== Datapack overlay: 3 file\(s\) of the old src\\datapack are not in the new version ==') -and ($log.IndexOf('== Datapack overlay') -gt $log.IndexOf('== Commit ==')))
+  Check 'format: tx.txt world_format_from=2, world_format_to=1; the WARNING line names the copy of the world; the step went on (FINISHED)' (($txO1 -contains 'world_format_from=2') -and ($txO1 -contains 'world_format_to=1') -and ($log -match 'World format \(setup\\world_format\.txt\): the current version 2, the target 1\.') -and ($log -match "WARNING: the world format of the target \(1\) is older than the one of the current version \(2\) - an older version may lose what a newer one wrote; the copy of the world - backup\\update_\S+\\aibots_data") -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED'))
+  $overlaySpoils = @(
+    @('no original put back', '$hasStock = [IO.File]::Exists($stock)', '$hasStock = $false'),
+    @('a file the new version keeps moved too', '(-not $kept.Contains($_))', '$true'),
+    @('the warning turned round', 'if ($formatTo -lt $formatFrom) {', 'if ($formatTo -gt $formatFrom) {'),
+    @('no world formats in tx.txt', 'TxExtra = @(', 'NoTxExtra = @(')
+  )
+  $spoilNo = 0
+  foreach ($spoil in $overlaySpoils) {
+    $spoilNo++
+    $proj = New-Project "os$spoilNo" $ov1 $BareOv
+    Add-TestOverlay $proj
+    $spoiledStep = New-SpoiledStepText $proj $spoil[1] $spoil[2]
+    $log = Invoke-Step23 $proj @('-Branch', 'main') $BareOv -StepFile "$spoiledStep"
+    $txLines = if (Get-Backup $proj) { @([IO.File]::ReadAllLines((Join-Path (Get-Backup $proj).FullName 'tx.txt'))) } else { @() }
+    $wholeOk = (Test-OverlayDone $proj $log) -and ($log -match 'WARNING: the world format') -and ($txLines -contains 'world_format_from=2') -and ($txLines -contains 'world_format_to=1')
+    Check "overlay / format spoil caught ($($spoil[0])): the checks above fail on it" ($spoiledStep -and (-not $wholeOk))
+  }
+  $o3 = New-Project 'o3' $ov1 $BareOv3
+  Add-TestOverlay $o3
+  $log = Invoke-Step23 $o3 @('-Branch', 'main') $BareOv3
+  $txO3 = @([IO.File]::ReadAllLines((Join-Path (Get-Backup $o3).FullName 'tx.txt')))
+  Check 'format: a target without setup\world_format.txt is 1 - tx.txt world_format_from=2, world_format_to=1, the warning' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ($txO3 -contains 'world_format_from=2') -and ($txO3 -contains 'world_format_to=1') -and ($log -match 'WARNING: the world format of the target \(1\)'))
+  Write-TestFile $o1 'server\game\data\scripts\ov\New.java' 'overlay New'
+  $log = Invoke-Step23 $o1 @('-Undo') $BareOv
+  $ubk = Get-Backup $o1 'undo'
+  Check 'overlay: -Undo (ov2 -> ov1) does not touch it - New.java (not in ov1) stays, no overlay_removed in the undo backup, no overlay lines' (((Get-LastLine $log) -match '^SETUP 23 UNDO FINISHED') -and ((Get-Head $o1) -eq $ov1) -and ((Read-TestFile $o1 'server\game\data\scripts\ov\New.java') -eq 'overlay New') -and (-not (Test-Path -LiteralPath (Join-Path $ubk.FullName 'overlay_removed'))) -and (-not ($log -match 'Datapack overlay')))
+  $o4 = New-Project 'o4' $ov1 $BareOv
+  Add-TestOverlay $o4
+  $null = Invoke-Step23 $o4 @('-Branch', 'main') $BareOv
+  Write-TestFile $o4 'server\game\data\scripts\ov\New.java' 'overlay New'
+  $spoiledStep = New-SpoiledStepText $o4 "    Write-L2Summary `$switch.BackupDir `$switch.BackupRel `$StepMap 'undo'" "    Write-L2Summary `$switch.BackupDir `$switch.BackupRel `$StepMap 'undo'; `$null = Move-L2OverlayGone `$RootDir `$now.Sha `$before.commit `$switch.BackupDir `$switch.BackupRel"
+  $log = Invoke-Step23 $o4 @('-Undo') $BareOv -StepFile "$spoiledStep"
+  Check 'overlay spoil caught (the undo moves the overlay too): New.java gone' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 UNDO FINISHED') -and (-not (Test-TestFile $o4 'server\game\data\scripts\ov\New.java')))
+  $zs = New-ZipProject 'zs'
+  $spoiledStep = New-SpoiledStepText $zs 'if ($old.Sha) { $outcome.Overlay' 'if ($true) { $outcome.Overlay'
+  $log = Invoke-Step23 $zs @('-Branch', 'main') -StepFile "$spoiledStep"
+  Check 'overlay spoil caught (a ZIP switch checks the overlay with no old version): not FINISHED, no "not checked" line' ($spoiledStep -and (-not ((Get-LastLine $log) -match '^SETUP 23 FINISHED')) -and (-not ($log -match 'not checked - the old version is not known')))
+
+  "== 03.12 review: the overlay is finished by the next run (tx.txt overlay=pending / left:<N>)"
+  function Get-TxLines { param($proj) $snap = Get-Backup $proj; if (-not $snap) { return @() }; return @([IO.File]::ReadAllLines((Join-Path $snap.FullName 'tx.txt'))) }
+  function Set-TxLine { param($proj, $key, $value) $file = Join-Path (Get-Backup $proj).FullName 'tx.txt'; $kept = @([IO.File]::ReadAllLines($file) | Where-Object { $_ -notmatch "^$key=" }); [IO.File]::WriteAllLines($file, [string[]]($kept + "$key=$value"), $Utf8) }
+  $dieAtOverlay = @("== Datapack overlay: \d+ file\(s\)`t1`tdie")
+  $ovDir = 'server\game\data\scripts\ov'
+  $or1 = New-Project 'or1' $ov1 $BareOv
+  Add-TestOverlay $or1
+  Write-TestFile $or1 'server\game\config\server.ini' 'x=1'
+  $log = Invoke-Step23 $or1 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $tx = Get-TxLines $or1
+  Check 'killed at the overlay header after the switch closed: no end line, HEAD ov2, tx.txt state=done and overlay=pending, Gone.java still on the server' ((-not ($log -match 'SETUP 23 (FINISHED|FAILED)')) -and ((Get-Head $or1) -eq $ov2) -and ($tx -contains 'state=done') -and ($tx -contains 'overlay=pending') -and (Test-TestFile $or1 "$ovDir\Gone.java"))
+  Write-TestFile $or1 "$ovDir\Stock.java.l2stock.tmp" 'stale tmp'
+  $log = Invoke-Step23 $or1 @('-Branch', 'main', '-Build') $BareOv
+  Check 'the next run (up to date) finishes it first: the line names the snapshot and overlay=pending; Gone moved, Stock = the original (not the stale .tmp), no .tmp left, overlay=done' ((Test-OverlayDone $or1 $log) -and ($log -match 'The datapack overlay of the last update \(backup\\update_\S+, overlay=pending\) was not finished - it is done now\.') -and ($log -match 'Already up to date') -and ($log.IndexOf('was not finished') -lt $log.IndexOf('Already up to date')))
+  Check 'an overlay finished by an up-to-date run: step 09 runs (the update was never built: tx.txt build=pending), then build=done' (($log -match 'The last update \(backup\\update_\S+\) was not built yet \(tx\.txt build=pending\) - step 09 runs now\.') -and ($log -match 'Step 09 finished\.') -and (@(Get-TxLines $or1) -contains 'build=done'))
+  $log = Invoke-Step23 $or1 @('-Branch', 'main') $BareOv
+  Check 'the run after it: nothing to finish, FINISHED' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not ($log -match 'was not finished')))
+  $or1s = New-Project 'or1s' $ov1 $BareOv
+  Add-TestOverlay $or1s
+  $null = Invoke-Step23 $or1s @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $spoiledStep = New-SpoiledStepText $or1s '$resumed = Resume-L2Overlay $Root' '$resumed = $null'
+  $log = Invoke-Step23 $or1s @('-Branch', 'main') $BareOv -StepFile "$spoiledStep"
+  Check 'spoil caught (no resume): Gone.java stays on the server' ($spoiledStep -and (-not (Test-OverlayDone $or1s $log)) -and (Test-TestFile $or1s "$ovDir\Gone.java"))
+  # Killed between the move of Stock.java and the rename of its .tmp: the overlay file in overlay_removed, the original in the .tmp.
+  $or2 = New-Project 'or2' $ov1 $BareOv
+  Add-TestOverlay $or2
+  $null = Invoke-Step23 $or2 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $aside2 = Join-Path (Get-Backup $or2).FullName 'overlay_removed\scripts\ov'
+  [void][IO.Directory]::CreateDirectory($aside2)
+  [IO.File]::Move((Join-Path $or2 "$ovDir\Stock.java"), (Join-Path $aside2 'Stock.java'))
+  Write-TestFile $or2 "$ovDir\Stock.java.l2stock.tmp" 'original Stock'
+  Write-TestFile $or2 "$ovDir\Gone.java.l2stock.tmp" 'stale'
+  $log = Invoke-Step23 $or2 @('-Branch', 'main') $BareOv
+  Check 'killed between the move and the rename: the next run puts the .tmp in place (Stock = the original, the overlay one in overlay_removed), a stale .tmp of Gone removed' (Test-OverlayDone $or2 $log)
+  # Killed after the rename, before its line: the original in place and the overlay file in overlay_removed - nothing moved twice.
+  $or3 = New-Project 'or3' $ov1 $BareOv
+  Add-TestOverlay $or3
+  $null = Invoke-Step23 $or3 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $aside3 = Join-Path (Get-Backup $or3).FullName 'overlay_removed\scripts\ov'
+  [void][IO.Directory]::CreateDirectory($aside3)
+  [IO.File]::Move((Join-Path $or3 "$ovDir\Stock.java"), (Join-Path $aside3 'Stock.java'))
+  Write-TestFile $or3 "$ovDir\Stock.java" 'original Stock'
+  $log = Invoke-Step23 $or3 @('-Branch', 'main') $BareOv
+  Check 'killed after the rename: the next run says the original is in place already, FINISHED, nothing moved twice' ((Test-OverlayDone $or3 $log) -and ($log -match '(?m)^  moved to backup\\update_\S+\\overlay_removed earlier, the original from game\\data_backup_l2bot is in place: game\\data\\scripts\\ov\\Stock\.java'))
+  # git ls-tree fails on the snapshot (its head_sha is not in git): not checked - overlay=pending kept, FAILED, no step 09; fixed - done.
+  $or4 = New-Project 'or4' $ov1 $BareOv
+  Add-TestOverlay $or4
+  Write-TestFile $or4 'server\game\config\server.ini' 'x=1'
+  $null = Invoke-Step23 $or4 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $realHead = (@(Get-TxLines $or4) | Where-Object { $_ -match '^head_sha=' } | Select-Object -First 1).Substring(9)
+  Set-TxLine $or4 'head_sha' '0123456789abcdef0123456789abcdef01234567'
+  $log = Invoke-Step23 $or4 @('-Branch', 'main', '-Build') $BareOv
+  Check 'ls-tree fails on the resume: "Datapack overlay: not checked - ...", FAILED ... could not be checked ... step 09 is not run, no step 09, overlay=pending, Gone.java on the server' (($log -match 'Datapack overlay: not checked - the datapack overlay of 0123456 could not be listed') -and ((Get-LastLine $log) -match '^SETUP 23 FAILED: the update is done, but the datapack overlay could not be checked \(backup\\update_\S+: .*\) - step 09 is not run; then run the same command again') -and (-not ($log -match 'Step 09 finished')) -and (@(Get-TxLines $or4) -contains 'overlay=pending') -and (Test-TestFile $or4 "$ovDir\Gone.java"))
+  Set-TxLine $or4 'head_sha' $realHead
+  $log = Invoke-Step23 $or4 @('-Branch', 'main', '-Build') $BareOv
+  Check 'the snapshot fixed: the next run finishes the overlay and runs step 09' ((Test-OverlayDone $or4 $log) -and ($log -match 'Step 09 finished\.'))
+  # git ls-tree fails on a fresh switch with -WorldCopy (fault injected by a copy of the step): the bots' data still comes back.
+  $or5 = New-Project 'or5' $ov1 $BareOv
+  Add-TestOverlay $or5
+  Add-TestWorld $or5 'backup\update_20000102_000000'
+  Write-TestFile $or5 'server\game\config\server.ini' 'x=1'
+  $faultStep = New-SpoiledStepText $or5 "@('ls-tree', '-r', '-z', '--name-only'" "@('ls-tree', '--no-such-option', '-r', '-z', '--name-only'"
+  $log = Invoke-Step23 $or5 @('-Branch', 'main', '-WorldCopy', 'backup\update_20000102_000000', '-Build') $BareOv -StepFile "$faultStep"
+  Check 'ls-tree fails after a switch with -WorldCopy: the bots'' data comes back anyway, no step 09, FAILED ... could not be checked, overlay=pending' ($faultStep -and ((Get-Head $or5) -eq $ov2) -and ((Get-WorldValue $or5 'memory\a.json') -eq 'a copy') -and (-not ($log -match 'Step 09 finished')) -and ((Get-LastLine $log) -match '^SETUP 23 FAILED: the update is done, but the datapack overlay could not be checked') -and (@(Get-TxLines $or5) -contains 'overlay=pending'))
+  Remove-Item -LiteralPath $faultStep
+  # Left: Gone.java held (cannot move), Stock.java moved earlier and its original held (does not come back) - both named, no step 09.
+  $or6 = New-Project 'or6' $ov1 $BareOv
+  Add-TestOverlay $or6
+  Write-TestFile $or6 'server\game\config\server.ini' 'x=1'
+  $null = Invoke-Step23 $or6 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $aside6 = Join-Path (Get-Backup $or6).FullName 'overlay_removed\scripts\ov'
+  [void][IO.Directory]::CreateDirectory($aside6)
+  [IO.File]::Move((Join-Path $or6 "$ovDir\Stock.java"), (Join-Path $aside6 'Stock.java'))
+  $heldGone = Lock-TestRead (Join-Path $or6 "$ovDir\Gone.java")
+  $heldStock = Lock-TestFile (Join-Path $or6 'server\game\data_backup_l2bot\scripts\ov\Stock.java')
+  try { $log = Invoke-Step23 $or6 @('-Branch', 'main', '-Build') $BareOv } finally { $heldGone.Dispose(); $heldStock.Dispose() }
+  $leftLine = Get-LastLine $log
+  Check 'left: FAILED names both kinds - could not be moved away (remove from server\game\data by hand: Gone) and moved away without the original (copy it from server\game\data_backup_l2bot: Stock); nothing else was done' (($leftLine -match '^SETUP 23 FAILED: the datapack overlay of the last update \(backup\\update_\S+\) is not finished: 1 file\(s\) of the old datapack overlay could not be moved away - remove them from server\\game\\data by hand: game\\data\\scripts\\ov\\Gone\.java; 1 file\(s\) of the old datapack overlay were moved away, but the original did not come back - copy it from server\\game\\data_backup_l2bot\\<path> to server\\game\\data\\<path>: scripts\\ov\\Stock\.java - nothing else was done; fix it and run the same command again\.$') -and (-not ($log -match 'Downloading branch')))
+  Check 'left: both lists in the log (server\game\data\...Gone.java; data_backup_l2bot\...Stock.java -> data\...Stock.java), overlay=left:2, no step 09' (($log -match '(?m)^  server\\game\\data\\scripts\\ov\\Gone\.java\r?$') -and ($log -match '(?m)^  server\\game\\data_backup_l2bot\\scripts\\ov\\Stock\.java -> server\\game\\data\\scripts\\ov\\Stock\.java\r?$') -and (@(Get-TxLines $or6) -contains 'overlay=left:2') -and (-not ($log -match 'Step 09 finished')))
+  $log = Invoke-Step23 $or6 @('-Branch', 'main', '-Build') $BareOv
+  Check 'released: the next run finishes it (overlay=left:2 named), the original of Stock back, Gone moved, step 09 runs, FINISHED' ((Test-OverlayDone $or6 $log) -and ($log -match 'overlay=left:2\) was not finished') -and ($log -match 'Step 09 finished\.'))
+  $or7 = New-Project 'or7' $ov1 $BareOv
+  Add-TestOverlay $or7
+  $null = Invoke-Step23 $or7 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $aside7 = Join-Path (Get-Backup $or7).FullName 'overlay_removed\scripts\ov'
+  [void][IO.Directory]::CreateDirectory($aside7)
+  [IO.File]::Move((Join-Path $or7 "$ovDir\Stock.java"), (Join-Path $aside7 'Stock.java'))
+  $spoiledStep = New-SpoiledStepText $or7 "`$moved.NoStock += (`$rel -replace '/', '\')" '$moved.Stuck += $shown'
+  $heldStock = Lock-TestFile (Join-Path $or7 'server\game\data_backup_l2bot\scripts\ov\Stock.java')
+  try { $log = Invoke-Step23 $or7 @('-Branch', 'main') $BareOv -StepFile "$spoiledStep" } finally { $heldStock.Dispose() }
+  Check 'spoil caught (a moved file without its original counted as not moved): no "the original did not come back"' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FAILED') -and (-not ((Get-LastLine $log) -match 'the original did not come back')))
+
+  "== 03.12 review 2: an unfinished overlay stops the run, a build owed by tx.txt, the .tmp of a failed move, HEAD moved away"
+  Invoke-TestGit $seedOv @('checkout', '-q', '-B', 'ov4', $ov2) | Out-Null
+  Write-TestFile $seedOv 'extra.txt' 'a commit after ov2'
+  $ov4 = Save-TestCommit $seedOv 'ov2 + one commit'
+  $BareOv4 = Join-Path $Work 'overlay4.git'
+  Invoke-TestGit $null @('clone', '-q', '--bare', $BareOv, $BareOv4) | Out-Null
+  Invoke-TestGit $seedOv @('push', '-q', '--force', $BareOv4, "${ov4}:refs/heads/main") | Out-Null
+  function Get-UpdateDirs { param($proj) return @(Get-ChildItem -LiteralPath (Join-Path $proj 'backup') -Directory -Filter 'update_*' | Sort-Object Name) }
+  # N1: the overlay of U1 still cannot be moved away - the next run (a new commit in the branch) does not switch.
+  $n1 = New-Project 'n1' $ov1 $BareOv
+  Add-TestOverlay $n1
+  $null = Invoke-Step23 $n1 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $held = Lock-TestRead (Join-Path $n1 "$ovDir\Gone.java")
+  try { $log = Invoke-Step23 $n1 @('-Branch', 'main') $BareOv4 } finally { $held.Dispose() }
+  $u1 = @(Get-UpdateDirs $n1)
+  Check 'N1: the overlay of the last update still left - FAILED: the datapack overlay of the last update (<rel>) is not finished: <Gone> - nothing else was done; no download, HEAD ov2, U1 the only (last finished) update, overlay=left:1' (((Get-LastLine $log) -match '^SETUP 23 FAILED: the datapack overlay of the last update \(backup\\update_\S+\) is not finished: 1 file\(s\) of the old datapack overlay could not be moved away - remove them from server\\game\\data by hand: game\\data\\scripts\\ov\\Gone\.java - nothing else was done; fix it and run the same command again\.$') -and (-not ($log -match 'Downloading branch')) -and ((Get-Head $n1) -eq $ov2) -and ($u1.Count -eq 1) -and (@([IO.File]::ReadAllLines((Join-Path $u1[0].FullName 'tx.txt'))) -contains 'overlay=left:1'))
+  $log = Invoke-Step23 $n1 @('-Branch', 'main') $BareOv4
+  Check 'N1: released - the same command finishes U1, then switches to the new commit: FINISHED, HEAD ov4, U1 overlay=done' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Head $n1) -eq $ov4) -and (@([IO.File]::ReadAllLines((Join-Path $u1[0].FullName 'tx.txt'))) -contains 'overlay=done') -and (-not (Test-TestFile $n1 "$ovDir\Gone.java")))
+  $n1s = New-Project 'n1s' $ov1 $BareOv
+  Add-TestOverlay $n1s
+  $null = Invoke-Step23 $n1s @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $spoiledStep = New-SpoiledStepText $n1s 'if (($resumed.Stuck.Count + $resumed.NoStock.Count) -gt 0) {' 'if ($false) {'
+  $held = Lock-TestRead (Join-Path $n1s "$ovDir\Gone.java")
+  try { $log = Invoke-Step23 $n1s @('-Branch', 'main') $BareOv4 -StepFile "$spoiledStep" } finally { $held.Dispose() }
+  Check 'N1 spoil caught (left files of the last update do not stop the run): the switch to ov4 happens' ($spoiledStep -and ((Get-Head $n1s) -eq $ov4))
+  # N2: U1 failed before its build; the next run finishes the overlay but stops (a local change); the third (up to date) builds.
+  function New-BuildProject {
+    param($name)
+    $proj = New-Project $name $ov1 $BareOv
+    Add-TestOverlay $proj
+    Write-TestFile $proj 'server\game\config\server.ini' 'x=1'
+    Write-TestFile $proj 'setup\logs\09_build_bots.log' 'SETUP 09 FINISHED'
+    $held = Lock-TestRead (Join-Path $proj "$ovDir\Gone.java")
+    try { $first = Invoke-Step23 $proj @('-Branch', 'main', '-Build') $BareOv } finally { $held.Dispose() }
+    return @{ Proj = $proj; Log = $first }
+  }
+  $n2 = New-BuildProject 'n2'
+  $tx = Get-TxLines $n2.Proj
+  Check 'N2 run 1: the overlay left (Gone held) - FAILED, no step 09, tx.txt build=pending, overlay=left:1' (((Get-LastLine $n2.Log) -match '^SETUP 23 FAILED: the update is done, but 1 file\(s\)') -and (-not ($n2.Log -match 'Step 09 finished')) -and ($tx -contains 'build=pending') -and ($tx -contains 'overlay=left:1'))
+  Write-TestFile $n2.Proj 'README.txt' 'my edit'
+  $log = Invoke-Step23 $n2.Proj @('-Branch', 'main', '-Build') $BareOv
+  Check 'N2 run 2: the overlay finished, then the update stops (Local changes) - FAILED, no step 09, build=pending still' (($log -match 'was not finished - it is done now') -and ((Get-LastLine $log) -match '^SETUP 23 FAILED: Local changes') -and (-not ($log -match 'Step 09 finished')) -and (-not (Test-TestFile $n2.Proj "$ovDir\Gone.java")) -and (@(Get-TxLines $n2.Proj) -contains 'build=pending'))
+  Write-TestFile $n2.Proj 'README.txt' 'v2'
+  $log = Invoke-Step23 $n2.Proj @('-Branch', 'main', '-Build') $BareOv
+  Check 'N2 run 3 (up to date, the last 09 log FINISHED): step 09 runs for U1 - the line, Step 09 finished, FINISHED, build=done' (($log -match 'Already up to date') -and ($log -match 'The last update \(backup\\update_\S+\) was not built yet \(tx\.txt build=pending\) - step 09 runs now\.') -and ($log -match 'Step 09 finished\.') -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (@(Get-TxLines $n2.Proj) -contains 'build=done'))
+  $log = Invoke-Step23 $n2.Proj @('-Branch', 'main', '-Build') $BareOv
+  Check 'N2 run 4: nothing owed - no step 09' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not ($log -match 'Step 09 finished')) -and (-not ($log -match 'was not built yet')))
+  $n2s = New-BuildProject 'n2s'
+  $log = Invoke-Step23 $n2s.Proj @('-Branch', 'main') $BareOv
+  $spoiledStep = New-SpoiledStepText $n2s.Proj '$buildDue = Get-L2BuildDue $Root' '$buildDue = $null'
+  $log = Invoke-Step23 $n2s.Proj @('-Branch', 'main', '-Build') $BareOv -StepFile "$spoiledStep"
+  Check 'N2 spoil caught (the owed build not looked at): the up-to-date run does not run step 09' ($spoiledStep -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (-not ($log -match 'Step 09 finished')))
+  $n3 = New-BuildProject 'n3'
+  Write-TestFile $n3.Proj 'server\setup_state\bots_built.txt' "format`t1`r`n"
+  $log = Invoke-Step23 $n3.Proj @('-Branch', 'main', '-Build') $BareOv
+  Check 'N2: a build record newer than U1 (step 09 run by the wizard) counts as its build - "built already", no step 09, build=done' (($log -match 'The last update \(backup\\update_\S+\) is built already') -and (-not ($log -match 'Step 09 finished')) -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and (@(Get-TxLines $n3.Proj) -contains 'build=done'))
+  # N3: the move of the overlay file fails after the copy of its original - the .tmp goes in the same run, or is named.
+  $n4 = New-Project 'n4' $ov1 $BareOv
+  Add-TestOverlay $n4
+  $held = Lock-TestRead (Join-Path $n4 "$ovDir\Stock.java")
+  try { $log = Invoke-Step23 $n4 @('-Branch', 'main') $BareOv } finally { $held.Dispose() }
+  Check 'N3: Stock.java held (the move fails after the original was copied): no Stock.java.l2stock.tmp left, FAILED names Stock.java (could not be moved away)' (((Get-LastLine $log) -match '^SETUP 23 FAILED: the update is done, but 1 file\(s\) of the old datapack overlay could not be moved away - remove them from server\\game\\data by hand: game\\data\\scripts\\ov\\Stock\.java - ') -and (-not (Test-TestFile $n4 "$ovDir\Stock.java.l2stock.tmp")) -and ((Read-TestFile $n4 "$ovDir\Stock.java") -eq 'overlay Stock'))
+  $n4s = New-Project 'n4s' $ov1 $BareOv
+  Add-TestOverlay $n4s
+  $spoiledStep = New-SpoiledStepText $n4s 'try { [IO.File]::Delete($stockTmp) }' 'try { }'
+  $held = Lock-TestRead (Join-Path $n4s "$ovDir\Stock.java")
+  try { $log = Invoke-Step23 $n4s @('-Branch', 'main') $BareOv -StepFile "$spoiledStep" } finally { $held.Dispose() }
+  Check 'N3 spoil caught (the .tmp not removed): Stock.java.l2stock.tmp left' ($spoiledStep -and (Test-TestFile $n4s "$ovDir\Stock.java.l2stock.tmp"))
+  $n5 = New-Project 'n5' $ov1 $BareOv
+  Add-TestOverlay $n5
+  Write-TestFile $n5 "$ovDir\Stock.java.l2stock.tmp" 'stale'
+  $held = Lock-TestRead (Join-Path $n5 "$ovDir\Stock.java.l2stock.tmp")
+  try { $log = Invoke-Step23 $n5 @('-Branch', 'main') $BareOv } finally { $held.Dispose() }
+  Check 'N3: a .tmp that cannot be removed (held) - named in "remove them from server\game\data by hand" and in the log' (((Get-LastLine $log) -match 'remove them from server\\game\\data by hand: [^\r\n]*game\\data\\scripts\\ov\\Stock\.java\.l2stock\.tmp') -and ($log -match '(?m)^  cannot remove game\\data\\scripts\\ov\\Stock\.java\.l2stock\.tmp: '))
+  # N4: the project left the version of U1 (HEAD moved) - its unfinished overlay is not touched, overlay=skipped.
+  $n6 = New-Project 'n6' $ov1 $BareOv
+  Add-TestOverlay $n6
+  $null = Invoke-Step23 $n6 @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  $u1 = @(Get-UpdateDirs $n6)[0]
+  Invoke-TestGit $n6 @('checkout', '-q', '-B', 'main', $ov1) | Out-Null
+  $log = Invoke-Step23 $n6 @('-Branch', 'main') $BareOv
+  Check 'N4: HEAD moved back to ov1 - "the datapack overlay of <U1> is not finished, but the project is now at <ov1>, not <ov2> - not touched", U1 overlay=skipped; the run goes on (a new switch to ov2, its own overlay), FINISHED' (($log -match "The datapack overlay of backup\\$($u1.Name) is not finished, but the project is now at $($ov1.Substring(0, 7)), not $($ov2.Substring(0, 7)) - not touched\.") -and (@([IO.File]::ReadAllLines((Join-Path $u1.FullName 'tx.txt'))) -contains 'overlay=skipped') -and (-not ($log -match 'was not finished - it is done now')) -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Head $n6) -eq $ov2) -and (-not (Test-TestFile $n6 "$ovDir\Gone.java")))
+  $n6s = New-Project 'n6s' $ov1 $BareOv
+  Add-TestOverlay $n6s
+  $null = Invoke-Step23 $n6s @('-Branch', 'main') $BareOv -Rules $dieAtOverlay
+  Invoke-TestGit $n6s @('checkout', '-q', '-B', 'main', $ov1) | Out-Null
+  $spoiledStep = New-SpoiledStepText $n6s 'if ($headSha -ne "$($last.Tx.target_sha)") {' 'if ($false) {'
+  $log = Invoke-Step23 $n6s @('-Branch', 'main') $BareOv -StepFile "$spoiledStep"
+  Check 'N4 spoil caught (HEAD not compared): the overlay of U1 is done on a project that left its version' ($spoiledStep -and ($log -match 'was not finished - it is done now'))
+
   "== the git commands of the step (ADR-0010 section 3), param() everywhere"
-  foreach ($scriptFile in $Step23, $Engine, $Restore) {
+  foreach ($scriptFile in $Step23, $Engine, $Restore, $World, $Overlay) {
     $errs = $null; $tokens = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$errs)
     $strings = @($ast.FindAll({ param($node) ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) -or ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) }, $true) | ForEach-Object { "$($_.Value)".Trim() })

@@ -712,7 +712,7 @@ final class AiRaid
 	private static boolean free(AiBot b)
 	{
 		final Player p = b.getPlayer();
-		return (p != null) && b.isSpawned() && !p.isDead() && !busy(b) && !AiSiege.busy(b) && !AiClanDuty.busy(b) && !b.getCombat().isFighting() && (p.getKarma() == 0);
+		return (p != null) && b.isSpawned() && !p.isDead() && !busy(b) && !AiSiege.busy(b) && !AiClanDuty.busy(b) && !b.getCombat().isFighting() && (p.getKarma() == 0) && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she goes to no raid.
 	}
 
 	// ---------------------------------------------------------------- tick

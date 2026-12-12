@@ -183,9 +183,9 @@ final class AiFestival
 		for (AiBot b : AiBotManager.getInstance().getBots())
 		{
 			final Player p = b.getPlayer();
-			if ((p == null) || !b.isSpawned() || p.isDead() || p.isInParty() || (p.getKarma() > 0) || (p.getLevel() < AiSigns.MIN_LEVEL) || p.isInOlympiadMode() || p.isOnEvent() || p.isInStoreMode() || busy(b) || AiRaid.busy(b) || AiSiege.busy(b) || AiClanDuty.busy(b) || AiSignsDungeon.busy(b) || b.getCombat().isFighting())
+			if ((p == null) || !b.isSpawned() || p.isDead() || p.isInParty() || (p.getKarma() > 0) || (p.getLevel() < AiSigns.MIN_LEVEL) || p.isInOlympiadMode() || p.isOnEvent() || p.isInStoreMode() || busy(b) || AiRaid.busy(b) || AiSiege.busy(b) || AiClanDuty.busy(b) || AiSignsDungeon.busy(b) || b.getCombat().isFighting() || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she goes to no festival.
 			}
 			final int cabal = ss.getPlayerCabal(p.getObjectId());
 			if (cabal == SevenSigns.CABAL_NULL)

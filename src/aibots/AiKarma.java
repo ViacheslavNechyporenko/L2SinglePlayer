@@ -194,9 +194,9 @@ final class AiKarma
 		for (AiBot b : AiBotManager.getInstance().getBots())
 		{
 			final Player p = b.getPlayer();
-			if ((b == red) || (p == null) || !b.isSpawned() || p.isDead() || (p.getKarma() > 0) || (AiMeet.of(b) != null) || b.getCombat().isFighting() || AiSiege.busy(b) || AiRaid.busy(b) || !red.getCombat().isFriendOf(me, p))
+			if ((b == red) || (p == null) || !b.isSpawned() || p.isDead() || (p.getKarma() > 0) || (AiMeet.of(b) != null) || b.getCombat().isFighting() || AiSiege.busy(b) || AiRaid.busy(b) || !red.getCombat().isFriendOf(me, p) || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she brings nothing to a red bot.
 			}
 			final double dist = Math.hypot(p.getX() - me.getX(), p.getY() - me.getY());
 			if (dist > ASK_RANGE)

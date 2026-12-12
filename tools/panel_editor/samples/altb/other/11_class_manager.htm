@@ -1,0 +1,8 @@
+<!--
+title: Class Manager (choose a profession)
+window: npc
+source: src/datapack/scripts/custom/LiveServer/LiveServer.java#classPage:233
+bypass: talk to NPC 50101 (onFirstTalk)
+desc: the service NPC next to every town gatekeeper: the class, the fees of the three professions (life.ini ProfessionFee1..3), one button a next class
+-->
+<html><title>Class Manager</title><body>Your class: <font color="LEVEL">Human Fighter</font>, level 20.<br><br>1st profession: level 20, <font color="LEVEL">50,000</font> adena.<br1>2nd profession: level 40, <font color="LEVEL">250,000</font> adena.<br1>3rd profession: level 76, <font color="LEVEL">500,000,000</font> adena.<br><br>Choose your new profession:<br><button value="Warrior" action="bypass -h Script LiveServer class 1" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="other/12_class_manager_done.htm" does="pays the fee of the tier, changes the class, gives the class change coupons (no adena: the green line You need N adena on this page)"><br1><button value="Human Knight" action="bypass -h Script LiveServer class 4" width=96 height=23 back="L2UI_ch3.bigbutton_over" fore="L2UI_ch3.bigbutton" goto="other/12_class_manager_done.htm" does="pays the fee of the tier, changes the class, gives the class change coupons (no adena: the green line You need N adena on this page)"><br1><button value="Rogue" action="bypass -h Script LiveServer class 7" width=66 height=21 back="L2UI_ch3.smallbutton2_over" fore="L2UI_ch3.smallbutton2" goto="other/12_class_manager_done.htm" does="pays the fee of the tier, changes the class, gives the class change coupons (no adena: the green line You need N adena on this page)"><br1></body></html>

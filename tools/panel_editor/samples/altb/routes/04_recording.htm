@@ -1,0 +1,8 @@
+<!--
+title: Route debugger (recording)
+window: npc
+source: AiRouteDebug.java#panel:609
+bypass: bypass -h admin_aibot rdbg rec
+desc: the GM walks the right way, adena markers show the trail; Finish here builds the preview, Cancel drops it (no near list while recording)
+-->
+<html><title>Отладчик маршрутов</title><body>Показ: <font color=LEVEL>ВКЛ</font> &nbsp; <a action="bypass -h admin_aibot rdbg off" goto="routes/00_home.htm" does="removes every marker, stops recording and the preview">Скрыть</a> &nbsp; <a action="bypass -h admin_aibot rdbg redraw" goto="routes/04_recording.htm" does="redraws the markers around the GM">Обновить</a><br><br><font color=LEVEL>Идёт запись</font> с точки #17, записано 6 точек.<br>Идите правильным путём (адена на земле - ваш след). Где путь снова встретился с маршрутом:<br><a action="bypass -h admin_aibot rdbg fin" goto="routes/05_preview.htm" does="ends the trail at the route point nearest to the GM and builds the preview">[Закончить здесь]</a> &nbsp; <a action="bypass -h admin_aibot rdbg cancel" goto="routes/02_selected.htm" does="drops the recorded trail">[Отмена]</a><br><br>Выбран: <font color=LEVEL>Clarissa</font><br>42 точек, длина 5230, bot (Orard)<br>Ближайшая к вам точка: #18<br><br><font color=808080>Кристалл D - маршруты, A - выбранный, S - заменяемый участок, адена - ваш путь, самоцвет B - цель. Число на предмете = номер точки.</font></body></html>

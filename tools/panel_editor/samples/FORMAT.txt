@@ -1,0 +1,28 @@
+Sample pages for the panel mock-up editor (tools\panel_editor).
+
+One file = one page / tab / sub-window that the module really sends to the GM, reproduced from the Java builder with
+made-up sample data. Path: samples\altb\<area>\NN_name.htm (NN orders the pages; the tab landing page of an area is
+always 00_home.htm).  Areas: panel, market, clans, siege, craftlab, routes, other.
+
+File layout:
+
+<!--
+title: Bots list
+window: board            (board = Alt+B community board;  npc = ordinary NPC / admin html window)
+source: AiPanel.java#botsPage:312
+bypass: _bbsaibot bots   (the bypass or //command that shows this page)
+desc: one line - what the page is for
+-->
+<html><body> ... the L2 HTML exactly as the code builds it ... </body></html>
+
+Rules:
+1. Labels, bypass strings, widths, textures, colours, table structure - from the code, never invented. Sample DATA (bot
+   names, numbers, item names, 2-4 rows per list) is invented and should look plausible.
+2. Keep client HTML syntax as is: <button value= action= width= height= back= fore=>, <edit var= width=>,
+   <combobox var= list="a;b">, <img src= width= height=>, <font color=>, <br1>.
+3. Where the code branches on board width, build the wide board (950).
+4. Every button / link whose destination is one of the sample pages gets an extra attribute  goto="<area>/<file>.htm"
+   (own area or the 00_home.htm of another area). Paging buttons point at their own file. Buttons that only do an action
+   and redraw the same page: goto to the own file plus  does="short English note of what the action does".
+5. The shared header / tab bar is repeated in every page, as the code does.
+6. A page state that differs a lot (for example an empty list with a different layout, a confirm step) is its own file.

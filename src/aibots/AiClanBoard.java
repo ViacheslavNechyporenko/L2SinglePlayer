@@ -142,7 +142,7 @@ final class AiClanBoard
 		switch (tab)
 		{
 			case "pk" -> table(sb, w, "PK", _pk);
-			case "clans" -> clans(sb, w);
+			case "clans" -> clans(sb, w, p);
 			case "castles" -> castles(sb, w);
 			default -> table(sb, w, "PvP", _pvp);
 		}
@@ -163,7 +163,8 @@ final class AiClanBoard
 		}
 	}
 
-	private static void clans(StringBuilder sb, int w)
+	/** @param viewer the player looking: his trial for each bot clan (Core 10.12, owner quiz 10.12) is a line under its row */
+	private static void clans(StringBuilder sb, int w, Player viewer)
 	{
 		sb.append("<table width=").append(w).append("><tr><td width=150>Clan</td><td width=40>Lv</td><td width=120>Leader</td><td width=60>People</td><td width=70>Rep</td><td width=").append(Math.max(100, w - 440)).append(">Wars / ally / castle / hall</td></tr></table>");
 		final List<Clan> list = new ArrayList<>(AiClanCore.clans());
@@ -197,7 +198,12 @@ final class AiClanBoard
 			final AiClan.State s = AiClan.state(c.getId());
 			if ((s != null) && !s.motto.isEmpty())
 			{
-				sb.append("<table width=").append(w).append("><tr><td width=20></td><td><font color=808080>").append(AiSocial.transliterate("«" + s.motto + "»")).append("</font></td></tr></table>");
+				sb.append("<table width=").append(w).append("><tr><td width=20>&nbsp;</td><td><font color=808080>").append(AiSocial.transliterate("«" + s.motto + "»")).append("</font></td></tr></table>");
+			}
+			final String trial = AiClanTrial.boardLine(viewer, c);
+			if (!trial.isEmpty())
+			{
+				sb.append("<table width=").append(w).append("><tr><td width=20>&nbsp;</td><td width=").append(w - 20).append("><font color=LEVEL>").append(trial).append("</font></td></tr></table>");
 			}
 		}
 	}

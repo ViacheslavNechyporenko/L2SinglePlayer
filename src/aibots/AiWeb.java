@@ -1,6 +1,8 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * Agent settings (data/aibots/agent.ini) and the quiet web search of the LLM tools, with a local cache. No Mobius core API here.
+ * Companion (09.12, ADR-0037): "the elders" - the owner asks his companion what the world says about something; the answer is a web search
+ * retold as a rumor (only Player getters and methods of the module: AiSocial, AiLlm, AiBotManager).
  */
 package org.l2jmobius.gameserver.aibots;
 
@@ -16,12 +18,23 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.l2jmobius.gameserver.entity.actor.Player;
 
 /**
  * Web search for the "web" tool: when the knowledge base has no answer, the model may look it up like a player googles.
@@ -394,6 +407,368 @@ final class AiWeb
 			}
 		}
 		return out;
+	}
+
+	// ---------------------------------------------------------------- the elders (companion, ADR-0037)
+
+	/** The roots that make a line a question to the elders. */
+	private static final List<String> ELDERS_ROOTS = List.of("старейшин", "stareishin", "stareyshin", "starejshin", "elders");
+	/** The words the question follows ("про Антараса"). */
+	private static final Set<String> ELDERS_MARKERS = Set.of("про", "о", "об", "насчет", "pro", "o", "ob", "about");
+	/** Lead-in words dropped from a question without a marker, longer phrases first. */
+	private static final List<List<String>> ELDERS_INTROS = List.of(List.of("о", "чем", "говорят"), List.of("что", "говорят"), List.of("спроси", "у"), List.of("спроси"), List.of("узнай", "у"), List.of("а"), //
+		List.of("chto", "govoryat"), List.of("sprosi", "u"), List.of("sprosi"), List.of("uznai", "u"), List.of("uznaj", "u"), List.of("uznay", "u"), List.of("a"), List.of("ask", "the"), List.of("ask"));
+	/** The short waiting lines said at once (never the same twice in a row for a bot). */
+	static final List<String> ELDERS_WAIT = List.of("Спрошу у старейшин, погоди.", "Сейчас узнаю у старейшин.", "Погоди, схожу к старейшинам.", "Старейшины знают многое. Сейчас спрошу.", "Дай минуту — спрошу у мудрых.", "Подожди, пошлю весточку старейшинам.");
+	static final String ELDERS_OFF = "Старейшины сегодня молчат.";
+	static final String ELDERS_SHRUG = "Старейшины развели руками.";
+	static final String ELDERS_BUSY = "Погоди, ещё первый ответ несу.";
+	/** A search result is kept this long, ms. */
+	static final long ELDERS_CACHE_MS = 10 * 60_000L;
+	/** At most this many cached search results. */
+	static final int ELDERS_CACHE_MAX = 50;
+	/** A question of a bot counts as unanswered at most this long, ms (a lost model job does not lock the bot for good). */
+	static final long ELDERS_BUSY_MS = 3 * 60_000L;
+	private static final String ELDERS_RULE = "\nПРАВИЛО. Хозяин спросил тебя, что говорят старейшины. Ниже результаты, которые принесли старейшины. Перескажи их хозяину как слух, услышанный от старейшин: 1–2 коротких предложения по-русски, только то, что есть в результатах; чисел и названий не выдумывай. В результатах пусто — скажи, что старейшины не знают. Ответ — JSON {\"say\": \"...\"}.";
+	private static final String ELDERS_SCHEMA = "{\"type\":\"object\",\"properties\":{\"say\":{\"type\":\"string\",\"maxLength\":300}},\"required\":[\"say\"]}";
+	private static final ElderCache ELDERS_CACHE = new ElderCache(ELDERS_CACHE_MS, ELDERS_CACHE_MAX);
+	/** Lower-case bot name -> the time its question was taken (one question per bot at a time). */
+	private static final Map<String, Long> ELDERS_ASKED = new LinkedHashMap<>();
+	/** Lower-case bot name -> the index of its last waiting line. */
+	private static final Map<String, Integer> ELDERS_LAST_WAIT = new LinkedHashMap<>();
+
+	/** Search results of the elders by the normalized question, for a while and a limited number. */
+	static final class ElderCache
+	{
+		private record Entry(String answer, long time)
+		{
+		}
+
+		private final long _ttl;
+		private final int _max;
+		private final LinkedHashMap<String, Entry> _map = new LinkedHashMap<>();
+
+		ElderCache(long ttl, int max)
+		{
+			_ttl = ttl;
+			_max = max;
+		}
+
+		/** @return the fresh answer or {@code null} */
+		synchronized String get(String key, long now)
+		{
+			final Entry e = _map.get(key);
+			if (e == null)
+			{
+				return null;
+			}
+			if ((now - e.time()) >= _ttl)
+			{
+				_map.remove(key);
+				return null;
+			}
+			return e.answer();
+		}
+
+		synchronized void put(String key, String answer, long now)
+		{
+			_map.remove(key);
+			_map.values().removeIf(e -> (now - e.time()) >= _ttl);
+			final Iterator<String> oldest = _map.keySet().iterator();
+			while ((_map.size() >= _max) && oldest.hasNext())
+			{
+				oldest.next();
+				oldest.remove();
+			}
+			_map.put(key, new Entry(answer, now));
+		}
+
+		synchronized int size()
+		{
+			return _map.size();
+		}
+	}
+
+	/**
+	 * A line of the owner to his companion, before the model: a question to the elders is answered here.
+	 * @return {@code true} if the line was a question to the elders (answered or being answered)
+	 */
+	static boolean elders(AiBot bot, Player owner, String text)
+	{
+		try
+		{
+			final Player me = bot == null ? null : bot.getPlayer();
+			if ((me == null) || (owner == null))
+			{
+				return false;
+			}
+			final String raw = eldersQuery(text);
+			if (raw == null)
+			{
+				return false;
+			}
+			final List<String> names = new ArrayList<>();
+			names.add(owner.getName());
+			for (AiBot b : AiBotManager.getInstance().getBots())
+			{
+				names.add(b.getName());
+			}
+			final String query = stripNames(raw, names);
+			if (query == null)
+			{
+				return false;
+			}
+			if (!enabled())
+			{
+				AiSocial.whisper(me, owner, ELDERS_OFF);
+				return true;
+			}
+			final String key = bot.getName().toLowerCase(Locale.ROOT);
+			final int wait;
+			synchronized (ELDERS_ASKED)
+			{
+				final Long since = ELDERS_ASKED.get(key);
+				if ((since != null) && ((System.currentTimeMillis() - since) < ELDERS_BUSY_MS))
+				{
+					AiSocial.whisper(me, owner, ELDERS_BUSY);
+					return true;
+				}
+				ELDERS_ASKED.put(key, System.currentTimeMillis());
+				final Integer last = ELDERS_LAST_WAIT.get(key);
+				wait = nextWait(last == null ? -1 : last, ThreadLocalRandom.current());
+				ELDERS_LAST_WAIT.put(key, wait);
+			}
+			AiSocial.whisper(me, owner, ELDERS_WAIT.get(wait));
+			if (AiDebugLog.on(bot.getName()))
+			{
+				AiDebugLog.log(bot.getName(), "LLM", "elders: \"" + text + "\" -> query \"" + query + "\"");
+			}
+			final Thread t = new Thread(() -> eldersAnswer(bot, me, owner, query), "AiWeb-elders");
+			t.setDaemon(true);
+			try
+			{
+				t.start();
+			}
+			catch (Exception e)
+			{
+				eldersDone(key);
+				AiSocial.whisper(me, owner, ELDERS_SHRUG);
+				LOGGER.log(Level.WARNING, "AiWeb: elders thread for " + bot.getName() + " not started", e);
+			}
+			return true;
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiWeb: elders for " + (bot == null ? "?" : bot.getName()) + " failed", e);
+			return false;
+		}
+	}
+
+	/** The background part: search (or the cache), then the model retells it to the owner as a rumor. */
+	private static void eldersAnswer(AiBot bot, Player me, Player owner, String query)
+	{
+		final String name = bot.getName();
+		final String key = name.toLowerCase(Locale.ROOT);
+		boolean handedOver = false;
+		try
+		{
+			final String cacheKey = eldersKey(query);
+			String found = ELDERS_CACHE.get(cacheKey, System.currentTimeMillis());
+			if (found == null)
+			{
+				final String answer = search(name, query);
+				if (found(answer))
+				{
+					ELDERS_CACHE.put(cacheKey, answer, System.currentTimeMillis());
+					found = answer;
+				}
+			}
+			else if (AiDebugLog.on(name))
+			{
+				AiDebugLog.log(name, "LLM", "elders \"" + query + "\": from the 10-minute cache");
+			}
+			final AiLlm llm = AiBotManager.getInstance().llm();
+			if ((found != null) && (llm != null))
+			{
+				final String system = AiLlm.persona(bot, owner.getName()) + ELDERS_RULE;
+				final String user = "Вопрос хозяина " + owner.getName() + " к старейшинам: " + query + "\nЧто принесли старейшины (результаты поиска):\n" + found;
+				handedOver = llm.requestPlayerJson(name, "ELDERS", system, user, ELDERS_SCHEMA, 0.4, 200, json ->
+				{
+					try
+					{
+						final String say = json == null ? "" : AiData.getString(json, "say", "").trim();
+						if (say.isEmpty())
+						{
+							AiSocial.whisper(me, owner, ELDERS_SHRUG);
+						}
+						else
+						{
+							AiSocial.whisperModel(me, owner, say.length() > 300 ? say.substring(0, 300) : say);
+						}
+					}
+					finally
+					{
+						eldersDone(key);
+					}
+				});
+			}
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiWeb: elders answer for " + name + " failed", e);
+		}
+		if (!handedOver)
+		{
+			eldersDone(key);
+			AiSocial.whisper(me, owner, ELDERS_SHRUG);
+		}
+	}
+
+	private static void eldersDone(String key)
+	{
+		synchronized (ELDERS_ASKED)
+		{
+			ELDERS_ASKED.remove(key);
+		}
+	}
+
+	/** A search answer with results (the reasons of {@link #search} - off, nothing, unavailable, interrupted - do not start with "- "). */
+	static boolean found(String answer)
+	{
+		return (answer != null) && answer.startsWith("- ");
+	}
+
+	/** The next waiting line index, never {@code last} again (-1 = none before). */
+	static int nextWait(int last, Random rnd)
+	{
+		if ((last < 0) || (last >= ELDERS_WAIT.size()))
+		{
+			return rnd.nextInt(ELDERS_WAIT.size());
+		}
+		final int r = rnd.nextInt(ELDERS_WAIT.size() - 1);
+		return r >= last ? r + 1 : r;
+	}
+
+	/** The cache key of a question: lower case, ё = е, words only. */
+	static String eldersKey(String query)
+	{
+		return query == null ? "" : query.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+	}
+
+	/** A word without the punctuation around it, lower case, ё = е. */
+	private static String bareWord(String token)
+	{
+		return token.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
+	}
+
+	/** A token without the punctuation around it (its case kept). */
+	private static String cleanWord(String token)
+	{
+		return token.replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
+	}
+
+	/**
+	 * Is the line a question to the elders, and about what.
+	 * @return the question (what follows "про / о / об / насчёт / pro / o / ob / about" after the elders; without such a word - the line without
+	 *         the elders and the lead-in words), or {@code null} (not a question to the elders, or nothing to ask)
+	 */
+	static String eldersQuery(String text)
+	{
+		if ((text == null) || text.isBlank())
+		{
+			return null;
+		}
+		final List<String> tokens = Arrays.asList(text.trim().split("\\s+"));
+		final List<String> bare = new ArrayList<>();
+		int root = -1;
+		for (int i = 0; i < tokens.size(); i++)
+		{
+			final String b = bareWord(tokens.get(i));
+			bare.add(b);
+			if (root < 0)
+			{
+				for (String r : ELDERS_ROOTS)
+				{
+					if (b.contains(r))
+					{
+						root = i;
+						break;
+					}
+				}
+			}
+		}
+		if (root < 0)
+		{
+			return null;
+		}
+		final List<String> out = new ArrayList<>();
+		int marker = -1;
+		for (int i = root + 1; i < tokens.size(); i++)
+		{
+			if (ELDERS_MARKERS.contains(bare.get(i)))
+			{
+				marker = i;
+				break;
+			}
+		}
+		if (marker >= 0)
+		{
+			for (int i = marker + 1; i < tokens.size(); i++)
+			{
+				if (!bare.get(i).isEmpty())
+				{
+					out.add(cleanWord(tokens.get(i)));
+				}
+			}
+		}
+		else
+		{
+			int i = 0;
+			next: while (i < tokens.size())
+			{
+				for (List<String> intro : ELDERS_INTROS)
+				{
+					if (((i + intro.size()) <= tokens.size()) && bare.subList(i, i + intro.size()).equals(intro))
+					{
+						i += intro.size();
+						continue next;
+					}
+				}
+				if ((i != root) && !bare.get(i).isEmpty())
+				{
+					out.add(cleanWord(tokens.get(i)));
+				}
+				i++;
+			}
+		}
+		return out.isEmpty() ? null : String.join(" ", out);
+	}
+
+	/** The question without the names of the owner and the bots (they never go to the search engine); nothing left - {@code null}. */
+	static String stripNames(String query, Collection<String> names)
+	{
+		if (query == null)
+		{
+			return null;
+		}
+		final Set<String> drop = new HashSet<>();
+		for (String n : names)
+		{
+			if (n != null)
+			{
+				drop.add(bareWord(n));
+			}
+		}
+		final List<String> out = new ArrayList<>();
+		for (String token : query.split("\\s+"))
+		{
+			final String b = bareWord(token);
+			if (!b.isEmpty() && !drop.contains(b))
+			{
+				out.add(token);
+			}
+		}
+		return out.isEmpty() ? null : String.join(" ", out);
 	}
 
 	/** HTML fragment -> plain text. */

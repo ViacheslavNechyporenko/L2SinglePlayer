@@ -32,6 +32,18 @@
 #   numbers not read - refused.
 #   The temporary file with the root password is removed as soon as it is not needed: a failed login attempt at once, the good one
 #   before the REIMPORT question (made again from the typed password after the answer) and right after the SQL of step 5.
+# - 04.12 (owner's quiz): the temporary files go to setup\tmp (Get-L2TempDir of step 19), not the Windows TEMP - a TEMP in the short
+#   8.3 form stopped step 3 on a tester's PC. A server without utf8mb4 (MySQL older than 5.5.3, TooOld by step 19; by hand - the same
+#   version check) stops the step in step 2, before the root password is asked; a client that answers "Character set 'utf8mb4' is not
+#   a compiled character set" stops it at once in step 3 - no more attempts, the password is not the cause. Review (owner's quiz
+#   04.12): every server found too old - no number question, the advice at once; a too old one picked by number - the stop names the
+#   usable one (run again, Enter); files older than 1 hour in setup\tmp (a window closed in the middle) are removed in step 3; every
+#   cmdlet on a temporary file takes -LiteralPath (a project path may have [ ]).
+# - 05.12 (owner's quiz): the temporary files of a run go to a folder of its own, setup\tmp\02_<PID>_<start> (a run waiting for the
+#   REIMPORT answer longer than an hour lost its l2tables.sql to the clearing of another run); step 3 removes the folders of runs that ended (and the files older
+#   than 1 hour right in setup\tmp), the finally removes this run's folder. A client of the picked server that answers without
+#   utf8mb4 - when another usable server is in the list, the stop names its number (Enter would take the same server again); with
+#   -MariaDbDir the list is read at the stop and the other one is named with 02_database.bat -MariaDbDir "<folder>".
 param([string]$MariaDbDir = '', [switch]$Reimport)
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
@@ -43,6 +55,9 @@ $DbName  = 'l2jmobiusinterlude'
 $DbUser  = 'l2bot'
 $Mysql   = $null   # the client (mariadb.exe / mysql.exe) of the chosen server - step 2
 $DbPort  = 3306    # the port of the chosen server - step 2, checked against the server itself in step 3
+$dbList  = @()     # step 2: the servers of the list (empty when the folder is given by hand)
+$dbPick  = $null   # step 2: the picked one of them
+$TmpDir  = $null   # step 3: the folder of this run in setup\tmp - removed by the finally
 $SchemaMark = Join-Path $Server 'setup_state\db_schema_incomplete.txt'   # 03.12: written when the import starts, removed after a complete one - step 7
 . (Join-Path $PSScriptRoot '19_find_mariadb.ps1')
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -51,7 +66,7 @@ Set-Content -Path $LogFile -Value "02_database $(Get-Date)" -Encoding UTF8
 function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
 function New-Cnf($user, $pass) {
   $esc = $pass.Replace('\','\\').Replace('"','\"')
-  $f = Join-Path $env:TEMP ("l2cnf_" + [guid]::NewGuid().ToString('N') + '.cnf')
+  $f = Join-Path $TmpDir ("l2cnf_" + [guid]::NewGuid().ToString('N') + '.cnf')
   [IO.File]::WriteAllText($f, "[client]`r`nuser=$user`r`npassword=`"$esc`"`r`n", $Utf8NoBom)
   return $f
 }
@@ -205,18 +220,23 @@ try {
   if ($MariaDbDir) {
     $Mysql = @('mariadb.exe', 'mysql.exe') | ForEach-Object { Join-Path (Join-Path $MariaDbDir 'bin') $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $Mysql) { throw "No bin\mariadb.exe or bin\mysql.exe in $MariaDbDir" }
+    # 04.12: the version check of step 19 for a folder given by hand - a server without utf8mb4 stops here, before the password.
+    $handVersion = Get-L2DbInstallVersion (Get-Item -LiteralPath $Mysql).VersionInfo.ProductVersion $Mysql $MariaDbDir
+    if (Test-L2DbTooOld $handVersion) { throw (Get-L2TooOldText "The server in $MariaDbDir (version $handVersion)") }
     $DbPort = Get-L2DbPort (Join-Path $MariaDbDir 'data\my.ini')
-    Log "Given by hand: $MariaDbDir (port $DbPort by its my.ini)"
+    Log "Given by hand: $MariaDbDir (version $(if ($handVersion) { $handVersion } else { 'unknown' }), port $DbPort by its my.ini)"
   } else {
     $dbList = @(Get-L2MariaDb | Where-Object { $_.Client })
     if ($dbList.Count -eq 0) { throw "No MariaDB found on this PC. Install MariaDB 12 (mariadb.org, MSI x64, keep 'Install as service' and remember the root password), or give the folder: 02_database.bat -MariaDbDir `"C:\path\to\MariaDB`"" }
     $n = 0
     foreach ($db in $dbList) {
       $n++
-      Log ("  [$n] $($db.Product) $($db.Version) - $($db.Dir); service " + $(if ($db.Service) { "$($db.Service) ($($db.State))" } else { '-' }) + "; port $($db.Port) (" + $(if ($db.Answers) { 'answers' } else { 'does not answer' }) + ')' + $(if ($db.Recommended) { '   <- recommended' } else { '' }))
+      Log ("  [$n] $($db.Product) $($db.Version) - $($db.Dir); service " + $(if ($db.Service) { "$($db.Service) ($($db.State))" } else { '-' }) + "; port $($db.Port) (" + $(if ($db.Answers) { 'answers' } else { 'does not answer' }) + ')' + $(if ($db.Recommended) { '   <- recommended' } elseif ($db.TooOld) { '   <- too old, no utf8mb4: cannot be used' } else { '' }))
     }
-    $dbPick = $dbList | Where-Object { $_.Recommended } | Select-Object -First 1
-    if (-not $dbPick) { $dbPick = $dbList[0] }
+    # 04.12 (owner's quiz): every server found is too old (no utf8mb4) - no number question, the advice at once.
+    $goodDb = Get-L2DbUsable $dbList
+    if (-not $goodDb) { throw (Get-L2TooOldText ("Every database server found (" + (($dbList | ForEach-Object { "$($_.Product) $($_.Version)" }) -join ', ') + ")") $null) }
+    $dbPick = $goodDb
     if ($dbList.Count -gt 1) {
       $answer = Read-Host "Several database servers found. Number of the one to use (Enter = the recommended one)"
       if ("$answer" -match '^\s*(\d+)\s*$') {
@@ -224,6 +244,8 @@ try {
         if (($pickNo -ge 1) -and ($pickNo -le $dbList.Count)) { $dbPick = $dbList[$pickNo - 1] }
       }
     }
+    # 04.12 (owner's quiz): a server without utf8mb4 - the only one or picked by number - stops here, before the root password.
+    if ($dbPick.TooOld) { throw (Get-L2TooOldText "The picked $($dbPick.Product) $($dbPick.Version) ($($dbPick.Dir))" $goodDb) }
     if (-not $dbPick.Answers) { throw "$($dbPick.Product) $($dbPick.Version): port $($dbPick.Port) does not answer - start its service ($($dbPick.Service)) and run again." }
     $Mysql = $dbPick.Client
     $DbPort = $dbPick.Port
@@ -235,6 +257,12 @@ try {
   # 03.12 (review, CLAUDE.md 4a.2): the file with the root password lives on disk no longer than needed - a failed attempt removes
   # its file before the next question; the file of the good attempt is removed before the REIMPORT question (made again from
   # $rootSec after 'go') and right after the SQL of step 5, its last use. Steps 6 and 7 run without it.
+  # 04.12: the temporary files of the step (the password files too) in setup\tmp - removed by the finally below as before.
+  # 05.12 (owner's quiz): in a folder of this run; what runs that ended left there goes first (never a run that may go on).
+  $TmpDir = Get-L2TempDir '02' $PSScriptRoot
+  $leftOver = Clear-L2TempDir $TmpDir 60
+  Log "Temporary folder ${TmpDir}: removed $($leftOver.Folders) folder(s) of runs that ended and $($leftOver.Files) file(s) older than 60 min."
+  foreach ($stuckPath in $leftOver.Failed) { Log "WARNING: $stuckPath (left by a run that ended) could not be removed - delete it by hand." }
   $rootCnf = $null
   $rootSec = $null
   for ($i = 1; $i -le 3 -and -not $rootCnf; $i++) {
@@ -242,14 +270,24 @@ try {
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
     $cnf = New-Cnf 'root' $plain; $tmpFiles += $cnf
     $plain = $null
-    $probe = Join-Path $env:TEMP 'l2probe.sql'; 'SELECT VERSION();' | Set-Content $probe -Encoding ASCII; $tmpFiles += $probe
+    $probe = Join-Path $TmpDir 'l2probe.sql'; 'SELECT VERSION();' | Set-Content -LiteralPath $probe -Encoding ASCII; $tmpFiles += $probe
     $out = Invoke-Sql $cnf $probe
     if ($rc -eq 0) { $rootCnf = $cnf; $rootSec = $sec; Log "Root login OK. Server version: $($out | Select-Object -Last 1)" }
+    # 04.12 (owner's quiz): a client without utf8mb4 - no next attempt, the password is not the cause; its file goes first.
+    # 05.12 (owner's quiz): another usable server of the list is named by its number - Enter would pick the same one again; a folder
+    # given by hand - the list is read now and the other one is named with 02_database.bat -MariaDbDir (as step 05 does).
+    elseif (Test-L2NoUtf8mb4 $out) {
+      Remove-Item -LiteralPath $cnf -Force -ErrorAction Stop
+      $otherHow = ''
+      if ($MariaDbDir) { $dbList = @(Get-L2MariaDb | Where-Object { $_.Client }); $dbPick = [pscustomobject]@{ Dir = $MariaDbDir }; $otherHow = '02_database.bat' }
+      $otherDb = Get-L2DbAlternative $dbList $dbPick
+      throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db $otherDb.Number $otherHow)
+    }
     else { Remove-Item -LiteralPath $cnf -Force -ErrorAction Stop; Log "Root login failed: $($out -join ' ')" }
   }
   if (-not $rootCnf) { throw "Could not log in as root after 3 attempts." }
   # 30.11: the port by the server's own word (my.ini may be silent about it) - it goes into the URL of Database.ini in step 6.
-  $portSql = Join-Path $env:TEMP 'l2port.sql'; 'SELECT @@port;' | Set-Content $portSql -Encoding ASCII; $tmpFiles += $portSql
+  $portSql = Join-Path $TmpDir 'l2port.sql'; 'SELECT @@port;' | Set-Content -LiteralPath $portSql -Encoding ASCII; $tmpFiles += $portSql
   $seenPort = Invoke-Sql $rootCnf $portSql | Select-Object -Last 1
   if ("$seenPort" -match '^\s*(\d+)\s*$') {
     if ([int]$Matches[1] -ne $DbPort) { Log "The server says its port is $($Matches[1]) (expected $DbPort) - using $($Matches[1])." }
@@ -261,7 +299,7 @@ try {
   # 03.12 (K3): empty / installed / unknown - unknown stops here, before the password or a single schema command.
   Log "`n== 4. State of database '$DbName' =="
   $sqlRoot = Join-Path $Server 'db_installer\sql'
-  $tables = Join-Path $env:TEMP 'l2tables.sql'; "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName';" | Set-Content $tables -Encoding ASCII; $tmpFiles += $tables
+  $tables = Join-Path $TmpDir 'l2tables.sql'; "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName';" | Set-Content -LiteralPath $tables -Encoding ASCII; $tmpFiles += $tables
   $stateOut = Invoke-Sql $rootCnf $tables
   $dbState = Get-L2TableState $stateOut $rc
   if ($dbState.State -eq 'unknown') { throw "Could not read the number of tables of $DbName ($($dbState.Error)) - nothing was changed. Run this step again; if it repeats, check the database server." }
@@ -284,8 +322,8 @@ try {
     $dbCounts = @{}
     $countErrors = @()
     foreach ($countKey in @($countSql.Keys)) {
-      $countFile = Join-Path $env:TEMP ("l2count_" + [guid]::NewGuid().ToString('N') + '.sql'); $tmpFiles += $countFile
-      $countSql[$countKey] | Set-Content $countFile -Encoding ASCII
+      $countFile = Join-Path $TmpDir ("l2count_" + [guid]::NewGuid().ToString('N') + '.sql'); $tmpFiles += $countFile
+      $countSql[$countKey] | Set-Content -LiteralPath $countFile -Encoding ASCII
       $countOut = Invoke-Sql $rootCnf $countFile
       $countRead = Read-L2Count $countOut $rc
       $dbCounts[$countKey] = $countRead.Count
@@ -330,7 +368,7 @@ try {
   $bytes = New-Object byte[] 24
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $botPass = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
-  $setup = Join-Path $env:TEMP ("l2setup_" + [guid]::NewGuid().ToString('N') + '.sql'); $tmpFiles += $setup
+  $setup = Join-Path $TmpDir ("l2setup_" + [guid]::NewGuid().ToString('N') + '.sql'); $tmpFiles += $setup
   @"
 CREATE DATABASE IF NOT EXISTS $DbName CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '$DbUser'@'localhost' IDENTIFIED BY '$botPass';
@@ -340,10 +378,10 @@ ALTER USER '$DbUser'@'127.0.0.1' IDENTIFIED BY '$botPass';
 GRANT ALL PRIVILEGES ON $DbName.* TO '$DbUser'@'localhost';
 GRANT ALL PRIVILEGES ON $DbName.* TO '$DbUser'@'127.0.0.1';
 FLUSH PRIVILEGES;
-"@ | Set-Content $setup -Encoding ASCII
+"@ | Set-Content -LiteralPath $setup -Encoding ASCII
   $out = Invoke-Sql $rootCnf $setup
   $setupRc = $rc
-  Remove-Item $setup -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
   # 03.12 (review, 4a.2): the last use of the root password - its file goes now, on success and on failure alike.
   Remove-Item -LiteralPath $rootCnf -Force -ErrorAction Stop
   if ($setupRc -ne 0) { throw "Creating DB/user failed: $($out -join ' ')" }
@@ -440,5 +478,9 @@ pause
   Log "`nSETUP 02 FAILED: $($_.Exception.Message)"
   exit 1
 } finally {
-  foreach ($f in $tmpFiles) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+  foreach ($f in $tmpFiles) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  # 05.12 (owner's quiz): the folder of this run goes after its files; one that cannot go is named (the next run of 02 / 02a / 05 removes it).
+  if ($TmpDir -and [IO.Directory]::Exists($TmpDir)) {
+    try { [IO.Directory]::Delete($TmpDir, $true) } catch { Log "WARNING: the temporary folder $TmpDir could not be removed - the next run of step 02, 02a or 05 removes it, or delete it by hand." }
+  }
 }

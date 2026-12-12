@@ -21,6 +21,18 @@
 #            else, no ( ) and no %~dp0 in an echo inside a block);
 #   run    - copies of step 06 (no geodata_src, only .l2d, only L2OFF, one .l2j) and step 12 (a stand-in kb\tools\l2db_import.py that
 #            exits 1 / 0; skipped without Python 3) in temporary project folders: the exit code and the last end line of the log.
+# 04.12 (owner's quiz: a short 8.3 TEMP, MySQL 5.1 without utf8mb4): step 19 - Get-L2DbVersionText on real --version lines and a folder
+#   name, Test-L2DbTooOld (5.5.3), Select-L2DbRecommended on made-up lists, Get-L2TempDir on temporary folders (and dot-sourced); steps
+#   02 / 02a / 05 without the Windows TEMP; step 02 - Test-L2NoUtf8mb4 on the tester's line, the TooOld stop before the root password
+#   and the utf8mb4 stop in the login loop (parsed); each with its spoil.
+# 05.12 (owner's quiz, the second review): a folder of its own for each run (Get-L2TempDir <step>, Get-L2ProcessStamp on this and on an
+#   ended process, Test-L2RunAlive on made-up stamps, Clear-L2TempDir on temporary folders: ended runs removed whole, live / unreadable /
+#   own / other kinds / links kept, old top files removed), the finally of 02 / 02a / 05 removes the folder of the run; a client hung on
+#   --version killed alone (a fake exe client built here with Add-Type); the stop texts naming another usable server (Get-L2DbAlternative,
+#   Get-L2TooOldText with a number / a .bat, Get-L2NoServiceText of 02a) and their wiring (parsed); each with its spoil.
+#   Third review: a run is alive only while powershell runs under its PID (Get-L2ProcessName - PID 4 is System, elevated or not),
+#   Get-L2StampOf on stand-in process objects, relative -MariaDbDir (full paths), 02 with -MariaDbDir reads the list at the utf8mb4
+#   stop, no case twins in 19 / 02a / 05. Run it in powershell.exe (the name of this process is checked as powershell).
 # The functions are taken from the scripts as they are (parsed, the body turned into a script block) - the steps are not started,
 # the real hosts file and the Mobius tree are not touched. Run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\SetupFilesTest.ps1
 $ErrorActionPreference = 'Stop'
@@ -521,6 +533,106 @@ function Test-NoCaseTwins($ast02) {
   }
   return (@($spellings.Values | Where-Object { @($_).Count -gt 1 }).Count -eq 0)
 }
+# 04.12 (owner's quiz): a server without utf8mb4 stops step 02 in step 2 - if ($dbPick.TooOld) { throw } after the number is picked and
+# if (Test-L2DbTooOld $handVersion) { throw } for a folder given by hand, both with Get-L2TooOldText, before the first Read-Host of the
+# root password (-AsSecureString) and the first New-Cnf.
+function Test-Db02TooOldFirst($ast02) {
+  if (-not $ast02) { return $false }
+  $askPass = Find-FirstNode $ast02 { param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -eq 'Read-Host') -and $node.Extent.Text.Contains('-AsSecureString') }
+  $firstCnf = @(Find-CommandNodes $ast02 'New-Cnf' | Sort-Object { $_.Extent.StartOffset }) | Select-Object -First 1
+  $picked = Find-FirstNode $ast02 { param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Extent.Text -eq '$dbPick = $dbList[$pickNo - 1]') }
+  if (-not ($askPass -and $firstCnf -and $picked)) { return $false }
+  $limit = [math]::Min($askPass.Extent.StartOffset, $firstCnf.Extent.StartOffset)
+  foreach ($condText in '$dbPick.TooOld', 'Test-L2DbTooOld $handVersion') {
+    $stopIf = Find-FirstNode $ast02 { param($node) Test-IfThrow $node $condText }
+    if ((-not $stopIf) -or ($stopIf.Extent.EndOffset -gt $limit) -or (-not $stopIf.Extent.Text.Contains('Get-L2TooOldText'))) { return $false }
+  }
+  $pickStop = Find-FirstNode $ast02 { param($node) Test-IfThrow $node '$dbPick.TooOld' }
+  return ($pickStop.Extent.StartOffset -gt $picked.Extent.EndOffset)
+}
+# 04.12: in the login loop a clause "elseif (Test-L2NoUtf8mb4 $out)" of if ($rc -eq 0) removes the file of the attempt, then throws with
+# Get-L2TooOldText - no next attempt, no "Root login failed" line.
+function Test-Db02Utf8Stop($ast02) {
+  if (-not $ast02) { return $false }
+  $loginLoop = Find-FirstNode $ast02 { param($node) ($node -is [System.Management.Automation.Language.ForStatementAst]) -and $node.Body.Extent.Text.Contains("New-Cnf 'root'") }
+  if (-not $loginLoop) { return $false }
+  $probeIf = $loginLoop.Body.Find({ param($node) ($node -is [System.Management.Automation.Language.IfStatementAst]) -and ($node.Clauses[0].Item1.Extent.Text -eq '$rc -eq 0') }, $true)
+  if (-not $probeIf) { return $false }
+  $utfClause = @($probeIf.Clauses | Where-Object { $_.Item1.Extent.Text -eq 'Test-L2NoUtf8mb4 $out' }) | Select-Object -First 1
+  if (-not $utfClause) { return $false }
+  $utfBody = $utfClause.Item2
+  $stopNode = $utfBody.Find({ param($inner) $inner -is [System.Management.Automation.Language.ThrowStatementAst] }, $true)
+  $goneNode = $utfBody.Find({ param($inner) ($inner -is [System.Management.Automation.Language.CommandAst]) -and ($inner.GetCommandName() -eq 'Remove-Item') -and $inner.Extent.Text.Contains('-LiteralPath $cnf') }, $true)
+  if (-not ($stopNode -and $goneNode)) { return $false }
+  return (($goneNode.Extent.StartOffset -lt $stopNode.Extent.StartOffset) -and (-not $utfBody.Extent.Text.Contains('Root login failed')) -and $stopNode.Extent.Text.Contains('Get-L2TooOldText'))
+}
+# Review 04.12 (owner's quiz 3a): steps 02 / 02a - $goodDb = Get-L2DbUsable $dbList, then if (-not $goodDb) { throw (Get-L2TooOldText ...
+# $null) }, both before the first Read-Host of the number ("Several database servers").
+function Test-NoUsableFirst($stepTree) {
+  if (-not $stepTree) { return $false }
+  $usableSet = Find-FirstNode $stepTree { param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Extent.Text -eq '$goodDb = Get-L2DbUsable $dbList') }
+  $noneIf = Find-FirstNode $stepTree { param($node) Test-IfThrow $node '-not $goodDb' }
+  $askNumber = Find-FirstNode $stepTree { param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -eq 'Read-Host') -and $node.Extent.Text.Contains('Several database servers') }
+  if (-not ($usableSet -and $noneIf -and $askNumber)) { return $false }
+  if (-not ($noneIf.Extent.Text.Contains('Get-L2TooOldText') -and $noneIf.Extent.Text.Contains('$null)'))) { return $false }
+  return (($usableSet.Extent.EndOffset -lt $noneIf.Extent.StartOffset) -and ($noneIf.Extent.EndOffset -lt $askNumber.Extent.StartOffset))
+}
+# Review 04.12 (owner's quiz 2): step 02a - if ($dbPick.TooOld) { throw (Get-L2TooOldText ... $goodDb) } after the number is picked, before
+# the Read-Host of the new password and before Stop-Service.
+function Test-Db02aTooOldFirst($stepTree) {
+  if (-not $stepTree) { return $false }
+  $picked = Find-FirstNode $stepTree { param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Extent.Text -eq '$dbPick = $dbList[$pickNo - 1]') }
+  $askPass = Find-FirstNode $stepTree { param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -eq 'Read-Host') -and $node.Extent.Text.Contains('-AsSecureString') }
+  $stopSvc = @(Find-CommandNodes $stepTree 'Stop-Service' | Sort-Object { $_.Extent.StartOffset }) | Select-Object -First 1
+  $stopIf = Find-FirstNode $stepTree { param($node) Test-IfThrow $node '$dbPick.TooOld' }
+  if (-not ($picked -and $askPass -and $stopSvc -and $stopIf)) { return $false }
+  if (-not ($stopIf.Extent.Text.Contains('Get-L2TooOldText') -and $stopIf.Extent.Text.Contains('$goodDb)'))) { return $false }
+  return (($stopIf.Extent.StartOffset -gt $picked.Extent.EndOffset) -and ($stopIf.Extent.EndOffset -lt [math]::Min($askPass.Extent.StartOffset, $stopSvc.Extent.StartOffset)))
+}
+# Review 04.12 (finding 4): every cmdlet on a temporary file takes -LiteralPath. Temporary files: variables assigned from an expression
+# with $TmpDir or from New-Cnf, and the loop variable of foreach over $tmpFiles / $tmp. Returns the number of such cmdlets checked;
+# -1 when one has no -LiteralPath (0 - none found, a failed check too).
+function Get-TempLiteralCount($stepTree) {
+  if (-not $stepTree) { return -1 }
+  $tempNames = @{}
+  foreach ($assign in @($stepTree.FindAll({ param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Left -is [System.Management.Automation.Language.VariableExpressionAst]) -and ($node.Right.Extent.Text.Contains('$TmpDir') -or $node.Right.Extent.Text.Contains('New-Cnf ')) }, $true))) { $tempNames[$assign.Left.VariablePath.UserPath] = $true }
+  foreach ($loop in @($stepTree.FindAll({ param($node) ($node -is [System.Management.Automation.Language.ForEachStatementAst]) -and ($node.Condition.Extent.Text -in '$tmpFiles', '$tmp') }, $true))) { $tempNames[$loop.Variable.VariablePath.UserPath] = $true }
+  $cmdNames = @('Set-Content', 'Add-Content', 'Remove-Item', 'Test-Path', 'Get-Content', 'Out-File', 'Copy-Item', 'Move-Item', 'Clear-Content')
+  $seenCount = 0
+  foreach ($cmd in @($stepTree.FindAll({ param($node) ($node -is [System.Management.Automation.Language.CommandAst]) -and ($node.GetCommandName() -in $cmdNames) }, $true))) {
+    $onTemp = @($cmd.CommandElements | Select-Object -Skip 1 | Where-Object { ($_ -is [System.Management.Automation.Language.VariableExpressionAst]) -and $tempNames.ContainsKey($_.VariablePath.UserPath) })
+    if ($onTemp.Count -eq 0) { continue }
+    $seenCount++
+    if (-not @($cmd.CommandElements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst]) -and ($_.ParameterName -eq 'LiteralPath') })) { return -1 }
+  }
+  return $seenCount
+}
+# The processes of the fake clients (exe files of the given folder, built by this harness) still alive.
+function Get-FakeClientProcs($binDir) {
+  $binPrefix = $binDir.TrimEnd('\') + '\'
+  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($binPrefix, [StringComparison]::OrdinalIgnoreCase) })
+}
+# The PID a fake client wrote at its start (<exe>.pid), 0 when there is none yet (waits up to 3 s for it).
+function Get-FakeClientPid($exePath) {
+  $pidFile = "$exePath.pid"
+  for ($waitPid = 0; ($waitPid -lt 30) -and (-not (Test-Path -LiteralPath $pidFile)); $waitPid++) { Start-Sleep -Milliseconds 100 }
+  if (-not (Test-Path -LiteralPath $pidFile)) { return 0 }
+  return [int]([IO.File]::ReadAllText($pidFile).Trim())
+}
+# A process of this number that runs the given exe (a reused number of another program does not count).
+function Test-FakeClientAlive($exePath, $processNo) {
+  if ($processNo -le 0) { return $false }
+  $seen = Get-Process -Id $processNo -ErrorAction SilentlyContinue
+  return [bool]($seen -and $seen.Path -and ($seen.Path -ieq $exePath))
+}
+# The body of a function of a script text as a script block; $null when the text does not parse or has no such function.
+function Get-TextBody($scriptText, $functionName) {
+  $textTree = Get-TextTree $scriptText
+  if (-not $textTree) { return $null }
+  $fn = $textTree.Find({ param($node) ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and ($node.Name -eq $functionName) }, $true)
+  if (-not $fn) { return $null }
+  return $fn.Body.GetScriptBlock()
+}
 # A copy of a text with the first $old replaced by $new; $null when $old is not there (the spoil did not apply).
 function Edit-Spoil($source, $old, $new) {
   $at = $source.IndexOf($old)
@@ -634,6 +746,542 @@ try {
   $got = & $dbUrl "Login = test`r`nURL=jdbc:mysql://127.0.0.1:3310/l2test`nPassword = x`n"
   Check 'no spaces, LF line ends: 127.0.0.1, 3310, l2test' (($got.Port -eq 3310) -and ($got.Server -eq '127.0.0.1') -and ($got.Database -eq 'l2test'))
   Check 'only a comment with an address, no URL line: $null' ($null -eq (& $dbUrl "# jdbc:mariadb://localhost/l2jmobiusinterlude`r`n"))
+
+  "== Step 19 (04.12): version without ProductVersion, TooOld, the recommended one, setup\tmp (functions parsed, made-up lists)"
+  $file19 = Join-Path $Root 'setup\19_find_mariadb.ps1'
+  $text19 = [IO.File]::ReadAllText($file19) -replace '\r?\n', "`r`n"
+  $verText = Get-Body $file19 'Get-L2DbVersionText'
+  $tooOld = Get-Body $file19 'Test-L2DbTooOld'
+  $pickBest = Get-Body $file19 'Select-L2DbRecommended'
+  $tempDirFn = Get-Body $file19 'Get-L2TempDir'
+  $asciiOnly = { param($fileBytes) -not ($fileBytes | Where-Object { $_ -gt 127 } | Select-Object -First 1) }
+  $bytes19 = [IO.File]::ReadAllBytes($file19)
+  Check 'step 19: ASCII only' (& $asciiOnly $bytes19)
+  Check 'ASCII caught: one Cyrillic letter (UTF-8) at the end' (-not (& $asciiOnly ([byte[]]($bytes19 + [byte[]](0xD0, 0x90)))))
+  # The lines of "--version" of real clients and an install folder (the tester's PC, 04.12: MySQL 5.1 with an empty ProductVersion).
+  $verCases = @(
+    @('mysql  Ver 14.14 Distrib 5.1.73, for Win32 (ia32)', '5.1.73'),
+    @('mysql  Ver 15.1 Distrib 10.6.16-MariaDB, for Win64 (AMD64)', '10.6.16'),
+    @('mariadb from 12.0.2-MariaDB, client 15.2 for Win64 (AMD64)', '12.0.2'),
+    @('mysql  Ver 8.0.36 for Win64 on x86_64 (MySQL Community Server - GPL)', '8.0.36'),
+    @('C:\Program Files\MySQL\MySQL Server 5.1', '5.1'),
+    @('C:\Program Files\MariaDB 12.0', '12.0'),
+    @('', ''),
+    @('mysql.exe: unknown option', ''))
+  foreach ($verCase in $verCases) {
+    $gotVer = "$(& $verText $verCase[0])"
+    Check "version of '$($verCase[0])': '$($verCase[1])' (got '$gotVer')" ($gotVer -eq $verCase[1])
+  }
+  foreach ($oldCase in @(@('5.1', $true), @('5.1.73', $true), @('5.5.2', $true), @('5.0', $true), @('5.5.3', $false), @('5.5', $false), @('10.6.16', $false), @('12.0.2', $false), @('8.0.36', $false), @('', $false), @('unknown', $false))) {
+    $gotOld = & $tooOld $oldCase[0]
+    Check "TooOld '$($oldCase[0])': $($oldCase[1]) (got $gotOld)" (($gotOld -is [bool]) -and ($gotOld -eq $oldCase[1]))
+  }
+  $fakeDb = { param($product, $version, $portNo, $answers) [pscustomobject]@{ Product = $product; Version = $version; Dir = "C:\x\$product $version"; Client = "C:\x\$product $version\bin\mysql.exe"; Port = $portNo; Answers = $answers; Tested = (($product -eq 'MariaDB') -and ($version -match '^12\.')); TooOld = [bool](& $tooOld $version); Recommended = $false } }
+  $onlyOld = @(& $fakeDb 'MySQL' '5.1' 3306 $true)
+  $oldAndNew = @((& $fakeDb 'MySQL' '5.1' 3306 $true), (& $fakeDb 'MariaDB' '13.1.2' 3307 $true))
+  $oldAndSilent = @((& $fakeDb 'MySQL' '5.1' 3306 $true), (& $fakeDb 'MariaDB' '12.0.2' 3307 $false))
+  Check 'recommended of [MySQL 5.1 on 3306, answers]: none' ($null -eq (& $pickBest $onlyOld))
+  $gotBest = & $pickBest $oldAndNew
+  Check 'recommended of [MySQL 5.1 3306 + MariaDB 13.1.2 3307, both answer]: MariaDB 13.1.2' ($gotBest -and ($gotBest.Product -eq 'MariaDB') -and ($gotBest.Version -eq '13.1.2'))
+  $gotBest = & $pickBest $oldAndSilent
+  Check 'recommended of [MySQL 5.1 answers + MariaDB 12.0.2 silent]: MariaDB (a silent one before a too old one)' ($gotBest -and ($gotBest.Product -eq 'MariaDB'))
+  $gotBest = & $pickBest @((& $fakeDb 'MariaDB' '10.6.16' 3306 $true), (& $fakeDb 'MariaDB' '12.0.2' 3307 $true))
+  Check 'recommended of [MariaDB 10.6.16 + 12.0.2, both answer]: 12.0.2 (the tested one; the old order kept)' ($gotBest -and ($gotBest.Version -eq '12.0.2'))
+  $mariaWired = { param($t) [bool]$t -and $t.Contains('TooOld = (Test-L2DbTooOld $version)') -and $t.Contains('$best = Select-L2DbRecommended $list') -and ($t.IndexOf('elseif ($item.TooOld)') -gt $t.IndexOf("`$item.Note = if (-not `$item.Client)")) -and ($t.IndexOf('elseif ($item.TooOld)') -lt $t.IndexOf('elseif (-not $item.Service)')) }
+  Check 'Get-L2MariaDb: TooOld by Test-L2DbTooOld, the recommended one by Select-L2DbRecommended, a TooOld note before the others' (& $mariaWired $text19)
+  Check 'Get-L2MariaDb caught: TooOld always $false' (-not (& $mariaWired (Edit-Spoil $text19 'TooOld = (Test-L2DbTooOld $version)' 'TooOld = $false')))
+  Check 'Get-L2MariaDb caught: the TooOld note after "no service"' (-not (& $mariaWired ([regex]::new('(?m)^      elseif \(\$item\.TooOld\) [^\r\n]*\r\n').Replace($text19, '', 1) + "`r`n# elseif (`$item.TooOld)")))
+  $noFilter = Get-TextBody (Edit-Spoil $text19 ' -and (-not $_.TooOld)' '') 'Select-L2DbRecommended'
+  Check 'recommended caught: without the TooOld filter MySQL 5.1 is recommended on [MySQL 5.1]' ($noFilter -and ((& $noFilter $onlyOld).Version -eq '5.1'))
+  Check 'recommended caught: without the TooOld filter MySQL 5.1 (answers) wins over a silent MariaDB 12' ($noFilter -and ((& $noFilter $oldAndSilent).Version -eq '5.1'))
+  $oldPivot = Get-TextBody (Edit-Spoil $text19 '[version]::new(5, 5, 3)' '[version]::new(5, 1, 0)') 'Test-L2DbTooOld'
+  Check 'TooOld caught: the bound 5.1.0 instead of 5.5.3 - 5.1.73 is not old' ($oldPivot -and (-not (& $oldPivot '5.1.73')))
+  $verSpoiled = Get-TextBody (Edit-Spoil $text19 '"\bDistrib\s+$verNumber", ' '') 'Get-L2DbVersionText'
+  Check 'version caught: without Distrib the MySQL 5.1 line gives 14.14' ($verSpoiled -and ((& $verSpoiled 'mysql  Ver 14.14 Distrib 5.1.73, for Win32 (ia32)') -eq '14.14'))
+  # 05.12 (owner's quiz): the start time of a process (Get-L2ProcessStamp) - this one, as .NET tells it here; a spoiled format must differ.
+  $stampFn = Get-Body $file19 'Get-L2ProcessStamp'
+  Set-Item function:Get-L2ProcessStamp $stampFn
+  $stampOfFn = Get-Body $file19 'Get-L2StampOf'
+  Set-Item function:Get-L2StampOf $stampOfFn
+  $ownStamp = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToString('yyyyMMddHHmmssfff', [Globalization.CultureInfo]::InvariantCulture)
+  $gotStamp = & $stampFn $PID
+  Check "Get-L2ProcessStamp of this process: its UTC start time, 17 digits (got '$gotStamp')" (($gotStamp -eq $ownStamp) -and ($gotStamp -match '^\d{17}$'))
+  $shortStamp = Get-TextBody (Edit-Spoil $text19 "ToString('yyyyMMddHHmmssfff'," "ToString('yyyyMMddHHmmss',") 'Get-L2StampOf'
+  $shortGot = ''
+  if ($shortStamp) { Set-Item function:Get-L2StampOf $shortStamp; $shortGot = & $stampFn $PID; Set-Item function:Get-L2StampOf $stampOfFn }
+  Check "Get-L2ProcessStamp caught: the milliseconds dropped from the format (got '$shortGot')" ($shortStamp -and ($shortGot -ne $ownStamp))
+  # 05.12 (third review): Get-L2StampOf on stand-in process objects - get_StartTime() that throws (no access) - $null; a known time - its
+  # UTC string. The spoil of the "not readable" branch must say '' (gone) instead.
+  $noAccessProc = New-Object psobject
+  $noAccessProc | Add-Member -MemberType ScriptMethod -Name get_StartTime -Value { throw (New-Object ComponentModel.Win32Exception 5) }
+  $knownProc = New-Object psobject
+  $knownProc | Add-Member -MemberType ScriptMethod -Name get_StartTime -Value { [datetime]::new(2026, 12, 5, 10, 11, 12, 345, [DateTimeKind]::Utc) }
+  $stampOfOk = { param($fn) ($null -eq (& $fn $noAccessProc)) -and ((& $fn $knownProc) -eq '20261205101112345') }
+  Check 'Get-L2StampOf: a start time that cannot be read (Win32Exception) - $null; a known one - 20261205101112345' (& $stampOfOk $stampOfFn)
+  Check 'Get-L2StampOf caught: a start time that cannot be read taken as gone' (-not (& $stampOfOk (Get-TextBody (Edit-Spoil $text19 '} catch [InvalidOperationException] { return '''' } catch { return $null }' '} catch [InvalidOperationException] { return '''' } catch { return '''' }') 'Get-L2StampOf')))
+  # Get-L2TempDir: <setup>\tmp\<step>_<PID>_<start> made in the given setup folder; a dot-sourced copy without a folder takes the folder of the file.
+  $runName = "02_${PID}_$ownStamp"
+  $fakeSetup = Join-Path $Work 'tmp19\setup'
+  New-Item -ItemType Directory -Force -Path $fakeSetup | Out-Null
+  $makesTmp = { param($dirFn, $setupDir) $made = & $dirFn '02' $setupDir; ($made -eq (Join-Path $setupDir "tmp\$runName")) -and (Test-Path -LiteralPath $made -PathType Container) }
+  Check "Get-L2TempDir '02': returns <setup>\tmp\02_<PID>_<start> of this process and makes it" (& $makesTmp $tempDirFn $fakeSetup)
+  $noMake = Get-TextBody (Edit-Spoil $text19 '  [void][IO.Directory]::CreateDirectory($tempFolder)' '') 'Get-L2TempDir'
+  $fakeSetup2 = Join-Path $Work 'tmp19b\setup'
+  New-Item -ItemType Directory -Force -Path $fakeSetup2 | Out-Null
+  Check 'Get-L2TempDir caught: the folder not made' ($noMake -and (-not (& $makesTmp $noMake $fakeSetup2)))
+  $fakeSetup3 = Join-Path $Work 'tmp19c\setup'
+  New-Item -ItemType Directory -Force -Path $fakeSetup3 | Out-Null
+  $noStart = Get-TextBody (Edit-Spoil $text19 '"${StepLabel}_${PID}_$ownStart"' '"${StepLabel}_${PID}"') 'Get-L2TempDir'
+  Check 'Get-L2TempDir caught: the name without the start time (a reused PID would look alive)' ($noStart -and (-not (& $makesTmp $noStart $fakeSetup3)))
+  $labelsOk = { param($dirFn) $got05 = & $dirFn '05' $fakeSetup; $got02a = & $dirFn '02a' $fakeSetup; $badThrows = $false; try { $null = & $dirFn '..\x' $fakeSetup } catch { $badThrows = $true }; ($got05 -eq (Join-Path $fakeSetup "tmp\05_${PID}_$ownStamp")) -and ($got02a -eq (Join-Path $fakeSetup "tmp\02a_${PID}_$ownStamp")) -and $badThrows }
+  Check "Get-L2TempDir: '05' / '02a' - their own folders; a label with '..\' throws" (& $labelsOk $tempDirFn)
+  Check 'Get-L2TempDir caught: the label check removed' (-not (& $labelsOk (Get-TextBody (Edit-Spoil $text19 "if (`$StepLabel -notmatch '^[0-9A-Za-z]+$') { throw" "if (`$false) { throw") 'Get-L2TempDir')))
+  $gotTmp = Join-Path $fakeSetup "tmp\$runName"
+  $tmpProbe = Join-Path $gotTmp 'probe.txt'
+  $keepsFiles = { param($dirFn) [IO.File]::WriteAllText($tmpProbe, 'x', $ascii); ((& $dirFn '02' $fakeSetup) -eq $gotTmp) -and (Test-Path -LiteralPath $tmpProbe) }
+  Check 'Get-L2TempDir: a second call - the same folder, its files kept' (& $keepsFiles $tempDirFn)
+  $wipes = Get-TextBody (Edit-Spoil $text19 '  [void][IO.Directory]::CreateDirectory($tempFolder)' '  if ([IO.Directory]::Exists($tempFolder)) { [IO.Directory]::Delete($tempFolder, $true) }; [void][IO.Directory]::CreateDirectory($tempFolder)') 'Get-L2TempDir'
+  Check 'Get-L2TempDir caught: a second call that makes the folder anew (its files gone)' ($wipes -and (-not (& $keepsFiles $wipes)))
+  $dotSetup = Join-Path $Work 'dot19\setup'
+  New-Item -ItemType Directory -Force -Path $dotSetup | Out-Null
+  Copy-Item -LiteralPath $file19 -Destination $dotSetup -Force
+  $dotGot = & { param($copyFile) . $copyFile; Get-L2TempDir '02' } (Join-Path $dotSetup '19_find_mariadb.ps1')
+  Check "Get-L2TempDir dot-sourced, no folder: the folder of the file + tmp\$runName" (($dotGot -eq (Join-Path $dotSetup "tmp\$runName")) -and (Test-Path -LiteralPath $dotGot -PathType Container))
+  $dotSpoiled = Join-Path $Work 'dot19s\setup'
+  New-Item -ItemType Directory -Force -Path $dotSpoiled | Out-Null
+  [IO.File]::WriteAllText((Join-Path $dotSpoiled '19_find_mariadb.ps1'), (Edit-Spoil $text19 '} else { $PSScriptRoot }' '} else { (Join-Path $PSScriptRoot ''other'') }'), $ascii)
+  $dotBad = & { param($copyFile) . $copyFile; Get-L2TempDir '02' } (Join-Path $dotSpoiled '19_find_mariadb.ps1')
+  Check 'Get-L2TempDir dot-sourced caught: another folder than the one of the file' ($dotBad -and ($dotBad -ne (Join-Path $dotSpoiled "tmp\$runName")))
+  $dotNetOnly = { param($fnBody) [bool]$fnBody -and $fnBody.ToString().Contains('[IO.Directory]::CreateDirectory') -and (-not ($fnBody.ToString() -match '\$env:TEMP|GetTempPath|New-Item')) }
+  Check 'Get-L2TempDir: .NET only, no TEMP' (& $dotNetOnly (Get-Body $file19 'Get-L2TempDir'))
+  Check 'Get-L2TempDir .NET caught: New-Item instead of CreateDirectory' (-not (& $dotNetOnly (Get-TextBody (Edit-Spoil $text19 '[void][IO.Directory]::CreateDirectory($tempFolder)' 'New-Item -ItemType Directory -Force -Path $tempFolder | Out-Null') 'Get-L2TempDir')))
+
+  # Review 04.12 / 05.12 (owner's quiz): the client's --version. The fake clients are exe files built here with Add-Type (no package
+  # loaded): mysql.exe prints the line of MySQL 5.1; hang.exe (the same exe under another name) sleeps 30 s. Each writes <exe>.pid.
+  Set-Item function:Get-L2DbVersionText $verText
+  $versionLineFn = Get-Body $file19 'Get-L2DbClientVersionLine'
+  Set-Item function:Get-L2DbClientVersionLine $versionLineFn
+  $fakeBin = Join-Path $Work 'fakeclient\bin'
+  New-Item -ItemType Directory -Force -Path $fakeBin | Out-Null
+  $fakeSource = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+public static class L2FakeDbClient {
+  public static int Main(string[] args) {
+    string self = Process.GetCurrentProcess().MainModule.FileName;
+    File.WriteAllText(self + ".pid", Process.GetCurrentProcess().Id.ToString());
+    if (Path.GetFileNameWithoutExtension(self).StartsWith("hang", StringComparison.OrdinalIgnoreCase)) { System.Threading.Thread.Sleep(30000); return 0; }
+    Console.WriteLine("mysql  Ver 14.14 Distrib 5.1.73, for Win32 (ia32)");
+    return 0;
+  }
+}
+'@
+  $fake51 = Join-Path $fakeBin 'mysql.exe'
+  Add-Type -TypeDefinition $fakeSource -OutputAssembly $fake51 -OutputType ConsoleApplication
+  $fakeHang = Join-Path $fakeBin 'hang.exe'
+  Copy-Item -LiteralPath $fake51 -Destination $fakeHang -Force
+  $gotLine = Get-L2DbClientVersionLine $fake51 5000
+  Check "--version of a fake MySQL 5.1 client (exe): its line (got '$gotLine')" ($gotLine -eq 'mysql  Ver 14.14 Distrib 5.1.73, for Win32 (ia32)')
+  $outLost = Get-TextBody (Edit-Spoil $text19 'return ("$($verOutTask.Result) $($verErrTask.Result)").Trim()' 'return ("$($verErrTask.Result)").Trim()') 'Get-L2DbClientVersionLine'
+  Check '--version caught: the standard output not read' ($outLost -and ((& $outLost $fake51 5000) -eq ''))
+  $missingClient = Join-Path $fakeBin 'none.exe'
+  Check '--version of a missing client: empty' ((Get-L2DbClientVersionLine $missingClient 1000) -eq '')
+  # Spoil: no check for a missing file and the error of the start returned - the missing client gives the error text, not ''.
+  $missingSpoiled = Get-TextBody (Edit-Spoil (Edit-Spoil $text19 "if (-not `$ClientExe -or -not (Test-Path -LiteralPath `$ClientExe)) { return '' }" "if (-not `$ClientExe) { return '' }") "} catch { return '' } finally { if (`$verProc)" "} catch { return `"`$(`$_.Exception.Message)`" } finally { if (`$verProc)") 'Get-L2DbClientVersionLine'
+  Check '--version of a missing client caught: no file check, the start error returned' ($missingSpoiled -and ((& $missingSpoiled $missingClient 1000) -ne ''))
+  $hangWatch = [Diagnostics.Stopwatch]::StartNew()
+  $gotHang = Get-L2DbClientVersionLine $fakeHang 800
+  $hangWatch.Stop()
+  $hangPid = Get-FakeClientPid $fakeHang
+  $hangLeft = Test-FakeClientAlive $fakeHang $hangPid
+  Check "a hung client (exe): '' in at most 800 + 2500 ms, its process (PID $hangPid) gone ($([int]$hangWatch.ElapsedMilliseconds) ms, alive $hangLeft)" (($gotHang -eq '') -and ($hangWatch.ElapsedMilliseconds -lt 3300) -and ($hangPid -gt 0) -and (-not $hangLeft))
+  $treeKill = { param($t) [bool]$t -and (-not ($t -match '(?i)taskkill\.exe|/T /F')) -and $t.Contains('try { $verProc.Kill() } catch { }') }
+  Check 'a hung client: only the process itself is killed - no taskkill /T in Get-L2DbClientVersionLine' (& $treeKill $versionLineFn.ToString())
+  $treeSpoil = Get-TextBody (Edit-Spoil $text19 'try { $verProc.Kill() } catch { }' 'try { Start-Process -FilePath taskkill.exe -ArgumentList "/T /F /PID $($verProc.Id)" -WindowStyle Hidden -Wait } catch { }; try { $verProc.Kill() } catch { }') 'Get-L2DbClientVersionLine'
+  Check 'no tree kill caught: taskkill /T back' ($treeSpoil -and (-not (& $treeKill $treeSpoil.ToString())))
+  [IO.File]::Delete("$fakeHang.pid")
+  $noKill = Get-TextBody (Edit-Spoil $text19 'try { $verProc.Kill() } catch { }' '') 'Get-L2DbClientVersionLine'
+  $spoiledPid = 0
+  $spoiledLeft = $false
+  if ($noKill) { $null = & $noKill $fakeHang 800; $spoiledPid = Get-FakeClientPid $fakeHang; $spoiledLeft = Test-FakeClientAlive $fakeHang $spoiledPid }
+  Check "a hung client caught: without Kill() its process (PID $spoiledPid) stays" $spoiledLeft
+  # The spoiled run left its fixture - this harness kills it (only an exe of its own folder; the finally below does it too).
+  foreach ($leftClient in @(Get-FakeClientProcs $fakeBin)) { try { $leftClient.Kill(); [void]$leftClient.WaitForExit(3000) } catch { } }
+  Check 'a hung client: nothing of the fixture left at the end' ((Get-FakeClientProcs $fakeBin).Count -eq 0)
+
+  # Review 04.12: the order of the sources of a version - ProductVersion, then --version, then the folder name.
+  $installVer = Get-Body $file19 'Get-L2DbInstallVersion'
+  $verOrder = { param($fn) ((& $fn '10.6.16.0' $fake51 'C:\x\MySQL Server 5.0') -eq '10.6.16') -and ((& $fn '' $fake51 'C:\x\MySQL Server 5.0') -eq '5.1.73') -and ((& $fn '' '' 'C:\x\MySQL Server 5.0') -eq '5.0') -and ((& $fn '' (Join-Path $fakeBin 'none.exe') 'C:\x\MySQL Server 5.0') -eq '5.0') }
+  Check 'install version: ProductVersion 10.6.16.0 first; empty - the client 5.1.73; no client - the folder 5.0' (& $verOrder $installVer)
+  Check 'install version caught: ProductVersion skipped' (-not (& $verOrder (Get-TextBody (Edit-Spoil $text19 '  if ($ProductVersion -match ' '  if ($false -and $ProductVersion -match ') 'Get-L2DbInstallVersion')))
+  Check 'install version caught: the client never asked' (-not (& $verOrder (Get-TextBody (Edit-Spoil $text19 '$fromClient = if ($ClientExe) {' '$fromClient = if ($false) {') 'Get-L2DbInstallVersion')))
+
+  # 05.12 (owner's quizzes): is a run alive - on made-up values (the name and the start time of the process under the folder's PID).
+  $aliveFn = Get-Body $file19 'Test-L2RunAlive'
+  $aliveOk = {
+    param($fn)
+    $runAt = '20261205101010123'
+    return (((& $fn $runAt '' '') -eq $false) -and ((& $fn $runAt 'powershell' $runAt) -eq $true) -and ((& $fn $runAt 'powershell' $null) -eq $true) -and
+      ((& $fn $runAt 'powershell' '20261205101010124') -eq $false) -and ((& $fn $runAt 'System' $null) -eq $false) -and ((& $fn $runAt 'svchost' $runAt) -eq $false))
+  }
+  Check 'Test-L2RunAlive: no process - gone; powershell + same start - alive; powershell + not readable - alive; powershell + other start - gone; System / svchost (not readable / same start) - gone' (& $aliveOk $aliveFn)
+  Check 'Test-L2RunAlive caught: the name not compared (a service under the number keeps the folder)' (-not (& $aliveOk (Get-TextBody (Edit-Spoil $text19 "if (`$SeenName -ne 'powershell') { return `$false }" '') 'Test-L2RunAlive')))
+  Check 'Test-L2RunAlive caught: powershell + not readable taken as gone' (-not (& $aliveOk (Get-TextBody (Edit-Spoil $text19 'if ($null -eq $SeenStamp) { return $true }' 'if ($null -eq $SeenStamp) { return $false }') 'Test-L2RunAlive')))
+  Check 'Test-L2RunAlive caught: the start time not compared (a reused PID alive)' (-not (& $aliveOk (Get-TextBody (Edit-Spoil $text19 'return ("$SeenStamp" -eq $FolderStamp)' 'return $true') 'Test-L2RunAlive')))
+  Check 'Test-L2RunAlive caught: the start time compared the wrong way (the same start gone)' (-not (& $aliveOk (Get-TextBody (Edit-Spoil $text19 'return ("$SeenStamp" -eq $FolderStamp)' 'return ("$SeenStamp" -ne $FolderStamp)') 'Test-L2RunAlive')))
+  Set-Item function:Test-L2RunAlive $aliveFn
+  # Get-L2ProcessStamp / Get-L2ProcessName of an ended process - the fake client (mysql.exe) ran above and wrote its PID - of this one and
+  # of the System process 4: its name is read without a handle in any case; its start time - not without elevation ($null), maybe with it.
+  $endedPid = Get-FakeClientPid $fake51
+  $endedOk = { param($fn) ($endedPid -gt 0) -and (-not (Test-FakeClientAlive $fake51 $endedPid)) -and ("$(& $fn $endedPid)" -eq '') -and ($null -ne (& $fn $endedPid)) }
+  Check "Get-L2ProcessStamp of an ended process (PID $endedPid): ''" (& $endedOk $stampFn)
+  Check 'Get-L2ProcessStamp caught: no process taken as not readable' (-not (& $endedOk (Get-TextBody (Edit-Spoil $text19 'catch [ArgumentException] { return '''' } catch { return $null }' 'catch [ArgumentException] { return $null } catch { return $null }') 'Get-L2ProcessStamp')))
+  $nameFn = Get-Body $file19 'Get-L2ProcessName'
+  $namesOk = { param($fn) ((& $fn $PID) -eq 'powershell') -and ((& $fn 4) -eq 'System') -and ("$(& $fn $endedPid)" -eq '') }
+  Check "Get-L2ProcessName: this harness - powershell; PID 4 - System; the ended PID $endedPid - ''" (& $namesOk $nameFn)
+  Check 'Get-L2ProcessName caught: no process named powershell' (-not (& $namesOk (Get-TextBody (Edit-Spoil $text19 'GetProcessById($ProcessNo) } catch { return '''' }' 'GetProcessById($ProcessNo) } catch { return ''powershell'' }') 'Get-L2ProcessName')))
+  $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  $systemStamp = & $stampFn 4
+  $systemCase = if ($null -eq $systemStamp) { 'its start time not readable ($null)' } else { "its start time readable ('$systemStamp')" }
+  Check "PID 4 (System), $(if ($elevated) { 'elevated' } else { 'not elevated' }): name System, $systemCase - either way gone for Test-L2RunAlive" ((($null -eq $systemStamp) -or ("$systemStamp" -match '^\d{17}$')) -and ($elevated -or ($null -eq $systemStamp)) -and (-not (& $aliveFn $ownStamp (& $nameFn 4) $systemStamp)))
+  Set-Item function:Get-L2ProcessName $nameFn
+  # Clear-L2TempDir on a made-up setup\tmp. Ended runs - a PID of the ended fake client, this PID with another start (the number reused),
+  # PID 4 (the number went to the System process); live - this process under another label; unreadable - stand-ins say powershell and
+  # $null for one number; other kinds; a link.
+  $realStamp = $stampFn
+  $realName = $nameFn
+  $unreadableNo = 2147483644
+  $stampStandIn = { param([int]$ProcessNo) if ($ProcessNo -eq 2147483644) { return $null }; return (& $realStamp $ProcessNo) }.GetNewClosure()
+  $nameStandIn = { param([int]$ProcessNo) if ($ProcessNo -eq 2147483644) { return 'powershell' }; return (& $realName $ProcessNo) }.GetNewClosure()
+  Set-Item function:Get-L2ProcessStamp $stampStandIn
+  Set-Item function:Get-L2ProcessName $nameStandIn
+  $clearFn = Get-Body $file19 'Clear-L2TempDir'
+  $clearRoot = Join-Path $Work 'clear19\setup\tmp'
+  $linkTarget = Join-Path $Work 'clear19\linked'
+  $clearRun = {
+    param($fn, $ownName = $runName)
+    if ([IO.Directory]::Exists($clearRoot)) { foreach ($oldLink in [IO.Directory]::GetDirectories($clearRoot)) { if (([IO.File]::GetAttributes($oldLink) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { [IO.Directory]::Delete($oldLink) } }; [IO.Directory]::Delete($clearRoot, $true) }
+    $layout = [ordered]@{
+      own = $ownName; live = "05_${PID}_$ownStamp"; unreadable = "02a_${unreadableNo}_$ownStamp"; ended = "02_${endedPid}_$ownStamp"
+      reused = "05_${PID}_20000101000000000"; system = "02a_4_$(if ($systemStamp) { $systemStamp } else { $ownStamp })"; shortStamp = "02_${endedPid}_123"; noPid = '02_abc_20000101000000000'; other = 'notes'
+    }
+    foreach ($kind in $layout.Keys) { [void][IO.Directory]::CreateDirectory((Join-Path $clearRoot "$($layout[$kind])\inner")); [IO.File]::WriteAllText((Join-Path $clearRoot "$($layout[$kind])\l2cnf_x.cnf"), 'x', $ascii) }
+    [void][IO.Directory]::CreateDirectory($linkTarget)
+    [IO.File]::WriteAllText((Join-Path $linkTarget 'keep.txt'), 'x', $ascii)
+    $linkPath = Join-Path $clearRoot "02_${endedPid}_20000101000000001"
+    New-Item -ItemType Junction -Path $linkPath -Value $linkTarget | Out-Null
+    foreach ($topName in 'old.cnf', 'fresh.cnf') { [IO.File]::WriteAllText((Join-Path $clearRoot $topName), 'x', $ascii) }
+    [IO.File]::SetLastWriteTime((Join-Path $clearRoot 'old.cnf'), [DateTime]::Now.AddHours(-2))
+    $cleared = & $fn (Join-Path $clearRoot $layout.own) 60
+    $seen = @{}
+    foreach ($kind in $layout.Keys) { $seen[$kind] = Test-Path -LiteralPath (Join-Path $clearRoot "$($layout[$kind])\l2cnf_x.cnf") }
+    return [pscustomobject]@{
+      Ok = ($seen.own -and $seen.live -and $seen.unreadable -and (-not $seen.ended) -and (-not $seen.reused) -and (-not $seen.system) -and (-not (Test-Path -LiteralPath (Join-Path $clearRoot $layout.ended))) -and $seen.shortStamp -and $seen.noPid -and $seen.other -and
+        (Test-Path -LiteralPath $linkPath) -and (Test-Path -LiteralPath (Join-Path $linkTarget 'keep.txt')) -and
+        (-not (Test-Path -LiteralPath (Join-Path $clearRoot 'old.cnf'))) -and (Test-Path -LiteralPath (Join-Path $clearRoot 'fresh.cnf')) -and
+        ($cleared.Folders -eq 3) -and ($cleared.Files -eq 1) -and (@($cleared.Failed).Count -eq 0))
+      Seen = (($layout.Keys | ForEach-Object { "$_=$($seen[$_])" }) -join ' ') + " folders=$($cleared.Folders) files=$($cleared.Files)"
+    }
+  }
+  $clearGood = & $clearRun $clearFn
+  Check "Clear-L2TempDir: ended runs (gone PID, reused PID, PID of the System process) removed whole; own / live / unreadable powershell / other kinds / a link kept; a top file 2 h old removed, a fresh one kept ($($clearGood.Seen))" $clearGood.Ok
+  $clearSpoils = @(
+    @('the run not looked at (a live folder removed)', 'if (Test-L2RunAlive $folderStart (Get-L2ProcessName $runNo) (Get-L2ProcessStamp $runNo)) { continue }', 'if ($false) { continue }'),
+    @('the name of the process not given (the folder under the System PID kept)', '(Get-L2ProcessName $runNo)', "'powershell'"),
+    @('the name not checked to the end (a short stamp taken as a run)', "_(\d{1,10})_(\d{17})$'", "_(\d{1,10})_(\d+)$'"),
+    @('links not skipped', 'if (([IO.File]::GetAttributes($runFolder) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }', ''),
+    @('the age of top files not looked at (the fresh file removed too)', '-ge $oldBefore) { continue }', '-ge [DateTime]::MaxValue) { continue }'))
+  foreach ($clearSpoil in $clearSpoils) {
+    $spoiledClear = Get-TextBody (Edit-Spoil $text19 $clearSpoil[1] $clearSpoil[2]) 'Clear-L2TempDir'
+    Check "Clear-L2TempDir caught: $($clearSpoil[0])" ($spoiledClear -and (-not (& $clearRun $spoiledClear).Ok))
+  }
+  # Its own folder is never touched, even when its name would look ended (a made-up start time).
+  $ownLooksEnded = "02_${PID}_20000101000000002"
+  $ownKept = { param($fn) $null = & $clearRun $fn $ownLooksEnded; Test-Path -LiteralPath (Join-Path $clearRoot "$ownLooksEnded\l2cnf_x.cnf") }
+  Check 'Clear-L2TempDir: its own folder kept even when its name looks ended' (& $ownKept $clearFn)
+  Check 'Clear-L2TempDir caught: its own folder not skipped' (-not (& $ownKept (Get-TextBody (Edit-Spoil $text19 'if ($runName -eq $ownName) { continue }' '') 'Clear-L2TempDir')))
+  $lockedRun = {
+    param($fn)
+    $null = & $clearRun $fn
+    $endedAgain = Join-Path $clearRoot "02_${endedPid}_$ownStamp"
+    [void][IO.Directory]::CreateDirectory($endedAgain)
+    $lockedFile = Join-Path $endedAgain 'held.cnf'
+    [IO.File]::WriteAllText($lockedFile, 'x', $ascii)
+    $lockedTop = Join-Path $clearRoot 'held_top.cnf'
+    [IO.File]::WriteAllText($lockedTop, 'x', $ascii)
+    [IO.File]::SetLastWriteTime($lockedTop, [DateTime]::Now.AddHours(-2))
+    $holdIt = New-Object IO.FileStream($lockedFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    $holdTop = New-Object IO.FileStream($lockedTop, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    $lockedOk = $false
+    try { $cleared = & $fn (Join-Path $clearRoot $runName) 60; $lockedOk = ((@($cleared.Failed) -contains $endedAgain) -and (@($cleared.Failed) -contains $lockedTop)) } catch { $lockedOk = $false } finally { $holdIt.Dispose(); $holdTop.Dispose() }
+    return $lockedOk
+  }
+  Check 'Clear-L2TempDir: a held file in an ended folder and a held old top file - no exception, both paths in Failed' (& $lockedRun $clearFn)
+  Check 'Clear-L2TempDir caught: a failed folder delete throws' (-not (& $lockedRun (Get-TextBody (Edit-Spoil $text19 '} catch { $failedPaths += $runFolder }' '} catch { throw }') 'Clear-L2TempDir')))
+  Check 'Clear-L2TempDir caught: a failed file delete throws' (-not (& $lockedRun (Get-TextBody (Edit-Spoil $text19 '} catch { $failedPaths += $leftFile }' '} catch { throw }') 'Clear-L2TempDir')))
+  Set-Item function:Get-L2ProcessStamp $stampFn
+  Set-Item function:Get-L2ProcessName $nameFn
+  $linkLeft = Join-Path $clearRoot "02_${endedPid}_20000101000000001"
+  if ([IO.Directory]::Exists($linkLeft)) { [IO.Directory]::Delete($linkLeft) }
+
+  # Review 04.12 (owner's quiz 3b): the usable server of a step's list and the text of the stop.
+  $usableFn = Get-Body $file19 'Get-L2DbUsable'
+  $tooOldTextFn = Get-Body $file19 'Get-L2TooOldText'
+  $newPlain = & $fakeDb 'MariaDB' '10.6.16' 3308 $true
+  $newRec = & $fakeDb 'MariaDB' '12.0.2' 3307 $true
+  $newRec.Recommended = $true
+  $usableOk = { param($fn) ($null -eq (& $fn $onlyOld)) -and ((& $fn @($onlyOld[0], $newPlain)).Version -eq '10.6.16') -and ((& $fn @($onlyOld[0], $newPlain, $newRec)).Version -eq '12.0.2') }
+  Check 'usable: [MySQL 5.1] none; [5.1, MariaDB 10.6.16] 10.6.16; + MariaDB 12.0.2 recommended - 12.0.2' (& $usableOk $usableFn)
+  Check 'usable caught: the TooOld filter removed' (-not (& $usableOk (Get-TextBody (Edit-Spoil $text19 '$_ -and (-not $_.TooOld) })' '$_ })') 'Get-L2DbUsable')))
+  $textsOk = {
+    param($fn)
+    $withGood = "$(& $fn 'The picked MySQL 5.1 (C:\x)' $newRec)"
+    $noGood = "$(& $fn 'Every database server found (MySQL 5.1)' $null)"
+    return ($withGood.StartsWith('The picked MySQL 5.1 (C:\x): too old') -and $withGood.Contains('no utf8mb4') -and $withGood.Contains('Run this step again and press Enter: MariaDB 12.0.2 (C:\x\MariaDB 12.0.2) will be used.') -and (-not $withGood.Contains('Install MariaDB 12')) -and $noGood.Contains('Install MariaDB 12') -and (-not $noGood.Contains('press Enter')))
+  }
+  Check 'stop text: a usable one named with "press Enter ... will be used"; none - install MariaDB 12' (& $textsOk $tooOldTextFn)
+  Check 'stop text caught: the usable one never named' (-not (& $textsOk (Get-TextBody (Edit-Spoil $text19 '  if ($UsableDb) { return' '  if ($false) { return') 'Get-L2TooOldText')))
+  # 05.12 (owner's quiz 3a): with its number in the list - "type N" (Enter would take the same server); with a .bat - its command line.
+  $numberOk = {
+    param($fn)
+    $byNumber = "$(& $fn 'The database client C:\y\bin\mysql.exe' $newRec 2)"
+    $byBat = "$(& $fn 'The database client C:\y\bin\mysql.exe' $newRec 0 '05_admin.bat')"
+    $batNoDb = "$(& $fn 'The database client C:\y\bin\mysql.exe' $null 0 '05_admin.bat')"
+    return ($byNumber.Contains('Run this step again and type 2: MariaDB 12.0.2 (C:\x\MariaDB 12.0.2) will be used.') -and (-not $byNumber.Contains('press Enter')) -and
+      $byBat.Contains('Run 05_admin.bat -MariaDbDir "C:\x\MariaDB 12.0.2": the client of MariaDB 12.0.2 will be used.') -and (-not $byBat.Contains('press Enter')) -and (-not $byBat.Contains('Install MariaDB 12')) -and
+      $batNoDb.Contains('Install MariaDB 12') -and (-not $batNoDb.Contains('-MariaDbDir')))
+  }
+  Check 'stop text: a number - "type 2: MariaDB 12.0.2 (dir) will be used", no Enter; a .bat - "Run 05_admin.bat -MariaDbDir "dir""; a .bat without a usable one - install MariaDB 12' (& $numberOk $tooOldTextFn)
+  Check 'stop text caught: the number never used (press Enter again)' (-not (& $numberOk (Get-TextBody (Edit-Spoil $text19 'if ($UsableDb -and ($UsableNo -gt 0)) {' 'if ($false) {') 'Get-L2TooOldText')))
+  Check 'stop text caught: the .bat never used' (-not (& $numberOk (Get-TextBody (Edit-Spoil $text19 'if ($UsableDb -and $RunBat) {' 'if ($false) {') 'Get-L2TooOldText')))
+  # 05.12 (owner's quiz 3a): another usable server of the list instead of the picked one (Get-L2DbAlternative).
+  $altFn = Get-Body $file19 'Get-L2DbAlternative'
+  $unknownPick = & $fakeDb 'MySQL' '' 3306 $true
+  $unknownPick.Recommended = $true
+  $noClientDb = & $fakeDb 'MariaDB' '12.0.3' 3309 $true
+  $noClientDb.Client = $null
+  $altOk = {
+    param($fn)
+    $r1 = & $fn @($unknownPick, $newPlain, $onlyOld[0]) $unknownPick
+    $r2 = & $fn @($newPlain, $unknownPick, $newRec) $unknownPick
+    $r3 = & $fn @($unknownPick, $onlyOld[0], $noClientDb) $unknownPick
+    $r4 = & $fn @($newRec, $newPlain) ([pscustomobject]@{ Dir = ($newRec.Dir + '\') })
+    $r5 = & $fn @($newPlain) $null
+    return ($r1 -and ($r1.Number -eq 2) -and ($r1.Db.Version -eq '10.6.16') -and $r2 -and ($r2.Number -eq 3) -and ($r2.Db.Version -eq '12.0.2') -and ($null -eq $r3) -and
+      $r4 -and ($r4.Number -eq 2) -and $r5 -and ($r5.Number -eq 1))
+  }
+  Check 'alternative: [picked, 10.6.16, 5.1] - 2; [10.6.16, picked, 12.0.2 recommended] - 3; [picked, 5.1, no client] - none; the picked by its folder (a trailing \) skipped; nothing picked - 1' (& $altOk $altFn)
+  Check 'alternative caught: the picked one not skipped' (-not (& $altOk (Get-TextBody (Edit-Spoil $text19 '    if ($pickedDir -and ((& $fullDir $candidate.Dir) -eq $pickedDir)) { continue }' '') 'Get-L2DbAlternative')))
+  # 05.12 (third review): a relative -MariaDbDir of the same folder is the picked one, not another client (full paths compared). The
+  # process folder is set for the check and put back.
+  $relBase = Join-Path $Work 'altdb'
+  $relA = [pscustomobject]@{ Product = 'MariaDB'; Version = '10.6.16'; Dir = (Join-Path $relBase 'MariaDB A'); Client = 'a.exe'; TooOld = $false; Recommended = $true }
+  $relB = [pscustomobject]@{ Product = 'MariaDB'; Version = '11.4.2'; Dir = (Join-Path $relBase 'MariaDB B'); Client = 'b.exe'; TooOld = $false; Recommended = $false }
+  [void][IO.Directory]::CreateDirectory((Join-Path $relBase 'sub'))
+  $relOk = {
+    param($fn)
+    $keepCwd = [Environment]::CurrentDirectory
+    try {
+      [Environment]::CurrentDirectory = $relBase
+      $byDot = & $fn @($relA, $relB) ([pscustomobject]@{ Dir = '.\MariaDB A' })
+      $byUp = & $fn @($relA, $relB) ([pscustomobject]@{ Dir = '"sub\..\MariaDB A\"' })
+      return ($byDot -and ($byDot.Db.Version -eq '11.4.2') -and ($byDot.Number -eq 2) -and $byUp -and ($byUp.Db.Version -eq '11.4.2'))
+    } finally { [Environment]::CurrentDirectory = $keepCwd }
+  }
+  Check 'alternative: -MariaDbDir ".\MariaDB A" / "sub\..\MariaDB A\" (relative, quoted) is the picked one - the other client (B, 2) named' (& $relOk $altFn)
+  Check 'alternative caught: folders compared as typed (the relative path of the picked one taken as another client)' (-not (& $relOk (Get-TextBody (Edit-Spoil $text19 'try { return [IO.Path]::GetFullPath($plainDir).TrimEnd(''\'') }' 'try { return $plainDir.TrimEnd(''\'') }') 'Get-L2DbAlternative')))
+  Check 'alternative caught: TooOld / no client not skipped' (-not (& $altOk (Get-TextBody (Edit-Spoil $text19 'if ((-not $candidate.Client) -or $candidate.TooOld) { continue }' 'if ($false) { continue }') 'Get-L2DbAlternative')))
+  Check 'alternative caught: the recommended one not preferred' (-not (& $altOk (Get-TextBody (Edit-Spoil $text19 'if ($candidate.Recommended) { return' 'if ($false) { return') 'Get-L2DbAlternative')))
+  # 05.12 (owner's quiz 3a): step 02a - no usable server with a service, a usable one without.
+  $noSvcFn = Get-Body $file19 'Get-L2NoServiceText'
+  $noSvcOk = {
+    param($fn)
+    $noneWith = "$(& $fn @() $newRec)"
+    $oldWith = "$(& $fn @($onlyOld[0]) $newRec)"
+    $named = 'MariaDB 12.0.2 (C:\x\MariaDB 12.0.2) can be used, but it has no Windows service'
+    return ($noneWith.StartsWith('No database server is installed as a Windows service on this PC - nothing was changed.') -and $noneWith.Contains($named) -and $noneWith.Contains('stopping and starting the service') -and $noneWith.Contains("run its installer again and keep 'Install as service'") -and
+      $oldWith.StartsWith('Every database server with a Windows service is too old, no utf8mb4 (MySQL 5.1) - nothing was changed.') -and $oldWith.Contains($named))
+  }
+  Check 'no-service text (02a): none with a service / all of them too old; names the usable one without a service, says the step needs a service, how to make one' (& $noSvcOk $noSvcFn)
+  Check 'no-service text caught: the usable one not named' (-not (& $noSvcOk (Get-TextBody (Edit-Spoil $text19 '$($UsableDb.Product) $($UsableDb.Version) ($($UsableDb.Dir)) can be used, but it has no Windows service' 'A server can be used, but it has no Windows service') 'Get-L2NoServiceText')))
+  Check 'no-service text caught: the head "every one with a service is too old" never chosen' (-not (& $noSvcOk (Get-TextBody (Edit-Spoil $text19 '$noneHead = if ($withService.Count -eq 0) {' '$noneHead = if ($true) {') 'Get-L2NoServiceText')))
+
+  # Steps 02, 02a, 05: no Windows TEMP, the folder of the run from Get-L2TempDir '<step>' $PSScriptRoot (05.12).
+  $stepLabels = @{ '02_database.ps1' = '02'; '02a_reset_root.ps1' = '02a'; '05_admin.ps1' = '05' }
+  $noTempUse = { param($scriptText, $stepLabel) [bool]$scriptText -and ($scriptText -notmatch '\$env:TEMP|GetTempPath|GetTempFileName') -and $scriptText.Contains("`$TmpDir = Get-L2TempDir '$stepLabel' `$PSScriptRoot") }
+  $stepTexts = @{}
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1', '05_admin.ps1') {
+    $stepTexts[$tempStep] = [IO.File]::ReadAllText((Join-Path $Root "setup\$tempStep")) -replace '\r?\n', "`r`n"
+    Check "${tempStep}: no `$env:TEMP / GetTempPath / GetTempFileName, `$TmpDir = Get-L2TempDir '$($stepLabels[$tempStep])' `$PSScriptRoot" (& $noTempUse $stepTexts[$tempStep] $stepLabels[$tempStep])
+  }
+  $tempSpoil = Edit-Spoil $stepTexts['05_admin.ps1'] 'Join-Path $TmpDir (' 'Join-Path $env:TEMP ('
+  Check 'TEMP caught: a query file of 05 back in $env:TEMP' ($tempSpoil -and (-not (& $noTempUse $tempSpoil '05')))
+  $tempSpoil = Edit-Spoil $stepTexts['02a_reset_root.ps1'] "`$TmpDir = Get-L2TempDir '02a' `$PSScriptRoot" '$TmpDir = [IO.Path]::GetTempPath()'
+  Check 'TEMP caught: 02a takes GetTempPath()' ($tempSpoil -and (-not (& $noTempUse $tempSpoil '02a')))
+  $tempSpoil = Edit-Spoil $stepTexts['05_admin.ps1'] "Get-L2TempDir '05'" "Get-L2TempDir '02'"
+  Check 'label caught: 05 names its folder 02_' ($tempSpoil -and (-not (& $noTempUse $tempSpoil '05')))
+  $ignoreText = [IO.File]::ReadAllText((Join-Path $Root '.gitignore'))
+  $ignoresTmp = { param($t) [bool]$t -and ($t -match '(?m)^setup/tmp/\r?$') }
+  Check '.gitignore: setup/tmp/' (& $ignoresTmp $ignoreText)
+  Check '.gitignore caught: the line commented out' (-not (& $ignoresTmp (Edit-Spoil $ignoreText 'setup/tmp/' '# setup/tmp/')))
+  # 05.12: git itself ignores the files of the run folders too (a temporary repository with the project's .gitignore, check-ignore).
+  $ignoreRun = {
+    param($ignoreBody)
+    if ((-not $ignoreBody) -or (-not (Get-Command git -ErrorAction SilentlyContinue))) { return 'no .gitignore text or no git' }
+    $ignoreRepo = Join-Path $Work ('ignore_' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($ignoreRepo)
+    [IO.File]::WriteAllText((Join-Path $ignoreRepo '.gitignore'), $ignoreBody, (New-Object Text.UTF8Encoding($false)))
+    # .sql names - the .gitignore also has *.cnf, which would hide a missing setup/tmp/ for the password files.
+    $ignoredPaths = @('setup/tmp/l2probe.sql', "setup/tmp/02_${PID}_$ownStamp/l2tables.sql", 'setup/tmp/05_4_20000101000000000/inner/l2q_x.sql')
+    foreach ($ignoredRel in $ignoredPaths) { $ignoredFull = Join-Path $ignoreRepo $ignoredRel; [void][IO.Directory]::CreateDirectory((Split-Path -Parent $ignoredFull)); [IO.File]::WriteAllText($ignoredFull, 'x', $ascii) }
+    $keepPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & git -C $ignoreRepo init -q 2>&1
+    $notIgnored = @()
+    foreach ($ignoredRel in $ignoredPaths) { $null = & git -C $ignoreRepo check-ignore -q -- $ignoredRel 2>&1; if ($LASTEXITCODE -ne 0) { $notIgnored += "$ignoredRel ($LASTEXITCODE)" } }
+    $ErrorActionPreference = $keepPref
+    return ($notIgnored -join ', ')
+  }
+  $ignoreMiss = & $ignoreRun $ignoreText
+  Check "git check-ignore with the project's .gitignore: setup/tmp/<file>, setup/tmp/02_<PID>_<start>/<file>, a deeper one - all ignored (not ignored: '$ignoreMiss')" ($ignoreMiss -eq '')
+  $ignoreSpoiled = & $ignoreRun (Edit-Spoil $ignoreText 'setup/tmp/' '# setup/tmp/')
+  Check "git check-ignore caught: the line commented out - the files of setup\tmp not ignored ('$ignoreSpoiled')" (($ignoreSpoiled -ne '') -and ($ignoreSpoiled -ne 'no .gitignore text or no git'))
+  $pick05Ok = {
+    param($t)
+    $pick05 = [regex]::Match("$t", '(?ms)^    if \(\$dbPick\.TooOld\) \{.*?^    \}\r?\n')
+    return ($pick05.Success -and $pick05.Value.Contains('Where-Object { -not $_.TooOld }') -and ($pick05.Index -lt $t.IndexOf('$Mysql = $dbPick.Client')))
+  }
+  Check '05: a TooOld client is replaced by a not old one of the list (before $Mysql is taken)' (& $pick05Ok $stepTexts['05_admin.ps1'])
+  Check '05 caught: the replacement takes any client' (-not (& $pick05Ok (Edit-Spoil $stepTexts['05_admin.ps1'] 'Where-Object { -not $_.TooOld }' 'Where-Object { $_ }')))
+
+  # Review 04.12 (owner's quiz 1a) / 05.12: each step clears setup\tmp right after Get-L2TempDir (the folders of runs that ended, old top
+  # files) and says what could not be removed; the clearing comes before the first file with a password (ADR-0015).
+  $clearsLeft = { param($t, $stepLabel) [bool]$t -and $t.Contains("`$TmpDir = Get-L2TempDir '$stepLabel' `$PSScriptRoot`r`n  `$leftOver = Clear-L2TempDir `$TmpDir 60`r`n  Log `"Temporary folder `${TmpDir}: removed `$(`$leftOver.Folders) folder(s) of runs that ended and `$(`$leftOver.Files) file(s) older than 60 min.`"") -and $t.Contains('foreach ($stuckPath in $leftOver.Failed) { Log "WARNING: $stuckPath (left by a run that ended) could not be removed') }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1', '05_admin.ps1') { Check "${tempStep}: Clear-L2TempDir 60 right after Get-L2TempDir, folders and files counted, a WARNING with the path" (& $clearsLeft $stepTexts[$tempStep] $stepLabels[$tempStep]) }
+  Check 'clear caught: 02 without Clear-L2TempDir' (-not (& $clearsLeft ([regex]::new('(?m)^  \$leftOver = Clear-L2TempDir [^\r\n]*\r\n').Replace($stepTexts['02_database.ps1'], '', 1)) '02'))
+  $firstSecret = @{ '02_database.ps1' = "New-Cnf 'root'"; '02a_reset_root.ps1' = 'Join-Path $TmpDir ("l2reset_'; '05_admin.ps1' = 'Join-Path $TmpDir ("l2cnf_' }
+  $clearFirst = { param($t, $secretMark) $clearAt = "$t".IndexOf('$leftOver = Clear-L2TempDir $TmpDir 60'); $secretAt = "$t".IndexOf($secretMark); ($clearAt -ge 0) -and ($secretAt -gt $clearAt) }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1', '05_admin.ps1') { Check "${tempStep}: the clearing before the first file with a password ($($firstSecret[$tempStep]))" (& $clearFirst $stepTexts[$tempStep] $firstSecret[$tempStep]) }
+  $clearLine05 = [regex]::Match($stepTexts['05_admin.ps1'], '(?m)^  \$leftOver = Clear-L2TempDir [^\r\n]*\r\n')
+  $clearLate05 = if ($clearLine05.Success) { Edit-Spoil ($stepTexts['05_admin.ps1'].Remove($clearLine05.Index, $clearLine05.Length)) '  $pass = $null' ($clearLine05.Value + '  $pass = $null') } else { $null }
+  Check 'clear first caught: 05 clears after the file of l2bot is written' ($clearLate05 -and (-not (& $clearFirst $clearLate05 $firstSecret['05_admin.ps1'])))
+  # 05.12 (owner's quiz 1): the finally of each step removes the folder of the run after its files; a folder that cannot go - a WARNING.
+  $folderGone = {
+    param($t)
+    $stepAst = Get-TextTree $t
+    if (-not $stepAst) { return $false }
+    $topTry = @($stepAst.EndBlock.Statements | Where-Object { ($_ -is [System.Management.Automation.Language.TryStatementAst]) -and $_.Finally }) | Select-Object -First 1
+    if (-not $topTry) { return $false }
+    $finStmts = @($topTry.Finally.Statements)
+    $loopAt = -1; $folderAt = -1
+    for ($at = 0; $at -lt $finStmts.Count; $at++) {
+      $finOne = $finStmts[$at]
+      if (($loopAt -lt 0) -and ($finOne -is [System.Management.Automation.Language.ForEachStatementAst]) -and ($finOne.Condition.Extent.Text -in '$tmpFiles', '$tmp')) { $loopAt = $at }
+      if (($finOne -is [System.Management.Automation.Language.IfStatementAst]) -and ($finOne.Clauses[0].Item1.Extent.Text -eq '$TmpDir -and [IO.Directory]::Exists($TmpDir)') -and $finOne.Clauses[0].Item2.Extent.Text.Contains('try { [IO.Directory]::Delete($TmpDir, $true) } catch { Log "WARNING: the temporary folder $TmpDir could not be removed')) { $folderAt = $at }
+    }
+    return (($loopAt -ge 0) -and ($folderAt -gt $loopAt))
+  }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1', '05_admin.ps1') { Check "${tempStep}: the finally removes the folder of the run after its files, a WARNING with the path when it cannot" (& $folderGone $stepTexts[$tempStep]) }
+  $folderBlock = '(?ms)^  if \(\$TmpDir -and \[IO\.Directory\]::Exists\(\$TmpDir\)\) \{\r\n.*?^  \}\r\n'
+  Check 'folder caught: 05 without the removal of its folder' (-not (& $folderGone ([regex]::new($folderBlock).Replace($stepTexts['05_admin.ps1'], '', 1))))
+  $folder02 = [regex]::Match($stepTexts['02_database.ps1'], $folderBlock)
+  $folderEarly02 = if ($folder02.Success) { Edit-Spoil ($stepTexts['02_database.ps1'].Remove($folder02.Index, $folder02.Length)) '  foreach ($f in $tmpFiles) { Remove-Item' ($folder02.Value + '  foreach ($f in $tmpFiles) { Remove-Item') } else { $null }
+  Check 'folder caught: 02 removes the folder before its files' ($folderEarly02 -and (-not (& $folderGone $folderEarly02)))
+  Check 'folder caught: 02a without the WARNING' (-not (& $folderGone (Edit-Spoil $stepTexts['02a_reset_root.ps1'] '{ Log "WARNING: the temporary folder $TmpDir could not be removed' '{ $null = "the temporary folder $TmpDir could not be removed')))
+  # Review 04.12 (finding 4): -LiteralPath on every cmdlet with a temporary file.
+  $treeSteps = @{}
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1', '05_admin.ps1') {
+    $treeSteps[$tempStep] = Get-TextTree $stepTexts[$tempStep]
+    $literalCount = Get-TempLiteralCount $treeSteps[$tempStep]
+    Check "${tempStep}: every cmdlet on a temporary file takes -LiteralPath (checked $literalCount)" ($literalCount -gt 0)
+  }
+  Check '-LiteralPath caught: 02 Set-Content $probe' ((Get-TempLiteralCount (Get-TextTree (Edit-Spoil $stepTexts['02_database.ps1'] 'Set-Content -LiteralPath $probe' 'Set-Content $probe'))) -eq -1)
+  Check '-LiteralPath caught: 02a Remove-Item $sql' ((Get-TempLiteralCount (Get-TextTree (Edit-Spoil $stepTexts['02a_reset_root.ps1'] 'Remove-Item -LiteralPath $sql -Force' 'Remove-Item $sql -Force'))) -eq -1)
+  Check '-LiteralPath caught: 05 the finally loop' ((Get-TempLiteralCount (Get-TextTree (Edit-Spoil $stepTexts['05_admin.ps1'] 'foreach ($f in $tmp) { Remove-Item -LiteralPath $f' 'foreach ($f in $tmp) { Remove-Item $f'))) -eq -1)
+  # Review 04.12 (finding 5): step 05 - a client answering without utf8mb4 stops with the text of step 19, before the raw "Cannot read".
+  # 05.12 (owner's quiz 3a): the stop names another usable client with "05_admin.bat -MariaDbDir" (a folder given by hand - the list read then).
+  $utf05 = {
+    param($t)
+    $utfIf = [regex]::Match("$t", '(?ms)^  if \(\(\$rc -ne 0\) -and \(Test-L2NoUtf8mb4 \$roster\)\) \{\r\n.*?^  \}\r\n')
+    $rawAt = "$t".IndexOf('if ($rc -ne 0) { throw "Cannot read')
+    if ((-not $utfIf.Success) -or ($rawAt -lt $utfIf.Index)) { return $false }
+    $handAt = $utfIf.Value.IndexOf('if ($MariaDbDir) { $dbList = @(Get-L2MariaDb | Where-Object { $_.Client }); $dbPick = [pscustomobject]@{ Dir = $MariaDbDir } }')
+    $altAt = $utfIf.Value.IndexOf('$otherDb = Get-L2DbAlternative $dbList $dbPick')
+    $stopAt = $utfIf.Value.IndexOf("throw (Get-L2TooOldText `"The database client `$Mysql`" `$otherDb.Db 0 '05_admin.bat')")
+    return (($handAt -ge 0) -and ($altAt -gt $handAt) -and ($stopAt -gt $altAt))
+  }
+  Check '05: a client without utf8mb4 - throw Get-L2TooOldText with another usable client and 05_admin.bat, before the raw Cannot read' (& $utf05 $stepTexts['05_admin.ps1'])
+  Check '05 caught: the utf8mb4 stop only logged' (-not (& $utf05 (Edit-Spoil $stepTexts['05_admin.ps1'] 'throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db' 'Log (Get-L2TooOldText "The database client $Mysql" $otherDb.Db')))
+  Check '05 caught: the other client not passed' (-not (& $utf05 (Edit-Spoil $stepTexts['05_admin.ps1'] '$otherDb.Db 0 ''05_admin.bat''' '$null 0 ''05_admin.bat''')))
+  Check '05 caught: a folder given by hand - the list not read' (-not (& $utf05 ([regex]::new('(?m)^    if \(\$MariaDbDir\) \{ \$dbList = [^\r\n]*\r\n').Replace($stepTexts['05_admin.ps1'], '', 1))))
+  # 05.12 (owner's quiz 3a): step 02 - the utf8mb4 stop names another usable server by its number; the stop of a picked TooOld still says
+  # "press Enter" ($goodDb, no number), and Enter takes exactly $goodDb (only a number in range changes the pick).
+  # Third review: a folder given by hand (-MariaDbDir) - the list is read at the stop, the other one named with 02_database.bat -MariaDbDir.
+  $utf02 = {
+    param($t)
+    $utfBlock = [regex]::Match("$t", '(?ms)^    elseif \(Test-L2NoUtf8mb4 \$out\) \{\r\n.*?^    \}\r\n')
+    if (-not $utfBlock.Success) { return $false }
+    $goneAt = $utfBlock.Value.IndexOf('Remove-Item -LiteralPath $cnf -Force -ErrorAction Stop')
+    $handAt = $utfBlock.Value.IndexOf("if (`$MariaDbDir) { `$dbList = @(Get-L2MariaDb | Where-Object { `$_.Client }); `$dbPick = [pscustomobject]@{ Dir = `$MariaDbDir }; `$otherHow = '02_database.bat' }")
+    $altAt = $utfBlock.Value.IndexOf('$otherDb = Get-L2DbAlternative $dbList $dbPick')
+    $stopAt = $utfBlock.Value.IndexOf('throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db $otherDb.Number $otherHow)')
+    return (($goneAt -ge 0) -and ($handAt -gt $goneAt) -and ($altAt -gt $handAt) -and ($stopAt -gt $altAt) -and $utfBlock.Value.Contains("`$otherHow = ''"))
+  }
+  Check '02: the utf8mb4 stop - the file goes first; by hand the list is read; Get-L2DbAlternative without the picked one; its number (or 02_database.bat) into the text' (& $utf02 $stepTexts['02_database.ps1'])
+  Check '02 utf8mb4 caught: no number (press Enter would take the same server)' (-not (& $utf02 (Edit-Spoil $stepTexts['02_database.ps1'] '$otherDb.Db $otherDb.Number $otherHow)' '$otherDb.Db 0 $otherHow)')))
+  Check '02 utf8mb4 caught: the picked one not given (the same server named)' (-not (& $utf02 (Edit-Spoil $stepTexts['02_database.ps1'] 'Get-L2DbAlternative $dbList $dbPick' 'Get-L2DbAlternative $dbList $null')))
+  Check '02 utf8mb4 caught: a folder given by hand - the list not read' (-not (& $utf02 ([regex]::new('(?m)^      if \(\$MariaDbDir\) \{ \$dbList = [^\r\n]*\r\n').Replace($stepTexts['02_database.ps1'], '', 1))))
+  Check '02 utf8mb4 caught: by hand the .bat not named ("type N" for a run with -MariaDbDir)' (-not (& $utf02 (Edit-Spoil $stepTexts['02_database.ps1'] '$otherDb.Number $otherHow)' '$otherDb.Number)')))
+  $enterPick = {
+    param($t)
+    $setAt = "$t".IndexOf('$dbPick = $goodDb')
+    $askAt = "$t".IndexOf('Read-Host "Several database servers found.')
+    $byNoAt = "$t".IndexOf('if (($pickNo -ge 1) -and ($pickNo -le $dbList.Count)) { $dbPick = $dbList[$pickNo - 1] }')
+    $stopAt = "$t".IndexOf('if ($dbPick.TooOld) { throw (Get-L2TooOldText')
+    # Not counted: the stand-in of the utf8mb4 stop for a folder given by hand ($dbPick = [pscustomobject]@{ Dir = $MariaDbDir }, no list pick).
+    return (($setAt -ge 0) -and ($askAt -gt $setAt) -and ($byNoAt -gt $askAt) -and ($stopAt -gt $byNoAt) -and ([regex]::Matches("$t", '\$dbPick = (?!\[pscustomobject\]@\{ Dir = \$MariaDbDir \})').Count -eq 2))
+  }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1') { Check "${tempStep}: Enter keeps `$dbPick = `$goodDb (the one the TooOld stop names with press Enter), only a number in range changes it" (& $enterPick $stepTexts[$tempStep]) }
+  Check 'Enter caught: 02 Enter takes the first of the list' (-not (& $enterPick (Edit-Spoil $stepTexts['02_database.ps1'] '$dbPick = $goodDb' '$dbPick = $dbList[0]')))
+  # 05.12 (owner's quiz 3a): step 02a - a usable server without a Windows service is named when none with a service can be used.
+  $noSvc02a = {
+    param($t)
+    $selAt = "$t".IndexOf('$noServiceDb = Get-L2DbUsable @($allDb | Where-Object { $_.Client -and (-not $_.Service) })')
+    $emptyAt = "$t".IndexOf('if (($dbList.Count -eq 0) -and $noServiceDb) { throw (Get-L2NoServiceText $dbList $noServiceDb) }')
+    $notFoundAt = "$t".IndexOf('if ($dbList.Count -eq 0) { throw "mysql.exe not found')
+    $goodIfAt = "$t".IndexOf('  if (-not $goodDb) {')
+    $innerAt = "$t".IndexOf('    if ($noServiceDb) { throw (Get-L2NoServiceText $dbList $noServiceDb) }')
+    $oldAt = "$t".IndexOf('    throw (Get-L2TooOldText ("Every database server found')
+    $askAt = "$t".IndexOf('Read-Host "Several database servers found.')
+    return (($selAt -ge 0) -and ($emptyAt -gt $selAt) -and ($notFoundAt -gt $emptyAt) -and ($goodIfAt -gt $notFoundAt) -and ($innerAt -gt $goodIfAt) -and ($oldAt -gt $innerAt) -and ($askAt -gt $oldAt))
+  }
+  Check '02a: no usable server with a service, a usable one without - Get-L2NoServiceText (empty list and all too old), before the number' (& $noSvc02a $stepTexts['02a_reset_root.ps1'])
+  Check '02a no service caught: the empty list says "not found" again' (-not (& $noSvc02a ([regex]::new('(?m)^  if \(\(\$dbList\.Count -eq 0\) -and \$noServiceDb\) [^\r\n]*\r\n').Replace($stepTexts['02a_reset_root.ps1'], '', 1))))
+  Check '02a no service caught: all too old says install MariaDB 12 again' (-not (& $noSvc02a (Edit-Spoil $stepTexts['02a_reset_root.ps1'] '    if ($noServiceDb) { throw' '    if ($false) { throw')))
+  Check '02a no service caught: the servers with a service taken instead' (-not (& $noSvc02a (Edit-Spoil $stepTexts['02a_reset_root.ps1'] '$_.Client -and (-not $_.Service) })' '$_.Client -and $_.Service })')))
+  # Review 04.12 (owner's quiz 2, 3a, 3b): steps 02 / 02a.
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1') { Check "${tempStep}: no usable server - throw before the number is asked" (Test-NoUsableFirst $treeSteps[$tempStep]) }
+  Check 'no usable caught: 02 only logs' (Test-Caught (Edit-Spoil $stepTexts['02_database.ps1'] 'if (-not $goodDb) { throw' 'if (-not $goodDb) { Log') 'Test-NoUsableFirst')
+  $noneLine = [regex]::Match($stepTexts['02a_reset_root.ps1'], '(?ms)^  if \(-not \$goodDb\) \{\r\n.*?^  \}\r\n')
+  $noneLate = if ($noneLine.Success) { Edit-Spoil ($stepTexts['02a_reset_root.ps1'].Remove($noneLine.Index, $noneLine.Length)) '  $binDir = Join-Path' ($noneLine.Value + '  $binDir = Join-Path') } else { $null }
+  Check 'no usable caught: 02a asks the number first' (Test-Caught $noneLate 'Test-NoUsableFirst')
+  Check '02a: a TooOld picked - throw (with the usable one) after the pick, before the new password and Stop-Service' (Test-Db02aTooOldFirst $treeSteps['02a_reset_root.ps1'])
+  Check '02a TooOld caught: only logged' (Test-Caught (Edit-Spoil $stepTexts['02a_reset_root.ps1'] 'if ($dbPick.TooOld) { throw' 'if ($dbPick.TooOld) { Log') 'Test-Db02aTooOldFirst')
+  $stop02a = [regex]::Match($stepTexts['02a_reset_root.ps1'], '(?m)^  if \(\$dbPick\.TooOld\) \{ throw [^\r\n]*\r\n')
+  $stopLate02a = if ($stop02a.Success) { Edit-Spoil ($stepTexts['02a_reset_root.ps1'].Remove($stop02a.Index, $stop02a.Length)) '  Log "Service stopped."' ($stop02a.Value + '  Log "Service stopped."') } else { $null }
+  Check '02a TooOld caught: the stop after Stop-Service' (Test-Caught $stopLate02a 'Test-Db02aTooOldFirst')
+  $namesGood = { param($t) [regex]::IsMatch("$t", 'if \(\$dbPick\.TooOld\) \{ throw \(Get-L2TooOldText "[^"\r\n]*" \$goodDb\) \}') }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1') { Check "${tempStep}: the stop of a picked TooOld names the usable one (`$goodDb)" (& $namesGood $stepTexts[$tempStep]) }
+  Check 'usable named caught: 02 passes $null' (-not (& $namesGood (Edit-Spoil $stepTexts['02_database.ps1'] '$goodDb) }' '$null) }')))
+  $listMark = { param($t) "$t".Contains("elseif (`$db.TooOld) { '   <- too old, no utf8mb4: cannot be used' }") }
+  foreach ($tempStep in '02_database.ps1', '02a_reset_root.ps1') { Check "${tempStep}: the list line marks a TooOld server" (& $listMark $stepTexts[$tempStep]) }
+  Check 'list mark caught: 02a without the mark' (-not (& $listMark (Edit-Spoil $stepTexts['02a_reset_root.ps1'] "elseif (`$db.TooOld) { '   <- too old" "elseif (`$false) { '   <- too old")))
+  # Review 04.12 (owner's quiz 1b): step 23 does not count setup\tmp among the leftovers of a ZIP install (UpdateTest runs it).
+  $tree23Text = [IO.File]::ReadAllText((Join-Path $Root 'setup\23_update_tree.ps1'))
+  $tmpExcluded = { param($t) [bool]$t -and $t.Contains("'.', ':(exclude)backup', ':(exclude)setup/logs', ':(exclude)setup/tmp')") }
+  Check '23_update_tree: ls-files of the leftovers excludes setup/tmp next to setup/logs' (& $tmpExcluded $tree23Text)
+  Check '23 caught: the exclusion removed' (-not (& $tmpExcluded (Edit-Spoil $tree23Text ", ':(exclude)setup/tmp'" '')))
 
   "== Sync-L2BotSources"
   $sync = Get-Body (Join-Path $Root 'setup\09_build_bots.ps1') 'Sync-L2BotSources'
@@ -908,6 +1556,13 @@ try {
   Check 'K5 caught: the fail check moved before the import loop' (Test-Caught $failMoved 'Test-Db02FailThrow')
   Check 'step 02: no two variable names differ only by case' (Test-NoCaseTwins $tree02)
   Check 'case twins caught: $Rc next to $rc' (Test-Caught ($text02 + "`r`n`$Rc = 1`r`n") 'Test-NoCaseTwins')
+  # 05.12 (third review): the same rule for step 19 ($RunStamp next to $runStamp was there) and steps 02a, 05.
+  foreach ($twinStep in '19_find_mariadb.ps1', '02a_reset_root.ps1', '05_admin.ps1') {
+    $twinText = [IO.File]::ReadAllText((Join-Path $Root "setup\$twinStep")) -replace '\r?\n', "`r`n"
+    Check "${twinStep}: no two variable names differ only by case" (Test-NoCaseTwins (Get-TextTree $twinText))
+  }
+  $twin19 = [IO.File]::ReadAllText((Join-Path $Root 'setup\19_find_mariadb.ps1')) -replace '\r?\n', "`r`n"
+  Check 'case twins caught: 19 with $FolderStamp and $folderstamp' (Test-Caught ($twin19 + "`r`n`$folderstamp = 1`r`n") 'Test-NoCaseTwins')
 
   # Review 03.12 and the mark "schema incomplete" (owner's quiz 03.12).
   Check 'K4: Get-CimInstance -ErrorAction Stop inside a try whose catch throws' (Test-Db02CimStop $tree02)
@@ -982,6 +1637,32 @@ try {
   Check '.cnf files: every New-Cnf result goes into $tmpFiles in the same or the next statement' (Test-Db02CnfCleanup $tree02)
   Check '.cnf caught: the l2bot .cnf not put into $tmpFiles' (Test-Caught (Edit-Spoil $text02 '$botCnf = New-Cnf $DbUser $botPass; $tmpFiles += $botCnf' '$botCnf = New-Cnf $DbUser $botPass') 'Test-Db02CnfCleanup')
   Check '.cnf caught: the root .cnf put into $tmpFiles a statement too late' (Test-Caught (Edit-Spoil $text02 "`$cnf = New-Cnf 'root' `$plain; `$tmpFiles += `$cnf" "`$cnf = New-Cnf 'root' `$plain; `$plain = `$null; `$tmpFiles += `$cnf") 'Test-Db02CnfCleanup')
+
+  # 04.12 (owner's quiz): a server without utf8mb4 (MySQL 5.1 on a tester's PC).
+  # Review 04.12: the recognizer lives in step 19 now (steps 02, 02a, 05 call it).
+  $noUtf = Get-Body (Join-Path $Root 'setup\19_find_mariadb.ps1') 'Test-L2NoUtf8mb4'
+  $text19b = [IO.File]::ReadAllText((Join-Path $Root 'setup\19_find_mariadb.ps1')) -replace '\r?\n', "`r`n"
+  $noUtfSpoiled = Get-TextBody (Edit-Spoil $text19b "'?utf8mb4'? is not a compiled character set" "'?utf8mb4'? is not a known character set") 'Test-L2NoUtf8mb4'
+  $utfLine = "Root login failed: C:\Program Files\MySQL\MySQL Server 5.1\bin\mysql.exe: Character set 'utf8mb4' is not a compiled character set and is not specified in the 'c:\Program Files\MySQL\MySQL Server 5.1\\share\charsets\Index.xml' file"
+  Check 'utf8mb4: the line of the tester''s log - true' ((& $noUtf $utfLine) -eq $true)
+  Check 'utf8mb4 caught: another wording of the pattern misses the tester''s line' ($noUtfSpoiled -and ((& $noUtfSpoiled $utfLine) -eq $false))
+  Check 'utf8mb4: the same as two output lines (mysql.exe prints it with the error line after) - true' ((& $noUtf @("mysql.exe: Character set 'utf8mb4' is not a compiled character set and is not specified in the 'x' file", 'ERROR 2019 (HY000): Can''t initialize character set utf8mb4')) -eq $true)
+  Check 'utf8mb4: a wrong password (ERROR 1045) - false' ((& $noUtf "ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)") -eq $false)
+  Check 'utf8mb4: no output - false' ((& $noUtf $null) -eq $false)
+  $noUtfInverted = Get-TextBody (Edit-Spoil $text19b "-join ' ') -match `"Character set" "-join ' ') -notmatch `"Character set") 'Test-L2NoUtf8mb4'
+  Check 'utf8mb4 caught: an inverted match says true for ERROR 1045 and for no output' ($noUtfInverted -and ((& $noUtfInverted "ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)") -eq $true) -and ((& $noUtfInverted $null) -eq $true))
+  Check 'TooOld: step 2 stops (if $dbPick.TooOld / Test-L2DbTooOld $handVersion -> throw Get-L2TooOldText) after the number is picked, before the root password and the first New-Cnf' (Test-Db02TooOldFirst $tree02)
+  Check 'TooOld caught: the stop turned into a log line' (Test-Caught (Edit-Spoil $text02 'if ($dbPick.TooOld) { throw' 'if ($dbPick.TooOld) { Log') 'Test-Db02TooOldFirst')
+  Check 'TooOld caught: the folder given by hand not checked' (Test-Caught (Edit-Spoil $text02 'if (Test-L2DbTooOld $handVersion) { throw' 'if (Test-L2DbTooOld $handVersion) { Log') 'Test-Db02TooOldFirst')
+  $stopLine = [regex]::Match($text02, '(?m)^    if \(\$dbPick\.TooOld\) \{ throw [^\r\n]*\r?\n')
+  $tooOldLate = if ($stopLine.Success) { Edit-Spoil ($text02.Remove($stopLine.Index, $stopLine.Length)) '  Log "Database port: $DbPort"' ($stopLine.Value + '  Log "Database port: $DbPort"') } else { $null }
+  Check 'TooOld caught: the stop moved after the root login' (Test-Caught $tooOldLate 'Test-Db02TooOldFirst')
+  $tooOldEarly = if ($stopLine.Success) { Edit-Spoil ($text02.Remove($stopLine.Index, $stopLine.Length)) '    if ($dbList.Count -gt 1) {' ($stopLine.Value + '    if ($dbList.Count -gt 1) {') } else { $null }
+  Check 'TooOld caught: the stop before the number is picked (a TooOld picked by number goes on)' (Test-Caught $tooOldEarly 'Test-Db02TooOldFirst')
+  Check 'utf8mb4: in the login loop "elseif (Test-L2NoUtf8mb4 $out)" removes the attempt file, then throws (no next attempt, no Root login failed)' (Test-Db02Utf8Stop $tree02)
+  Check 'utf8mb4 caught: the stop only logged (three attempts again)' (Test-Caught (Edit-Spoil $text02 'throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db' 'Log (Get-L2TooOldText "The database client $Mysql" $otherDb.Db') 'Test-Db02Utf8Stop')
+  Check 'utf8mb4 caught: the attempt file kept on the stop' (Test-Caught (Edit-Spoil $text02 "      Remove-Item -LiteralPath `$cnf -Force -ErrorAction Stop`r`n      `$otherHow = ''" "      `$otherHow = ''") 'Test-Db02Utf8Stop')
+  Check 'utf8mb4 caught: the recognizer not called' (Test-Caught (Edit-Spoil $text02 'elseif (Test-L2NoUtf8mb4 $out) {' 'elseif ($false) {') 'Test-Db02Utf8Stop')
 
   "== The end of a step: exit code 1 with FAILED (parsed)"
   $setupDir = Join-Path $Root 'setup'
@@ -1089,19 +1770,18 @@ try {
   Check "06, one .l2j in the region range: exit code 0, SETUP 06 FINISHED, the file copied (code $($run.Code), end '$($run.End)')" (($run.Code -eq 0) -and ($run.End -like 'SETUP 06 FINISHED*') -and (Test-Path -LiteralPath $geoDst) -and (Same ([IO.File]::ReadAllBytes($geoDst)) ([byte[]](7, 8, 9))))
 
   "== Step 12 on a temporary project (a copy of the step, a stand-in l2db_import.py)"
-  $pyFound = $null
-  foreach ($pyTry in @('py -3', 'python', (Join-Path $env:USERPROFILE '.venv\Scripts\python.exe'))) {
-    $pyExe = $pyTry.Split(' ')[0]
-    if ((Get-Command $pyExe -ErrorAction SilentlyContinue) -or (Test-Path $pyExe)) {
-      $pyVer = & cmd /c "$pyTry --version 2>&1"
-      if ($pyVer -match 'Python 3') { $pyFound = $pyTry; break }
-    }
-  }
+  # 10.12: the Python the step copy finds (setup\27_python_find.ps1 - the path of the exe, no split on a space). The copy gets that
+  # file and a stand-in 27_python.ps1 (never the real one: it would install Python) that only says it ran and exits 1.
+  . (Join-Path $Root 'setup\27_python_find.ps1')
+  $pyFound = Find-L2Python -MinMinor 0
   if (-not $pyFound) {
     "  SKIPPED (no Python 3) - step 12 is not checked on a temporary project"
   } else {
+    "  Python $($pyFound.Version) ($($pyFound.Source)): $($pyFound.Exe)"
     $dbRoot = Join-Path $Work 'l2db'
     $dbStep = New-StepCopy $dbRoot '12_l2db_import.ps1'
+    Copy-Item -LiteralPath (Join-Path $Root 'setup\27_python_find.ps1') -Destination (Join-Path $dbRoot 'setup\27_python_find.ps1') -Force
+    [IO.File]::WriteAllText((Join-Path $dbRoot 'setup\27_python.ps1'), "# A stand-in of step 27 (SetupFilesTest): the copy of step 12 found a Python 3, this must not run.`r`n'stand-in 27_python.ps1 ran'`r`nexit 1`r`n", $ascii)
     $dbTools = Join-Path $dbRoot 'kb\tools'
     $dbServerKb = Join-Path $dbRoot 'server\game\data\aibots\kb'
     New-Item -ItemType Directory -Force -Path $dbTools, $dbServerKb | Out-Null
@@ -1116,6 +1796,7 @@ try {
         Check "12, the import exits 1: exit code 1, SETUP 12 FAILED ... run this step again, the json copied anyway (code $($run.Code), end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like 'SETUP 12 FAILED: *') -and $run.End.Contains('run this step again') -and $jsonOk)
       } else {
         Check "12, the import exits 0: exit code 0, SETUP 12 FINISHED, the json copied (code $($run.Code), end '$($run.End)')" (($run.Code -eq 0) -and ($run.End -like 'SETUP 12 FINISHED*') -and $jsonOk)
+        Check "12: the Python of the copy is the one found here ($($pyFound.Exe)), step 27 not started" ($run.Text.Contains("): $($pyFound.Exe)") -and (-not $run.Text.Contains('running step 27')))
       }
     }
     # Review 02.12: the import breaks before writing - the json of an earlier run stays in kb\ and must not go to the server.
@@ -1130,6 +1811,8 @@ try {
     Check "12, the import breaks before writing: exit code 1, SETUP 12 FAILED with the code, the old json not copied (code $($run.Code), end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like 'SETUP 12 FAILED: *code 2*') -and (-not $oldCopied))
   }
 } finally {
+  # 05.12: the fake clients built by this harness that are still running (a spoiled run leaves its hung one) - only exe files of $Work.
+  foreach ($leftClient in @(Get-FakeClientProcs $Work)) { try { $leftClient.Kill(); [void]$leftClient.WaitForExit(3000) } catch { } }
   Remove-Item -Recurse -Force -LiteralPath $Work -ErrorAction SilentlyContinue
 }
 ""

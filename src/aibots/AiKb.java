@@ -598,6 +598,11 @@ final class AiKb
 		return _npcs.get(id);
 	}
 
+	static java.util.Collection<Npc> npcs() // Every NPC of npcs.json, spawned or not (AiNpcNames); the same view until a reload.
+	{
+		return _npcs.values();
+	}
+
 	static String townName(int index)
 	{
 		return _townNames.getOrDefault(index, "город #" + index);

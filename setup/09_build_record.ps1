@@ -133,3 +133,56 @@ function Compare-L2BuildRecord {
   }
   return $verdict
 }
+
+# Step 12: the record saved over itself only when it is still there and still has the bytes read before ($ExpectedBytes) - a record step
+# 09 removed meanwhile never comes back (File.Replace needs the file there; never File.Move as in Save-L2BuildRecord). Returns '' when
+# saved, otherwise why not.
+function Save-L2BuildRecordIfSame {
+  param([string]$RecordPath, [byte[]]$ExpectedBytes, [string]$Text)
+  if (-not [IO.File]::Exists($RecordPath)) { return 'it was removed meanwhile (step 09 started?)' }
+  $nowBytes = [IO.File]::ReadAllBytes($RecordPath)
+  if ([Convert]::ToBase64String($nowBytes) -cne [Convert]::ToBase64String($ExpectedBytes)) { return 'it changed meanwhile' }
+  $temp = $RecordPath + '.tmp'
+  try {
+    [IO.File]::WriteAllText($temp, $Text, (New-Object Text.UTF8Encoding($false)))
+    try { [IO.File]::Replace($temp, $RecordPath, [NullString]::Value) }
+    catch [IO.FileNotFoundException] { return 'it was removed meanwhile (step 09 started?)' }
+  } finally {
+    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+  }
+  return ''
+}
+
+# Step 12 (10.12, owner's quiz): the import copied one input (kb\l2db_quests.json) to the server itself - its line in the record is
+# set to the file as it is now (length, LastWriteTimeUtc ticks, sha256), so the wizard keeps step 09 "built". Changed only when the
+# record reads and has a line of that file; every other line stays as it was. Saved only when the record is still the one read
+# (Save-L2BuildRecordIfSame): step 09 removes it at its start. Returns the line for the log; never throws.
+function Update-L2BuildRecordFile {
+  param([string]$RootDir, [string]$RecordPath, [string]$RelPath)
+  try {
+    $read = Read-L2BuildRecord $RecordPath
+    if ($read.Why -eq 'none') { return "build record: there is none ($RecordPath) - nothing changed" }
+    if ($read.Why) { return "build record: not changed - $($read.Why)" }
+    if (-not $read.Rows.ContainsKey($RelPath)) { return "build record: it has no line of $RelPath - not changed" }
+    $readBytes = [IO.File]::ReadAllBytes($RecordPath)
+    $base = [IO.Path]::GetFullPath($RootDir).TrimEnd('\')
+    $item = Get-Item -LiteralPath (Join-Path $base $RelPath) -ErrorAction Stop
+    $fileSha = Get-L2BuildHash $item.FullName
+    $content = (New-Object Text.UTF8Encoding($false, $true)).GetString($readBytes).TrimStart([char]0xFEFF)
+    if (-not $content.EndsWith("`r`n")) { return 'build record: not changed - its last line is cut' }
+    $lines = $content.Substring(0, $content.Length - 2).Split([string[]]@("`r`n"), [StringSplitOptions]::None)
+    $changed = 0
+    for ($n = 1; $n -lt $lines.Count; $n++) {
+      $cells = $lines[$n].Split([char]9)
+      if ($cells[1] -ine $RelPath) { continue }
+      $lines[$n] = "file`t$($cells[1])`t$($item.Length)`t$($item.LastWriteTimeUtc.Ticks)`t$fileSha"
+      $changed++
+    }
+    if ($changed -ne 1) { return "build record: $changed lines of $RelPath - not changed" }
+    $notSaved = Save-L2BuildRecordIfSame $RecordPath $readBytes (($lines -join "`r`n") + "`r`n")
+    if ($notSaved) { return "build record: not changed - $notSaved" }
+    return "build record: the line of $RelPath updated ($($item.Length) bytes, sha256 $fileSha) - step 09 stays built"
+  } catch {
+    return "build record: not changed - $($_.Exception.Message)"
+  }
+}

@@ -8,6 +8,7 @@
 # idempotent function); a killed run is put back by the next run. A file a program holds is found on its own move, while nothing has
 # been done to it yet; only such a file (a sharing violation) is tried again - any other failure stops at once with its own reason.
 # This file: plan, switch, check. setup\23_update_restore.ps1: putting a snapshot back, tx.txt, the manifest, the pointer.
+# setup\23_world.ps1: the copy of the bots' data (Copy-L2WorldData) and putting the bots' memory back from a copy.
 # Git commands of the step: rev-parse, symbolic-ref, update-ref, cat-file, ls-files, ls-tree, diff-files, diff, read-tree (into an index,
 # never into the folder), update-index, checkout-index (only with --prefix), status, worktree (list).
 # Links (junctions, symbolic links) are never entered: a link on the way of a move stops the run before any change (ADR-0010 section 8).
@@ -426,7 +427,8 @@ function Assert-L2PathName {
 }
 
 # Part 2 - the leftovers, counted after the files of the target are in place (the .gitignore in the folder is the target's then).
-# ZIP installs: every untracked file that is not ignored (backup\ and setup\logs left out) and every untracked file under src;
+# ZIP installs: every untracked file that is not ignored (backup\, setup\logs and setup\tmp - 04.12, the temporary files of steps
+# 02 / 02a / 05 - left out) and every untracked file under src;
 # git installs: every untracked file under src. Nested - folders with a repository of their own (git lists them with '/' at the end).
 function Get-L2Extras {
   param($RootDir, $IndexFile, $Policy)
@@ -434,7 +436,7 @@ function Get-L2Extras {
   $found = @{ Files = @(); Nested = @() }
   $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
   $queries = @()
-  if ($Policy -eq 'zip') { $queries += , @('ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude)backup', ':(exclude)setup/logs') }
+  if ($Policy -eq 'zip') { $queries += , @('ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude)backup', ':(exclude)setup/logs', ':(exclude)setup/tmp') }
   $queries += , @('ls-files', '--others', '-z', '--', 'src')
   foreach ($query in $queries) {
     $res = Invoke-L2Git $RootDir $query -ExtraEnv $indexEnv
@@ -617,7 +619,8 @@ function Set-L2GitMeta {
 }
 
 # The switch. $Spec: TargetSha, TargetRef (refs/heads/<b> or detached), Policy (git | zip), Op (update | undo), Same (the same
-# version), StepMap, MadeGit, RecordLines (the record "before" without its backup= line - only an update with a new version), CopyData, MaxFiles, MaxMb, Title.
+# version), StepMap, MadeGit, RecordLines (the record "before" without its backup= line - only an update with a new version), CopyData, MaxFiles, MaxMb, Title,
+# TxExtra (more key=value lines of tx.txt: world_format_from / world_format_to of an update, overlay=pending of a new git version).
 # Returns @{ UpToDate; Op; BackupDir; BackupRel; Same }. A failure before the operation is open: a plain exception (nothing changed);
 # after it: the snapshot is put back and the exception is final (New-L2Final).
 function Switch-L2Tree {
@@ -656,11 +659,13 @@ function Switch-L2Tree {
   $backupDir = Join-Path $RootDir $backupRel
   [void][IO.Directory]::CreateDirectory($backupDir)
   $result.BackupDir = $backupDir; $result.BackupRel = $backupRel
+  # Owner's quiz 03.12: the copy has no derived data (kb\, map\, map_cache\) and no agent.ini - Copy-L2WorldData of setup\23_world.ps1.
   $data = Join-Path $RootDir 'server\game\data\aibots'
   if ($Spec.CopyData -and ($op -eq 'update') -and (Test-Path -LiteralPath $data)) {
-    try { Copy-Item -LiteralPath $data -Destination (Join-Path $backupDir 'aibots_data') -Recurse -Force -ErrorAction Stop }
+    try { $copied = Copy-L2WorldData $data (Join-Path $backupDir 'aibots_data') }
     catch { throw "Cannot copy the bots' data to $backupRel\aibots_data - $(Get-L2ErrorText $_)" }
-    Log "The bots' data (server\game\data\aibots) is copied to $backupRel\aibots_data"
+    Log "The bots' data (server\game\data\aibots without kb, map, map_cache and agent.ini) is copied to $backupRel\aibots_data"
+    foreach ($link in @($copied.Links)) { Log "  not in the copy - a link (a junction or a symbolic link), what is behind it is not copied: server\game\data\aibots\$link" }
   }
   $newDir = Join-Path $backupDir 'new'
   if (($plan.Replace.Count + $plan.Missing.Count) -gt 0) {
@@ -685,6 +690,7 @@ function Switch-L2Tree {
     "head_ref=$(if ($headRef.Code -eq 0) { $headRef.Out.Trim() } else { 'none' })", "head_sha=$(if ($headSha) { $headSha } else { 'none' })",
     "target_sha=$($Spec.TargetSha)", "target_ref=$($Spec.TargetRef)", "target_ref_before=$refBefore",
     "index=$(if ($hasIndex) { 'yes' } else { 'no' })", "record=$(if ($hasRecord) { 'yes' } else { 'no' })")
+  if ($Spec.TxExtra) { $tx += @($Spec.TxExtra) }
   Write-L2KeyFile (Join-Path $backupDir 'tx.txt') $tx
   if ($hasIndex) { Copy-Item -LiteralPath $indexPath -Destination (Join-Path $backupDir 'git_index') -Force -ErrorAction Stop }
   if ($hasRecord) { Copy-Item -LiteralPath $recordFile -Destination (Join-Path $backupDir 'before_prev.txt') -Force -ErrorAction Stop }

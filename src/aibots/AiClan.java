@@ -503,7 +503,7 @@ final class AiClan
 			if (p.getClan() == null)
 			{
 				clanless++;
-				if ((p.getLevel() >= FOUND_LEVEL) && (leadership(b) >= 0.55) && !p.isDead())
+				if ((p.getLevel() >= FOUND_LEVEL) && (leadership(b) >= 0.55) && !p.isDead() && !AiCompanion.serving(b)) // Companion (09.12, owner quiz): on service she founds no clan.
 				{
 					candidates.add(b);
 				}
@@ -586,9 +586,9 @@ final class AiClan
 		for (AiBot b : all)
 		{
 			final Player p = b.getPlayer();
-			if ((p == null) || !b.isSpawned() || (p.getClan() != null) || (p.getLevel() < JOIN_LEVEL) || p.isDead() || (asked >= 3))
+			if ((p == null) || !b.isSpawned() || (p.getClan() != null) || (p.getLevel() < JOIN_LEVEL) || p.isDead() || (asked >= 3) || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she joins no clan.
 			}
 			if (alone <= ALONE_MIN)
 			{
@@ -1290,7 +1290,7 @@ final class AiClan
 		final List<String> going = new ArrayList<>();
 		for (String m : AiClanCore.members(clan))
 		{
-			if (!m.equalsIgnoreCase(heir) && (s.discontent.getOrDefault(m, 0) >= 50) && (bot(m) != null))
+			if (!m.equalsIgnoreCase(heir) && (s.discontent.getOrDefault(m, 0) >= 50) && (bot(m) != null) && !AiCompanion.serving(m)) // Companion (09.12, owner quiz): on service she is not led away in a split.
 			{
 				going.add(m);
 			}

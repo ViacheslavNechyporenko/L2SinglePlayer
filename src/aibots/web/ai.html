@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ИИ и спутники — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+</head>
+<body>
+<header class="top">
+	<a class="back" href="index.html">← Карта</a>
+	<h1>ИИ и спутники</h1>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+
+<main class="cards">
+	<section class="card wide" id="cloudCard" aria-labelledby="cloudTitle">
+		<h2 id="cloudTitle">Облачная модель</h2>
+		<div id="cloudReady" class="big">…</div>
+		<div id="cloudReason" class="note"></div>
+		<div id="cloudNotes" class="note"></div>
+		<div id="cloudErr" class="err" role="alert"></div>
+
+		<h3>Настройки</h3>
+		<div class="form" id="cloudForm">
+			<div class="f full">
+				<label class="check" for="cEnabled"><input type="checkbox" id="cEnabled" class="switch" data-ini="CloudEnabled"> Облако включено (CloudEnabled)</label>
+			</div>
+			<div class="f">
+				<label for="cKind">Вид</label>
+				<select id="cKind" data-ini="CloudKind">
+					<option value="anthropic">Claude</option>
+					<option value="openai">OpenAI-совместимый</option>
+				</select>
+			</div>
+			<div class="f">
+				<label for="cUrl">Адрес</label>
+				<input id="cUrl" data-ini="CloudUrl" spellcheck="false" autocomplete="off">
+			</div>
+			<div class="f">
+				<label for="cModel">Модель</label>
+				<input id="cModel" data-ini="CloudModel" list="modelOptions" spellcheck="false" autocomplete="off">
+			</div>
+			<div class="f">
+				<label for="cStrong">«Сильная» модель</label>
+				<input id="cStrong" data-ini="CloudStrongModel" list="modelOptions" spellcheck="false" autocomplete="off">
+				<span class="hint">спрашивается, когда быстрая не справилась; пусто — нет</span>
+			</div>
+			<div class="f full">
+				<div class="btns">
+					<button type="button" id="cModels">Список моделей</button>
+					<span id="cModelsOut" class="muted"></span>
+				</div>
+				<datalist id="modelOptions"></datalist>
+			</div>
+			<div class="f" id="cEffortBox">
+				<label for="cEffort">Усердие (только Claude)</label>
+				<select id="cEffort" data-ini="CloudEffort">
+					<option value="low">low</option>
+					<option value="medium">medium</option>
+					<option value="high">high</option>
+					<option value="xhigh">xhigh</option>
+					<option value="max">max</option>
+				</select>
+			</div>
+			<div class="f">
+				<label for="cTimeout">Таймаут ответа, с (5–120)</label>
+				<input id="cTimeout" data-ini="CloudTimeoutSeconds" inputmode="numeric">
+			</div>
+			<div class="f">
+				<label for="cStrongMin">Возврат к быстрой модели после тишины, мин</label>
+				<input id="cStrongMin" data-ini="CloudStrongMinutes" inputmode="numeric">
+			</div>
+			<div class="f">
+				<label for="cTokHour">Лимит токенов в час</label>
+				<input id="cTokHour" data-ini="CloudTokensPerHour" inputmode="numeric">
+				<span class="hint">0 — без лимита</span>
+			</div>
+			<div class="f">
+				<label for="cTokDay">Лимит токенов в сутки</label>
+				<input id="cTokDay" data-ini="CloudTokensPerDay" inputmode="numeric">
+				<span class="hint">0 — без лимита</span>
+			</div>
+			<div class="f">
+				<label for="cUsdDay">Лимит $ в сутки</label>
+				<input id="cUsdDay" data-ini="CloudUsdPerDay" inputmode="decimal">
+				<span class="hint">0 — без лимита</span>
+			</div>
+			<div class="f">
+				<label for="cPriceIn">Цена модели, $ за 1 млн токенов на входе</label>
+				<input id="cPriceIn" data-ini="CloudPriceIn" inputmode="decimal">
+				<span class="hint" id="cPriceHint">0 — взять из встроенной таблицы</span>
+			</div>
+			<div class="f">
+				<label for="cPriceOut">Цена модели, $ за 1 млн токенов на выходе</label>
+				<input id="cPriceOut" data-ini="CloudPriceOut" inputmode="decimal">
+				<span class="hint">0 — взять из встроенной таблицы</span>
+			</div>
+			<div class="f">
+				<label for="cSPriceIn">Цена «сильной», $ за 1 млн на входе</label>
+				<input id="cSPriceIn" data-ini="CloudStrongPriceIn" inputmode="decimal">
+				<span class="hint" id="cSPriceHint">0 — взять из встроенной таблицы</span>
+			</div>
+			<div class="f">
+				<label for="cSPriceOut">Цена «сильной», $ за 1 млн на выходе</label>
+				<input id="cSPriceOut" data-ini="CloudStrongPriceOut" inputmode="decimal">
+				<span class="hint">0 — взять из встроенной таблицы</span>
+			</div>
+		</div>
+		<div class="btns">
+			<button type="button" id="cSave" class="primary">Сохранить</button>
+			<span id="cSaveOut" class="muted" role="status"></span>
+		</div>
+
+		<h3>Ключ</h3>
+		<div class="form">
+			<div class="f full">
+				<label for="cKey">Ключ доступа (хранится зашифрованным в Windows, на страницу не возвращается)</label>
+				<div class="row2">
+					<input id="cKey" type="password" autocomplete="off" spellcheck="false">
+					<button type="button" id="cKeySave" class="primary">Сохранить ключ</button>
+					<button type="button" id="cKeyClear" class="danger">Убрать ключ</button>
+				</div>
+				<span class="hint">Сейчас: <b id="cKeyState">…</b></span>
+			</div>
+		</div>
+		<div id="cKeyOut" class="line" role="status"></div>
+
+		<h3>Проверка связи</h3>
+		<div class="btns">
+			<button type="button" id="cTestFast">Проверить связь (быстрая)</button>
+			<button type="button" id="cTestStrong">Проверить связь (сильная)</button>
+		</div>
+		<div id="cTestOut" class="line" role="status"></div>
+
+		<h3>Расход</h3>
+		<div id="usageBars"></div>
+		<div id="usageNotes" class="note"></div>
+		<div class="btns">
+			<button type="button" id="cReset" class="danger">Сбросить учёт</button>
+			<span id="cResetOut" class="muted" role="status"></span>
+		</div>
+		<h3>Последние запросы</h3>
+		<div class="scroll">
+			<table class="grid" id="recentTable">
+				<thead><tr><th>Время</th><th>Модель</th><th>Вход</th><th>Выход</th><th>мс</th><th>Итог</th></tr></thead>
+				<tbody id="recentBody"></tbody>
+			</table>
+		</div>
+		<div id="recentEmpty" class="note"></div>
+	</section>
+
+	<section class="card" id="modesCard" aria-labelledby="modesTitle">
+		<h2 id="modesTitle">Режимы</h2>
+		<div class="mode">
+			<input type="checkbox" id="mPowers" class="switch">
+			<div>
+				<label class="t" for="mPowers">Силы рассказчика</label>
+				<div class="s">В игре: «Каин — единственный истинный Бог» — включить, «На всё воля Эйнхазад» — выключить. После перезапуска сервера выключено.</div>
+			</div>
+		</div>
+		<div class="mode">
+			<input type="checkbox" id="mCloud" class="switch">
+			<div>
+				<label class="t" for="mCloud">Облако для разговоров со спутниками</label>
+				<div class="s">В игре: «Посмотри, какие прекрасные облака» — включить, «Спустись с небес на землю» — выключить.</div>
+			</div>
+		</div>
+		<div id="modesErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="card" id="compCard" aria-labelledby="compTitle">
+		<h2 id="compTitle">Спутники</h2>
+		<table class="grid">
+			<thead><tr><th>Имя</th><th>Хозяин</th><th>Состояние</th><th>Нрав</th><th>В сети</th><th>Действие</th></tr></thead>
+			<tbody id="compBody"></tbody>
+		</table>
+		<div id="compEmpty" class="note"></div>
+		<div id="compOut" class="line" role="status"></div>
+		<div id="compErr" class="err" role="alert"></div>
+		<h3>Оживлённые</h3>
+		<table class="grid">
+			<thead><tr><th>Имя</th><th>Хозяин</th><th>Приказ</th><th>Вид</th><th>Нрав</th><th>Действие</th></tr></thead>
+			<tbody id="pupBody"></tbody>
+		</table>
+		<div id="pupEmpty" class="note"></div>
+		<div id="pupOut" class="line" role="status"></div>
+		<div id="pupErr" class="err" role="alert"></div>
+		<h3>Болтовня</h3>
+		<div id="banLine" class="note"></div>
+		<table class="grid">
+			<thead><tr><th>Хозяин</th><th>Сейчас</th><th>Тема</th><th>Говорили</th><th>Была</th><th>Следующая</th></tr></thead>
+			<tbody id="banBody"></tbody>
+		</table>
+		<div id="banEmpty" class="note"></div>
+		<div id="banErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="card" id="voiceCard" aria-labelledby="voiceTitle">
+		<h2 id="voiceTitle">Голос</h2>
+		<div class="kv">
+			<span class="k">Помощник</span><span class="v" id="vHelper">…</span>
+			<span class="k">Очередь озвучки</span><span class="v" id="vQueue">…</span>
+			<span class="k">Последняя фраза</span><span class="v" id="vHeard">…</span>
+			<span class="k">Кому ушла</span><span class="v" id="vTo">…</span>
+			<span class="k">Последняя реплика</span><span class="v" id="vSaid">…</span>
+		</div>
+		<p class="note">Помощник запускается файлом <code>start_voice.bat</code> рядом с клиентом. Кнопка разговора — колёсико мыши; меняется в <code>voice\voice.ini</code>.</p>
+		<div id="voiceErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="card" id="localCard" aria-labelledby="localTitle">
+		<h2 id="localTitle">Локальные модели</h2>
+		<div class="kv">
+			<span class="k">Чат</span><span class="v" id="lChat">…</span>
+			<span class="k">Фон</span><span class="v" id="lLife">…</span>
+		</div>
+		<p class="note">Адреса задаются в <code>data\aibots\life.ini</code> (ChatUrl, LifeUrl); на этой странице только показ.</p>
+	</section>
+
+	<section class="card wide" id="setCard" aria-labelledby="setTitle">
+		<h2 id="setTitle">Параметры ботов</h2>
+		<p class="note">Часть параметров применяется после <code>//aibot reload</code> или перезапуска сервера.</p>
+		<div id="setErr" class="err" role="alert"></div>
+		<div id="setGroups"></div>
+	</section>
+</main>
+<script src="ai.js"></script>
+</body>
+</html>

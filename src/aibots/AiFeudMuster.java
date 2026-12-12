@@ -415,7 +415,7 @@ final class AiFeudMuster
 	/** Free to come: alive, in the game, not held by a siege / raid / the festival / a cursed weapon's hunt, white. */
 	private static boolean free(AiBot b, Player p)
 	{
-		return (p != null) && b.isSpawned() && !p.isDead() && !p.isTeleporting() && !b.isEscaping() && (p.getKarma() == 0) && !p.isCursedWeaponEquipped() && !p.isInOlympiadMode() && !p.isOnEvent() && !AiSiege.busy(b) && !AiRaid.busy(b) && !AiFestival.busy(b) && !AiCursed.hunting(b) && !AiCraftLab.isLab(b.getName());
+		return (p != null) && b.isSpawned() && !p.isDead() && !p.isTeleporting() && !b.isEscaping() && (p.getKarma() == 0) && !p.isCursedWeaponEquipped() && !p.isInOlympiadMode() && !p.isOnEvent() && !AiSiege.busy(b) && !AiRaid.busy(b) && !AiFestival.busy(b) && !AiCursed.hunting(b) && !AiCraftLab.isLab(b.getName()) && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she is not mustered.
 	}
 
 	private static String pick(String... options)

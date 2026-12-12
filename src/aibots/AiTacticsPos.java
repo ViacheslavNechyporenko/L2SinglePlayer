@@ -134,8 +134,14 @@ final class AiTacticsPos
 	/** The target seen from a point (eye height), no closed door between. */
 	static boolean sees(int x, int y, int z, Creature target, int instanceId)
 	{
+		return sees(x, y, z, target.getX(), target.getY(), target.getZ(), instanceId);
+	}
+
+	/** Companion (09.12): one point seen from another (eye height at both), no closed door between. */
+	static boolean sees(int x, int y, int z, int tx, int ty, int tz, int instanceId)
+	{
 		final GeoEngine geo = GeoEngine.getInstance();
-		return geo.canSeeTarget(x, y, z + 40, target.getX(), target.getY(), target.getZ() + 40) && !DoorData.getInstance().checkIfDoorsBetween(x, y, z, target.getX(), target.getY(), target.getZ(), instanceId, false);
+		return geo.canSeeTarget(x, y, z + 40, tx, ty, tz + 40) && !DoorData.getInstance().checkIfDoorsBetween(x, y, z, tx, ty, tz, instanceId, false);
 	}
 
 	/** No enemy melee within {@value #ENEMY_MELEE} (not held), no enemy within {@value #ENEMY_ANY}. */

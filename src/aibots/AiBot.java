@@ -777,12 +777,21 @@ public class AiBot
 				_supply.tick(System.currentTimeMillis(), !p.isDead() && (p.isInCombat() || _combat.isFighting())); // Core 06.12: fight hours only.
 				if ((++_slowTick % SLOW_TICKS) == 0)
 				{
-					supplyWindow(p);
+					// Companion (09.12, owner quiz): on service no supply meter, no shout for help, no paid profession (her level and professions follow the owner).
+					final boolean companion = AiCompanion.serving(this);
+					if (!companion)
+					{
+						supplyWindow(p);
+					}
 					useRecoveryScrolls(); // R4-fix2: scrolls bought earlier / looted.
-					helpTick(p);
-					_hunt.professionCheck(); // N1: not only at a level-up.
+					if (!companion)
+					{
+						helpTick(p);
+						_hunt.professionCheck(); // N1: not only at a level-up.
+					}
 				}
-				if (!p.isDead() && !isEscaping())
+				// Companion (09.12, owner quiz): on service the slow business of the other bots (groups, deals, clan, market, enchant) does not take her.
+				if (!p.isDead() && !isEscaping() && !AiCompanion.serving(this))
 				{
 					if (!AiRaid.busy(this) && !AiSiege.busy(this) && !AiFestival.busy(this))
 					{
@@ -806,6 +815,13 @@ public class AiBot
 				escapeTick(p);
 				return; // Reading SoE / /unstuck: the bot stands and waits for the teleport.
 			}
+			if ((p != null) && AiSignsDungeon.riftTick(this, p))
+			{
+				// Core 06.12 (owner quiz 06.12): out of the Dimensional Rift - TEMPORARY until the rift is implemented.
+				// Owner 10.12: above the fight - rift rooms respawn aggressive monsters, a bot fighting them never reached this.
+				_wdSince = 0;
+				return;
+			}
 			if ((p != null) && !_combat.isFleeing() && AiLimits.tick(this, p))
 			{
 				_wdSince = 0; // Core 26.11c: a Destroyer being drained under the limits / its drainer - holds still for it.
@@ -827,9 +843,14 @@ public class AiBot
 				_hunt.panic(p); // R4-fix2b: running away from monsters, then SoE / unstuck - whatever mode the bot is in.
 				return;
 			}
-			if ((p != null) && AiSignsDungeon.riftTick(this, p))
+			if ((p != null) && AiCompanion.serving(this))
 			{
-				_wdSince = 0; // Core 06.12 (owner quiz 06.12): out of the Dimensional Rift - TEMPORARY until the rift is implemented.
+				// Companion (09.12, owner quiz): on service the business of the other bots (clan, siege, festival, feud, meetings, deals, groups, the "no exp" watchdog) does not take her.
+				if (!AiCompanion.tick(this, p))
+				{
+					_goals.tick();
+				}
+				_wdSince = 0;
 				return;
 			}
 			if ((p != null) && AiCursed.tick(this, p))
@@ -1733,6 +1754,36 @@ public class AiBot
 		return _name + " summoned (" + (p.isTeleporting() ? "STILL TELEPORTING" : "visible") + ").";
 	}
 
+	/** Companion (09.12): moves the bot to a point at once (the owner called from far away / the way is closed / it is stuck). Home and mode stay. */
+	boolean jumpTo(Location where, String why)
+	{
+		final Player p = _player;
+		if ((p == null) || (where == null) || p.isDead() || p.isTeleporting() || isEscaping())
+		{
+			return false;
+		}
+		final String from;
+		final int jump;
+		synchronized (_teleportLock)
+		{
+			from = pos(p);
+			jump = (int) Math.hypot(where.getX() - p.getX(), where.getY() - p.getY());
+			halt(); // The walk is dropped: AiMove plans afresh from the new point, its stuck counters start there.
+			teleport(p, new Location(where.getX(), where.getY(), where.getZ()));
+			// Own teleport, finished at once: watchTeleport must not take it for somebody else's.
+			_teleportSeen = 0;
+			_lastX = p.getX();
+			_lastY = p.getY();
+			_lastZ = p.getZ();
+		}
+		_wdSince = 0; // A fresh window of the progress watchdog from the new point.
+		if (dbg())
+		{
+			dbg("TELEPORT", "jump (" + why + "): " + from + " -> " + pos(p) + " (" + jump + " away), home and mode kept" + (p.isTeleporting() ? " STILL TELEPORTING" : ""));
+		}
+		return true;
+	}
+
 	/** After somebody else moved the bot: its walk is planned again from here, it remembers it and thanks the GM. */
 	private void afterMovedBy(Player p, Player gm, String from, int jump)
 	{
@@ -1992,6 +2043,10 @@ public class AiBot
 	/** Core 06.11b: /unstuck asked by the movement (frozen in a door) - same as {@link #teleportToTown(String)}. */
 	void unstuck(String why)
 	{
+		if (AiCompanion.unstuck(this, why))
+		{
+			return; // Companion (09.12, owner quiz): on service no SoE / unstuck - a jump to the owner or to the waiting spot.
+		}
 		startEscape(false, why);
 	}
 
@@ -2001,6 +2056,10 @@ public class AiBot
 	 */
 	void escapeTrap(String why)
 	{
+		if (AiCompanion.unstuck(this, why))
+		{
+			return; // Companion (09.12, owner quiz): on service no SoE / unstuck - a jump to the owner or to the waiting spot.
+		}
 		_hunt.replan("trapped: " + why);
 		if (!useEscapeScroll("trapped: " + why))
 		{
@@ -2241,6 +2300,32 @@ public class AiBot
 		{
 			_move.reset();
 			player.getAI().setIntentionActive();
+		}
+	}
+
+	/**
+	 * Owner 10.12 (companions follow the owner in a fan): run or walk, as a player's run / walk toggle - changed only when it differs (the
+	 * core broadcasts ChangeMoveType and the UserInfo; {@link #syncLook} sends the CharInfo of the new speed at the next pump). The module
+	 * walks only a companion following a walking owner (the pace rule of the companion call); every other bot runs (set at the spawn).
+	 */
+	void pace(boolean run)
+	{
+		final Player player = _player;
+		if ((player == null) || (player.isRunning() == run))
+		{
+			return;
+		}
+		if (run)
+		{
+			player.setRunning();
+		}
+		else
+		{
+			player.setWalking();
+		}
+		if (dbg())
+		{
+			dbg("MOVE", "pace: " + (run ? "runs" : "walks") + " now");
 		}
 	}
 

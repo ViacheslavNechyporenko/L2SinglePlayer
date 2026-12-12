@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Слой правил для Claude Code — установка и работа</title>
+<style>
+	@page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+	* { box-sizing: border-box; }
+	body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.42; color: #1c1c1c; margin: 0; }
+	h1 { font-size: 22pt; margin: 0 0 2mm 0; letter-spacing: -0.2pt; }
+	h2 { font-size: 13.5pt; margin: 7mm 0 2.5mm 0; padding-bottom: 1mm; border-bottom: 1.2pt solid #2f4f6f; color: #1d3550; break-after: avoid; }
+	h3 { font-size: 11pt; margin: 4.5mm 0 1.5mm 0; color: #1d3550; break-after: avoid; }
+	p { margin: 0 0 2.2mm 0; }
+	ul, ol { margin: 0 0 2.2mm 0; padding-left: 5.5mm; }
+	li { margin-bottom: 0.9mm; }
+	.lead { font-size: 11.5pt; color: #333; margin-bottom: 4mm; }
+	.meta { color: #666; font-size: 9pt; margin-bottom: 5mm; }
+	table { width: 100%; border-collapse: collapse; margin: 1.5mm 0 3.5mm 0; }
+	tr { break-inside: avoid; }
+	th, td { border: 0.6pt solid #b9c2cc; padding: 1.5mm 2mm; text-align: left; vertical-align: top; }
+	th { background: #e8eef4; font-weight: 600; font-size: 9.5pt; }
+	td { font-size: 9.8pt; }
+	code { font-family: Consolas, "Courier New", monospace; font-size: 9.6pt; background: #f1f3f5; padding: 0.2mm 1.2mm; border-radius: 1mm; white-space: nowrap; }
+	td code { white-space: normal; word-break: break-word; }
+	.note { border-left: 2.2pt solid #c58a1a; background: #fbf5e6; padding: 2mm 3mm; margin: 2mm 0 3.5mm 0; break-inside: avoid; }
+	.warn { border-left: 2.2pt solid #a83232; background: #faecec; padding: 2mm 3mm; margin: 2mm 0 3.5mm 0; break-inside: avoid; }
+	.ok { border-left: 2.2pt solid #2f7a3a; background: #edf6ee; padding: 2mm 3mm; margin: 2mm 0 3.5mm 0; break-inside: avoid; }
+	.screen { font-family: Consolas, "Courier New", monospace; font-size: 9pt; line-height: 1.35; background: #1e1e1e; color: #d4d4d4; padding: 2.5mm 3mm; border-radius: 1.5mm; margin: 1.5mm 0 1mm 0; white-space: pre-wrap; break-inside: avoid; }
+	.screen .hi { color: #7fd48b; }
+	.screen .dim { color: #8a8a8a; }
+	.panel { border: 0.8pt solid #b9c2cc; border-radius: 1.5mm; padding: 2.5mm 3mm; margin: 1.5mm 0 1mm 0; display: flex; align-items: center; gap: 4mm; break-inside: avoid; }
+	.panel .logo { width: 10mm; height: 10mm; border-radius: 2mm; background: #d97757; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+	.panel .name { font-weight: 600; font-size: 11pt; }
+	.panel .ver { border: 1.4pt solid #c58a1a; border-radius: 1mm; padding: 0.3mm 1.5mm; font-family: Consolas, monospace; background: #fbf5e6; }
+	.panel .btn { margin-left: auto; background: #2f6fb0; color: #fff; border-radius: 1mm; padding: 1mm 3mm; font-size: 9.5pt; }
+	.cap { font-size: 8.5pt; color: #777; margin: 0 0 3mm 0; }
+	.steps > li { margin-bottom: 1.6mm; }
+	.small { font-size: 9pt; color: #555; }
+	.toc { columns: 2; column-gap: 8mm; margin-bottom: 3mm; }
+	.toc li { break-inside: avoid; }
+	figure { margin: 2mm 0 4mm 0; break-inside: avoid; }
+	figure svg { width: 100%; height: auto; display: block; }
+	figcaption { font-size: 8.5pt; color: #666; margin-top: 1mm; }
+	.keep { break-inside: avoid; }
+	@media screen { body { max-width: 190mm; margin: 0 auto; padding: 10mm 8mm; } }
+</style>
+</head>
+<body>
+
+<h1>Слой правил для Claude Code</h1>
+<p class="lead">Как поставить правила работы агента в VS Code, как с ними работать каждый день и как правила ходят между тобой и владельцем копии. Для участника проекта L2SinglePlayer, который переходит с Claude Desktop на VS Code + Claude Code.</p>
+<p class="meta">Версия гайда: 10.12.2026. Короткая памятка с тем же порядком — <code>setup\litany\README.md</code> (приходит вместе со сборкой слоя). Слой проверен на машине владельца копии; на твоей первая установка — это и есть проверка: если что-то идёт не так, как здесь написано, это ошибка, а не «так задумано». Картинки окон — схемы, не снимки экрана.</p>
+
+<ol class="toc">
+	<li>Что это даёт</li>
+	<li>Что понадобится</li>
+	<li>Установка по шагам</li>
+	<li>Как работать каждый день</li>
+	<li>Синхронизация правил</li>
+	<li>Удаление</li>
+	<li>Если что-то не так</li>
+</ol>
+
+<h2>1. Что это даёт</h2>
+<p>В чате Claude Desktop агент видит только то, что ему передали, а собирать и гонять проверки ему приходится в облаке. В Claude Code агент работает прямо в папке проекта, на твоей машине: сам читает файлы, собирает (<code>setup\09_build_bots</code>), гоняет харнессы <code>tools\*_test</code> и читает логи — без стейджинга и распаковки ядра из git-паков.</p>
+<p>Чтобы при этом он не натворил лишнего, слой добавляет:</p>
+<ul>
+	<li><b>Охранник</b> (<code>.claude\hooks\guard.py</code>). Не даёт открыть <code>Database.ini</code>, <code>hexid.txt</code>, <code>agent.ini</code> и ключ облачной модели спутника, править дерево <code>L2J_Mobius\</code> мимо крючков, запускать шаги 02 / 03 / 05 и <code>start_server.bat</code>. Перед <code>git push</code>, <code>rm -r</code>, <code>git reset --hard</code>, разрушающим SQL и остановкой процессов спрашивает тебя — одно «да» на один вызов. Если охранник не запустился или упал, действие агента блокируется, а не проходит молча.</li>
+	<li><b>Хук старта.</b> В начале каждой сессии печатает корень, ветку и коммит — видно, что правила загрузились. Он же говорит, что правила у тебя и у владельца копии разошлись (раздел 5).</li>
+	<li><b>Шесть ролей.</b> Ведущий (основная сессия) раздаёт им работу, каждая сдаёт отчёт в одном формате: <code>Файлы / Сводка / Не проверено / Блокеры</code>. Подробно — <code>docs\litany\TEAM.md</code>.</li>
+	<li><b><code>/close-session</code></b> — закрытие сессии: дифф, чеки, записи в <code>STATUS</code> / <code>CHANGELOG</code> / ADR, передача следующей сессии.</li>
+	<li><b>Честные вердикты</b>: ГОТОВО, НЕ ГОТОВО, НЕ ПРОВЕРЕНО, НЕ ОЦЕНЕНО. Компиляция и харнесс не выдаются за проверку в игре: о видимом в игре агент пишет «Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем».</li>
+</ul>
+<table>
+	<tr><th style="width:22%">Роль</th><th>Что делает</th><th style="width:14%">Правит файлы</th></tr>
+	<tr><td>Разведчик кода</td><td>Сигнатуры ядра Mobius, ID датапака и базы знаний, «кто вызывает» — файл:строка и цитата</td><td>нет</td></tr>
+	<tr><td>Аналитик прогона</td><td>Логи сервера, ботов, осад, лаборатории, моделей: счётчики с объёмом проверенного</td><td>только временный каталог</td></tr>
+	<tr><td>Тестировщик</td><td>Компиляция модуля, харнессы, чеки слоя, вёрстка: вердикт и текст упавших</td><td>нет</td></tr>
+	<tr><td>Исполнитель</td><td>Код модуля, харнессы, генераторы базы знаний, скрипты установки — в названной области</td><td>по заданию</td></tr>
+	<tr><td>Ревьюер инвариантов</td><td>Дифф против пронумерованных правил проекта; находка — с «чем грозит»</td><td>нет</td></tr>
+	<tr><td>Архитектор</td><td>Записка решения — только по списку триггеров (крючок ядра, контракт слоёв, формат состояния…)</td><td>нет</td></tr>
+</table>
+<p>Твои правила в <code>CLAUDE.md</code> остаются главными. Слой заменяет в них только описание среды: здесь у агента есть терминал.</p>
+
+<h2>2. Что понадобится</h2>
+<table>
+	<tr><th style="width:24%">Что</th><th style="width:22%">Версия</th><th>Откуда и зачем</th></tr>
+	<tr><td>Windows</td><td>10 или 11, 64-бит</td><td>Python 3.15, который ставит шаг 27, требует Windows 10+ 64-бит</td></tr>
+	<tr><td>VS Code</td><td>любая свежая</td><td>code.visualstudio.com</td></tr>
+	<tr><td>Расширение Claude Code (издатель Anthropic)</td><td><b>2.1.295 или новее</b></td><td>Панель расширений VS Code; вход своим аккаунтом Claude. Версия нужна охраннику (шаг 2)</td></tr>
+	<tr><td>Python</td><td>3.10 или новее</td><td>Хуки слоя запускаются командой <code>python</code>. Своего нет — шаг 24 сам поставит его шагом 27 (шаг 4)</td></tr>
+	<tr><td>git</td><td>любая</td><td>Сливает правленые тобой файлы правил с новой сборкой и прячет папки слоя от коммитов (<code>.git\info\exclude</code>). Без git шаг 24 работает, но правленое не сливает и <code>.git\info\exclude</code> не пишет</td></tr>
+	<tr><td>Проект</td><td>git-копия</td><td>Ветка со сборкой слоя: <code>dev</code> после вливания, до него — <code>feature/return-to-older-branch</code></td></tr>
+</table>
+
+<h2>3. Установка по шагам</h2>
+<figure>
+<svg viewBox="0 0 720 96" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+	<defs><marker id="arrI" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f6f"/></marker></defs>
+	<g fill="#e8eef4" stroke="#2f4f6f" stroke-width="1.2">
+		<rect x="4" y="8" width="88" height="52" rx="6"/><rect x="106" y="8" width="104" height="52" rx="6"/><rect x="224" y="8" width="96" height="52" rx="6"/>
+		<rect x="334" y="8" width="118" height="52" rx="6"/><rect x="466" y="8" width="118" height="52" rx="6"/><rect x="598" y="8" width="118" height="52" rx="6"/>
+	</g>
+	<g fill="#1d3550" text-anchor="middle">
+		<text x="48" y="30" font-weight="600">1. VS Code</text><text x="48" y="47" font-size="10.5">с сайта</text>
+		<text x="158" y="30" font-weight="600">2. Claude Code</text><text x="158" y="47" font-size="10.5">≥ 2.1.295</text>
+		<text x="272" y="30" font-weight="600">3. Ветка</text><text x="272" y="47" font-size="10.5">со сборкой слоя</text>
+		<text x="393" y="30" font-weight="600">4. Шаг 24</text><text x="393" y="47" font-size="10.5">Python — сам</text>
+		<text x="525" y="30" font-weight="600">5. Перезапуск</text><text x="525" y="47" font-size="10.5">Open Folder</text>
+		<text x="657" y="30" font-weight="600">6–7. Сессия</text><text x="657" y="47" font-size="10.5">строки [litany]</text>
+	</g>
+	<g stroke="#2f4f6f" stroke-width="1.4" marker-end="url(#arrI)">
+		<line x1="92" y1="34" x2="104" y2="34"/><line x1="210" y1="34" x2="222" y2="34"/><line x1="320" y1="34" x2="332" y2="34"/>
+		<line x1="452" y1="34" x2="464" y2="34"/><line x1="584" y1="34" x2="596" y2="34"/>
+	</g>
+	<text x="360" y="84" text-anchor="middle" font-size="10.5" fill="#666">Шаги 1–3 — один раз. Шаг 4 — при каждой новой сборке слоя (раздел 5). Шаг 5 — после того, как шаг 24 поставил Python.</text>
+</svg>
+<figcaption>Весь путь установки.</figcaption>
+</figure>
+
+<h3>Шаг 1. VS Code</h3>
+<p>Скачать с code.visualstudio.com и поставить с настройками по умолчанию.</p>
+
+<h3>Шаг 2. Расширение Claude Code — и его версия</h3>
+<ol class="steps">
+	<li>В VS Code открыть панель расширений: <code>Ctrl+Shift+X</code>.</li>
+	<li>Найти <b>Claude Code</b>, издатель — <b>Anthropic</b>. Поставить, войти своим аккаунтом Claude.</li>
+	<li><b>Проверить версию.</b> Щёлкнуть по расширению: номер стоит рядом с названием на его странице. Нужна <b>2.1.295 или новее</b>. Ниже — кнопка <b>Update</b> на той же странице.</li>
+</ol>
+<div class="panel"><div class="logo">C</div><div><div class="name">Claude Code <span class="ver">v2.1.3xx</span></div><div class="small">Anthropic</div></div><div class="btn">Update</div></div>
+<p class="cap">Схема страницы расширения: смотри на номер в рамке. Кнопка Update видна, только когда есть новая версия.</p>
+<div class="warn"><b>Почему версия важна.</b> У хука охранника стоит <code>"onFailure": "block"</code>: если охранник не запустился (нет Python, сломан путь) или упал, действие агента блокируется. Это поле понимает Claude Code начиная с 2.1.295. Как более старая версия читает такой файл настроек, документация не описывает: в худшем случае хуков не будет вовсе, и охранник молча не работает. Шаг 24 версию не проверяет — это твоя проверка.</div>
+
+<h3>Шаг 3. Ветка со сборкой слоя</h3>
+<p>В PowerShell в корне проекта (папка, где лежит <code>CLAUDE.md</code>):</p>
+<div class="screen">git fetch origin
+git switch feature/return-to-older-branch   <span class="dim"># пока сборка слоя не влита в dev</span></div>
+<p>Работаешь в своей ветке — вместо <code>git switch</code> влей ту ветку в свою: <code>git merge origin/feature/return-to-older-branch</code>. Когда сборка окажется в <code>dev</code>, достаточно свежего <code>dev</code>: <code>git switch dev</code>, <code>git pull origin dev</code>. Сборка слоя — папка <code>setup\litany\</code>: её делает генератор владельца копии, руками её не правят (кроме <code>setup\litany\proposals\</code>, раздел 5).</p>
+
+<h3>Шаг 4. <code>setup\24_litany.bat</code></h3>
+<p>Двойной щелчок по <code>setup\24_litany.bat</code>. Шаг:</p>
+<ul>
+	<li>сверяет сборку со списком <code>setup\litany\MANIFEST.json</code> (хэш каждого файла);</li>
+	<li>проверяет всё, что может остановить установку без Python: прошлую установку (<code>.claude\litany-install.json</code>), чужие и правленые файлы, ссылки на пути;</li>
+	<li>находит Python 3.10+ — или ставит его шагом 27 (схема ниже); так Python не ставится зря, если шаг всё равно откажет;</li>
+	<li>кладёт <code>.claude\</code>, <code>docs\litany\</code>, <code>tools\litany\</code> в корень проекта и подставляет в правила твой путь к проекту;</li>
+	<li>прописывает эти три папки в <code>.git\info\exclude</code> — в коммиты они не попадут;</li>
+	<li>сразу гоняет самотест охранника и чеки слоя.</li>
+</ul>
+<p>Окно в конце:</p>
+<div class="screen"><span class="dim">…</span>
+<span class="hi">SETUP 24 FINISHED</span> - open the project root in VS Code and start a new Claude Code session: the first lines are [litany] ... (setup\litany\README.md).
+
+<span class="hi">==== FINISHED - details in setup\logs\24_litany.log ====</span></div>
+<p class="cap">Схема окна. Подробности каждого действия — в <code>setup\logs\24_litany.log</code>.</p>
+<p><b>Python.</b> Ставить руками ничего не нужно. Хуки слоя запускаются командой <code>python</code>, и шаг 24 проверяет именно её:</p>
+<figure>
+<svg viewBox="0 0 720 256" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+	<defs><marker id="arrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f6f"/></marker></defs>
+	<rect x="6" y="14" width="160" height="56" rx="6" fill="#e8eef4" stroke="#2f4f6f" stroke-width="1.2"/>
+	<rect x="206" y="14" width="168" height="56" rx="6" fill="#fbf5e6" stroke="#c58a1a" stroke-width="1.2"/>
+	<rect x="420" y="14" width="294" height="56" rx="6" fill="#edf6ee" stroke="#2f7a3a" stroke-width="1.2"/>
+	<rect x="206" y="112" width="168" height="56" rx="6" fill="#e8eef4" stroke="#2f4f6f" stroke-width="1.2"/>
+	<rect x="420" y="112" width="294" height="56" rx="6" fill="#fbf5e6" stroke="#c58a1a" stroke-width="1.2"/>
+	<rect x="206" y="198" width="168" height="52" rx="6" fill="#faecec" stroke="#a83232" stroke-width="1.2"/>
+	<rect x="420" y="198" width="294" height="52" rx="6" fill="#faecec" stroke="#a83232" stroke-width="1.2"/>
+	<rect x="6" y="112" width="160" height="56" rx="6" fill="#ffffff" stroke="#c58a1a" stroke-width="1.2" stroke-dasharray="4 3"/>
+	<g fill="#1c1c1c" text-anchor="middle">
+		<text x="86" y="37" font-weight="600">Проверки прошли</text><text x="86" y="55" font-size="10.5">сборка, план, ссылки</text>
+		<text x="290" y="37" font-weight="600">python в PATH —</text><text x="290" y="55" font-size="10.5">Python 3.10+?</text>
+		<text x="567" y="37" font-weight="600">ставит слой</text><text x="567" y="55" font-size="10.5">самотест охранника, чеки → FINISHED</text>
+		<text x="290" y="135" font-weight="600">шаг 27</text><text x="290" y="153" font-size="10.5">Python 3.15.3 для тебя</text>
+		<text x="567" y="135" font-weight="600">PATH как у нового окна —</text><text x="567" y="153" font-size="10.5">python теперь 3.10+?</text>
+		<text x="290" y="220" font-weight="600">FAILED</text><text x="290" y="238" font-size="10.5">причина — 27_python.log</text>
+		<text x="567" y="220" font-weight="600">FAILED: python нового окна — не тот</text><text x="567" y="238" font-size="10.5">что именно — в скобках и WARNING лога 26</text>
+		<text x="86" y="135" font-weight="600" fill="#8a5a00">после шага 27:</text><text x="86" y="153" font-size="10.5" fill="#8a5a00">закрыть все окна VS Code</text>
+	</g>
+	<g stroke="#2f4f6f" stroke-width="1.4" fill="none" marker-end="url(#arrP)">
+		<line x1="166" y1="42" x2="204" y2="42"/>
+		<line x1="374" y1="42" x2="418" y2="42"/>
+		<line x1="290" y1="70" x2="290" y2="110"/>
+		<line x1="374" y1="140" x2="418" y2="140"/>
+		<line x1="567" y1="112" x2="567" y2="72"/>
+		<line x1="290" y1="168" x2="290" y2="196"/>
+		<line x1="640" y1="168" x2="640" y2="196"/>
+	</g>
+	<g fill="#2f4f6f" font-size="10.5">
+		<text x="384" y="35">да</text><text x="298" y="94">нет</text><text x="381" y="133">код 0</text>
+		<text x="575" y="94">да</text><text x="298" y="186">не 0</text><text x="648" y="186">нет</text>
+	</g>
+</svg>
+<figcaption>Python в шаге 24 — перед первой записью. «Нет» — это и «не найден», и заглушка Microsoft Store, и Python старше 3.10, и Python, который не запускается.</figcaption>
+</figure>
+<ul>
+	<li><b>Свой Python 3.10+ уже есть</b> — шаг 24 берёт его, шаг 27 не запускается.</li>
+	<li><b>Python нет или вместо него заглушка Microsoft Store</b> — шаг 24 запускает шаг 27. Тот ставит Python 3.15.3 с python.org только для твоего пользователя Windows: версия, размер и SHA-256 установщика закреплены, лог — <code>setup\logs\27_python.log</code>, откат — <code>setup\27_python_undo.bat</code>. Нужен интернет: установщик около 35 МБ.</li>
+	<li><b>В PATH Python 3.0–3.9</b> — шаг 27 его не трогает и отказывает. Обнови свой Python или запусти <code>setup\27_python.bat -BesideOld</code> (поставит 3.15.3 рядом), затем снова шаг 24.</li>
+</ul>
+<div class="note"><b>Если шаг 24 запускал шаг 27</b>, в логе шага 24 есть строка <code>… after step 27: close every VS Code window …</code>. Закрой <b>все</b> окна VS Code и открой его заново: хуки получают PATH, с которым VS Code запустился, и до перезапуска не найдут новый Python.</div>
+
+<h3>Шаг 5. Перезапуск и папка проекта</h3>
+<p>Закрыть все окна VS Code (если шаг 24 ставил Python — обязательно). Открыть VS Code: <b>File → Open Folder</b> → <b>корень проекта</b> — папка, где лежит <code>CLAUDE.md</code>. Не <code>setup</code>, не <code>server</code> и не папку выше: хуки и правила ищутся в корне открытой папки.</p>
+
+<h3>Шаг 6. Новая сессия — две строки <code>[litany]</code></h3>
+<p>Открыть Claude Code и начать <b>новую</b> сессию. Первые строки должны быть такими:</p>
+<div class="screen"><span class="hi">[litany] L2SinglePlayer | root: &lt;твой корень&gt; | branch: … | commit: …</span>
+<span class="hi">[litany] tree: … | rules: .claude/rules/litany.md | layer: docs/litany/README.md</span></div>
+<div class="ok"><b>Строки есть</b> — правила загружены, охранник стоит на месте.</div>
+<div class="warn"><b>Строк нет</b> — хуки не работают, и охранник тоже. Не работай дальше: смотри раздел 7, первая строка таблицы.</div>
+
+<h3>Шаг 7. Первое задание</h3>
+<p>Написать агенту:</p>
+<div class="screen">Прогони пробный запуск команды из docs/litany/TEAM.md и впиши статусы.</div>
+<p>Роли проверены на машине владельца копии; на твоей это две отдельные проверки — видит ли клиент профили ролей и отвечает ли роль по своему формату. До прогона у обеих статус НЕ ОЦЕНЕНО. Новые профили ролей клиент подхватывает только новой сессией: если роль «не найдена», начни сессию заново.</p>
+
+<h2>4. Как работать каждый день</h2>
+<figure>
+<svg viewBox="0 0 720 76" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+	<defs><marker id="arrW" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f6f"/></marker></defs>
+	<g fill="#e8eef4" stroke="#2f4f6f" stroke-width="1.2">
+		<rect x="4" y="8" width="100" height="52" rx="6" fill="#fbf5e6" stroke="#c58a1a"/><rect x="125" y="8" width="100" height="52" rx="6"/><rect x="246" y="8" width="100" height="52" rx="6"/>
+		<rect x="367" y="8" width="100" height="52" rx="6"/><rect x="488" y="8" width="100" height="52" rx="6"/><rect x="609" y="8" width="106" height="52" rx="6" fill="#edf6ee" stroke="#2f7a3a"/>
+	</g>
+	<g fill="#1d3550" text-anchor="middle">
+		<text x="54" y="30" font-weight="600">квиз</text><text x="54" y="47" font-size="10.5">ответ — твой</text>
+		<text x="175" y="30" font-weight="600">разведчик</text><text x="175" y="47" font-size="10.5">вызовы и ID</text>
+		<text x="296" y="30" font-weight="600">исполнитель</text><text x="296" y="47" font-size="10.5">код</text>
+		<text x="417" y="30" font-weight="600">тестировщик</text><text x="417" y="47" font-size="10.5">харнессы</text>
+		<text x="538" y="30" font-weight="600">ревьюер</text><text x="538" y="47" font-size="10.5">правила проекта</text>
+		<text x="662" y="30" font-weight="600">отчёт</text><text x="662" y="47" font-size="10.5">с вердиктами</text>
+	</g>
+	<g stroke="#2f4f6f" stroke-width="1.4" marker-end="url(#arrW)">
+		<line x1="104" y1="34" x2="123" y2="34"/><line x1="225" y1="34" x2="244" y2="34"/><line x1="346" y1="34" x2="365" y2="34"/>
+		<line x1="467" y1="34" x2="486" y2="34"/><line x1="588" y1="34" x2="607" y2="34"/>
+	</g>
+</svg>
+<figcaption>Путь задачи. Правку в 1–3 строки ведущий делает сам; роли подключаются, когда есть что им отдать.</figcaption>
+</figure>
+<ul>
+	<li><b>Задача</b> — как и раньше: номером из <code>STATUS.md</code> или своими словами. Агент сначала задаёт квиз (вопросы с вариантами, рекомендуемый — первым), потом делает.</li>
+	<li><b>Шаги 02 / 03 / 05, запуск сервера и игру</b> агент не запускает: он даёт команду и ждёт твой результат. Проверка в игре — всегда твоя.</li>
+	<li><b>Коммит</b> — когда ты скажешь «коммить». <b><code>git push</code></b> — каждый раз отдельное «да».</li>
+	<li><b>Конец дня</b> — «закрой сессию»: агент сам запустит <code>/close-session</code> и запишет, с чего начать следующей сессии.</li>
+	<li><b>Охранник отказал</b> — это не препятствие, которое агент обходит, а сообщение тебе. Обходы (<code>sh -c</code>, <code>cmd /c</code>, скрипт в файле ради запрещённого) правилами запрещены.</li>
+</ul>
+
+<h2>5. Синхронизация правил (в обе стороны)</h2>
+<p>Правила живут у двоих: у владельца копии — источник слоя, у тебя — поставленная копия. Хук старта сам говорит, что они разошлись. В сеть он не ходит, только сравнивает хэши файлов.</p>
+<figure>
+<svg viewBox="0 0 720 340" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+	<defs><marker id="arrS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f4f6f"/></marker></defs>
+	<text x="175" y="22" text-anchor="middle" font-weight="700" fill="#1d3550">Владелец копии — источник слоя</text>
+	<text x="545" y="22" text-anchor="middle" font-weight="700" fill="#1d3550">Ты — копия в проекте</text>
+	<line x1="360" y1="32" x2="360" y2="332" stroke="#b9c2cc" stroke-width="1.2" stroke-dasharray="5 4"/>
+	<g fill="#e8eef4" stroke="#2f4f6f" stroke-width="1.2">
+		<rect x="20" y="40" width="310" height="44" rx="6"/><rect x="20" y="104" width="310" height="44" rx="6"/>
+		<rect x="20" y="222" width="310" height="44" rx="6"/><rect x="20" y="284" width="310" height="44" rx="6" fill="#fbf5e6" stroke="#c58a1a"/>
+		<rect x="390" y="104" width="310" height="44" rx="6" fill="#fbf5e6" stroke="#c58a1a"/><rect x="390" y="164" width="310" height="44" rx="6"/>
+		<rect x="390" y="222" width="310" height="44" rx="6" fill="#fbf5e6" stroke="#c58a1a"/><rect x="390" y="284" width="310" height="44" rx="6"/>
+	</g>
+	<g fill="#1c1c1c" text-anchor="middle" font-size="11">
+		<text x="175" y="66">правка правил слоя</text>
+		<text x="175" y="122">сборка: setup\litany\ + MANIFEST.json</text><text x="175" y="139" font-size="10">в ветке проекта</text>
+		<text x="175" y="240">перенос в слой → следующая сборка</text><text x="175" y="257" font-size="10">папка proposals\ очищается</text>
+		<text x="175" y="302">разбор предложения квизом</text><text x="175" y="319" font-size="10">что взять, что нет</text>
+		<text x="545" y="122">хук: «setup/litany has a newer build»</text><text x="545" y="139" font-size="10">пришло с git pull</text>
+		<text x="545" y="182">setup\24_litany.bat</text><text x="545" y="199" font-size="10">не тронутое — заменено, правленое — слито</text>
+		<text x="545" y="240">ты поправил правило → хук:</text><text x="545" y="257" font-size="10">«you edited N installed rule file(s)»</text>
+		<text x="545" y="302">setup\24_litany.bat -Propose</text><text x="545" y="319" font-size="10">→ setup\litany\proposals\ → PR</text>
+	</g>
+	<g stroke="#2f4f6f" stroke-width="1.4" fill="none" marker-end="url(#arrS)">
+		<line x1="175" y1="84" x2="175" y2="102"/>
+		<line x1="330" y1="126" x2="388" y2="126"/>
+		<line x1="545" y1="148" x2="545" y2="162"/>
+		<line x1="545" y1="266" x2="545" y2="282"/>
+		<line x1="390" y1="306" x2="332" y2="306"/>
+		<line x1="175" y1="284" x2="175" y2="268"/>
+		<line x1="175" y1="222" x2="175" y2="150"/>
+	</g>
+	<g fill="#2f4f6f" font-size="10.5" text-anchor="middle"><text x="360" y="118">git</text><text x="360" y="298">PR</text></g>
+</svg>
+<figcaption>Сверху вниз справа — новая сборка пришла к тебе; снизу вверх слева — твоё предложение дошло до слоя.</figcaption>
+</figure>
+
+<h3>Пришла новая сборка</h3>
+<p>Строка <code>[litany] clone: setup/litany has a newer build …</code> — владелец копии прислал новую сборку (она пришла с <code>git pull</code>). Запусти <code>setup\24_litany.bat</code>:</p>
+<ul>
+	<li>файлы, которые ты не трогал, он заменит;</li>
+	<li>файлы, которые ты правил, сольёт с новой версией (<code>git merge-file</code>) — твои правки останутся;</li>
+	<li>правки пересеклись — шаг <b>ничего не поставит</b>: файл с пометками <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> / <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> ляжет в <code>backup\litany\merge_&lt;время&gt;\</code>, строка — в лог. Перенеси нужное в свой файл и запусти шаг снова. <code>-Force</code> ставит новую версию поверх, а твою сохраняет в <code>backup\litany\</code>.</li>
+</ul>
+
+<h3>Ты поправил правило</h3>
+<p>Строка <code>[litany] clone: you edited N installed rule file(s) …</code> — ты поменял правила у себя. Чтобы они дошли до владельца копии:</p>
+<ol class="steps">
+	<li><code>setup\24_litany.bat -Propose</code> — правленые и новые файлы лягут в <code>setup\litany\proposals\</code> вместе с <code>changes.diff</code> (что изменено) и <code>PROPOSAL.json</code>. Секреты в предложение не попадают: шаг пропускает файлы с именами секретов и файлы, в тексте которых есть путь профиля Windows, почта, ключ, токен или пароль, — и называет пропущенное в логе (строку, никогда не значение).</li>
+	<li>Закоммить <code>setup\litany\proposals\</code> в своей ветке и открой PR.</li>
+</ol>
+<p>Владелец копии разберёт предложение квизом и перенесёт его в свой слой. Следующая сборка придёт уже с ним, а папка <code>proposals\</code> очистится.</p>
+
+<h2>6. Удаление</h2>
+<p><code>setup\24_litany_undo.bat</code> снимает слой: удаляет поставленные файлы, копию прошлой установки и строки из <code>.git\info\exclude</code> и возвращает то, что лежало на их месте до установки. Файлы, которые ты правил после установки, он не удаляет, а переносит в <code>backup\litany\</code>. Сборку <code>setup\litany\</code> не трогает.</p>
+<p>Python, поставленный шагом 27, остаётся. Убрать его — <code>setup\27_python_undo.bat</code>: он удаляет только тот Python, который поставил сам шаг 27.</p>
+
+<h2>7. Если что-то не так</h2>
+<table>
+	<tr><th style="width:27%">Симптом</th><th style="width:33%">Причина</th><th>Что делать</th></tr>
+	<tr><td>Нет строк <code>[litany]</code> в начале сессии</td><td>VS Code открыт не на корне проекта; <code>python</code> не находится (VS Code не перезапущен после шага 27); Claude Code старше 2.1.295</td><td>Open Folder на корень; закрыть все окна VS Code и открыть заново; <code>python --version</code> в новом окне PowerShell; версия — шаг 2</td></tr>
+	<tr><td>Шаг 24: <code>step 27 did not install Python 3.10+</code></td><td>шаг 27 отказал или его установщик упал</td><td>причина — в конце <code>setup\logs\27_python.log</code>; исправить и запустить шаг 24 снова</td></tr>
+	<tr><td>Шаг 27: <code>Python 3.x is in PATH … too old for step 24</code></td><td>в PATH Python 3.0–3.9, шаг 27 его не меняет</td><td>обновить свой Python или <code>setup\27_python.bat -BesideOld</code>, затем шаг 24</td></tr>
+	<tr><td>Шаг 24: <code>step 27 finished, but the command python of a new window is still not Python 3.10+ (…)</code></td><td>команда <code>python</code> нового окна — не тот Python: впереди в PATH заглушка Store, другой <code>python.exe</code> (чаще — в PATH компьютера) или в PATH нет <code>python.exe</code>; что именно — в скобках отказа и в строках <code>WARNING</code> конца <code>setup\logs\27_python.log</code></td><td>заглушка Store — выключить псевдонимы (строка ниже); другой Python — обновить, убрать (Параметры → Приложения) или поднять папку Python 3.15 выше в «Переменных среды»; нет <code>python.exe</code> — Параметры → Приложения → Python 3.15 → Изменить → «Add Python to environment variables»</td></tr>
+	<tr><td>Шаг 24: <code>Python … not found</code> или <code>Microsoft Store</code></td><td>рядом нет <code>setup\27_python.ps1</code> (неполная папка <code>setup</code>), <code>python</code> не в PATH или это заглушка Store</td><td>взять папку <code>setup</code> целиком; иначе — Python 3.10+ с python.org с галкой «Add python.exe to PATH», заглушки выключить: Параметры → «Псевдонимы выполнения приложений» → <code>python.exe</code>, <code>python3.exe</code></td></tr>
+	<tr><td>Шаг 24 остановился на чужом файле</td><td>в <code>.claude\</code> уже есть файл с тем же именем, поставленный не этим шагом</td><td>посмотреть файл; <code>setup\24_litany.bat -Force</code> поставит поверх, старый сохранит в <code>backup\litany\</code></td></tr>
+	<tr><td>Шаг 24 остановился на твоём <code>.claude\settings.json</code></td><td>шаг кладёт свой <code>settings.json</code> целиком и не сливает его с твоим</td><td>свои настройки перенеси в <code>.claude\settings.local.json</code> (Claude Code объединяет хуки и списки разрешений из обоих файлов, шаг 24 его не трогает), свой <code>settings.json</code> убери и запусти шаг снова</td></tr>
+	<tr><td>Любое действие агента отклонено с ошибкой хука <code>PreToolUse</code></td><td>охранник не запустился: <code>python</code> не находится или охранник упал до проверки (<code>onFailure: block</code>)</td><td><code>python --version</code> в новом окне; <code>python .claude\hooks\test_guard.py</code> — самотест назовёт упавшую проверку</td></tr>
+	<tr><td>Отказ с текстом <code>guard.py failed inside its check</code></td><td>охранник запустился, но его проверка упала: он отказывает, а не пропускает</td><td><code>python .claude\hooks\test_guard.py</code>; вывод — владельцу копии</td></tr>
+	<tr><td>Шаг 24: <code>payload … does not match MANIFEST</code></td><td>папка <code>setup\litany\</code> неполная или правлена руками</td><td>взять ветку заново (<code>git status</code>, <code>git switch</code>)</td></tr>
+	<tr><td>Охранник отказал в команде с именем шага 02 / 03 / 05</td><td>так задумано: он ловит любое упоминание файла шага в командной строке</td><td>файлы шагов агент читает инструментами чтения и поиска; коммит с ними — твоей командой в своём окне</td></tr>
+	<tr><td>Отказ <code>guard.py could not read the hook input</code></td><td>сломан сам охранник</td><td><code>python .claude\hooks\test_guard.py</code>; не помогло — <code>setup\24_litany_undo.bat</code> и сказать владельцу копии</td></tr>
+</table>
+<p class="small">Гайд печатается из <code>docs\layer_guide.html</code> в <code>docs\layer_guide.pdf</code>; при правке шага 24 или памятки <code>setup\litany\README.md</code> правится вместе с ними.</p>
+
+</body>
+</html>

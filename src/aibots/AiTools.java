@@ -8,6 +8,7 @@ package org.l2jmobius.gameserver.aibots;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BiFunction;
 
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
@@ -203,6 +204,47 @@ final class AiTools
 	}
 
 	/**
+	 * ADR-0037: one entry of the model's plan to a step. {@code power_<verb>} - only with {@code powers} (the owner's right): the power's
+	 * own check {@link AiPowers#check} on the raw count (not cut to {@value #MAX_COUNT}; 0 = "not given" where the range starts above 0),
+	 * the step POWER with {@link AiPowers#pack}; any {@code power_*} without the right or with a verb not in the catalog - "no such
+	 * action". The other actions - {@link #toStep}.
+	 * @param entry one object of the answer's {@code plan}
+	 * @param player who asked
+	 * @param powers the right to powers ({@code AiCompanion.powersFor})
+	 * @param facts (verb, target) -> the world facts of the power
+	 * @return the step or the error for the model ("action: why"), or {@code null} - an empty action (skipped)
+	 */
+	static Checked fromPlan(Object entry, String player, boolean powers, BiFunction<String, String, AiPowers.Facts> facts)
+	{
+		final String name = AiData.getString(entry, "action", null);
+		final String item = AiData.getString(entry, "item", "");
+		final int count = AiData.getInt(entry, "count");
+		final String target = AiData.getString(entry, "target", "");
+		final String verb = powers ? AiPowers.verbOf(name) : null;
+		if (verb != null)
+		{
+			final AiPowers.Checked checked = AiPowers.check(verb, item, count, target, facts.apply(verb, target));
+			if (!checked.ok())
+			{
+				return new Checked(null, name.trim().toLowerCase(Locale.ROOT) + ": " + checked.error());
+			}
+			final AiPowers.Call call = checked.call();
+			return new Checked(new AiGoals.Step(AiGoals.Action.POWER, player, call.id(), call.count(), AiPowers.pack(call), null), null);
+		}
+		final AiGoals.Action action = AiGoals.Action.parse(name);
+		if ((action == AiGoals.Action.POWER) || ((name != null) && name.trim().toLowerCase(Locale.ROOT).startsWith(AiPowers.ACTION_PREFIX)))
+		{
+			return new Checked(null, name.trim().toLowerCase(Locale.ROOT) + ": такого действия нет");
+		}
+		if (action == AiGoals.Action.NONE)
+		{
+			return null;
+		}
+		final Checked checked = toStep(action, item, count, target, player);
+		return checked.step() != null ? checked : new Checked(null, action.name().toLowerCase(Locale.ROOT) + ": " + checked.error());
+	}
+
+	/**
 	 * Builds a step from the model's plan entry and checks its arguments against the KB.
 	 * @param action parsed action
 	 * @param itemText the model's "item"
@@ -337,6 +379,10 @@ final class AiTools
 					return new Checked(null, action.name().toLowerCase(Locale.ROOT) + ": «" + tgt + "» - не город; напиши город встречи (Gludin, Dion, Giran...) или оставь target пустым, если встреча здесь");
 				}
 				return new Checked(new AiGoals.Step(action, player, 0, Math.max(0, Math.min(9_999_999, count)), tgt, null), null);
+			}
+			case POWER:
+			{
+				return new Checked(null, "такого действия нет"); // ADR-0037: a power only through fromPlan (power_<verb>, the owner's right).
 			}
 			case DO_SKILL:
 			{

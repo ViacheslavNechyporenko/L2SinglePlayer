@@ -77,9 +77,9 @@ final class AiClanDuty
 	static boolean give(AiBot bot, Duty duty)
 	{
 		final Player p = bot.getPlayer();
-		if ((p == null) || p.isDead() || p.isInOlympiadMode() || p.isOnEvent() || AiSiege.busy(bot) || AiRaid.busy(bot) || AiCraftLab.isLab(bot.getName()))
+		if ((p == null) || p.isDead() || p.isInOlympiadMode() || p.isOnEvent() || AiSiege.busy(bot) || AiRaid.busy(bot) || AiCraftLab.isLab(bot.getName()) || AiCompanion.serving(bot))
 		{
-			return false; // Core 26.11c (user quiz 26.11): a craft lab bot flies to no help call and no revenge - it fights back where it stands.
+			return false; // Core 26.11c (user quiz 26.11): a craft lab bot flies to no help call and no revenge - it fights back where it stands. Companion (09.12, owner quiz): on service she takes no clan duty.
 		}
 		final Duty old = of(bot);
 		if ((old != null) && (old.kind.ordinal() <= duty.kind.ordinal()) && (old.until > System.currentTimeMillis()))

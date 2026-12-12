@@ -96,7 +96,10 @@ final class AiGearGift
 		{
 			for (AiBot b : bots)
 			{
-				PENDING.add(b.getName().toLowerCase());
+				if (!AiCompanion.is(b.getName())) // Companion (09.12, owner quiz): she is not on the gift list - she asks her master for gear.
+				{
+					PENDING.add(b.getName().toLowerCase());
+				}
 			}
 		}
 		_loaded = true;
@@ -124,9 +127,9 @@ final class AiGearGift
 	private static String now(AiBot bot, Player me)
 	{
 		final String k = bot.getName().toLowerCase();
-		if ((me == null) || !PENDING.contains(k) || GIVEN.contains(k))
+		if ((me == null) || !PENDING.contains(k) || GIVEN.contains(k) || AiCompanion.is(bot.getName()))
 		{
-			return null;
+			return null; // Companion (09.12, owner quiz): she gets no gift, even from an older list.
 		}
 		if (me.getLevel() < MIN_LEVEL)
 		{
@@ -161,7 +164,9 @@ final class AiGearGift
 				break;
 			}
 		}
-		final AiData.GearPlan plan = AiData.gearPlan(role, grade);
+		// Core 08.12 (owner quiz 08.12): the bot's own choice of the class table - set 1 and the weapon of its variant; no choice - the role's.
+		final AiBrain.Profile profile = AiSocial.profile(me);
+		final AiData.GearPlan plan = profile.outfit() != null ? profile.plan(grade) : AiData.gearPlan(role, grade);
 		final AiData.RoleSpec spec = AiData.roleSpec(role);
 		final List<String> got = new ArrayList<>();
 		final List<Integer> wear = new ArrayList<>();

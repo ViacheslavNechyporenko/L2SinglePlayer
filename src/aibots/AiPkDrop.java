@@ -246,9 +246,9 @@ final class AiPkDrop
 		for (AiBot b : AiBotManager.getInstance().getBots())
 		{
 			final Player p = b.getPlayer();
-			if ((p == null) || (p == victim) || !b.isSpawned() || p.isDead() || (Math.hypot(p.getX() - x, p.getY() - y) > FRIEND_RANGE) || !b.getCombat().isFriendOf(p, victim) || key(p.getName()).equals(key(killer)))
+			if ((p == null) || (p == victim) || !b.isSpawned() || p.isDead() || (Math.hypot(p.getX() - x, p.getY() - y) > FRIEND_RANGE) || !b.getCombat().isFriendOf(p, victim) || key(p.getName()).equals(key(killer)) || AiCompanion.serving(b))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she picks up no one's drop for them.
 			}
 			PICKS.putIfAbsent(key(p.getName()), new Pick(victim.getName(), false, x, y, z, at + FRIEND_MS));
 			dbg(b.getName(), "PK DROP: " + victim.getName() + " (a friend) lost " + list + " here - picks it up when the fight is over");

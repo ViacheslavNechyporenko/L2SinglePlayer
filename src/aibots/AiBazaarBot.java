@@ -483,8 +483,8 @@ final class AiBazaarBot
 		}
 		final long sc = AiBrain.score(g, prof, p.getLevel());
 		final int slot = AiBrain.worstSlot(g.slot(), worn);
-		long gain = (sc > 0) && (slot >= 0) && (sc > worn[slot]) ? sc - worn[slot] : 0;
-		if ((gain <= 0) && nearNext && (g.grade() == (grade + 1)) && (AiBrain.score(g, prof, 99) > 0))
+		long gain = (sc > 0) && (slot >= 0) && (sc > worn[slot]) && AiBrain.slotOpen(prof, g) ? sc - worn[slot] : 0; // Core 08.12: not a loose piece for a slot of the worn set.
+		if ((gain <= 0) && nearNext && (g.grade() == (grade + 1)) && (AiBrain.score(g, prof, 99) > 0) && AiBrain.slotOpen(prof, g))
 		{
 			gain = 1; // Grows into it: bought before the level, worn at it.
 		}
@@ -751,15 +751,15 @@ final class AiBazaarBot
 		for (org.l2jmobius.gameserver.entity.clan.ClanMember m : p.getClan().getMembers())
 		{
 			final Player c = m.getPlayer();
-			if ((c == null) || (c == p) || !c.isOnline())
+			if ((c == null) || (c == p) || !c.isOnline() || AiCompanion.serving(c.getName()))
 			{
-				continue;
+				continue; // Companion (09.12, owner quiz): on service she buys no gear from clanmates - she asks her master.
 			}
 			final AiBrain.Profile cp = AiSocial.profile(c);
 			final long sc = AiBrain.score(g, cp, c.getLevel());
 			final long[] worn = AiSocial.lastingScores(c, cp, null);
 			final int si = AiBrain.worstSlot(g.slot(), worn);
-			if ((sc <= 0) || (si < 0) || (sc <= worn[si]))
+			if ((sc <= 0) || (si < 0) || (sc <= worn[si]) || !AiBrain.slotOpen(cp, g))
 			{
 				continue;
 			}
@@ -871,7 +871,7 @@ final class AiBazaarBot
 		final AiBrain.Profile prof = AiSocial.profile(p);
 		final int grade = AiBrain.gradeForLevel(p.getLevel());
 		final int next = AiBrain.gradeForLevel(p.getLevel() + 3);
-		final AiData.GearPlan plan = (prof == null) || prof.role().isEmpty() || (next <= grade) || (next > 2) ? null : AiData.gearPlan(prof.role(), next);
+		final AiData.GearPlan plan = (prof == null) || prof.role().isEmpty() || (next <= grade) || (next > 2) ? null : prof.plan(next);
 		if ((plan != null) && !plan.weapons().isEmpty())
 		{
 			final AiData.Gear g = AiData.getGear(plan.weapons().get(0));
