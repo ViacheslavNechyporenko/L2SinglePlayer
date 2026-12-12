@@ -565,8 +565,8 @@
   `AiGoals`; новый межботовый читатель целей обязан остаться лок-фри (`_current` volatile, `_plan` — ConcurrentLinkedDeque, запись — под монитором).
 - Проверка Core 11.12c без игры (ADR-0052; каждый `run.ps1` сам собирает модуль JDK 27): `tools\sweep_test\run.ps1` (решение шага свипа
   `AiReflex.sweepStep` и сценарии по времени), `tools\gm_price_test\run.ps1` (потолок цены ГМ-шопа `AiBazaar.gmCap / underGm / worthUnderGm`,
-  сборка индекса `AiMultisell.gmPriceIndex`), `tools\add_cmd_test\run.ps1` (`AiCareer.rosterClass` — профессия по слову ГМа). Написаны 11.12 при
-  работающем сервере — **ни разу не запускались**; числа проверок вписать в STATUS после первого прогона. Очередь свипа, таймер, рефлексия на
+  сборка индекса `AiMultisell.gmPriceIndex`), `tools\add_cmd_test\run.ps1` (`AiCareer.rosterClass` — профессия по слову ГМа). 11.12: SWEEP TEST
+  ALL OK, 46; GM PRICE TEST ALL OK, 41; ADD CMD TEST ALL OK, 175. Очередь свипа, таймер, рефлексия на
   `MultisellData._entries` и запрет предметов в стане проверяются только в игре.
 - Макетник панелей (09.12, ADR-0035, ARCHITECTURE 18zzg): владелец показывает, как переделать панели ГМа и Alt+B, в `tools\panel_editor`
   (`start.bat`, `http://127.0.0.1:8790/`, порт занят макетником). «Смотри макет» = прочитать `tools\panel_editor\work\summary.txt`, затем нужные
