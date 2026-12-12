@@ -94,6 +94,10 @@ final class AiLife
 		"PanelWidth = 950", //
 		"# Core 18.11c (clans): crests drawn for the bots' clans from the founding (user 18.11) (false - no crests, if the client shows them broken),", //
 		"ClanCrests = true", //
+		"# Core 12.12 (owner quiz 12.12): the aura of a cursed sword (Zariche, Akamanah) on its holder. false - no aura: some clients fall", //
+		"# with a General protection fault (FNCursedWeaponEffect::Init) when they draw it; the sword's skill, kills and power are the same.", //
+		"# true - the aura as in the core (from 10 kills). Needs core hook H20 (setup 09); works after //aibot reload or the settings page.", //
+		"CursedAura = false", //
 		"# a bot clan talks in its clan chat by itself about this often (minutes, 0 = only on events),", //
 		"ClanChatMinutes = 18", //
 		"# the daily siege (one castle a day in turn, user 18.11) starts at this hour of the server's clock, 2 hours long,", //
@@ -203,6 +207,28 @@ final class AiLife
 		return _clanCrests;
 	}
 
+	/** Core 12.12 (owner quiz 12.12): life.ini CursedAura - false until the file says "true" (a missing or broken value is "no aura"). */
+	private static volatile boolean _cursedAura;
+
+	/**
+	 * @return is the aura of a cursed sword shown to the clients (life.ini CursedAura; false - some clients crash drawing it)
+	 */
+	static boolean cursedAura()
+	{
+		return _cursedAura;
+	}
+
+	/**
+	 * Core 12.12: the function behind core hook H20 ({@code CursedWeaponsManager.AIBOTS_CURSED_AURA}) - runs inside the writing of
+	 * CharInfo / UserInfo, so it only reads one flag and never throws.
+	 * @param level the cursed weapon level of the core (kills / stage kills; 0 - no sword or its first stage)
+	 * @return the level told to the client: the core's one with the aura on, 0 (the client builds no aura) with it off
+	 */
+	static int cursedAuraLevel(int level)
+	{
+		return (_cursedAura && (level > 0)) ? level : 0;
+	}
+
 	static long clanChatMs()
 	{
 		return _clanChatMs;
@@ -300,6 +326,7 @@ final class AiLife
 			}
 			appendMissing();
 			// ADR-0038: the defaults count only for a key that is missing (0 / False are values).
+			_cursedAura = false; // Core 12.12: no aura unless the file says "true".
 			_translit = TRANSLIT_DEFAULT;
 			_chatTranslit = CHAT_TRANSLIT_DEFAULT;
 			_swearing = SWEARING_DEFAULT;
@@ -347,6 +374,7 @@ final class AiLife
 					case "supplysharepercent" -> _supplySharePercent = Math.max(0, Math.min(100, (int) num(value, 50)));
 					case "mapport" -> _mapPort = Math.max(0, Math.min(65535, (int) num(value, 8787)));
 					case "clancrests" -> _clanCrests = !value.equalsIgnoreCase("false");
+					case "cursedaura" -> _cursedAura = value.equalsIgnoreCase("true");
 					case "clanchatminutes" -> _clanChatMs = (long) (Math.max(0, num(value, 18)) * 60_000);
 					case "siegehour" -> _siegeHour = Math.max(0, Math.min(23, (int) num(value, 20)));
 					case "clanannounce" -> _clanAnnounce = !value.equalsIgnoreCase("false");

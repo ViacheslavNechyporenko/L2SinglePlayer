@@ -112,6 +112,7 @@ public class AiBotManager
 		AiData.loadKb();
 		plugAutoPlayTarget(); // Core 04.12c: the socket of core hook H17 - the bots' choice of the autoplay's new target.
 		plugTradeRange(); // Core 10.12 (owner quiz 10.12): the socket of core hook H19 - the trade distance x2.
+		plugCursedAura(); // Core 12.12 (owner quiz 12.12): the socket of core hook H20 - no aura of a cursed sword (life.ini CursedAura).
 		// Core 19.11 (user 19.11: "the healer killed in focus lies and waits for the allies' resurrection"): an offline-play player (a bot) is
 		// no longer logged out 10 s after death (Custom\OfflinePlay.ini OfflinePlayLogoutOnDeath - set here at run time, the ini stays).
 		org.l2jmobius.gameserver.config.custom.OfflinePlayConfig.OFFLINE_PLAY_LOGOUT_ON_DEATH = false;
@@ -775,6 +776,32 @@ public class AiBotManager
 		catch (Exception e)
 		{
 			LOGGER.log(Level.WARNING, "AiBotManager: the trade distance socket (core hook H19) could not be plugged in - a trade works within the core's 150", e);
+		}
+		return false;
+	}
+
+	/**
+	 * Core 12.12 (owner quiz 12.12; a client fell in FNCursedWeaponEffect::Init drawing the aura of a cursed sword): plugs
+	 * {@link AiLife#cursedAuraLevel} into the socket of core hook H20 ({@code CursedWeaponsManager.AIBOTS_CURSED_AURA}) - CharInfo and
+	 * UserInfo tell the clients the level it returns (0 - no aura). By reflection: a core without the hook leaves the core's level.
+	 * @return {@code true} once the socket is plugged in
+	 */
+	static boolean plugCursedAura()
+	{
+		try
+		{
+			final java.util.function.IntUnaryOperator shown = AiLife::cursedAuraLevel;
+			Class.forName("org.l2jmobius.gameserver.managers.CursedWeaponsManager").getField("AIBOTS_CURSED_AURA").set(null, shown);
+			LOGGER.info("AiBotManager: the cursed weapon aura socket (core hook H20) is plugged in - life.ini CursedAura decides (false - no aura).");
+			return true;
+		}
+		catch (NoSuchFieldException e)
+		{
+			LOGGER.warning("AiBotManager: the core has no hook H20 (CursedWeaponsManager.AIBOTS_CURSED_AURA) - run setup 09; until then the aura of a cursed sword is drawn as in the core (some clients crash on it).");
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "AiBotManager: the cursed weapon aura socket (core hook H20) could not be plugged in - the aura is drawn as in the core", e);
 		}
 		return false;
 	}
@@ -2762,6 +2789,7 @@ public class AiBotManager
 					AiMultisell.dropGmPrices(); // ADR-0052: the live GM shop prices are read again (after //reload multisell of the core).
 					AiWeb.init();
 					AiLife.init();
+					AiCursed.auraSync(); // Core 12.12: life.ini CursedAura changed - the holders' clients are told at once.
 					AiKb.loadAsync();
 					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones, tempers, epic doubles, powers; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
 					return true;

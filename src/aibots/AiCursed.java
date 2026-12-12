@@ -434,6 +434,49 @@ final class AiCursed
 		return true;
 	}
 
+	// ---------------------------------------------------------------- the aura (core hook H20)
+
+	/** Core 12.12: the life.ini CursedAura value the holders' clients were last told ({@code null} - not looked at yet). */
+	private static Boolean _auraTold;
+
+	/**
+	 * @param told the value the clients were last told ({@code null} - never looked)
+	 * @param aura the value of life.ini now
+	 * @return must the holders' packets be sent again (the setting changed while the server runs)
+	 */
+	static boolean auraChanged(Boolean told, boolean aura)
+	{
+		return (told != null) && (told.booleanValue() != aura);
+	}
+
+	/**
+	 * Core 12.12 (owner quiz 12.12): life.ini CursedAura turns the aura of a cursed sword on / off without a relog - after a change
+	 * every holder in the world sends his UserInfo / CharInfo again (core hook H20 writes the level of the new setting into them).
+	 * The first call only remembers the value: at the start the packets already carry it. Called after //aibot reload and from
+	 * {@link #dispatch} (the settings page writes life.ini by itself).
+	 */
+	static synchronized void auraSync()
+	{
+		final boolean aura = AiLife.cursedAura();
+		final boolean changed = auraChanged(_auraTold, aura);
+		_auraTold = aura;
+		if (!changed)
+		{
+			return;
+		}
+		int told = 0;
+		for (CursedWeapon cw : CursedWeaponsManager.getInstance().getCursedWeapons())
+		{
+			final Player holder = cw.isActivated() ? cw.getPlayer() : null;
+			if ((holder != null) && holder.isOnline())
+			{
+				holder.broadcastUserInfo();
+				told++;
+			}
+		}
+		LOGGER.info("AiCursed: life.ini CursedAura is now " + aura + " - " + told + " holder(s) of a cursed weapon sent their info again.");
+	}
+
 	// ---------------------------------------------------------------- the hunters
 
 	/**
@@ -442,6 +485,7 @@ final class AiCursed
 	 */
 	private static synchronized void dispatch(long now)
 	{
+		auraSync(); // Core 12.12: life.ini CursedAura changed on the settings page - told within DISPATCH_MS.
 		ORDERS.values().removeIf(o -> o.until() < now);
 		WALKS.keySet().removeIf(k -> !ORDERS.containsKey(k));
 		for (CursedWeapon cw : CursedWeaponsManager.getInstance().getCursedWeapons())

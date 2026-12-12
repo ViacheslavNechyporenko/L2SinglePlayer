@@ -15,7 +15,8 @@
 #     null 300 ms later - the first H16 line is put back to the core's first), H18 (Core 07.12: a region switches its AI outside its
 #     own lock - two regions teleporting monsters home into each other deadlocked the world), H17a-b (Core 04.12b/c: the autoplay's new target of a bot - a monster on it, its pet or a
 #     party mate first; a socket of the core the module plugs into, so an older branch's module still builds; the first H17 line is taken
-#     out), H19a-c (Core 10.12: the trade distance 300 instead of 150 - a socket the module plugs into) - marked // AIBOTS-HOOK Hn, idempotent;
+#     out), H19a-c (Core 10.12: the trade distance 300 instead of 150 - a socket the module plugs into), H20a-c (Core 12.12: the cursed
+#     weapon level told to the clients - no aura of the sword, its effect crashed a client; a socket) - marked // AIBOTS-HOOK Hn, idempotent;
 #  4. configs (repo dist + server): EnableAutoPlay = True, AssistLeader = False (11.12, module fan follow), GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
@@ -233,7 +234,8 @@ try {
   # H16 (Core 04.12b; 04.12 a player's client fell with "General protection fault" in APawn::SpawnNTransientEffect when a bot picked up
   # Akamanah near him): CursedWeapon#activate sends SocialAction 17, the client loads the sword's own pickup effect for it
   # (LineageEffect.e_u540_levelup - Akamanah, LineageEffect.it_zariche_levelup - Zariche; engine.dll OnSocialAction 17 -> effect 20005) and a
-  # client without it crashes. User quiz 04.12b: the plain level-up flash (SocialAction 15) instead - every client has it; the aura stays.
+  # client without it crashes. User quiz 04.12b: the plain level-up flash (SocialAction 15) instead - every client has it; the aura stays
+  # (Core 12.12: no longer - H20a-c below).
   $cwep = Join-Path $Chron 'java\org\l2jmobius\gameserver\entity\actor\holders\player\CursedWeapon.java'
   # H16a (Core 07.12; java0 07.12 23:05:58 NullPointerException in CursedWeapon.lambda$activate$0: the lambda read the field _player
   # 300 ms later - the holder had died by then, endOfLife had set it to null; the core's own line has the same defect): the lambda takes
@@ -287,6 +289,19 @@ try {
   Apply-Hook $trq 'H19b' '(\t+)if \(player\.calculateDistance3D\(partner\) > 150\)' "`${1}final java.util.function.IntSupplier aibotsRange = AIBOTS_TRADE_RANGE; // AIBOTS-HOOK H19b`r`n`${1}if (player.calculateDistance3D(partner) > ((aibotsRange == null) ? 150 : aibotsRange.getAsInt()))"
   $tdn = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\clientpackets\TradeDone.java'
   Apply-Hook $tdn 'H19c' '(\t+)if \(player\.calculateDistance3D\(trade\.getPartner\(\)\) > 150\)' "`${1}final java.util.function.IntSupplier aibotsRange = TradeRequest.AIBOTS_TRADE_RANGE; // AIBOTS-HOOK H19c`r`n`${1}if (player.calculateDistance3D(trade.getPartner()) > ((aibotsRange == null) ? 150 : aibotsRange.getAsInt()))"
+  # H20a-c (Core 12.12; a player's client fell with "General protection fault" in FNCursedWeaponEffect::Init <- APawn::UpdateAbnormalState
+  # as soon as a cursed sword near him had 10 kills; owner quiz 12.12 - this replaces "the aura stays" of H16): the client builds the
+  # sword's aura from the cursed weapon level at the end of CharInfo / UserInfo (0 - no aura; the core sends kills / stageKills). Both
+  # packets pass that level through the socket CursedWeaponsManager.AIBOTS_CURSED_AURA (H20a); empty - the core's level. The module plugs
+  # AiLife.cursedAuraLevel into it at start (AiBotManager.plugCursedAura, by reflection): life.ini CursedAura = false - always 0, no aura;
+  # the sword's skill and kills are not touched. Names no module class (CLAUDE.md 4.5). No H20 mark may go into RequestJoinParty.java
+  # (Apply-Hook looks for the text "AIBOTS-HOOK H2" there).
+  $cwm = Join-Path $Chron 'java\org\l2jmobius\gameserver\managers\CursedWeaponsManager.java'
+  Apply-Hook $cwm 'H20a' '(\tprivate Map<Integer, CursedWeapon> _cursedWeapons;)' "`$1`r`n`t`r`n`t/** The cursed weapon level told to the clients - the aura of the sword (null - the core's level); set by the bot module at start. */`r`n`tpublic static volatile java.util.function.IntUnaryOperator AIBOTS_CURSED_AURA; // AIBOTS-HOOK H20a"
+  $cinf = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\serverpackets\CharInfo.java'
+  Apply-Hook $cinf 'H20b' '(\t+)buffer\.writeInt\(_player\.isCursedWeaponEquipped\(\) \? CursedWeaponsManager\.getInstance\(\)\.getLevel\(_player\.getCursedWeaponEquippedId\(\)\) : 0\);' "`${1}final java.util.function.IntUnaryOperator aibotsAura = CursedWeaponsManager.AIBOTS_CURSED_AURA; // AIBOTS-HOOK H20b`r`n`${1}final int aibotsCursedLevel = _player.isCursedWeaponEquipped() ? CursedWeaponsManager.getInstance().getLevel(_player.getCursedWeaponEquippedId()) : 0;`r`n`${1}buffer.writeInt((aibotsAura == null) ? aibotsCursedLevel : aibotsAura.applyAsInt(aibotsCursedLevel));"
+  $uinf = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\serverpackets\UserInfo.java'
+  Apply-Hook $uinf 'H20c' '(\t+)buffer\.writeInt\(_player\.isCursedWeaponEquipped\(\) \? CursedWeaponsManager\.getInstance\(\)\.getLevel\(_player\.getCursedWeaponEquippedId\(\)\) : 0\);' "`${1}final java.util.function.IntUnaryOperator aibotsAura = CursedWeaponsManager.AIBOTS_CURSED_AURA; // AIBOTS-HOOK H20c`r`n`${1}final int aibotsCursedLevel = _player.isCursedWeaponEquipped() ? CursedWeaponsManager.getInstance().getLevel(_player.getCursedWeaponEquippedId()) : 0;`r`n`${1}buffer.writeInt((aibotsAura == null) ? aibotsCursedLevel : aibotsAura.applyAsInt(aibotsCursedLevel));"
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

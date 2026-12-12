@@ -297,9 +297,24 @@
   `APawn::SpawnNTransientEffect(20002)`, 16 → 20004, 17 → 20005, 2–14 — анимации, ≥ 20 — ничего. `SpawnNTransientEffect` 20005 (0x104f1af3): оружие пешки 8190 →
   `LineageEffect.it_zariche_levelup`, 8689 → `LineageEffect.e_u540_levelup`, иначе ничего; `StaticLoadClass(AActor, …, 0x2000)`. Аура держателя — `FNCursedWeaponEffect::Init`
   (`it_zariche_sword_a/b/c`; `e_u540_aka_a/b/c`, `e_u540_manaf_a/b/c`). В `lineageeffect.u` владельца все эти классы есть (`Lineage2Ver111`, XOR 0xAC после 28 байт).
+- Клиент и ядро (12.12, ADR-0053; тот же `engine.dll`): уровень проклятого меча уходит клиенту только последним числом `CharInfo`
+  (network/serverpackets/CharInfo.java:227) и `UserInfo` (:262); `FakePlayerInfo.java:199` пишет 0. Ядро: `CursedWeapon#getLevel()` =
+  убийства / `stageKills` (10 у 8190 и 8689, `CursedWeapons.xml`) — первые 10 убийств 0; скилл меча — `giveSkill`: 1 + убийства / 10.
+  Клиент: `APawn::UpdateAbnormalState` (не экспорт; вызовы на 0x104b9de5 / 0x104b9e04) при признаке `[pawn+0x1820] & 4` создаёт
+  `FNCursedWeaponEffect` (конструктор → `Init`, 0x104b90c0), иначе `DeleteAllCursedWeaponEffect`; `CheckState` (0x104b4150) зовёт `Init`
+  заново только при смене стадии; `GetEffectLevel` (0x104b1070): 1–4 → 1, 5–8 → 2, 9–10 → 3, иначе 0; `Init` по id оружия
+  (0x1ffe = 8190, 0x21f1 = 8689) и стадии берёт `it_zariche_sword_a/b/c` либо `e_u540_aka_*` + `e_u540_manaf_*`, `StaticLoadClass(…,
+  0x2000)`, создаёт актёра, масштабирует `Emitters` (`+0x3bc`, счёт `+0x3c0`), `AttachToBone`; при стадии 0 имена пустые — ничего не
+  создаётся. `lineageeffect.u` владельца (версия пакета 123 / 30): все 9 классов ауры и 2 класса подъёма наследуют `Emitter`. Какой
+  инструкцией `Init` падает клиент пользователя — не установлено.
 
 ## Проверенные API
 Формат: `Класс#метод(параметры) — файл — назначение`. Пути от `java/org/l2jmobius/`. Проверено по коммиту a4c31517.
+- Core 12.12 (ADR-0053). `CursedWeaponsManager#getLevel(int itemId)` — gameserver/managers/CursedWeaponsManager.java:313 (зовут только
+  `CharInfo` и `UserInfo`; модуль не зовёт), поле `_cursedWeapons` — :62 (якорь H20a), `#getCursedWeapons()` — :388;
+  `CursedWeapon#getLevel()` — gameserver/entity/actor/holders/player/CursedWeapon.java:603, `#giveSkill()` — :286, `#isActivated()`,
+  `#getPlayer()` (уже в `AiCursed.dispatch`); `Player#broadcastUserInfo()` — gameserver/entity/actor/Player.java:4179 (`updateUserInfo` +
+  `broadcastCharInfo`). Розетка H20a: `CursedWeaponsManager.AIBOTS_CURSED_AURA` (`java.util.function.IntUnaryOperator`) — после шага 09.
 - Core 11.12c (ADR-0052). Свип: `Attackable#isSweepActive()` — gameserver/entity/actor/Attackable.java:1242, `#takeSweep()` — :1268,
   `#isOldCorpse(Player, int, boolean)` — :1288 (игрок читается только при sendMessage), `#checkSpoilOwner(Player, boolean)` — :1308 (споивший или его
   пати), `#isSpoiled()` — :1615, `#getSpoilerObjectId()` — :1624; `Npc#isDecayed()` — entity/actor/Npc.java:1367;
@@ -861,6 +876,11 @@
 - Орк-мистик (StartingClass/OrcMystic.xml): первые атакующие заклинания (Chill Flame 1100 и др.) — с 7 ур.; до этого бьёт рукой.
 
 ## Журнал решений
+- 2026-12-12 — Аура проклятого меча выключена настройкой (ADR-0053, квиз 12.12: «убрать у обоих мечей», «настройка в life.ini»,
+  «клиент другого пользователя»). Причина: клиент пользователя падает в `FNCursedWeaponEffect::Init`, когда впервые рисует ауру (меч
+  набрал 10 убийств — ядро начинает слать клиенту уровень 1). Крючок H20a–c — розетка уровня в `CharInfo` / `UserInfo`; `life.ini`
+  `CursedAura = false` — клиенту всегда 0. Скилл и убийства меча те же. Причина в клиенте не установлена; решение 04.12b «аура
+  остаётся» отменено.
 - 2026-12-11 (ночь) — Отчёт владельца, 6 пунктов (ADR-0052, квиз 11.12 ночь). Свип — очередью трупов у споившего до результата (разовый приказ
   срывался уводом бота, дальностью 20 и чужим убийством); при HP < 40 % с мобом на боте — сначала отбиться. Стрелы — надетая пачка считается
   в сумке (ядро держит её в левой руке; лучники скупали стрелы на все деньги), излишки оставить. Предметы в стане — один запрет
@@ -4929,6 +4949,24 @@ ALL OK, 106; `RatesTest` ALL OK, 60; без регрессий — `Core2711fTes
 регрессии 18 из 18 (CraftLabTest 66, CraftChainTest 100, SupplyTest 147, BagRoomTest 78, BagEnchantTest 58, ManaRestTest 82, PetBuffsTest 106, FeudTest 86 и др.);
 `RulesKeepTest` 147; `check_layout.py` 217 проверок, 0 проблем. Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем.
 
+### Core 12.12 — аура проклятого меча выключена настройкой (вылет клиента пользователя, квиз 12.12, ADR-0053)
+Повод: скриншот владельца 12.12 — у пользователя проекта на ветке `dev` `General protection fault`, `FNCursedWeaponEffect::Init <-
+APawn::UpdateAbnormalState`, «когда ПК-оружие 2 уровня, там есть эффект». Квиз 12.12: аура — «убрать у обоих мечей»; выключатель —
+«настройка в life.ini» (по умолчанию выключена); чей клиент — «у другого пользователя». Разбор — «Проверенные факты» 12.12.
+- [~] **Крючок H20a–c** (`setup\09_build_bots.ps1`): розетка `CursedWeaponsManager.AIBOTS_CURSED_AURA`, через неё идёт уровень меча в
+  `CharInfo` и `UserInfo`; пустая — уровень ядра. Классов модуля не называет.
+- [~] **Модуль**: `AiBotManager.plugCursedAura` (в `init`), `AiLife.cursedAura / cursedAuraLevel`, ключ `life.ini` `CursedAura = false`
+  (страница настроек — `AiConsole`), `AiCursed.auraSync` (после `//aibot reload` и раз в 30 с из `dispatch`: при смене значения
+  держатели шлют `broadcastUserInfo`).
+- [x] Проверки (12.12, сервер остановлен): `tools\cursed_aura_test\run.ps1` — CURSED AURA TEST ALL OK, 177; компиляция модуля JDK 27 —
+  EXIT 0; регресс `FeudTest` 119, `SetupFilesTest` 226 — ALL OK. Ревью ролью-хранителем инвариантов — НЕ ОЦЕНЕНО (не запускалось).
+  Запуск: НЕ ПРОВЕРЕНО — за владельцем.
+- [ ] Найдено по ходу, не из этой работы и не чинилось (есть на `dev` без правки): `tools\console_test` — FAILED 1 из 273
+  (`ChatTranslitToLatin` — ключ `life.ini` с ADR-0043 — нет в белом списке страницы настроек `AiConsole`); `tools\clan_trial_test` —
+  H19 failed 4 из 61 (проверка по рабочему дереву ядра ждёт «H19 ещё нет», а после сборки он там стоит; `ClanTrialTest` 233 — ALL OK).
+- [ ] Не сделано: причина вылета в клиенте пользователя (нужны его `engine.dll`, `lineageeffect.u` и `l2.log`); окно при старте до
+  `AiBotManager.init`.
+
 ### Core 11.12c — свип до результата, стрелы, предметы в стане, цена ниже ГМ-шопа, `//aibot add` (отчёт владельца и квиз 11.12 ночь, ADR-0052) [~] написано, НЕ скомпилировано (сервер работал), в игре не проверено
 Отчёт владельца, 6 пунктов; разбор по коду и суточному debug.log (36 файлов). Квиз 11.12 (ночь), ответы:
 свип при мобах на боте — «свипать сразу, при HP < 40 % с мобом на боте сначала отбиться»; свип в пати — «тот, кто споил»; излишки стрел —
@@ -5242,6 +5280,13 @@ FINISHED` (10.12, 09:29; в jar 589 классов модуля; `npc_aliases.js
 **Дальше по плану (у каждого этапа свой квиз):** проверка в игре правок 10.12 и этапа 3 → память планов.
 
 ## Следующая сессия
+00000. **Core 12.12 (ADR-0053) — сборка и проверка ауры меча в игре.** Ветка `fix/cursed-aura-off` (в ней же — числа гейтов ADR-0052).
+   После слияния в `dev`: `setup\09_build_bots.bat` (ставит H20a–c) → `start_server.bat`. В java0: «the cursed weapon aura socket (core
+   hook H20) is plugged in»; в `server\game\data\aibots\life.ini` появился `CursedAura = false`. В игре: держатель Zariche / Akamanah с
+   10+ убийствами — без ауры, клиент пользователя рядом с ним не падает; `CursedAura = true` + `//aibot reload` — аура появляется без
+   перезахода (в java0 строка `AiCursed: life.ini CursedAura is now true - N holder(s)…`), обратно `false` — пропадает. Если клиент
+   падает и при `false` — прислать `client\system\l2.log` того клиента. Долги по ходу: `console_test` (`ChatTranslitToLatin`),
+   `clan_trial_test` (H19 по рабочему дереву) — см. раздел «Core 12.12».
 0000. **Core 11.12c (ADR-0052) — сборка и проверка в игре; затем крафт.** PR #32 в `dev` (ветка `fix/sweep-arrows-stun-gm-cap`). Гейты пройдены
    11.12 ночью при остановленном сервере: компиляция JDK 27 — EXIT 0; `sweep_test` 46, `gm_price_test` 41, `add_cmd_test` 175; регресс
    `companion_test` 756, `walk_test` 112, `goals_lock_test` 38, `PressTest` 69, `FeudTest` 119, `SupplyTest` 147. Ревью ролью-хранителем

@@ -231,6 +231,7 @@ L2_Bot_Build/
 | H18 | `gameserver/entity/WorldRegion.java` | `setActive`: `switchAI(value);` | `ThreadPool.execute(() -> { synchronized (_visibleObjects) { switchAI(_active); } });` — переключение ИИ региона вне замка региона: `switchAI(false)` телепортирует ушедшего моба к спавну, тот входит в соседний регион и берёт его замок; два региона, выключающиеся разом, — дедлок (ночь 07.12, мир стоял 7 ч). Переключения одного региона идут по очереди на мониторе его набора объектов (больше им никто не пользуется; поток с замком региона его не ждёт) и применяют состояние региона на момент выполнения. Классов модуля не называет, модуль его не зовёт; страховка — `RestartOnDeadlock = True` (шаг 10) (18zzd) | Core 07.12 |
 | H17a–b | `gameserver/taskmanagers/AutoPlayTaskManager.java` | H17a — после `AUTO_ATTACK_ACTION`; H17b — `AutoPlay#run`, «Find target», перед `// New target was assigned.` | «розетка» (Core 04.12c): H17a — поле `public static volatile BiFunction<Player, Creature, Creature> AIBOTS_TARGET`, H17b — `creature = (AIBOTS_TARGET-копия == null) ? creature : …apply(player, creature)`. Модуль вставляет `AiBotManager::autoPlayTarget` рефлексией в `AiBotManager.init` (`plugAutoPlayTarget`) → `AiHunt.autoPlayTarget`: новая цель автоплея бота — моб, бьющий его, его пета, сопартийца или его пета (`pressing` / `pressTarget`); не бот, выбранный игрок, держатель меча — выбор ядра. Классов модуля крючок не называет — ядро собирается с модулем любой ветки (квизы 04.12b, 05.12). Первый H17 (прямой вызов модуля) шаг 09 вынимает | Core 04.12b / 04.12c |
 | H19a–c | `gameserver/network/clientpackets/TradeRequest.java` (H19a, H19b), `TradeDone.java` (H19c) | H19a — после `private int _objectId;`; H19b — `if (player.calculateDistance3D(partner) > 150)`; H19c — `if (player.calculateDistance3D(trade.getPartner()) > 150)` | «розетка» (квиз владельца 10.12: дистанция трейда ×2): H19a — поле `public static volatile java.util.function.IntSupplier AIBOTS_TRADE_RANGE`, H19b/H19c — локальная копия поля, `> ((копия == null) ? 150 : копия.getAsInt())`. Проверка стоит в ядре дважды — запрос трейда и подтверждение (`TradeDone` молча отменял сделку на 151+), поэтому розетка в обоих местах. Модуль вставляет `() -> AiSocial.TRADE_RANGE` (300) рефлексией в `AiBotManager.init` (`plugTradeRange`); без поля — предупреждение и поведение ядра (150). Собственные лимиты модуля подняты на ту же константу (AiSocial, AiBuffs). Классов модуля крючок не называет (18zzl) | Core 10.12 |
+| H20a–c | `gameserver/managers/CursedWeaponsManager.java` (H20a), `gameserver/network/serverpackets/CharInfo.java` (H20b), `UserInfo.java` (H20c) | H20a — после `private Map<Integer, CursedWeapon> _cursedWeapons;`; H20b / H20c — строка `buffer.writeInt(_player.isCursedWeaponEquipped() ? CursedWeaponsManager.getInstance().getLevel(_player.getCursedWeaponEquippedId()) : 0);` | «розетка» (квиз владельца 12.12, ADR-0053: аура проклятого меча роняла клиент — `FNCursedWeaponEffect::Init`): H20a — поле `public static volatile java.util.function.IntUnaryOperator AIBOTS_CURSED_AURA`; H20b / H20c — локальная копия поля, уровень ядра как раньше, `writeInt((копия == null) ? уровень : копия.applyAsInt(уровень))`. Уровень меча уходит клиенту только этими двумя пакетами; 0 — клиент ауру не создаёт. Модуль вставляет `AiLife::cursedAuraLevel` рефлексией (`AiBotManager.plugCursedAura`): `life.ini` `CursedAura = false` — всегда 0. Классов модуля не называет; пустое поле — уровень ядра. Метку H20 в `RequestJoinParty.java` не ставить (`Apply-Hook` ищет там текст «AIBOTS-HOOK H2») | Core 12.12 |
 
 Все крючки вставляет `setup\09_build_bots` (идемпотентно, метки `// AIBOTS-HOOK Hn`).
 
@@ -3188,7 +3189,8 @@ AiMeet (`end` → `onReturnEnd`), AiPet, AiQuest (`choose`, `proofPick`), `tools
 
 **Вылет** (крючок H16, из модуля ничего). `CursedWeapon#activate` шлёт `SocialAction 17`; клиент Interlude (`engine.dll`: `OnSocialAction` 17 → эффект 20005) грузит
 эффект подъёма по оружию пешки — `LineageEffect.it_zariche_levelup` (8190) или `LineageEffect.e_u540_levelup` (8689); клиент без него падает. H16 шлёт 15 (левел-ап,
-есть у всех). Аура держателя (`FNCursedWeaponEffect` по уровню меча в CharInfo / UserInfo) не тронута.
+есть у всех). Аура держателя (`FNCursedWeaponEffect` по уровню меча в CharInfo / UserInfo) не тронута (Core 12.12: выключена
+настройкой — раздел 18zzo, крючок H20a–c).
 
 **Бьющие** (`AiHunt`, тело). `pressing(me)`: `Monster` в `PRESS_RANGE` 1 500, жив, не `isRaid` / `isRaidMinion`, `isTargetable`, не в мирной зоне, `isAutoAttackable(me)`, не в
 `_pressIgnore`, и `pressTier(me, victimOf(m), ownOnly) ≥ 0`: `TIER_ME` 0 — бот, `TIER_MY_PET` 1 — его пет, `TIER_SUPPORT` 2 — хил / баффер / маг пати, `TIER_MATE` 3 — другой
@@ -4138,3 +4140,29 @@ WALK / ORDER, `AiReflex.sweeping()` истинно ещё 1 с и держит �
 **Команда.** `//aibot add <профа> [N]` → `AiCareer.rosterClass` (id, имя, сокращение, начало имени от трёх букв) →
 `AiBotManager.addOfClass` (как `roster`: 1 уровень, призвание, стартовая деревня, один раз в 2 с). Справка `//aibot` — все команды
 четырьмя строками по темам. Харнесс — `tools\add_cmd_test`.
+
+## 18zzo. Core 12.12: аура проклятого меча выключена настройкой (H20a–c, 2026-12-12, квиз, ADR-0053)
+
+Повод: вылет клиента пользователя проекта — `General protection fault`, `FNCursedWeaponEffect::Init <-
+APawn::UpdateAbnormalState`, «когда ПК-оружие 2 уровня». Раздел «Core 04.12b» оставлял ауру держателя — этим разделом
+она выключается.
+
+**Откуда аура.** Ядро шлёт уровень меча последним числом `CharInfo` / `UserInfo`: `CursedWeapon#getLevel()` = убийства /
+`stageKills` (10) — первые 10 убийств 0, дальше 1–10. Скилл меча считается отдельно (1 + убийства / 10): клиент впервые
+получает уровень 1 как раз тогда, когда скилл становится 2-го уровня. Клиент (`engine.dll`): при ненулевом уровне
+`APawn::UpdateAbnormalState` создаёт `FNCursedWeaponEffect`, `Init` грузит эффект стадии (уровни 1–4 —
+`it_zariche_sword_a` либо `e_u540_aka_a` + `e_u540_manaf_a`, 5–8 — `_b`, 9–10 — `_c`), масштабирует эмиттеры и цепляет к
+кости; при 0 ничего не грузится. Вылет — при первом создании ауры, а не при росте уровня.
+
+**Крючок H20a–c** (таблица раздела 7): оба пакета пропускают уровень через розетку
+`CursedWeaponsManager.AIBOTS_CURSED_AURA` (`IntUnaryOperator`: уровень ядра → уровень для клиента). Модуль:
+`AiBotManager.plugCursedAura` (в `init`, рядом с `plugTradeRange`) вставляет `AiLife::cursedAuraLevel` —
+`(CursedAura и уровень > 0) ? уровень : 0`. Функция работает в потоке записи пакета: один `volatile`-флаг, без исключений.
+
+**Настройка.** `life.ini` `CursedAura = false` (булева; включает только слово `true`, мусор и отсутствие ключа —
+«выключена»; дописывается в существующий файл; есть на странице настроек). Смена на живом сервере — `AiCursed.auraSync`:
+при изменении значения каждый держатель в сети шлёт `Player#broadcastUserInfo()`; зовётся после `AiLife.init()` в
+`//aibot reload` и из `AiCursed.dispatch` (раз в 30 с — страница настроек пишет `life.ini` сама).
+
+Скилл меча, убийства, охотники `AiCursed`, вспышка подъёма (H16a) — без изменений. Причина вылета в самом клиенте не
+установлена. Харнесс — `tools\cursed_aura_test`.
