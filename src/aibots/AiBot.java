@@ -918,6 +918,11 @@ public class AiBot
 				_wdSince = 0; // Core 03.12: walking to things that fell out of it / a friend at a death, or bringing a live player his.
 				return;
 			}
+			if ((p != null) && !p.isDead() && AiClanBring.tick(this, p))
+			{
+				_wdSince = 0; // ADR-0088: a chief brings the clan's piece to the live player whose turn it is in the dressing queue.
+				return;
+			}
 			if ((p != null) && !p.isDead() && _pvp.tick(p))
 			{
 				return; // Phase 2b: a duel is being set up / starts (both stand for the countdown).
@@ -979,6 +984,12 @@ public class AiBot
 			if (dbg())
 			{
 				dbg("ZONE", "KARMA CLOCK: red now (karma " + p.getKarma() + ") - reset by force in " + (AiKarma.KARMA_RESET_MS / 60_000) + " min if not washed off");
+			}
+			// ADR-0086 (owner quiz 19.12): the core has just taken a PK-limited (coupon) weapon off - the spare of the bag goes on now,
+			// not at the next equip check (the run of 19.12: up to 10 minutes with bare hands, a weapon lying in the bag).
+			if (p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND) == null)
+			{
+				equipBestNow();
 			}
 			return;
 		}
@@ -1935,7 +1946,9 @@ public class AiBot
 				return m;
 			}
 		}
-		if ((leader.getTarget() instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
+		// ADR-0089 (owner quiz 20.12): the monster a LIVE leader only holds in target is his business until he says «ассист» / «бей»
+		// (AiAssist: the mode); a bot leader's target - as before.
+		if ((AiAssist.monster(player, leader) instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
 		{
 			return target;
 		}
@@ -2791,7 +2804,11 @@ public class AiBot
 		final String group = _group.promptLine();
 		final String buffs = _buffs.promptLine();
 		final String pvp = _pvp.promptLine();
-		return _memory.stateForPrompt() + hands + (dialog == null ? "" : "\n" + dialog.forPrompt()) + (busy.isEmpty() ? "" : "\nЗанят: " + busy + " (в город сейчас не пойдёшь).") + party + help + led + (group.isEmpty() ? "" : "\n" + group) + (buffs.isEmpty() ? "" : "\n" + buffs) + (pvp.isEmpty() ? "" : "\n" + pvp);
+		// ADR-0089 (owner report 20.12: "Talara said I could join, nobody sent a party"): the raid it is in and the assist mode - facts
+		// of the state, so that its words match what the code does.
+		final String raid = AiRaid.promptLine(this);
+		final String assist = AiAssist.promptLine(this);
+		return _memory.stateForPrompt() + hands + (dialog == null ? "" : "\n" + dialog.forPrompt()) + (busy.isEmpty() ? "" : "\nЗанят: " + busy + " (в город сейчас не пойдёшь).") + party + help + led + (group.isEmpty() ? "" : "\n" + group) + (buffs.isEmpty() ? "" : "\n" + buffs) + (pvp.isEmpty() ? "" : "\n" + pvp) + raid + assist;
 	}
 	
 	/** R4-fix3: what the bot says instead of a false "иди за мной / я знаю дорогу" while it needs or gets a guide. */

@@ -443,7 +443,7 @@ public class ShotKitTest
 		final String trip = src.getOrDefault("AiTrip.java", "");
 		final String shop = body(trip, "private void shopStep(Player me)");
 		r.put("AiTrip SHOP: the shots become a kit after the Market, then the Market again", shop.contains("AiShotKit.applies(shots, _toBuy, _trip.giran(), id -> sellerOf(me, id) != null)") && shop.contains("_kit = AiShotKit.swap(_bot.getName(), _toBuy, shots, AiSocial.bagCounts(me),") && (count(code(shop), "marketSupplies(me);") == 2) && (shop.indexOf("marketSupplies(me);") < shop.indexOf("AiShotKit.applies(")) ? "" : "not so");
-		r.put("AiTrip SHOP: the junk's crystals of the recipe's grade counted for the kit", shop.contains("AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots))") && body(src.getOrDefault("AiSocial.java", ""), "public static int junkCrystals(Player player, int crystalId)").contains("canCrystallize(item) && (item.getTemplate().getCrystalItemId() == crystalId)") ? "" : "not so");
+		r.put("AiTrip SHOP: the junk's crystals of the recipe's grade counted for the kit", shop.contains("AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots), _wish.items())") && body(src.getOrDefault("AiSocial.java", ""), "public static int junkCrystals(Player player, int crystalId, java.util.Set<Integer> wish)").contains("canCrystallize(item) && (item.getTemplate().getCrystalItemId() == crystalId)") ? "" : "not so");
 		r.put("AiTrip marketSupplies: the cap of a kit's shots", body(trip, "private void marketSupplies(Player me)").contains("here < 0 ? AiShotKit.marketPrice(e.getKey()) : here") ? "" : "not so");
 		r.put("AiTrip CRYSTALLIZE: the crafts of the kit, the rest on the next tick", trip.contains("(made < AiShotKit.craftsNow(_kit, shots))") && trip.contains("_kit = AiShotKit.crafted(_bot, _kit, shots, made,") && !code(trip).contains("(i < 3)") ? "" : "not so");
 		r.put("AiTrip DONE: a kit left undone is closed (paused)", trip.contains("_kit = AiShotKit.crafted(_bot, _kit, null, 0, false);") && trip.contains("_kit = null;") ? "" : "not so");
@@ -452,7 +452,7 @@ public class ShotKitTest
 		r.put("AiTrip: the Luxury goods bought only by AiTraders.buy (SHOP and CRAFT_BUY)", count(code(trip), "AiTraders.buy(") == 2 ? "" : count(code(trip), "AiTraders.buy(") + " calls");
 
 		final String brain = src.getOrDefault("AiBrain.java", "");
-		final String plan = body(brain, "public static TripPlan planTrip(Snapshot s, int saveShare, AiSupply.Rates rates)");
+		final String plan = body(brain, "public static TripPlan planTrip(Snapshot s, int saveShare, AiSupply.Rates rates, boolean weaponUnsold)");
 		r.put("AiBrain.planTrip: the kit's cost in the budget, the trip to Giran", plan.contains("budget = AiShotKit.plan(s, rates, buy, budget, why);") && plan.contains("(AiShotKit.planned(s, rates, buy) != null)") && (plan.indexOf("AiShotKit.plan(") > plan.indexOf("AiSupply.plan(s, rates, cash0, bank0, false)")) ? "" : "not so");
 		r.put("AiBrain.tripNeed / tripUrgent: a kit not paid starts no trip", body(brain, "public static String tripNeed(Snapshot s, AiSupply.Rates rates)").contains("AiShotKit.tripRates(s, rates)") && body(brain, "public static boolean tripUrgent(Snapshot s, AiSupply.Rates rates)").contains("AiShotKit.tripRates(s, rates)") ? "" : "not so");
 

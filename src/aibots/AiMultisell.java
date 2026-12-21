@@ -5,6 +5,7 @@
  * "multisell" / "exc_multisell" bypass), the bot picks a line, the server takes the ingredients and gives the products like the core's
  * MultiSellChoose (a bot has no client to send that packet).
  * Owner report 11.12 (quiz 11.12): also the live GM shop price index ({@code gmPrice}) - the Market caps the bots' prices under it.
+ * ADR-0076 (owner quiz 16.12: "the Luxury Shop - yes, and buy the missing crystals"): also the price and the exchange of a Luxury Shop piece.
  * Body file (CLAUDE.md 2.3): core calls allowed - multisell data, inventory.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -13,8 +14,10 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 
@@ -211,6 +214,115 @@ final class AiMultisell
 			}
 		}
 		return new GmList(list.getListId(), gmShop, entries);
+	}
+
+	// ---------------------------------------------------------------- the Luxury Shop (ADR-0076)
+
+	/** ADR-0076: hours of its pet's crystals (AiSupply.Use.perHour) a summoner keeps out of an exchange. */
+	static final double PET_HOURS = 4;
+
+	/** ADR-0076: pieces of the crystal kept for the bot's pet / skills ({@code reagents} - AiSocial.reagents); 0 - it burns none. */
+	static int luxuryReserve(int crystal, Map<Integer, AiSupply.Use> reagents)
+	{
+		final AiSupply.Use use = reagents.get(crystal);
+		return use == null ? 0 : (int) Math.ceil(use.perHour() * PET_HOURS);
+	}
+
+	/** ADR-0076 (second pass, "leave the craft as it is"): the D / C crystals of the bot's craft plan (AiBrain.Wish.plan), id -> count. */
+	static Map<Integer, Integer> craftCrystals(Map<Integer, Integer> plan)
+	{
+		final Map<Integer, Integer> out = new HashMap<>(plan);
+		out.keySet().retainAll(List.of(AiPet.CRYSTAL_D, AiPet.CRYSTAL_C));
+		return out;
+	}
+
+	/**
+	 * ADR-0076 (second pass), the one rule (pure): the bot's crystals that do not pay for this piece, crystal id -> count - the stock of the pet /
+	 * skills, the shot kit of the trip and the craft plan; for a weapon not the craft plan ("the weapon first" - else its price and the craft goal
+	 * would swing each other).
+	 * @param craft {@link #craftCrystals}
+	 * @param kit AiShotKit.Kit.crystals
+	 */
+	static Map<Integer, Integer> crystalsKept(AiKb.LuxuryGood good, Map<Integer, AiSupply.Use> reagents, Map<Integer, Integer> craft, Map<Integer, Integer> kit)
+	{
+		final boolean weapon = AiData.getGear(good.itemId()).slot().equals("weapon");
+		final Map<Integer, Integer> out = new HashMap<>();
+		for (int id : good.pay().keySet())
+		{
+			out.put(id, luxuryReserve(id, reagents) + (weapon ? 0 : craft.getOrDefault(id, 0)) + kit.getOrDefault(id, 0));
+		}
+		return out;
+	}
+
+	/**
+	 * ADR-0076 (pure): what comes out of the warehouse for the exchange, crystal id -> count - the bag then has the bot's own part of the price and
+	 * {@code bagKept} (the pet's stock and the shot kit; the craft plan's crystals stay where they are).
+	 * @param lack {@link #luxuryMissing}
+	 */
+	static Map<Integer, Integer> luxuryTake(AiKb.LuxuryGood good, IntUnaryOperator bag, IntUnaryOperator stored, Map<Integer, Integer> bagKept, Map<Integer, Integer> lack)
+	{
+		final Map<Integer, Integer> out = new LinkedHashMap<>();
+		good.pay().forEach((id, count) ->
+		{
+			final int n = Math.min(stored.applyAsInt(id), (count + bagKept.getOrDefault(id, 0)) - lack.getOrDefault(id, 0) - bag.applyAsInt(id));
+			if (n > 0)
+			{
+				out.put(id, n);
+			}
+		});
+		return out;
+	}
+
+	/**
+	 * ADR-0076 (pure): the crystals the bot lacks for the piece, crystal id -> count; empty - all its own.
+	 * @param held pieces of a crystal in the bag + the warehouse
+	 * @param kept {@link #crystalsKept}
+	 */
+	static Map<Integer, Integer> luxuryMissing(AiKb.LuxuryGood good, IntUnaryOperator held, Map<Integer, Integer> kept)
+	{
+		final Map<Integer, Integer> out = new LinkedHashMap<>();
+		good.pay().forEach((id, count) ->
+		{
+			final int lack = count - Math.max(0, held.applyAsInt(id) - kept.getOrDefault(id, 0));
+			if (lack > 0)
+			{
+				out.put(id, lack);
+			}
+		});
+		return out;
+	}
+
+	/** ADR-0076: adena for these crystals at the counter (AiTraders.counterPrice; 0 for none), AiGearDeal.NO_PRICE - one of them is not sold now. */
+	static long luxuryCost(Map<Integer, Integer> crystals)
+	{
+		long sum = 0;
+		for (Map.Entry<Integer, Integer> e : crystals.entrySet())
+		{
+			final int unit = AiTraders.counterPrice(e.getKey());
+			if (unit < 0)
+			{
+				return AiGearDeal.NO_PRICE;
+			}
+			sum += (long) unit * e.getValue();
+		}
+		return sum;
+	}
+
+	/**
+	 * ADR-0076: what a piece of the Luxury Shop costs this bot - adena for the crystals it lacks, 0 - all of them are its own;
+	 * AiGearDeal.NO_PRICE - not in the Luxury Shop, a missing crystal is not sold, or the bot left the shop out (Snapshot.luxuryOff).
+	 */
+	static long luxuryPrice(int itemId, AiBrain.Snapshot s)
+	{
+		final AiKb.LuxuryGood good = s.luxuryOff() ? null : AiKb.luxury(itemId);
+		return good == null ? AiGearDeal.NO_PRICE : luxuryCost(luxuryMissing(good, s::have, crystalsKept(good, s.reagents(), s.craftCrystals(), Map.of())));
+	}
+
+	/** ADR-0076: the exchange at the Luxury Shop's NPC (the bot stands next to it, the crystals are in the bag). @return the piece is in the bag */
+	static boolean luxuryExchange(Player me, Npc npc, AiKb.LuxuryGood good)
+	{
+		final Entry e = first(me, open(me, npc, good.listId(), false), x -> (product(x) == good.itemId()) && (x.getIngredients().size() == good.pay().size()) && good.pay().entrySet().stream().allMatch(p -> needs(x, p.getKey()) == p.getValue()));
+		return (e != null) && (choose(me, npc, e) != null);
 	}
 
 	/** The list as the NPC shows it to this bot ({@code inventoryOnly} = an "exc_multisell": only what the bot can exchange). */

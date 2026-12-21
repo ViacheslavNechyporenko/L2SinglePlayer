@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Attackable;
+import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
@@ -167,7 +168,9 @@ final class AiReflex
 		}
 		// Core 26.11c (user quiz 26.11): Guts and Zealot are the Destroyer's limit skills - AiLimits / AiTacticsPlan cast them (Guts only while
 		// Frenzy is on cooldown: one effect slot; Zealot in a fight, a raid, after a drain), not the core's auto use.
-		return (skill.getAbnormalTime() > 0) && (skill.getId() != 1320) && (skill.getId() != 1321) && (skill.getId() != 1322) && (skill.getId() != SNIPE) && (skill.getId() != AiLimits.GUTS) && (skill.getId() != AiLimits.ZEALOT);
+		// ADR-0089 (owner report 20.12): nor the saves a class plan keeps for a situation (Ultimate Defense - a player or a raid boss on
+		// it at low HP) - AiTacticsPlan.emergency casts them in the fight, the auto use cast them standing idle.
+		return (skill.getAbnormalTime() > 0) && (skill.getId() != 1320) && (skill.getId() != 1321) && (skill.getId() != 1322) && (skill.getId() != SNIPE) && (skill.getId() != AiLimits.GUTS) && (skill.getId() != AiLimits.ZEALOT) && !AiTacticsPlan.situational(skill.getId());
 	}
 
 	/**
@@ -330,7 +333,8 @@ final class AiReflex
 			{
 				return; // Core 17.11 (Norus 12:16: two Spoil casts at 42% HP with a mob on him, died): survival first, the casts go to damage.
 			}
-			if ((AiBot.victimOf(mob) != null) && (AiBot.victimOf(mob) != player) && AiBot.victimOf(mob).isPlayable())
+			final Creature victim = AiBot.victimOf(mob); // ADR-0078 (run 17.12: three reads - the target was gone by the third, NullPointerException).
+			if ((victim != null) && (victim != player) && victim.isPlayable())
 			{
 				return; // Somebody else's fight.
 			}
@@ -366,7 +370,9 @@ final class AiReflex
 		final Player player = _bot.getPlayer();
 		if (dbg() && (player != null))
 		{
-			dbg("KILL", "killed " + mob.getName() + "#" + mob.getObjectId() + " Lv" + mob.getLevel() + " at " + AiBot.pos(mob) + (mob.isSpoiled() ? ", spoiled by " + (mob.getSpoilerObjectId() == player.getObjectId() ? "me" : "someone else") : ", not spoiled" + (mob.getObjectId() == _spoilTarget ? " (" + _spoilTries + " Spoil cast(s), " + _spoilOrders + " order(s))" : " (no Spoil cast)")) + ", my HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", adena " + player.getAdena() + ", spoiled kills " + (_spoiledKills + (mob.isSpoiled() && (mob.getSpoilerObjectId() == player.getObjectId()) ? 1 : 0)) + "/" + (_allKills + 1));
+			final int levelGap = player.getLevel() - mob.getLevel();
+			final String context = (levelGap >= 11) ? _bot.getHunt().lowLevelKillContext(mob.getId()) + ", levelGap=" + levelGap + ", npcId=" + mob.getId() : "";
+			dbg("KILL", "killed " + mob.getName() + "#" + mob.getObjectId() + " Lv" + mob.getLevel() + " at " + AiBot.pos(mob) + (mob.isSpoiled() ? ", spoiled by " + (mob.getSpoilerObjectId() == player.getObjectId() ? "me" : "someone else") : ", not spoiled" + (mob.getObjectId() == _spoilTarget ? " (" + _spoilTries + " Spoil cast(s), " + _spoilOrders + " order(s))" : " (no Spoil cast)")) + ", my HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", adena " + player.getAdena() + ", spoiled kills " + (_spoiledKills + (mob.isSpoiled() && (mob.getSpoilerObjectId() == player.getObjectId()) ? 1 : 0)) + "/" + (_allKills + 1) + context);
 		}
 		_kills++;
 		_allKills++;

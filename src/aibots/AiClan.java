@@ -64,13 +64,25 @@ final class AiClan
 	}
 
 	static final int MIN_CLANS = 4;
-	static final int MAX_CLANS = 6;
-	/** Founders and members: clan creation needs level 10 (ClanTable); bots below 20 are too young to lead. */
+	/**
+	 * Founders and members: clan creation needs level 10 (ClanTable); bots below 20 are too young to lead. ADR-0087 (owner quiz 19.12,
+	 * round 5: "a clan from the first profession"): from this level a bot without a clan joins one or founds its own.
+	 */
 	static final int FOUND_LEVEL = 20;
 	static final int JOIN_LEVEL = 10;
-	/** Share of bots that stay without a clan (user 17.11: 20-30 %). */
-	static final double ALONE_MIN = 0.20;
-	static final double ALONE_MAX = 0.30;
+	/**
+	 * Share of bots that stay without a clan. ADR-0087 (owner quiz 19.12, round 5): about 10 % and as many clans as the bots need
+	 * (was: 20-30 % and 6 clans at most - user 17.11; a world of 500 bots had 120 seats).
+	 */
+	static final double ALONE_MIN = 0.10;
+	static final double ALONE_MAX = 0.15;
+	/** ADR-0087: a founder is somebody of this leadership; when nobody is and there is no free seat - the best of those who seek. */
+	static final double FOUNDER_LEADERSHIP = 0.55;
+	/** ADR-0087: so many seekers without a seat make one more clan in the same tick (a wave of bots reaching level 20 together). */
+	static final int FOUND_PER_SEEKERS = 20;
+	/** ADR-0087: join requests a tick - 3, and one more for every so many bots of the world. */
+	static final int JOIN_ASKS = 3;
+	static final int JOIN_ASKS_PER_BOTS = 30;
 	static final long TICK_MS = 30_000;
 	static final long LEADER_GAP_MS = 120_000;
 	static final long FOUND_GAP_MS = 180_000;
@@ -251,6 +263,14 @@ final class AiClan
 			return;
 		}
 		_started = true;
+		try
+		{
+			AiClanCore.dissolveEmpty(Set.of()); // ADR-0087 (owner quiz 19.12, round 5): the clans of the worlds before, left without a character.
+		}
+		catch (RuntimeException e)
+		{
+			LOGGER.log(Level.WARNING, "AiClan: the empty clans were not dissolved", e);
+		}
 		load();
 		ThreadPool.scheduleAtFixedRate(() ->
 		{
@@ -523,20 +543,82 @@ final class AiClan
 			if (p.getClan() == null)
 			{
 				clanless++;
-				if ((p.getLevel() >= FOUND_LEVEL) && (leadership(b) >= 0.55) && !p.isDead() && !AiCompanion.serving(b)) // Companion (09.12, owner quiz): on service she founds no clan.
+				// Companion (09.12, owner quiz): on service she founds no clan. ADR-0059: a bot of a lab is cut off from the living.
+				if ((p.getLevel() >= FOUND_LEVEL) && !p.isDead() && !AiCompanion.serving(b) && !AiCraftLab.isLab(b.getName()) && !AiQuestLab.is(b.getName()))
 				{
 					candidates.add(b);
 				}
 			}
 		}
-		final int clans = (int) STATES.values().stream().filter(s -> botLed(s.clan())).count();
-		final double alone = clanless / (double) all.size();
-		if (candidates.isEmpty() || (clans >= MAX_CLANS) || ((clans >= MIN_CLANS) && (alone < 0.40)))
+		// ADR-0087 (owner quiz 19.12, round 5): as many clans as the bots need - a new one when the clans that are have no seat for
+		// those who seek (was: 6 clans at most).
+		int clans = 0;
+		int seats = 0;
+		for (State s : STATES.values())
+		{
+			final Clan clan = s.clan();
+			if (botLed(clan))
+			{
+				clans++;
+				seats += Math.max(0, AiClanCore.maxMembers(clan) - clan.getSubPledgeMembersCount(0));
+			}
+		}
+		final int seekers = seekers(candidates.size(), clanless, all.size());
+		int toFound = Math.min(candidates.size(), foundNow(clans, seekers, seats));
+		if (toFound <= 0)
 		{
 			return;
 		}
 		candidates.sort(Comparator.comparingDouble(AiClan::leadership).reversed());
-		found(candidates.get(0));
+		for (AiBot founder : candidates)
+		{
+			// A born leader first; nobody is and no seat anywhere - the best of those who seek founds (somebody has to).
+			if ((toFound <= 0) || ((leadership(founder) < FOUNDER_LEADERSHIP) && (seats > 0)))
+			{
+				break;
+			}
+			if (found(founder) != null)
+			{
+				toFound--;
+			}
+		}
+	}
+
+	/**
+	 * ADR-0087 (pure): the bots that should be in a clan and are not - those with the first profession ({@code grown}: clanless, level
+	 * {@link #FOUND_LEVEL}+), less the {@link #ALONE_MIN} share of the world that stays alone.
+	 */
+	static int seekers(int grown, int clanless, int bots)
+	{
+		return Math.max(0, Math.min(grown, clanless - (int) Math.round(bots * ALONE_MIN)));
+	}
+
+	/**
+	 * ADR-0087 (pure): the clans to found in this tick - none while the seats are enough; else one, and one more for every
+	 * {@link #FOUND_PER_SEEKERS} seekers without a seat. Below {@link #MIN_CLANS} clans a seeker is enough.
+	 */
+	static int foundNow(int clans, int seekers, int seats)
+	{
+		if ((seekers <= 0) || ((clans >= MIN_CLANS) && (seats >= seekers)))
+		{
+			return 0;
+		}
+		return 1 + (Math.max(0, seekers - seats) / FOUND_PER_SEEKERS);
+	}
+
+	/**
+	 * ADR-0087 (pure): how good a clan must be for the bot to ask (AiClan.fit). With the first profession - any clan with a seat
+	 * (owner quiz 19.12, round 5: "every bot joins a clan or founds its own"); younger - by character, as before.
+	 */
+	static double joinNeed(boolean profession, double loner, double alone)
+	{
+		return profession ? -Double.MAX_VALUE : 0.45 + (loner * 0.35) + (alone < ALONE_MAX ? 0.15 : 0);
+	}
+
+	/** ADR-0087 (pure): join requests in one tick of a world of {@code bots}. */
+	static int joinAsks(int bots)
+	{
+		return JOIN_ASKS + (Math.max(0, bots) / JOIN_ASKS_PER_BOTS);
 	}
 
 	/** A leader's character: sociable, brave, honest or ambitious, experienced. */
@@ -603,24 +685,27 @@ final class AiClan
 		final double alone = clanless / (double) all.size();
 		java.util.Collections.shuffle(all, RND);
 		int asked = 0;
+		final int asks = joinAsks(all.size());
 		for (AiBot b : all)
 		{
 			final Player p = b.getPlayer();
-			if ((p == null) || !b.isSpawned() || (p.getClan() != null) || (p.getLevel() < JOIN_LEVEL) || p.isDead() || (asked >= 3) || AiCompanion.serving(b))
+			if ((p == null) || !b.isSpawned() || (p.getClan() != null) || (p.getLevel() < JOIN_LEVEL) || p.isDead() || (asked >= asks) || AiCompanion.serving(b) || AiCraftLab.isLab(b.getName()) || AiQuestLab.is(b.getName()))
 			{
-				continue; // Companion (09.12, owner quiz): on service she joins no clan.
+				continue; // Companion (09.12, owner quiz): on service she joins no clan. ADR-0059: nor a bot of a lab.
 			}
 			if (alone <= ALONE_MIN)
 			{
-				break; // Enough loners already stay alone (user 17.11: 20-30 %).
+				break; // Enough loners already stay alone (ADR-0087: about 10 %; was 20-30 %).
 			}
-			final double loner = loner(b);
+			// ADR-0087: with the first profession - any clan with a seat; younger - by character.
+			final double need = joinNeed(p.getLevel() >= FOUND_LEVEL, loner(b), alone);
 			State best = null;
-			double bestScore = 0;
+			double bestScore = Math.min(0, need);
 			for (State s : STATES.values())
 			{
 				final Clan clan = s.clan();
-				if ((clan == null) || (clan.getSubPledgeMembersCount(0) >= AiClanCore.maxMembers(clan)) || !AiClanRecruit.openTo(s, b.getName()))
+				// ADR-0087 (19.12: the empty clans of the worlds before took the requests): a clan nobody answers in is no clan to ask.
+				if ((clan == null) || (clan.getSubPledgeMembersCount(0) >= AiClanCore.maxMembers(clan)) || !AiClanRecruit.openTo(s, b.getName()) || !AiClanRecruit.answerable(s, clan))
 				{
 					continue;
 				}
@@ -631,8 +716,6 @@ final class AiClan
 					best = s;
 				}
 			}
-			// Loners stay out more often while the clanless share is within 20-30 %.
-			final double need = 0.45 + (loner * 0.35) + (alone < ALONE_MAX ? 0.15 : 0);
 			if ((best == null) || (bestScore < need))
 			{
 				continue;

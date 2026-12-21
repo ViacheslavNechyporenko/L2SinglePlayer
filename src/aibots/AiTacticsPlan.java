@@ -45,7 +45,7 @@ final class AiTacticsPlan
 		"any"
 	};
 
-	/** Own HP % and when: "pvp" (a player hits it), "melee" (a melee enemy on it), "any". */
+	/** Own HP % and when: "pvp" (a player hits it; ADR-0089 - a raid boss on it too), "melee" (a melee enemy on it), "any". */
 	record Emergency(int skill, int hp, String when)
 	{
 	}
@@ -71,6 +71,12 @@ final class AiTacticsPlan
 	}
 
 	private static volatile Map<Integer, Plan> PLANS = Map.of();
+	/**
+	 * ADR-0089 (owner report 20.12: "Haldir used Ultimate Defense just standing next to the raid boss, not even in a fight"): the skills
+	 * some class plan binds to a situation (an emergency with "pvp" or "melee": Ultimate Defense / Evasion, Lionheart, Vengeance...).
+	 * The core's auto use recast them whenever the effect was missing - they are {@link #emergency}'s only.
+	 */
+	private static volatile Set<Integer> SITUATIONAL = Set.of();
 	private static final Plan NONE = new Plan();
 	/** Bot name -> "target:skill" -> last cast of an opener that puts no lasting effect (a nuke of the sequence). */
 	private static final Map<String, Map<String, Long>> OPENED = new ConcurrentHashMap<>();
@@ -134,7 +140,31 @@ final class AiTacticsPlan
 			}
 		}
 		PLANS = plans;
+		SITUATIONAL = situationalOf(plans.values());
 		LOGGER.info("AiTacticsPlan: " + plans.size() + " class plan(s) loaded.");
+	}
+
+	/** ADR-0089 (pure): the emergency skills of the plans whose "when" is a situation, not "any". */
+	static Set<Integer> situationalOf(java.util.Collection<Plan> plans)
+	{
+		final Set<Integer> out = new HashSet<>();
+		for (Plan p : plans)
+		{
+			for (Emergency e : p.emergency)
+			{
+				if (!"any".equals(e.when()))
+				{
+					out.add(e.skill());
+				}
+			}
+		}
+		return Set.copyOf(out);
+	}
+
+	/** ADR-0089: the skill is some class's save for a situation - never an auto buff of the core (AiReflex.lastingSelfBuff). */
+	static boolean situational(int skillId)
+	{
+		return SITUATIONAL.contains(skillId);
 	}
 
 	private static int num(Object o)
@@ -272,7 +302,8 @@ final class AiTacticsPlan
 			}
 			final boolean when = switch (e.when())
 			{
-				case "pvp" -> enemy instanceof Player;
+				// ADR-0089: a tank's Ultimate Defense under a raid boss too - it is no auto buff any more (SITUATIONAL).
+				case "pvp" -> (enemy instanceof Player) || ((enemy != null) && enemy.isRaid() && AiBot.onMe(enemy, me));
 				case "melee" -> (enemy != null) && AiTactics.melee(enemy) && AiBot.onMe(enemy, me) && (me.calculateDistance2D(enemy) < 250);
 				default -> true;
 			};

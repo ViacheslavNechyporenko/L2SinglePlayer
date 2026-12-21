@@ -83,6 +83,11 @@ final class AiBuffs
 {
 	/** Buffs are bought from this level on (the user: from 20 bots interact more). */
 	static final int MIN_LEVEL = 20;
+	/**
+	 * ADR-0086 (owner quiz 19.12): a bot buys the buffs of a live player from this level (the run of 19.12: 2 bots of 101 were 20+ in
+	 * the evening of a new world - nobody answered his shouts). The sellers and the deals between bots stay at {@link #MIN_LEVEL}.
+	 */
+	static final int BUYER_MIN_LEVEL = 10;
 	/** A buff with less than this left is "running out" - bought again ("на откате"). */
 	static final int REFRESH_LEFT_S = 600;
 	/** Player meetings: the bot must be there within 10 minutes. */
@@ -2002,6 +2007,12 @@ final class AiBuffs
 		return (p != null) && !_bot.getGroup().isManaged() && freeToSell(p);
 	}
 
+	/** ADR-0086: free to buy the buffs of a live player now - no deal with another player, free as in a bot-bot deal, no managed group. */
+	boolean freeToBuy(Player p)
+	{
+		return (_playerDeal == null) && free(p);
+	}
+
 	/** Core 15.11: free to sell - in a hunting party too (the buyer comes to its spot): no fight, no trip or step, no other deal. */
 	private boolean freeToSell(Player p)
 	{
@@ -3189,7 +3200,17 @@ final class AiBuffs
 	static List<String> answerMarket(Player player, boolean playerBuys, String text)
 	{
 		final int townIndex = nearestTown(player.getX(), player.getY());
-		return townIndex < 0 ? List.of() : offerBots(player, townIndex, playerBuys, null, MARKET_OFFERS, asksSongs(text), namesConsent(text), text);
+		final List<String> offered = townIndex < 0 ? List.of() : offerBots(player, townIndex, playerBuys, null, MARKET_OFFERS, asksSongs(text), namesConsent(text), text);
+		if (offered.isEmpty())
+		{
+			// ADR-0086 (owner quiz 19.12: "I shout and shout and they do not react"): nobody can - one bot says why, in private.
+			final String told = AiBuffsWhy.explain(player, townIndex, playerBuys);
+			if (!told.isEmpty() && AiDebugLog.on())
+			{
+				AiDebugLog.log("-", "BUFFS", "  nobody can " + (playerBuys ? "sell buffs to " : "buy the buffs of ") + player.getName() + " now - " + told + " told him why in private");
+			}
+		}
+		return offered;
 	}
 
 	static final int MARKET_OFFERS = 2;
@@ -3657,9 +3678,9 @@ final class AiBuffs
 		for (AiBot other : AiBotManager.getInstance().getBots())
 		{
 			final Player o = other.getPlayer();
-			if ((other == exclude) || (o == null) || !other.isSpawned() || (o.getLevel() < MIN_LEVEL) || AiCompanion.serving(other))
+			if ((other == exclude) || (o == null) || !other.isSpawned() || (o.getLevel() < (sell ? MIN_LEVEL : BUYER_MIN_LEVEL)) || AiCompanion.serving(other))
 			{
-				continue; // Companion (09.12, owner quiz): on service she is no buff seller or buyer of the market.
+				continue; // Companion (09.12, owner quiz): on service she is no buff seller or buyer of the market. ADR-0086: buyers from 10.
 			}
 			final AiBuffs ob = other.getBuffs();
 			if (sell)
@@ -3694,11 +3715,11 @@ final class AiBuffs
 				found.add(new Offer(other, way.sec(), way, gives, score));
 				continue;
 			}
-			if ((ob._playerDeal != null) || (Math.hypot(town.x() - o.getX(), town.y() - o.getY()) > 60000))
+			if (Math.hypot(town.x() - o.getX(), town.y() - o.getY()) > AiBuffsWhy.BUYER_RANGE)
 			{
 				continue;
 			}
-			if ((wanted(o).size() < 2) || (budget(o) < (MIN_PRICE * 5)) || !ob.free(o) || other.getGroup().isManaged())
+			if ((wanted(o).size() < 2) || (budget(o) < (MIN_PRICE * 5)) || !ob.freeToBuy(o))
 			{
 				continue;
 			}

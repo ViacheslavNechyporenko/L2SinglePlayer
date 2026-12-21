@@ -69,7 +69,7 @@
   "problems": [],
   "table": {
    "file": "kb/tools/class_gear_table.txt",
-   "sha": "e186c0ad939627a98beabcda0c0371b359d9dd5d5f8b7346b74d79f3f5ffb589"
+   "sha": "22a707b032ad691de4107eb0f4dfeb3b23450f35a5114b104e2b10ffa21f2b3f"
   },
   "table_problems": [
    "01 Necromancer B weapons (line 15): no \"Sprite's Staff - M. Atk.\" in items.json",
@@ -8409,6 +8409,18 @@
     "D": {
      "armor": [
       {
+       "name": "Devotion Set",
+       "set": 2,
+       "parts": [
+        1101,
+        1104,
+        44
+       ],
+       "type": "MAGIC",
+       "grade": "NONE",
+       "off": false
+      },
+      {
        "name": "Tunic of Knowledge Set",
        "set": 5,
        "parts": [
@@ -8418,7 +8430,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Mithril Tunic Set",
@@ -8430,7 +8442,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Elven Mithril Set",
@@ -8441,7 +8453,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Clan Oath Robe Set",
@@ -8454,7 +8466,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       }
      ],
      "weapons": [
@@ -8907,40 +8919,15 @@
     "D": {
      "armor": [
       {
-       "name": "Tunic of Knowledge Set",
-       "set": 5,
+       "name": "Devotion Set",
+       "set": 2,
        "parts": [
-        436,
-        469,
-        2447
+        1101,
+        1104,
+        44
        ],
        "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Mithril Tunic Set",
-       "set": 8,
-       "parts": [
-        437,
-        470,
-        2450
-       ],
-       "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Clan Oath Robe Set",
-       "set": 61,
-       "parts": [
-        7857,
-        7850,
-        7858,
-        7859
-       ],
-       "type": "MAGIC",
-       "grade": "D",
+       "grade": "NONE",
        "off": false
       }
      ],
@@ -9083,6 +9070,18 @@
     "D": {
      "armor": [
       {
+       "name": "Devotion Set",
+       "set": 2,
+       "parts": [
+        1101,
+        1104,
+        44
+       ],
+       "type": "MAGIC",
+       "grade": "NONE",
+       "off": false
+      },
+      {
        "name": "Tunic of Knowledge Set",
        "set": 5,
        "parts": [
@@ -9092,7 +9091,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Mithril Tunic Set",
@@ -9104,7 +9103,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Elven Mithril Set",
@@ -9115,7 +9114,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Clan Oath Robe Set",
@@ -9128,7 +9127,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       }
      ],
      "weapons": [
@@ -9611,40 +9610,15 @@
     "D": {
      "armor": [
       {
-       "name": "Tunic of Knowledge Set",
-       "set": 5,
+       "name": "Devotion Set",
+       "set": 2,
        "parts": [
-        436,
-        469,
-        2447
+        1101,
+        1104,
+        44
        ],
        "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Mithril Tunic Set",
-       "set": 8,
-       "parts": [
-        437,
-        470,
-        2450
-       ],
-       "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Clan Oath Robe Set",
-       "set": 61,
-       "parts": [
-        7857,
-        7850,
-        7858,
-        7859
-       ],
-       "type": "MAGIC",
-       "grade": "D",
+       "grade": "NONE",
        "off": false
       }
      ],
@@ -13574,6 +13548,18 @@
     "D": {
      "armor": [
       {
+       "name": "Devotion Set",
+       "set": 2,
+       "parts": [
+        1101,
+        1104,
+        44
+       ],
+       "type": "MAGIC",
+       "grade": "NONE",
+       "off": false
+      },
+      {
        "name": "Tunic of Knowledge Set",
        "set": 5,
        "parts": [
@@ -13583,7 +13569,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Mithril Tunic Set",
@@ -13595,7 +13581,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Elven Mithril Set",
@@ -13606,7 +13592,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Clan Oath Robe Set",
@@ -13619,7 +13605,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       }
      ],
      "weapons": [
@@ -14064,40 +14050,15 @@
     "D": {
      "armor": [
       {
-       "name": "Tunic of Knowledge Set",
-       "set": 5,
+       "name": "Devotion Set",
+       "set": 2,
        "parts": [
-        436,
-        469,
-        2447
+        1101,
+        1104,
+        44
        ],
        "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Mithril Tunic Set",
-       "set": 8,
-       "parts": [
-        437,
-        470,
-        2450
-       ],
-       "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Clan Oath Robe Set",
-       "set": 61,
-       "parts": [
-        7857,
-        7850,
-        7858,
-        7859
-       ],
-       "type": "MAGIC",
-       "grade": "D",
+       "grade": "NONE",
        "off": false
       }
      ],
@@ -17434,6 +17395,18 @@
     "D": {
      "armor": [
       {
+       "name": "Devotion Set",
+       "set": 2,
+       "parts": [
+        1101,
+        1104,
+        44
+       ],
+       "type": "MAGIC",
+       "grade": "NONE",
+       "off": false
+      },
+      {
        "name": "Tunic of Knowledge Set",
        "set": 5,
        "parts": [
@@ -17443,7 +17416,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Mithril Tunic Set",
@@ -17455,7 +17428,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Elven Mithril Set",
@@ -17466,7 +17439,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       },
       {
        "name": "Clan Oath Robe Set",
@@ -17479,7 +17452,7 @@
        ],
        "type": "MAGIC",
        "grade": "D",
-       "off": false
+       "off": true
       }
      ],
      "weapons": [
@@ -17924,40 +17897,15 @@
     "D": {
      "armor": [
       {
-       "name": "Tunic of Knowledge Set",
-       "set": 5,
+       "name": "Devotion Set",
+       "set": 2,
        "parts": [
-        436,
-        469,
-        2447
+        1101,
+        1104,
+        44
        ],
        "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Mithril Tunic Set",
-       "set": 8,
-       "parts": [
-        437,
-        470,
-        2450
-       ],
-       "type": "MAGIC",
-       "grade": "D",
-       "off": false
-      },
-      {
-       "name": "Clan Oath Robe Set",
-       "set": 61,
-       "parts": [
-        7857,
-        7850,
-        7858,
-        7859
-       ],
-       "type": "MAGIC",
-       "grade": "D",
+       "grade": "NONE",
        "off": false
       }
      ],

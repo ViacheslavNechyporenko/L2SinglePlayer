@@ -58,6 +58,18 @@ final class AiKarma
 	static final int WASH_FAR = 20_000;
 	/** Core 04.12 (user quiz 04.12: "after 30 minutes the karma is reset by force", counted from the bot getting it). */
 	static final long KARMA_RESET_MS = 30 * 60_000L;
+	/**
+	 * ADR-0086 (owner quiz 19.12: "the bots cannot wash the karma off at all - let 2-3 monster kills or deaths do it"): life.ini
+	 * KarmaWashRate - the karma a monster kill takes, times the core's own (the core: a monster of the bot's level takes 4-10 of the
+	 * 720 of the first PK, about 150 kills; x60 - about 290 a kill at levels 12-30). 1 - as the core.
+	 */
+	static final int WASH_RATE_DEFAULT = 60;
+	/** ADR-0086: life.ini KarmaDeathLossPercent - the share of the karma a death takes, percent (720 -> 180 -> 0: two deaths). */
+	static final int DEATH_LOSS_DEFAULT = 75;
+	/** The core's own share (Player.doDie: karma - karma / 4, below 200 - zero), percent. */
+	static final int CORE_DEATH_LOSS = 25;
+	/** A karma this high is a cursed weapon's (the core sets 9 999 999), not the player's own - no rule of the module touches it. */
+	static final int CURSED_KARMA_FROM = 1_000_000;
 
 	/** Lower-case red name -> the next ask not before. */
 	private static final Map<String, Long> NEXT_ASK = new ConcurrentHashMap<>();
@@ -107,6 +119,29 @@ final class AiKarma
 	static boolean guardsDue(long noWaySince, long now)
 	{
 		return (noWaySince > 0) && ((now - noWaySince) >= GUARD_AFTER_MS);
+	}
+
+	/**
+	 * ADR-0086 (pure): the core's RateKarmaLost for a wash {@code rate} times faster than the core's own. The core divides the experience
+	 * got by it (Formulas.calculateKarmaLost; Rates.ini -1 = RateXp, so the base experience of the monster counts) - the module writes
+	 * RateXp / rate. A rate of 1 or less - {@code coreValue} (what the core read from Rates.ini) stays.
+	 */
+	static float washDivisor(float rateXp, float coreValue, int rate)
+	{
+		return (rate <= 1) || (rateXp <= 0) ? coreValue : rateXp / rate;
+	}
+
+	/**
+	 * ADR-0086 (pure): the karma left after a death, from what the core left ({@code afterCore}: it took its quarter already), so that the
+	 * death takes {@code lossPercent} of the karma before it in all. {@value #CORE_DEATH_LOSS} or less - the core's result stays.
+	 */
+	static int afterDeath(int afterCore, int lossPercent)
+	{
+		if ((afterCore <= 0) || (afterCore >= CURSED_KARMA_FROM) || (lossPercent <= CORE_DEATH_LOSS))
+		{
+			return Math.max(0, afterCore);
+		}
+		return (int) Math.max(0, Math.round((afterCore * (100.0 - Math.min(100, lossPercent))) / (100 - CORE_DEATH_LOSS)));
 	}
 
 	/** Core 04.12 (pure): red since {@code since} (0 - not red) - the karma is reset by force now; never the holder of a cursed weapon. */

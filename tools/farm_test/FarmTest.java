@@ -167,6 +167,13 @@ public class FarmTest
 		check(kit.getOrDefault(2186, 0) == 1, "the kit of recipe 79: 1 Recipe: Brigandine Tunic (the recipe item is a leaf)");
 		final Map<Integer, Integer> plan = new LinkedHashMap<>(Map.of(1941, 3));
 		final AiBrain.Wish full = new AiBrain.Wish(Map.of(1941, 4), List.of("Brigandine Tunic"), 79, 352, Set.of(1941), Map.of(), Map.of(), plan);
+		final AiBrain.Wish missingD = new AiBrain.Wish(Map.of(2279, 1, 1941, 4), List.of("War Pick"), 172, 294, Set.of(2279), Map.of());
+		final AiBrain.Wish missingC = new AiBrain.Wish(Map.of(2207, 1), List.of("Karmian Tunic"), 100, 439, Set.of(2207), Map.of());
+		final AiBrain.Wish missingArrow = new AiBrain.Wish(Map.of(2250, 1), List.of("Bone Arrow"), 143, 1341, Set.of(2250), Map.of());
+		check(AiFarm.goalRecipeD(missingD) == 2279, "a missing D weapon recipe is the first market purchase before its own farm");
+		check(AiFarm.goalRecipeD(full) == 0, "missing D gear parts do not trigger this recipe purchase");
+		check(AiFarm.goalRecipeD(missingC) == 0, "the early purchase leaves a C gear recipe to the regular market tick");
+		check(AiFarm.goalRecipeD(missingArrow) == 0, "the early purchase only applies to gear, not a D-grade recipe for ammunition");
 		check(AiFarm.keepPlan(full) == plan, "a goal at 100%: the plan kept as it is");
 		AiData.Recipe low = null;
 		for (AiData.Gear g : AiData.getAllGear())
@@ -323,10 +330,11 @@ public class FarmTest
 		r.put("chooseZone: the farm place directly after the manual / quest place, before the zone by level", choose.contains("final AiData.Zone farm = farmZone(player);") && (quest >= 0) && (ret > quest) && (byLevel > ret) ? "" : "not so");
 		r.put("chooseZone: the wish zones stay a bonus of AiRoutes.chooseZone", choose.contains("_bot.getGoals().getWishZones(), excluded") ? "" : "gone");
 		final String free = body(hunt, "private AiData.Zone farmZone(Player player)");
-		boolean allFree = true;
-		for (String cond : List.of("!player.isInParty()", "(_questZone == null)", "(_manualZone == null)", "(_dungeonUntil == 0)", "(player.getKarma() == 0)", "!AiCompanion.serving(_bot)", "!AiCraftLab.isLab(name)", "!AiQuestLab.is(name)", "_reflex.sweeping()"))
+		final String blocker = body(hunt, "private String farmBlocker(Player player, String name, boolean inParty)");
+		boolean allFree = free.contains("player.isInParty()") && free.contains("blocker.isEmpty()") && free.contains("_reflex.sweeping()");
+		for (String cond : List.of("if (inParty)", "(_questZone != null)", "(_manualZone != null)", "(_dungeonUntil != 0)", "(_revengeUntil != 0)", "(player.getKarma() != 0)", "AiCompanion.serving(_bot)", "AiCraftLab.isLab(name)", "AiQuestLab.is(name)"))
 		{
-			allFree &= free.contains(cond);
+			allFree &= blocker.contains(cond);
 		}
 		r.put("farmZone: no party, quest, dungeon, karma, companion, lab bot; the sweep", allFree ? "" : "a condition is missing");
 		r.put("onDeath ends the farm session", body(hunt, "void onDeath(Player player, String killer, int killerLevel, boolean escaped)").contains("AiFarm.onDeath(_bot.getName());") ? "" : "no call");
@@ -377,7 +385,7 @@ public class FarmTest
 		spoil(src, "AiHunt.java", "|| questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) &&", "|| questMobs.contains(m.getId())) &&", "findTarget: the farm monsters pass minLevel");
 		spoil(src, "AiHunt.java", "FARM_TARGET_BONUS = 1500;", "FARM_TARGET_BONUS = 3000;", "AiHunt: FARM_TARGET_BONUS 1500");
 		spoil(src, "AiHunt.java", "return farm; //", "zone = farm; //", "chooseZone: the farm place directly");
-		spoil(src, "AiHunt.java", " && !AiCompanion.serving(_bot)", "", "farmZone: no party");
+		spoil(src, "AiHunt.java", "if (AiCompanion.serving(_bot))", "if (false)", "farmZone: no party");
 		spoil(src, "AiHunt.java", "AiFarm.onDeath(_bot.getName());", "", "onDeath ends the farm session");
 		spoil(src, "AiHunt.java", "&& !farmMobs.contains(m.getId()) && triesBetter(", "&& triesBetter(", "hunt: a farm target is not dropped");
 		spoil(src, "AiHunt.java", "AiFarm.onDeath(_bot.getName());", "AiFarm.onDeath(_bot.getName()); final long hold = AiFarm.FARM_SESSION_MS;", "AiHunt only calls AiFarm");

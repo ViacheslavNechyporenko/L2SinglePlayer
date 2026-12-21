@@ -8,11 +8,14 @@ package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.ToDoubleFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -204,7 +207,7 @@ final class AiClanTalk
 		{
 			return;
 		}
-		bots.sort(Comparator.comparingDouble((AiBot b) -> b.getPersona().traits().sociability() + (RND.nextDouble() * 0.6)).reversed());
+		sortByWeight(bots, b -> b.getPersona().traits().sociability() + (RND.nextDouble() * 0.6));
 		final AiBot speaker = bots.get(0);
 		s.lastChat = now;
 		final String seed = seed(s, clan, speaker);
@@ -214,6 +217,21 @@ final class AiClanTalk
 			final AiBot other = bots.get(1 + RND.nextInt(bots.size() - 1));
 			ThreadPool.schedule(() -> event(s, clan, other, "Ответь в клан-чате на последнюю реплику соклана " + speaker.getName() + ": согласись, поспорь, подколи или предложи своё.", null), 9000 + RND.nextInt(12000));
 		}
+	}
+
+	/**
+	 * ADR-0075 (run 16.12): sorts by a weight with chance in it, the heaviest first. The weight is asked once for every item, before the
+	 * sorting: drawn inside the comparator it differed from one comparison to the next - "Comparison method violates its general contract!",
+	 * the tick of AiClan failed twice and skipped the rest of the clans' work.
+	 */
+	static <T> void sortByWeight(List<T> list, ToDoubleFunction<T> weight)
+	{
+		final Map<T, Double> weights = new IdentityHashMap<>();
+		for (T item : list)
+		{
+			weights.put(item, weight.applyAsDouble(item));
+		}
+		list.sort(Comparator.comparingDouble((T item) -> weights.get(item)).reversed());
 	}
 
 	private static String seed(AiClan.State s, Clan clan, AiBot speaker)
@@ -286,7 +304,7 @@ final class AiClanTalk
 		if (answer.isEmpty() && !bots.isEmpty() && (text.contains("?") || (RND.nextDouble() < 0.6)))
 		{
 			final List<AiBot> pool = new ArrayList<>(bots);
-			pool.sort(Comparator.comparingDouble((AiBot b) -> (b.getPersona().affinity(sender.getName()) / 100.0) + b.getPersona().traits().sociability() + (RND.nextDouble() * 0.5)).reversed());
+			sortByWeight(pool, b -> (b.getPersona().affinity(sender.getName()) / 100.0) + b.getPersona().traits().sociability() + (RND.nextDouble() * 0.5));
 			answer.add(pool.get(0));
 		}
 		int delay = 2500;

@@ -2,7 +2,8 @@
 /*
  * 14.12 (owner): self-check of the page "server settings" (src\aibots\web\settings.js) under Node - the syntax of settings.js and ai.js
  * (node --check), then the pure part of settings.js on made-up rows of /api/ai/state: the keys of a tab, the switch value of life.ini,
- * the Russian words of GmShop, the tab of an address hash, the body of the save POST. No browser, no server.
+ * the Russian words of GmShop, the tab of an address hash, the body of the save POST. ADR-0086 (owner quiz 19.12): the line and the
+ * button of the Seven Signs block, the words of the two karma keys. No browser, no server.
  * Run from the project root: node tools\map_page_test\settings_check.js (tools\console_test\run.ps1 runs it too).
  * The last line is "SETTINGS CHECK ALL OK (N)" or "SETTINGS CHECK FAILED (k of N)"; the exit code 0 / 1.
  */
@@ -42,13 +43,14 @@ try {
 }
 
 // ---------------------------------------------------------------- exports
-for (const name of ['forTab', 'boolOf', 'labelOf', 'paneOf', 'shapeOf', 'bodyOf', 'money', 'headOf', 'rateOf', 'goodCells', 'priceHint', 'traderBody', 'tradersShape']) {
+for (const name of ['forTab', 'boolOf', 'labelOf', 'paneOf', 'shapeOf', 'bodyOf', 'money', 'headOf', 'rateOf', 'goodCells', 'priceHint', 'traderBody', 'tradersShape', 'spanOf', 'signsLine', 'signsButton']) {
 	check(typeof S[name] === 'function', 'exported function ' + name);
 }
 eq(S.PANES, ['server', 'traders', 'bots', 'phantoms'], 'the panes of settings.html in the order of the tab strip (Traders second)');
 eq(S.SETTINGS_PATH, '/api/ai/settings', 'the save path is the one of ai.js');
 eq(S.STATE_PATH, '/api/ai/state', 'the state path is the one of ai.js');
 eq(S.TRADERS_PATH, '/api/ai/traders', 'the path of the goods (T2)');
+eq(S.SIGNS_OPEN_PATH, '/api/ai/signs/open', 'the path of the button "open the Seven Signs registration" (ADR-0086)');
 
 // ---------------------------------------------------------------- the keys of a tab
 const rows = [
@@ -144,6 +146,30 @@ check(S.tradersShape(block) === S.tradersShape({ open: false, goods: [Object.ass
 check(S.tradersShape(block) !== S.tradersShape({ goods: [goodAuto] }), 'traders: a good removed rebuilds');
 check(S.tradersShape(block) !== S.tradersShape({ goods: [goodOwn, goodAuto] }), 'traders: a new order rebuilds');
 eq(S.tradersShape(null), '[]', 'traders: no block - no rows');
+
+// ---------------------------------------------------------------- the Seven Signs (ADR-0086): made-up parts "signs" of /api/ai/state
+eq([0, 15, 59, 60, 75, 1439, 1440, 2880 + 185, 12960].map(S.spanOf), ['0 мин', '15 мин', '59 мин', '1 ч 0 мин', '1 ч 15 мин', '23 ч 59 мин', '1 д 0 ч', '2 д 3 ч', '9 д 0 ч'], 'span: minutes, hours and minutes, days and hours');
+eq([-1, null, undefined, 'abc', NaN].map(S.spanOf), ['—', '0 мин', '—', '—', '—'], 'span: below 0 / none / garbage - a dash (null counts as 0, the server never sends it)');
+eq(S.SIGNS_PERIODS.length, 4, 'the four periods of the core (0 recruiting, 1 competition, 2 results, 3 seal validation)');
+const validation = { period: 3, name: 'Seal Validation', cycle: 12, minutes: 2885, open: false, steps: 2, line: 'x' };
+const competition = { period: 1, name: 'Competition', cycle: 13, minutes: 12960, open: true, steps: 0, line: 'x' };
+eq(S.signsLine(validation), 'Сейчас: Подтверждение печатей — запись закрыта. Цикл 12, смена периода через 2 д 0 ч.', 'line: the Seal Validation week - closed');
+eq(S.signsLine(competition), 'Сейчас: Состязание — запись у жрецов открыта. Цикл 13, смена периода через 9 д 0 ч.', 'line: the competition - open');
+eq(S.signsLine({ period: 0, cycle: 13, minutes: 15 }), 'Сейчас: Набор перед состязанием — запись ещё закрыта. Цикл 13, смена периода через 15 мин.', 'line: the recruiting quarter of an hour');
+eq(S.signsLine({ period: 2, cycle: 13, minutes: 15 }), 'Сейчас: Подсчёт итогов — запись закрыта. Цикл 13, смена периода через 15 мин.', 'line: the results');
+eq(S.signsLine({ period: 7, name: 'Odd', cycle: 1, minutes: 5 }), 'Сейчас: Период Odd. Цикл 1, смена периода через 5 мин.', 'line: a period the page does not know - the name of the core');
+eq(S.signsLine(null), 'Период Семи Печатей неизвестен: сервер его не отдал.', 'line: no part "signs" - not known');
+eq(S.signsLine('text'), 'Период Семи Печатей неизвестен: сервер его не отдал.', 'line: not an object - not known');
+eq(S.signsButton(validation), { label: 'Открыть запись', disabled: false }, 'button: closed - it may be pressed');
+eq(S.signsButton(competition), { label: 'Запись открыта', disabled: true }, 'button: open already - off');
+eq(S.signsButton({ period: 1, open: 'true' }), { label: 'Открыть запись', disabled: false }, 'button: open only for true');
+eq(S.signsButton(null), { label: 'Открыть запись', disabled: true }, 'button: no state - off (nothing is switched blind)');
+
+// the words of the two karma keys (ADR-0086)
+for (const key of ['KarmaWashRate', 'KarmaDeathLossPercent']) {
+	const label = S.labelOf({ key: key, note: 'the comment of life.ini' });
+	check(label.title !== key && label.title.length > 10 && label.hint.includes('как в ядре') && label.hint.includes('Для ботов и игроков'), key + ': Russian words with the value of the core and "for bots and players"');
+}
 
 console.log(failed ? 'SETTINGS CHECK FAILED (' + failed + ' of ' + total + ')' : 'SETTINGS CHECK ALL OK (' + total + ')');
 process.exit(failed ? 1 : 0);

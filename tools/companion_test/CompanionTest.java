@@ -40,7 +40,9 @@ public class CompanionTest
 		// Review 09.12, P4: the power "order" marks the line it relays in the owner's name (it opens no powers to the bot).
 		"relay", //
 		// ADR-0038: the temper block of a serving bot for its persona (AiLlm.persona); the owner's answer awaited (no banter meanwhile).
-		"temper", "asking");
+		"temper", "asking", //
+		// ADR-0089 (owner quiz 20.12): the guards of her kit (never sold, traded, stored, left on the ground), the wipe.
+		"keeps", "kitObjects", "onWipe");
 	/**
 	 * ADR-0037: the API for the next waves (powers, cloud, voice) - allowed outside, not required to be wired yet. {@code phrase}: AiPuppet
 	 * (wave B3, another worker) reads the code phrases.
@@ -49,22 +51,29 @@ public class CompanionTest
 		// ADR-0039: the voice asks whether a line was relayed in the owner's name.
 		"relayed");
 	/** Where each hook must be wired: file -> the names it uses (a hook lost from its file is caught). */
-	static final Map<String, Set<String>> WIRED = Map.of( //
-		"AiBot.java", Set.of("serving", "tick", "unstuck"), //
-		"AiGoals.java", Set.of("serving", "restMode", "owner", "leaderTick", "takesCall", "onCommand", "waitHere", "huntHere", "huntOrder", "powerStep", "planOver"), //
-		"AiBotManager.java", Set.of("onChat", "onOrder", "obeys", "owner", "onOwnerLevel", "partyAnswer", "SAY_SERVING_OTHER", "is", "NAME", "ensure", "serving"), //
-		"AiCombat.java", Set.of("serving"), //
-		"AiReflex.java", Set.of("gifted"), //
-		"AiLlm.java", Set.of("powersFor", "powerFacts", "cloudFor", "cloudAnswered", "offerStrong", "strongTurnOver", "temper"), //
-		"AiConsole.java", Set.of("release"), //
-		"AiPowersWorld.java", Set.of("relay", "serving", "owner"), //
-		"AiBanter.java", Set.of("companionsOf", "asking"));
-	/** ADR-0039: {@code AiCompanionOrders.java} - the orders of the family (another worker; may not be on disk yet - not a failure). */
-	static final Set<String> OWN_FILES = Set.of("AiCompanion.java", "AiCompanionState.java", "AiCompanionService.java", "AiCompanionCall.java", "AiCompanionBody.java", "AiCompanionWords.java", "AiCompanionOrders.java");
-	/** The files of the facade: only they name the state, the service and the words ({@code AiCompanionCall} / {@code AiCompanionBody} do not). */
-	static final Set<String> FACADE_FILES = Set.of("AiCompanion.java", "AiCompanionState.java", "AiCompanionService.java", "AiCompanionWords.java", "AiCompanionOrders.java");
-	static final Pattern USE = Pattern.compile("\\bAiCompanion(?:Call|Body|State|Service|Words|Orders)?\\.(\\w+)");
-	static final Pattern INNER = Pattern.compile("\\bAiCompanion(?:State|Service|Words|Orders)\\b");
+	static final Map<String, Set<String>> WIRED = Map.ofEntries( //
+		Map.entry("AiBot.java", Set.of("serving", "tick", "unstuck")), //
+		Map.entry("AiGoals.java", Set.of("serving", "restMode", "owner", "leaderTick", "takesCall", "onCommand", "waitHere", "huntHere", "huntOrder", "powerStep", "planOver")), //
+		Map.entry("AiBotManager.java", Set.of("onChat", "onOrder", "obeys", "owner", "onOwnerLevel", "partyAnswer", "SAY_SERVING_OTHER", "is", "NAME", "ensure", "serving", "onWipe")), //
+		Map.entry("AiCombat.java", Set.of("serving")), //
+		Map.entry("AiReflex.java", Set.of("gifted")), //
+		Map.entry("AiLlm.java", Set.of("powersFor", "powerFacts", "cloudFor", "cloudAnswered", "offerStrong", "strongTurnOver", "temper")), //
+		Map.entry("AiConsole.java", Set.of("release")), //
+		Map.entry("AiPowersWorld.java", Set.of("relay", "serving", "owner")), //
+		Map.entry("AiBanter.java", Set.of("companionsOf", "asking")), //
+		// ADR-0089: a thing of her kit is asked about where a bot's item is sold, traded, stored or found on the ground.
+		Map.entry("AiSocial.java", Set.of("keeps", "kitObjects")), //
+		Map.entry("AiClanCore.java", Set.of("keeps")), //
+		Map.entry("AiPkDrop.java", Set.of("keeps", "serving")));
+	/**
+	 * ADR-0039: {@code AiCompanionOrders.java} - the orders of the family (another worker; may not be on disk yet - not a failure).
+	 * ADR-0089: {@code AiCompanionKit.java} - the kit of the service (a body file; named only by the facade and the service).
+	 */
+	static final Set<String> OWN_FILES = Set.of("AiCompanion.java", "AiCompanionState.java", "AiCompanionService.java", "AiCompanionCall.java", "AiCompanionBody.java", "AiCompanionWords.java", "AiCompanionOrders.java", "AiCompanionKit.java", "AiCompanionFit.java");
+	/** The files of the facade: only they name the state, the service, the words and the kit ({@code AiCompanionCall} / {@code AiCompanionBody} do not). */
+	static final Set<String> FACADE_FILES = Set.of("AiCompanion.java", "AiCompanionState.java", "AiCompanionService.java", "AiCompanionWords.java", "AiCompanionOrders.java", "AiCompanionKit.java", "AiCompanionFit.java");
+	static final Pattern USE = Pattern.compile("\\bAiCompanion(?:Call|Body|State|Service|Words|Orders|Kit|Fit)?\\.(\\w+)");
+	static final Pattern INNER = Pattern.compile("\\bAiCompanion(?:State|Service|Words|Orders|Kit)\\b");
 	/** A file of the family is not longer than this (CLAUDE.md, section 3: ~800 lines). */
 	static final int FILE_LIMIT = 800;
 
@@ -459,13 +468,13 @@ public class CompanionTest
 		// Written and read back after a restart.
 		AiCompanion.forgetLoaded();
 		check(AiCompanionState.entries().stream().map(AiCompanionState.Entry::name).toList().equals(List.of("Claude", "A", "B", "D")), "the records survive a restart in their order");
-		// Release: an ordinary bot's record deleted, Claude's kept (free, no owner).
+		// Release: an ordinary bot's record deleted; Claude's kept - no owner, waiting on the square of Giran again (ADR-0089, owner quiz 20.12).
 		AiCompanionState.release("b");
 		check(AiCompanionState.entry("B") == null, "release: the record of an ordinary bot is deleted");
 		AiCompanionState.release("Claude");
-		check((AiCompanionState.entry("Claude") != null) && !AiCompanionState.entry("Claude").serving() && (AiCompanion.owner("Claude") == null), "release: Claude keeps her record, free and without an owner");
+		check((AiCompanionState.entry("Claude") != null) && AiCompanionState.entry("Claude").serving() && AiCompanionState.entry("Claude").waiting() && (AiCompanionState.entry("Claude").waitX() == AiTrip.SQUARE_X) && (AiCompanion.owner("Claude") == null), "release: Claude keeps her record - no owner, waiting on the square (she lives as an ordinary bot no more)");
 		AiCompanion.forgetLoaded();
-		check((AiCompanionState.entry("B") == null) && !AiCompanionState.entry("Claude").serving(), "release written to the file");
+		check((AiCompanionState.entry("B") == null) && AiCompanionState.entry("Claude").serving() && (AiCompanion.owner("Claude") == null), "release written to the file");
 
 		// Release one / all: the pure choice of releaseTargets.
 		final Path r = fresh(temp.resolve("release"));
@@ -698,14 +707,7 @@ public class CompanionTest
 		check(!j.mayJump(T0 + (5 * MIN) - 1), "jumps: still no 1 ms before the first one is 5 min old");
 		check(j.mayJump(T0 + (5 * MIN)), "jumps: the first one 5 min old - one more");
 
-		// ADR-0038: the rule moved to AiCompanionState by the size limit of the facade (the same numbers).
-		final long now = T0 + (100 * MIN);
-		check(AiCompanionState.gearAskDue(now, 0, 1, true, false), "gear: lags, owner near, no fight, never asked - ask");
-		check(!AiCompanionState.gearAskDue(now, 0, 0, true, false), "gear: no lag - no");
-		check(!AiCompanionState.gearAskDue(now, 0, 2, false, false), "gear: the owner far - no");
-		check(!AiCompanionState.gearAskDue(now, 0, 2, true, true), "gear: fighting - no");
-		check(!AiCompanionState.gearAskDue(now, now - (29 * MIN), 1, true, false), "gear: asked 29 min ago - no");
-		check(AiCompanionState.gearAskDue(now, now - (30 * MIN), 1, true, false), "gear: asked 30 min ago - again");
+		// ADR-0089 (owner quiz 20.12): she asks her owner for gear no more - the kit of his grade is given (AiCompanionKit; tools\\run1220_test).
 	}
 
 	// ---------------------------------------------------------------- ADR-0038: the dungeon flag with the place, a failed call, carried to the owner

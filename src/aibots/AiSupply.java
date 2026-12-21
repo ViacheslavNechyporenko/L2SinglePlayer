@@ -178,6 +178,15 @@ final class AiSupply
 	 */
 	static final List<Integer> HP_POTIONS = List.of(AiBrain.potionFor(1), AiBrain.potionFor(AiBrain.GHP_LEVEL - 1), AiBrain.potionFor(AiBrain.GHP_LEVEL));
 
+	/**
+	 * ADR-0074 (owner quiz 16.12: "while the weapon is below the grade of the level - consumables for 2 hours instead of 12, the least of the CP
+	 * potions"; 16.12: 310 million adena went on consumables, 106 of them on Greater CP Potions): the stock of every line is for the least hours
+	 * (life.ini SupplyHoursMin, not below {@value #BEHIND_HOURS} - the HP potions and the shots are the hunt itself), the CP potions - an hour of
+	 * the bot's use, {@value #BEHIND_CP} at most.
+	 */
+	static final double BEHIND_HOURS = 2;
+	static final int BEHIND_CP = 20;
+
 	/** Below a third of the stock - topped up on any trip; at least a third - not bought at all (the user: "not while there are a couple of thousand"). */
 	static final int TOP_UP_DIVISOR = 3;
 	/** Below an eighth of the stock (and at least {@value #TRIP_MIN_MINUTES} minutes of use) - a trip of its own (groups that may start one). */
@@ -369,6 +378,13 @@ final class AiSupply
 		return Math.max(min, Math.min(max, (base * income) / costPerHour));
 	}
 
+	/** ADR-0074: the hours of stock of this bot - {@link #hours}, cut to the least ones while its weapon is {@code behind} (AiGearDeal.weaponBehind). */
+	static double hours(double costPerHour, double income, boolean behind)
+	{
+		final double h = hours(costPerHour, income);
+		return behind ? Math.min(h, Math.max(BEHIND_HOURS, AiLife.supplyHoursMin())) : h;
+	}
+
 	/** The base of the hours of stock (life.ini SupplyHoursBase within Min..Max). */
 	static double baseHours()
 	{
@@ -410,6 +426,12 @@ final class AiSupply
 	/** The lines of the bot: stock, thresholds and what the bag has, nothing bought yet. */
 	static List<Line> lines(AiBrain.Snapshot s, Rates r)
 	{
+		return lines(s, r, false);
+	}
+
+	/** @param prep before a raid / siege / festival: 2 hours while the weapon is behind too, but the CP potions are not cut to the least (ADR-0074, review 16.12) */
+	private static List<Line> lines(AiBrain.Snapshot s, Rates r, boolean prep)
+	{
 		final Map<Integer, Use> uses = catalogue(s);
 		double cost = 0;
 		final Map<Integer, Double> rate = new LinkedHashMap<>();
@@ -419,7 +441,8 @@ final class AiSupply
 			rate.put(e.getKey(), perHour);
 			cost += perHour * price(e.getKey());
 		}
-		final double h = hours(cost, r.income());
+		final boolean behind = AiGearDeal.weaponBehind(s); // ADR-0074 (owner quiz 16.12): the weapon first.
+		final double h = hours(cost, r.income(), behind);
 		final List<Line> out = new ArrayList<>();
 		for (Map.Entry<Integer, Use> e : uses.entrySet())
 		{
@@ -429,7 +452,8 @@ final class AiSupply
 			{
 				continue; // The meter saw no use - nothing to keep.
 			}
-			final int target = stock(id, perHour, h, r.perHour().containsKey(id));
+			final int full = stock(id, perHour, h, r.perHour().containsKey(id));
+			final int target = behind && !prep && (id == AiBrain.CP_POTION) ? Math.min(full, Math.max(1, (int) Math.min(BEHIND_CP, Math.ceil(perHour)))) : full; // ADR-0074.
 			final int topUp = Math.max(1, (int) Math.ceil(target / (double) TOP_UP_DIVISOR));
 			// Core 06.12: an expensive item never starts a trip of its own (holy water for a Cleanse) - along the way only.
 			final int trip = price(id) >= EXPENSIVE_PRICE ? 0 : Math.min(topUp, Math.max((int) Math.ceil(target / (double) TRIP_DIVISOR), (int) Math.ceil((perHour * TRIP_MIN_MINUTES) / 60.0)));
@@ -448,7 +472,7 @@ final class AiSupply
 	 */
 	static Plan plan(AiBrain.Snapshot s, Rates r, long cash, long bank, boolean prep)
 	{
-		final List<Line> lines = lines(s, r);
+		final List<Line> lines = lines(s, r, prep);
 		if (lines.isEmpty())
 		{
 			return Plan.NONE;
@@ -458,7 +482,7 @@ final class AiSupply
 		{
 			costPerHour += l.perHour() * l.price();
 		}
-		final double h = hours(costPerHour, r.income());
+		final double h = hours(costPerHour, r.income(), AiGearDeal.weaponBehind(s));
 		final Map<Integer, Integer> want = new LinkedHashMap<>();
 		for (Line l : lines)
 		{

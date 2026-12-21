@@ -48,6 +48,29 @@ function Log {
   param($m)
   Write-Host $m; Add-Content -LiteralPath $LogFile -Value $m -Encoding UTF8
 }
+# ADR-0083 (owner quiz 19.12, "parity with experience"): the four drop / spoil multipliers with chance x amount = the experience rate -
+# a level then brings as many drops and spoils as on the retail x1 server. The core loses a chance above 100 % (NpcTemplate: Rnd x 100 <
+# chance x rate) and the spoil of materials has a high base chance (the median 22 %, a quarter of the rows above 49 %), so:
+#  - spoil: the whole rate in the amount (chance 1; a rate that is not whole - the amount is its whole part, the rest is the chance);
+#  - drop: half and half - the amount is the square root of the rate rounded (at least 1), the chance is rate / amount.
+# The amount is always whole: the core cuts count x amount to an int. $null - the rate is not a number above 0.
+# The same function stands in setup\10_server_rules.ps1 and setup\16_rates.ps1 (tools\setup_test\RatesTest.ps1 compares the two).
+function Get-L2ParityRates {
+  param([string]$expRateText)
+  $parityText = "$expRateText".Trim().Replace(',', '.')
+  if ($parityText -notmatch '^[0-9]+(\.[0-9]+)?$') { return $null }
+  $parityCulture = [Globalization.CultureInfo]::InvariantCulture
+  $parityRate = [double]::Parse($parityText, [Globalization.NumberStyles]::Float, $parityCulture)
+  if ($parityRate -le 0) { return $null }
+  $dropAmount = [Math]::Max(1, [Math]::Round([Math]::Sqrt($parityRate), 0, [MidpointRounding]::AwayFromZero))
+  $spoilAmount = [Math]::Max(1, [Math]::Floor($parityRate))
+  $parityOut = [ordered]@{}
+  $parityOut['DeathDropChanceMultiplier'] = [Math]::Round($parityRate / $dropAmount, 4, [MidpointRounding]::AwayFromZero).ToString('0.####', $parityCulture)
+  $parityOut['DeathDropAmountMultiplier'] = ([double]$dropAmount).ToString('0.####', $parityCulture)
+  $parityOut['SpoilDropChanceMultiplier'] = [Math]::Round($parityRate / $spoilAmount, 4, [MidpointRounding]::AwayFromZero).ToString('0.####', $parityCulture)
+  $parityOut['SpoilDropAmountMultiplier'] = ([double]$spoilAmount).ToString('0.####', $parityCulture)
+  return $parityOut
+}
 try {
   # 02.12 (ADR-0011 section 10): the log is written anew first - a log that cannot be written stops the step (exit 1, no FINISHED), so an
   # old "SETUP 10 FINISHED" is never read as this run's. The header carries the time of the run (step 09 compares it with its own start).
@@ -85,12 +108,20 @@ try {
   $rulesWas['RatePartyXp'] = @('25')
   $rulesWas['RatePartySp'] = @('25')
   $rulesWas['PetXpRate'] = @('10')
+  # ADR-0083 (owner quiz 19.12, "parity with experience"): the project's drop / spoil chance x3 and amount x2 gave a level 0.24 of the
+  # parts, recipes and materials of the retail server at experience x25 (0.3 at x10) - nobody could dress by craft. Now the four
+  # multipliers follow the experience rate of THIS server (Get-L2ParityRates below; the user's RateXp when it was kept): chance x amount
+  # = RateXp. 3 / 2 / 3 / 2 are the project's earlier values.
+  $rulesWas['DeathDropChanceMultiplier'] = @('3')
+  $rulesWas['DeathDropAmountMultiplier'] = @('2')
+  $rulesWas['SpoilDropChanceMultiplier'] = @('3')
+  $rulesWas['SpoilDropAmountMultiplier'] = @('2')
   $labRates = Join-Path $Server 'backup\craftlab\Rates.ini'   # step 14's copy of Rates.ini (its undo puts it back) gets the same value
   $epic = '6656,1;6657,1;6658,1;6659,1;6660,1;6661,1;6662,1;8191,1'   # epic boss jewels stay x1
   $rates = [ordered]@{
     'RateXp' = '25'; 'RateSp' = '25'; 'RatePartyXp' = '1'; 'RatePartySp' = '1'   # Core 07.12b: party = the main rate (multiplier on top of RateXp / RateSp)
-    'DeathDropChanceMultiplier' = '3'; 'DeathDropAmountMultiplier' = '2'
-    'SpoilDropChanceMultiplier' = '3'; 'SpoilDropAmountMultiplier' = '2'
+    'DeathDropChanceMultiplier' = '5'; 'DeathDropAmountMultiplier' = '5'   # ADR-0083: the parity with RateXp 25; another RateXp of the server - its own parity (the loop below)
+    'SpoilDropChanceMultiplier' = '1'; 'SpoilDropAmountMultiplier' = '25'  # ADR-0083: spoil - the whole rate in the amount (a chance above 100 % is lost in the core)
     'RaidDropChanceMultiplier' = '2'; 'RaidDropAmountMultiplier' = '1'
     'HerbDropChanceMultiplier' = '1'; 'HerbDropAmountMultiplier' = '1'
     'DropAmountMultiplierByItemId' = "57,25;$epic"   # adena x25 (user 30.10: bots need money for gear and shots)
@@ -101,11 +132,29 @@ try {
     'PetXpRate' = '1'   # Core 07.12b: pet = the main rate (multiplier on top of the owner's share with RateXp)
   }
   Log " Rates.ini"
+  # ADR-0083: the parity of this server - counted once, when the loop reaches the first of the four keys (RateXp is set before them).
+  $parityNow = $null
   foreach ($k in $rates.Keys) {
-    $ruleResult = Set-L2Rule 'game\config\Rates.ini' $k $rates[$k] -Must -Was $rulesWas[$k]
+    $ruleValue = $rates[$k]
+    if ($rulesWas.ContainsKey($k) -and ($k -match '^(DeathDrop|SpoilDrop)(Chance|Amount)Multiplier$')) {
+      if ($null -eq $parityNow) {
+        $parityNow = @{}
+        $srvRates = Join-Path $Server 'game\config\Rates.ini'
+        if (Test-Path -LiteralPath $srvRates -PathType Leaf) {
+          $expNow = Get-L2IniValue (Read-L2Text $srvRates).Text 'RateXp'
+          $parityFound = Get-L2ParityRates $expNow
+          if ($null -ne $parityFound) {
+            $parityNow = $parityFound
+            Log ("  drop and spoil follow the experience rate x$expNow of this server (ADR-0083): drop chance x{0} amount x{1}, spoil chance x{2} amount x{3}" -f $parityFound['DeathDropChanceMultiplier'], $parityFound['DeathDropAmountMultiplier'], $parityFound['SpoilDropChanceMultiplier'], $parityFound['SpoilDropAmountMultiplier'])
+          } else { Log "  RateXp '$expNow' of this server is not a number above 0 - drop and spoil get the parity with the project's RateXp $($rates['RateXp'])" }
+        }
+      }
+      if ($parityNow.Contains($k)) { $ruleValue = $parityNow[$k] }
+    }
+    $ruleResult = Set-L2Rule 'game\config\Rates.ini' $k $ruleValue -Must -Was $rulesWas[$k]
     if (($ruleResult -eq 'written') -and (Test-Path -LiteralPath $labRates -PathType Leaf)) {
       $labText = [IO.File]::ReadAllText($labRates)
-      $labNew = Set-L2IniValue $labText $k $rates[$k]
+      $labNew = Set-L2IniValue $labText $k $ruleValue
       if ($labNew -cne $labText) {
         $labCopy = Save-L2UserEditOnce $labRates   # 02.12 (review): the lab backup is saved before its first change in a run
         if ($labCopy) { Log "    a copy of the lab backup is saved to $labCopy" }

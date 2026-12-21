@@ -8,19 +8,20 @@ import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.item.instance.Item;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 
 /**
  * Companions (09.12, owner quiz; ADR-0036, ADR-0037): the facade - who serves whom, the code phrases (service and modes), the hooks the
- * other files of the module call. The bot {@value #NAME} serves one live player (the owner) or lives as any other bot; besides her up to
- * {@value #MAX_OTHERS} ordinary bots may serve ("&lt;nick&gt;, Valar Morghulis"), with their own level.
+ * other files of the module call. The bot {@value #NAME} serves one live player (the owner) or waits on the square of Giran for a call
+ * (ADR-0089: no life of an ordinary bot); besides her up to {@value #MAX_OTHERS} ordinary bots may serve ("&lt;nick&gt;, Valar Morghulis").
  * <ul>
  * <li><b>serving</b>: comes when called ({@link AiCompanionCall}), follows / assists the owner, "wait" = stands until a new order; the
  * business of the other bots does not take a companion away;</li>
  * <li><b>free</b>: an ordinary bot - every hook here answers "neutral" and does nothing.</li>
  * </ul>
- * Only {@value #NAME} gets the free level and professions ({@link #gifted}), has a home in Giran, waits there for an absent owner and
- * outlives a wipe; an ordinary companion is released when its owner leaves the game. The state file - {@link AiCompanionState}, the run
+ * Only {@value #NAME} gets the free level, professions and kit ({@link #gifted}, {@link AiCompanionKit}) and has a home in Giran; a wipe
+ * takes her too - born again at level 1, her memory stays. An ordinary companion is released when its owner leaves the game. The state file - {@link AiCompanionState}, the run
  * and the tick - {@link AiCompanionService}, the code phrases and lines - {@link AiCompanionWords}; the other files of the module name
  * only this class. Logic only: getters of Player / Party, the module methods.
  */
@@ -57,8 +58,6 @@ public final class AiCompanion
 	static final long BUFF_EVERY_MS = 55 * 60_000L;
 	static final long ROUND_MS = 10_000L;
 	static final long GREET_AFTER_MS = 10_000L;
-	static final long GEAR_ASK_EVERY_MS = 30 * 60_000L;
-	static final int GEAR_OWNER_NEAR = 1500;
 
 	// ---------------------------------------------------------------- the code phrases (normalized: lower case, no signs, no name)
 
@@ -315,8 +314,45 @@ public final class AiCompanion
 		}
 		AiCompanionService.free(bot);
 		LOGGER.info("AiCompanion: " + bot.getName() + " released by " + by);
-		dbg(bot, "RELEASED by " + by + " - an ordinary bot now");
+		dbg(bot, "RELEASED by " + by);
 		return true;
+	}
+
+	// ---------------------------------------------------------------- ADR-0089: the kit of the service, the square between two services, the wipe
+
+	/** The guard of every path that sells, trades, stores or drops a bot's item: a piece or a supply of her kit ({@link AiCompanionKit}) stays hers. */
+	static boolean keeps(Player p, Item item)
+	{
+		return (item != null) && AiCompanionKit.keeps(p, item.getId(), item.getObjectId());
+	}
+
+	/** As {@link #keeps(Player, Item)}, asked by the item id alone (a trade names the item, not the object). */
+	static boolean keeps(Player p, int itemId)
+	{
+		return AiCompanionKit.keeps(p, itemId, 0);
+	}
+
+	/** AiSocial.sortBag: the objects of her kit (they stay in the bag); empty for anybody else. */
+	static java.util.Set<Integer> kitObjects(Player p)
+	{
+		return AiCompanionKit.objects(p);
+	}
+
+	/** AiCompanionBody.ensure: {@value #NAME} of a world before lived free as an ordinary bot - from now on she waits on the square. */
+	static void park()
+	{
+		if (AiCompanionState.park())
+		{
+			LOGGER.info("AiCompanion: " + NAME + " lived free - from now on she waits on the square of Giran for a call (ADR-0089).");
+		}
+	}
+
+	/** AiBotManager.wipe, before her character goes: the kit, the runs and the records forgotten - she waits on the square again. */
+	static void onWipe()
+	{
+		AiCompanionKit.forget(bot());
+		AiCompanionService.wiped();
+		AiCompanionState.wiped();
 	}
 
 	// ---------------------------------------------------------------- the code phrases (AiCompanionWords: the roots and the match)
@@ -425,7 +461,7 @@ public final class AiCompanion
 			AiSocial.whisper(me, sender, String.format(SAY_SERVING_OTHER, owner));
 			return true;
 		}
-		final String busy = serving(bot) && sender.getName().equalsIgnoreCase(owner) ? null : busyWhy(bot, me);
+		final String busy = serving(bot) && sender.getName().equalsIgnoreCase(owner) ? null : AiCompanionOrders.busyWhy(bot, me);
 		if (busy != null)
 		{
 			reply(me, sender, type, String.format(AiCompanionWords.SAY_BUSY, busy)); // ADR-0037: a bot busy with its own business is not taken.
@@ -454,43 +490,6 @@ public final class AiCompanion
 		}
 		dbg(bot, "SERVE from " + sender.getName() + " (" + type + ", " + (int) me.calculateDistance3D(sender) + " away)");
 		return true;
-	}
-
-	/**
-	 * What keeps the bot from the service now, in its own words, or {@code null}: the same flags the neighbours check before taking a bot
-	 * (AiFestival, AiFeud: Olympiad, event, duel, private store, siege duty, raid, festival, Seven Signs dungeon).
-	 */
-	static String busyWhy(AiBot bot, Player me)
-	{
-		if (me.isInOlympiadMode())
-		{
-			return AiCompanionWords.BUSY_OLYMPIAD;
-		}
-		if (me.isOnEvent() || me.isRegisteredOnEvent())
-		{
-			return AiCompanionWords.BUSY_EVENT;
-		}
-		if (me.isInDuel())
-		{
-			return AiCompanionWords.BUSY_DUEL;
-		}
-		if (me.isInStoreMode())
-		{
-			return AiCompanionWords.BUSY_STORE;
-		}
-		if (AiSiege.busy(bot))
-		{
-			return AiCompanionWords.BUSY_SIEGE;
-		}
-		if (AiRaid.busy(bot))
-		{
-			return AiCompanionWords.BUSY_RAID;
-		}
-		if (AiFestival.busy(bot))
-		{
-			return AiCompanionWords.BUSY_FESTIVAL;
-		}
-		return AiSignsDungeon.busy(bot) ? AiCompanionWords.BUSY_DUNGEON : null;
 	}
 
 	private static boolean releaseBy(Player sender, ChatType type, Player whisperTarget, AiBot named, Phrase ph)
@@ -575,7 +574,7 @@ public final class AiCompanion
 		{
 			reply(me, by, type, bye);
 		}
-		dbg(bot, "RELEASED by " + by.getName() + " - an ordinary bot now");
+		dbg(bot, "RELEASED by " + by.getName());
 	}
 
 	/** ADR-0038: the ready line of the temper of a serving bot other than {@value #NAME} - after its taking or at its release; "" - none. */

@@ -1639,15 +1639,24 @@ public final class AiRoutes
 	 */
 	public static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels)
 	{
+		return chooseZone(level, x, y, z, preferred, excluded, adena, crowd, aggroLevels, 0);
+	}
+
+	/**
+	 * @param minMedian ADR-0075 (owner quiz 16.12): zones whose typical monster (the median) is below this level are not chosen at all
+	 *            (AiHunt.zoneFloor: their monsters give no exp); 0 - no floor
+	 */
+	public static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach reach = AiJourney.reach(from, AiJourney.budget(adena), null);
 		Zone best = null;
 		double bestScore = Double.MAX_VALUE;
 		for (Zone zone : AiData.getZones())
 		{
-			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || (AiData.dungeonOf(zone.id()) != null))
+			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || (zone.lvlMedian() < minMedian) || (AiData.dungeonOf(zone.id()) != null))
 			{
-				continue; // Avoided, or too dangerous; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
+				continue; // Avoided, or too dangerous; ADR-0075 (owner quiz 16.12): or below the floor; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
 			}
 			// Prefer monsters above the bot's level (better exp; Owner 10.12 - two levels, was one), avoid far mismatches; cheap check before the ways.
 			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) +(Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS) + (zone.aggroShare() * aggroLevels);
@@ -1690,13 +1699,19 @@ public final class AiRoutes
 	 */
 	public static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance)
 	{
+		return easierZone(level, x, y, z, excluded, anyDistance, 0);
+	}
+
+	/** @param minMedian ADR-0075 (owner quiz 16.12): the floor of the zone's median as in {@link #chooseZone}; 0 - no floor */
+	public static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance, int minMedian)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach walking = AiJourney.reach(from, 0, null);
 		Zone best = null;
 		double bestCost = anyDistance ? (Double.MAX_VALUE / 4) : (MAX_WAY * 3.0);
 		for (Zone zone : AiData.getZones())
 		{
-			if (excluded.contains(zone.id()) || (zone.lvlMin() > level) || (zone.lvlMedian() > level) || (zone.spots().length == 0) || (AiData.dungeonOf(zone.id()) != null))
+			if (excluded.contains(zone.id()) || (zone.lvlMin() > level) || (zone.lvlMedian() > level) || (zone.lvlMedian() < minMedian) || (zone.spots().length == 0) || (AiData.dungeonOf(zone.id()) != null))
 			{
 				continue;
 			}

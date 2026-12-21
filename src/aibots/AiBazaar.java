@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -245,6 +246,10 @@ public final class AiBazaar
 	private static final Map<Integer, Long> LEFT = new ConcurrentHashMap<>();
 	private static final long LEFT_MS = 60_000;
 	private static final Map<Integer, Snapshot> OFFLINE = new ConcurrentHashMap<>();
+	/** ADR-0078 (owner quiz 17.12): the records "stood" - (character id << 32 | shot recipe id) -> the expiry of the lot it stood in (ms); read without {@link #LOCK}. */
+	private static final Map<Long, Long> STOOD = new ConcurrentHashMap<>();
+	/** ADR-0078: records "stood" at most; past it the one with the oldest time goes. */
+	static final int STOOD_MAX = 2000;
 	private static volatile int _nextId = 1;
 	private static volatile boolean _loaded;
 
@@ -1568,6 +1573,7 @@ public final class AiBazaar
 				LOGGING_IN.remove(id);
 				LEFT.remove(id);
 			}
+			forgetStood(STOOD, ids); // ADR-0078: their ids may be given again - a record "stood" is not a stranger's.
 			save();
 			return before - LOTS.size();
 		}
@@ -1584,13 +1590,39 @@ public final class AiBazaar
 		return (now != null) && !now.equalsIgnoreCase(l.owner);
 	}
 
-	/** Expired lots and private lots past their time go; a lot of an online owner who lacks its goods goes too. */
+	/**
+	 * Expired lots and private lots past their time go; a lot of an online owner who lacks its goods goes too. ADR-0078 (owner quiz 17.12):
+	 * before the expired lots go, the shot recipes that stood their term unsold are recorded ({@link #stoodItems}, the same save); a record goes
+	 * when its owner, in the world, holds the recipe no more (bag and warehouse).
+	 */
 	static void sweep()
 	{
 		synchronized (LOCK)
 		{
 			final long now = System.currentTimeMillis();
-			boolean changed = LOTS.values().removeIf(l -> (l.expires < now) || ((l.reservedFor != null) && (l.reservedUntil < now)) || ownerChanged(l));
+			boolean changed = false;
+			for (Lot l : LOTS.values())
+			{
+				final List<Integer> stood = stoodItems(l, now, AiCraftLab::labSide);
+				if (!stood.isEmpty() && !ownerChanged(l)) // An owner id given to another character - not his record.
+				{
+					for (int itemId : stood)
+					{
+						noteStood(STOOD, l.ownerId, itemId, l.expires);
+					}
+					changed = true;
+				}
+			}
+			for (Long key : new ArrayList<>(STOOD.keySet()))
+			{
+				final Player p = World.getPlayer((int) (key >>> 32));
+				if ((p != null) && (countFree(p, key.intValue()) == 0))
+				{
+					STOOD.remove(key);
+					changed = true;
+				}
+			}
+			changed |= LOTS.values().removeIf(l -> (l.expires < now) || ((l.reservedFor != null) && (l.reservedUntil < now)) || ownerChanged(l));
 			changed |= OFFERS.values().removeIf(o -> (o.expires < now) || !LOTS.containsKey(o.lotId)); // Core 16.11d
 			for (Lot l : new ArrayList<>(LOTS.values()))
 			{
@@ -1605,6 +1637,96 @@ public final class AiBazaar
 				save();
 			}
 		}
+	}
+
+	// ---------------------------------------------------------------- ADR-0078: the shot recipes that stood a term
+
+	/**
+	 * ADR-0078 (owner quiz 17.12: "the shot recipes stand on the Market first"): the shot recipes ({@link AiMarket.RecipeFate#SHOTS}) still in
+	 * this lot when it ran out its term - a public SELL lot of a bot not of a lab, past its expiry. A part sold does not lengthen the term: the
+	 * rest stood. A lot gone for another reason (no goods, a private lot of 15 min) is not asked. Pure: no world, no lock.
+	 * @param lab whether a name is a bot of a lab (AiCraftLab.labSide)
+	 * @return the recipe ids, each once; empty - nothing stood
+	 */
+	static List<Integer> stoodItems(Lot l, long now, Predicate<String> lab)
+	{
+		final List<Integer> out = new ArrayList<>();
+		if ((l.expires >= now) || !l.bot || (l.kind != Kind.SELL) || (l.reservedFor != null) || lab.test(l.owner))
+		{
+			return out;
+		}
+		for (Line x : l.lines)
+		{
+			if ((x.count > 0) && (AiMarket.recipeFate(x.itemId) == AiMarket.RecipeFate.SHOTS) && !out.contains(x.itemId))
+			{
+				out.add(x.itemId);
+			}
+		}
+		return out;
+	}
+
+	/** ADR-0078: the key of a record "stood" - one per character and recipe. */
+	static long stoodKey(int charId, int itemId)
+	{
+		return ((long) charId << 32) | (itemId & 0xFFFFFFFFL);
+	}
+
+	/** ADR-0078: records a pair (a repeat renews its time); past {@link #STOOD_MAX} the records with the oldest time go. */
+	static void noteStood(Map<Long, Long> map, int charId, int itemId, long time)
+	{
+		map.put(stoodKey(charId, itemId), time);
+		while (map.size() > STOOD_MAX)
+		{
+			Map.Entry<Long, Long> oldest = null;
+			for (Map.Entry<Long, Long> e : map.entrySet())
+			{
+				if ((oldest == null) || (e.getValue() < oldest.getValue()))
+				{
+					oldest = e;
+				}
+			}
+			map.remove(oldest.getKey());
+		}
+	}
+
+	/** ADR-0078: the records of these characters go (a wipe, a deleted bot - their ids may be given again). */
+	static void forgetStood(Map<Long, Long> map, Set<Integer> charIds)
+	{
+		map.keySet().removeIf(k -> charIds.contains((int) (k >>> 32)));
+	}
+
+	/** ADR-0078: the records for market.json - {c: character id, i: recipe id, t: the expiry of the lot}. */
+	static List<Object> stoodJson(Map<Long, Long> map)
+	{
+		final List<Object> out = new ArrayList<>();
+		for (Map.Entry<Long, Long> e : map.entrySet())
+		{
+			final Map<String, Object> m = new LinkedHashMap<>();
+			m.put("c", (double) (int) (e.getKey() >>> 32));
+			m.put("i", (double) e.getKey().intValue());
+			m.put("t", (double) e.getValue());
+			out.add(m);
+		}
+		return out;
+	}
+
+	/** ADR-0078: reads the records of market.json (an old file without the key - none). */
+	static void readStood(Map<Long, Long> map, Object root)
+	{
+		for (Object o : AiData.getList(root, "stood"))
+		{
+			final int itemId = AiData.getInt(o, "i");
+			if (itemId > 0)
+			{
+				noteStood(map, AiData.getInt(o, "c"), itemId, (long) AiData.getDouble(o, "t"));
+			}
+		}
+	}
+
+	/** ADR-0078: this character's shot recipe stood a whole term on the Market unsold. Without the lock - the map is concurrent. */
+	static boolean stood(int charId, int itemId)
+	{
+		return STOOD.containsKey(stoodKey(charId, itemId));
 	}
 
 	// ---------------------------------------------------------------- the deal
@@ -2370,6 +2492,7 @@ public final class AiBazaar
 				final Hist h = new Hist((long) AiData.getDouble(o, "t"), AiData.getInt(o, "c"), AiData.getString(o, "x", ""), AiData.getBoolean(o, "seen", true));
 				HISTORY.computeIfAbsent(h.charId(), k -> new ArrayDeque<>()).addLast(h);
 			}
+			readStood(STOOD, root); // ADR-0078
 		}
 		catch (Exception e)
 		{
@@ -2478,6 +2601,7 @@ public final class AiBazaar
 			}
 		}
 		root.put("hist", hist);
+		root.put("stood", stoodJson(STOOD)); // ADR-0078
 		AiChronicle.writeAtomic(FILE, AiLlm.toJsonText(root));
 	}
 }

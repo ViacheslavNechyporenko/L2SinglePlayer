@@ -269,6 +269,37 @@ final class AiCareer
 		return sb.toString();
 	}
 
+	/**
+	 * ADR-0090: the role of any class: a 2nd profession's own, a 3rd one's - its parent's, a 1st one's - of the first 2nd profession it
+	 * grows into (Knight - Paladin - TANK), a base class - a fighter is MELEE, a mystic is NUKER.
+	 */
+	static Role roleOfClass(int classId)
+	{
+		PlayerClass c = PlayerClass.getPlayerClass(classId);
+		if (c == null)
+		{
+			return Role.MELEE;
+		}
+		while ((c.level() > 2) && (c.getParent() != null))
+		{
+			c = c.getParent();
+		}
+		if (c.level() == 0)
+		{
+			return c.isMage() ? Role.NUKER : Role.MELEE; // A base class has every way open: by its kind.
+		}
+		if (c.level() < 2)
+		{
+			final List<PlayerClass> grows = new ArrayList<>();
+			collectSecond(c, grows);
+			if (!grows.isEmpty())
+			{
+				c = grows.get(0);
+			}
+		}
+		return ROLE_BY_CLASS.getOrDefault(c.getId(), Role.MELEE);
+	}
+
 	/** @return the base (0th profession) class a profession grows from, e.g. 0 Human Fighter for 2 Gladiator */
 	static int baseOf(int classId)
 	{

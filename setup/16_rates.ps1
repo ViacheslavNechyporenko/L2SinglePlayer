@@ -12,6 +12,9 @@
 #     in a party, not 5 x the main rate; the ini gets total / base (the base typed in this same run counts). Enter keeps the total.
 #     Review 07.12b: a base of 0 (legal - in the ini or typed in this run) - its total items are shown as "0 (main rate 0)" and skipped,
 #     their multipliers stay; a base typed over a 0 of the ini - the totals over the new base (the base items come first in the list).
+#  ADR-0083 (owner quiz 19.12: "parity with experience"): before the four drop / spoil multipliers the step offers the parity with the
+#     experience rate (typed in this run, else the ini's) - chance x amount = RateXp, so a level brings as many drops and spoils as on
+#     the retail x1 server. "y" puts the four values (Get-L2ParityRates), Enter asks each of them by hand as before.
 $ErrorActionPreference = 'Stop'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Ini     = Join-Path $Root 'server\game\config\Rates.ini'
@@ -112,6 +115,29 @@ function Get-L2RateStored {
   if ($null -eq $totalNum) { throw "итоговый рейт '$totalText' для $rateKey - не число; ничего не записано" }
   return (Format-L2Rate ($totalNum / (Get-L2RateBase $baseText $baseName)))
 }
+# ADR-0083 (owner quiz 19.12, "parity with experience"): the four drop / spoil multipliers with chance x amount = the experience rate -
+# a level then brings as many drops and spoils as on the retail x1 server. The core loses a chance above 100 % (NpcTemplate: Rnd x 100 <
+# chance x rate) and the spoil of materials has a high base chance (the median 22 %, a quarter of the rows above 49 %), so:
+#  - spoil: the whole rate in the amount (chance 1; a rate that is not whole - the amount is its whole part, the rest is the chance);
+#  - drop: half and half - the amount is the square root of the rate rounded (at least 1), the chance is rate / amount.
+# The amount is always whole: the core cuts count x amount to an int. $null - the rate is not a number above 0.
+# The same function stands in setup\10_server_rules.ps1 and setup\16_rates.ps1 (tools\setup_test\RatesTest.ps1 compares the two).
+function Get-L2ParityRates {
+  param([string]$expRateText)
+  $parityText = "$expRateText".Trim().Replace(',', '.')
+  if ($parityText -notmatch '^[0-9]+(\.[0-9]+)?$') { return $null }
+  $parityCulture = [Globalization.CultureInfo]::InvariantCulture
+  $parityRate = [double]::Parse($parityText, [Globalization.NumberStyles]::Float, $parityCulture)
+  if ($parityRate -le 0) { return $null }
+  $dropAmount = [Math]::Max(1, [Math]::Round([Math]::Sqrt($parityRate), 0, [MidpointRounding]::AwayFromZero))
+  $spoilAmount = [Math]::Max(1, [Math]::Floor($parityRate))
+  $parityOut = [ordered]@{}
+  $parityOut['DeathDropChanceMultiplier'] = [Math]::Round($parityRate / $dropAmount, 4, [MidpointRounding]::AwayFromZero).ToString('0.####', $parityCulture)
+  $parityOut['DeathDropAmountMultiplier'] = ([double]$dropAmount).ToString('0.####', $parityCulture)
+  $parityOut['SpoilDropChanceMultiplier'] = [Math]::Round($parityRate / $spoilAmount, 4, [MidpointRounding]::AwayFromZero).ToString('0.####', $parityCulture)
+  $parityOut['SpoilDropAmountMultiplier'] = ([double]$spoilAmount).ToString('0.####', $parityCulture)
+  return $parityOut
+}
 
 try {
   Write-Host ''
@@ -127,6 +153,8 @@ try {
     $changes = @()
     $typed = @{}
     $totalsSaid = $false
+    # ADR-0083: the parity picked in this run (key -> value); empty - the four multipliers are asked by hand.
+    $parityPicked = @{}
     foreach ($r in $g.List) {
       $key = $r[0]; $name = $r[1]; $cur = Get-Val $text $key
       $baseKey = ''
@@ -134,6 +162,25 @@ try {
       $label = $name
       if ($baseKey) { $label = "$name (итоговый рейт)" }
       if ($null -eq $cur) { Write-Host ("  {0,-44} нет в файле - пропуск" -f $label); continue }
+      # ADR-0083: one question before the four drop / spoil multipliers - the parity with the experience rate of this run.
+      if (($g.File -eq $Ini) -and ($key -eq 'DeathDropChanceMultiplier')) {
+        $expNow = Get-Val $text 'RateXp'
+        if ($typed.ContainsKey('RateXp')) { $expNow = $typed['RateXp'] }
+        $parityOffer = Get-L2ParityRates $expNow
+        if ($null -ne $parityOffer) {
+          Write-Host ("  Паритет с опытом x{0}: за уровень столько же дропа и спойла, сколько на официальном сервере." -f $expNow) -ForegroundColor Cyan
+          Write-Host ("    дроп: шанс x{0}, количество x{1}; спойл: шанс x{2}, количество x{3}" -f $parityOffer['DeathDropChanceMultiplier'], $parityOffer['DeathDropAmountMultiplier'], $parityOffer['SpoilDropChanceMultiplier'], $parityOffer['SpoilDropAmountMultiplier'])
+          if ((Read-Host '    Поставить паритет? (y - да, Enter - задать четыре числа вручную)') -match '^[yYдД]') {
+            foreach ($parityKey in @($parityOffer.Keys)) { $parityPicked[$parityKey] = $parityOffer[$parityKey] }
+          }
+        }
+      }
+      if ($parityPicked.ContainsKey($key)) {
+        $parityValue = $parityPicked[$key]
+        Write-Host ("  {0,-44} [{1}] -> {2}" -f $label, $cur, $parityValue)
+        if ($parityValue -ne $cur) { $changes += ,@($key, $name, $cur, $parityValue, $cur, $parityValue, ''); $typed[$key] = $parityValue }
+        continue
+      }
       $shown = $cur
       $baseOld = $null
       if ($baseKey) {

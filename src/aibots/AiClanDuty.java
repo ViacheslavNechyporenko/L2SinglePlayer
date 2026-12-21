@@ -187,27 +187,96 @@ final class AiClanDuty
 		return true;
 	}
 
+	/** ADR-0089: a walk chosen for a point is kept this long before the way is planned anew (ms). */
+	static final long WALK_HOLD_MS = 90_000L;
+	/** ADR-0089: a walk that brought the bot this much closer in its hold is kept on without a new plan (game units). */
+	static final int WALK_GAIN = 1500;
+
+	/** ADR-0089: the walk a bot keeps to: the point, when it was chosen, how far the point was then. */
+	record Walk(int x, int y, int z, long at, double from)
+	{
+	}
+
+	private static final Map<String, Walk> WALKS = new ConcurrentHashMap<>();
+
+	/** ADR-0089: what to do with a walk kept from an earlier tick. */
+	enum Keep
+	{
+		/** No walk to this point is kept (or it stopped bringing the bot closer): plan the way. */
+		PLAN,
+		/** Keep walking, no new plan. */
+		WALK,
+		/** The hold is over but the walk works: keep walking, the hold starts anew. */
+		RENEW
+	}
+
+	/**
+	 * ADR-0089 (pure; 20.12 log: the caller of a raid stood in Gludin for 20 minutes - the plan for the same point flipped every 15 s
+	 * between "walk" and "to the gatekeeper for a free round trip", each undoing the other): a walk once chosen for a point is kept
+	 * {@value #WALK_HOLD_MS} ms, and on while every hold brings the bot {@value #WALK_GAIN}+ closer.
+	 * @param dist the straight distance to the point now
+	 */
+	static Keep keep(Walk w, int x, int y, int z, double dist, long now)
+	{
+		if ((w == null) || (w.x() != x) || (w.y() != y) || (w.z() != z))
+		{
+			return Keep.PLAN;
+		}
+		if ((now - w.at()) < WALK_HOLD_MS)
+		{
+			return Keep.WALK;
+		}
+		// A hold that ended long ago is another journey's (the same rally a day later): no renewal from it.
+		return ((now - w.at()) < (2 * WALK_HOLD_MS)) && ((w.from() - dist) >= WALK_GAIN) ? Keep.RENEW : Keep.PLAN;
+	}
+
 	/**
 	 * Any distance to a point (walk, gatekeepers, SoE - AiJourney, like AiErrand.journeyTo).
 	 * @return 1 arrived, 0 on the way, -1 no way
 	 */
 	static int travel(AiBot bot, Player me, int x, int y, int z, int arrive, String what)
 	{
-		if (me.calculateDistance2D(new org.l2jmobius.gameserver.entity.Location(x, y, z)) <= arrive)
+		final String k = bot.getName().toLowerCase();
+		final double dist = me.calculateDistance2D(new org.l2jmobius.gameserver.entity.Location(x, y, z));
+		if (dist <= arrive)
 		{
+			WALKS.remove(k);
 			return 1;
+		}
+		final long now = System.currentTimeMillis();
+		final Keep keep = keep(WALKS.get(k), x, y, z, dist, now);
+		if (keep != Keep.PLAN)
+		{
+			if (keep == Keep.RENEW)
+			{
+				WALKS.put(k, new Walk(x, y, z, now, dist));
+			}
+			final AiMove.Result r = bot.go(x, y, z, arrive, "идёт к " + what);
+			if (r == AiMove.Result.BLOCKED)
+			{
+				WALKS.remove(k); // The walk does not work: the next tick plans the way anew.
+				return 0;
+			}
+			return r == AiMove.Result.ARRIVED ? 1 : 0;
 		}
 		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena() - 20_000), bot.escapeArrival()), x, y, z);
 		if (!plan.exists())
 		{
+			WALKS.remove(k);
 			return -1;
 		}
 		if (plan.walkOnly())
 		{
+			WALKS.put(k, new Walk(x, y, z, now, dist));
 			final AiMove.Result r = bot.go(x, y, z, arrive, "идёт к " + what);
+			if (r == AiMove.Result.BLOCKED)
+			{
+				WALKS.remove(k);
+			}
 			return r == AiMove.Result.ARRIVED ? 1 : r == AiMove.Result.BLOCKED ? -1 : 0;
 		}
+		WALKS.remove(k);
 		return AiJourney.advance(bot, me, plan, "к " + what) == AiJourney.Step.FAILED ? -1 : 0;
 	}
 }

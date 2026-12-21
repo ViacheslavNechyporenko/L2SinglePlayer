@@ -3,7 +3,7 @@
 ==================================================
 Броня:
 - NG: Devotion Set -> Cotton Set -> Leather Set
-- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Demon's Set -> Divine Set -> Light/Heavy (нежелательно)
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
 - A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
@@ -23,7 +23,7 @@
 ==================================================
 Броня:
 - NG: Devotion Set -> Cotton Set -> Leather Set
-- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Divine Set -> Demon's Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
 - A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
@@ -43,7 +43,7 @@
 ==================================================
 Броня:
 - NG: Devotion Set -> Cotton Set -> Leather Set
-- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Divine Set -> Demon's Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
 - A: Dark Crystal Robe Set -> Majestic Robe Set -> Tallum Robe Set -> Robe of Nightmare Set
@@ -63,7 +63,7 @@
 ==================================================
 Броня:
 - NG: Devotion Set -> Cotton Set -> Leather Set
-- D: Tunic of Knowledge Set -> Mithril Tunic Set -> Elven Mithril Set -> Clan Oath Robe Set
+- D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Demon's Set (соло-ваншот мобов) -> Divine Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
 - A: Dark Crystal Robe Set -> Tallum Robe Set -> Majestic Robe Set -> Robe of Nightmare Set (соло-фарм без каста)
@@ -616,7 +616,7 @@
 33. HUMAN MYSTIC / WIZARD / CLERIC
 - Human Wizard (1-я профа под Сорка / Некра / Варлока):
   Броня NG: Devotion Set -> Cotton Set
-  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Cleric (1-я профа под Бишопа / ПП):
@@ -640,7 +640,7 @@
 35. ELVEN MYSTIC / ELVEN WIZARD / ELVEN ORACLE
 - Elven Wizard (1-я профа под ММа / Коня):
   Броня NG: Devotion Set -> Cotton Set
-  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Elven Oracle (1-я профа под ЕЕ):
@@ -664,7 +664,7 @@
 37. DARK MYSTIC / DARK WIZARD / SHILLIEN ORACLE
 - Dark Wizard (1-я профа под СХа / ФСа):
   Броня NG: Devotion Set -> Cotton Set
-  Броня D: Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set
+  Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Shillien Oracle (1-я профа под ШЕ):

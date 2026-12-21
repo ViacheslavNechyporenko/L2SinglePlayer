@@ -197,5 +197,20 @@ public class OutfitAskTest
 			owner.owned = List.of(AiOutfit.partsOf(w).get(0));
 			check(owner.choice().pick(C).armor().equals(its.armor()) && (AiOutfitAsk.due(owner.asker()) == null) && !AiOutfitAsk.ask(llm, List.of(owner.asker()), t0), "4: a part of the kept pick owned before the question - not asked");
 		}
+		// 5) ADR-0084: C is planned from Lv 30 (AiCraft.planGrade) - its kit is asked from then on (was: 3 levels before 40), not at 29.
+		{
+			final Bot early = new Bot("AskEarly", "любопытный");
+			final java.util.function.IntFunction<AiOutfitAsk.Due> at = level -> AiOutfitAsk.due(new AiOutfitAsk.Asker(early.name, level, () -> AiOutfitFit.Choice.of(SORC, false, "NUKER", "MAGIC", early.name, 0.5, level, AiOutfitFit.Have.of(List.of(), Map.of()), early.career::get, early.career::put), () -> "", early.traits, early.career::put, early.changed::incrementAndGet, early.log::add));
+			// The kit of D first (the grade of the level); once it is asked, the next question is the one of the planned grade.
+			final AiOutfitAsk.Due first = at.apply(30);
+			final String dKey = AiOutfit.careerKey(C - 1);
+			check((first != null) && (first.grade() == (C - 1)) && (early.career.get(dKey) != null) && early.career.get(dKey).contains("asked=0"), "5: Lv 30 - the kit of D comes first while it is not asked (" + early.career.get(dKey) + ")");
+			early.career.put(dKey, String.valueOf(early.career.get(dKey)).replace("asked=0", "asked=1"));
+			final AiOutfitAsk.Due at29 = at.apply(29);
+			final AiOutfitAsk.Due at30 = at.apply(30);
+			final AiOutfitAsk.Due at36 = at.apply(36);
+			check(at29 == null, "5: Lv 29, the kit of D asked - the kit of C is not asked yet (" + (at29 == null ? "no question" : "grade " + at29.grade()) + ")");
+			check((at30 != null) && (at30.grade() == C) && (at36 != null) && (at36.grade() == C), "5: Lv 30 and 36 - the kit of C is asked, the plan starts there (" + (at30 == null ? "no question" : "grade " + at30.grade()) + ")");
+		}
 	}
 }

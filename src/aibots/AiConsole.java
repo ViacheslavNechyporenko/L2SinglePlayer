@@ -53,8 +53,10 @@ final class AiConsole
 	static final String SETTINGS_PATH = "/api/ai/settings";
 	/** T2 (owner 14.12): the goods of the Luxury Shop - the tab "Traders" of settings.html (AiConsoleTraders). */
 	static final String TRADERS_PATH = "/api/ai/traders";
+	/** ADR-0086 (owner quiz 19.12): the button "open the Seven Signs registration" of settings.html, the tab "server" (AiConsoleSigns). */
+	static final String SIGNS_OPEN_PATH = "/api/ai/signs/open";
 	/** Every path of the console. */
-	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH);
+	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_OPEN_PATH);
 
 	/** The name of the changer in the logs and the journal of powers. */
 	static final String BY = "browser";
@@ -138,6 +140,9 @@ final class AiConsole
 		m.put("BanterMaxMinutes", Kind.NUMBER);
 		m.put("GoalRoads", Kind.BOOL); // E10: the goal roads on / off (AiGoalRoads.on).
 		m.put("GmShop", Kind.BOOL); // 14.12: the GM shop merchant in the world for everybody (false - removed)
+		// ADR-0086 (owner quiz 19.12): how fast the karma goes - times the core's own a monster kill, percent a death.
+		m.put("KarmaWashRate", Kind.NUMBER);
+		m.put("KarmaDeathLossPercent", Kind.NUMBER);
 		SETTINGS = Collections.unmodifiableMap(m);
 	}
 
@@ -146,7 +151,7 @@ final class AiConsole
 	static
 	{
 		final Map<String, String> t = new LinkedHashMap<>();
-		for (String key : List.of("GmShop", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce"))
+		for (String key : List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce"))
 		{
 			t.put(key, TAB_SERVER);
 		}
@@ -210,6 +215,7 @@ final class AiConsole
 				case PUPPETS_RELEASE -> releasePuppets(body);
 				case SETTINGS_PATH -> setting(body);
 				case TRADERS_PATH -> AiConsoleTraders.handle(body);
+				case SIGNS_OPEN_PATH -> AiConsoleSigns.open();
 				default -> null;
 			};
 		}
@@ -223,7 +229,7 @@ final class AiConsole
 
 	// ---------------------------------------------------------------- the state
 
-	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders"}}. */
+	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"}}. */
 	static String state()
 	{
 		final Map<String, Object> m = new LinkedHashMap<>();
@@ -248,6 +254,7 @@ final class AiConsole
 		}));
 		m.put("settings", section("settings", AiConsole::settings));
 		m.put("traders", section("traders", AiTraders::state)); // T2: the goods of the Luxury Shop (settings.html, the tab "Traders")
+		m.put("signs", section("signs", AiConsoleSigns::state)); // ADR-0086: the Seven Signs week (settings.html, the tab "server")
 		return json(m);
 	}
 

@@ -601,4 +601,84 @@ final class AiSigns
 		LOGGER.info("AiSigns: GM " + (gm == null ? "-" : gm.getName()) + " changed the Seven Signs period: " + before + " -> " + ss.getCurrentPeriodName());
 		return "Seven Signs: " + before + " -> " + ss.getCurrentPeriodName() + ". " + AiSignsRules.periodLine();
 	}
+
+	// ---------------------------------------------------------------- ADR-0086: the registration opened from the settings page
+
+	/**
+	 * ADR-0086 (pure): the period changes that bring {@code period} to the competition period - the only one the priests sign up in
+	 * (the bots too: {@link #tick}); -1 - not a period of the core.
+	 */
+	static int stepsToCompetition(int period)
+	{
+		return switch (period)
+		{
+			case SevenSigns.PERIOD_COMPETITION -> 0;
+			case SevenSigns.PERIOD_COMP_RECRUITING -> 1;
+			case SevenSigns.PERIOD_SEAL_VALIDATION -> 2;
+			case SevenSigns.PERIOD_COMP_RESULTS -> 3;
+			default -> -1;
+		};
+	}
+
+	/** ADR-0086: the Seven Signs week for the settings page (AiConsoleSigns): the period 0-3, minutes to its scheduled end, "the priests sign up now". */
+	static Map<String, Object> pageState()
+	{
+		final SevenSigns ss = SevenSigns.getInstance();
+		final Map<String, Object> m = new java.util.LinkedHashMap<>();
+		m.put("period", ss.getCurrentPeriod());
+		m.put("name", ss.getCurrentPeriodName());
+		m.put("cycle", ss.getCurrentCycle());
+		m.put("minutes", Math.max(0, ss.getMilliToPeriodChange() / 60_000));
+		m.put("open", ss.isCompetitionPeriod());
+		m.put("steps", stepsToCompetition(ss.getCurrentPeriod()));
+		m.put("line", AiSignsRules.periodLine());
+		return m;
+	}
+
+	/**
+	 * ADR-0086 (owner quiz 19.12: "a way to restart the catacombs so that the registration is on again" - the world of 19.12 was wiped in
+	 * the Seal Validation week: no new bot could sign up till Monday): the core's scheduled period changes run one after another (hook
+	 * H9, as {@link #forcePeriodChange}) until the competition period. The week that ends is closed as the core closes it - a Seal
+	 * Validation that ends resets the sides, the seals and the scores of everybody. The competition then lasts to the core's own next
+	 * change (its calendar: a Monday 18:00).
+	 * @param by who asked (the log)
+	 * @return null - the registration is open (now or already), else why not, in English
+	 */
+	static String openRegistration(String by)
+	{
+		final SevenSigns ss = SevenSigns.getInstance();
+		final String before = ss.getCurrentPeriodName();
+		final int steps = stepsToCompetition(ss.getCurrentPeriod());
+		if (steps < 0)
+		{
+			return "The core is in a period this module does not know (" + ss.getCurrentPeriod() + ").";
+		}
+		for (int i = 0; i < steps; i++)
+		{
+			final int was = ss.getCurrentPeriod();
+			try
+			{
+				SevenSigns.class.getMethod("aibotsForcePeriodChange").invoke(ss);
+			}
+			catch (NoSuchMethodException e)
+			{
+				return "The core has no hook H9 (setup 09 adds it to SevenSigns.java) - run setup 09 and start the server again.";
+			}
+			catch (Exception e)
+			{
+				LOGGER.warning("AiSigns: opening the registration failed at " + ss.getCurrentPeriodName() + ": " + e);
+				return "The period change failed at " + ss.getCurrentPeriodName() + ": " + e;
+			}
+			if (ss.getCurrentPeriod() == was)
+			{
+				// Hook H9 does nothing when the core's own scheduled change is running this very moment.
+				return "The period did not change (" + ss.getCurrentPeriodName() + "): the core is changing it itself right now - press again in a minute.";
+			}
+		}
+		if (steps > 0)
+		{
+			LOGGER.info("AiSigns: " + by + " opened the Seven Signs registration: " + before + " -> " + ss.getCurrentPeriodName() + " (" + steps + " period change(s)). " + AiSignsRules.periodLine());
+		}
+		return ss.isCompetitionPeriod() ? null : "The period is " + ss.getCurrentPeriodName() + " after " + steps + " change(s) - press again.";
+	}
 }

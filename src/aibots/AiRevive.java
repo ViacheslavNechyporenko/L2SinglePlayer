@@ -465,6 +465,21 @@ final class AiRevive
 		return false;
 	}
 
+	/**
+	 * ADR-0089 (owner quiz 20.12: "quick shopping and to the rally"): the time for the purchases is over - the errand and the rest of
+	 * the list are dropped, the preparation counts as done (the bot goes with what it has).
+	 */
+	static void prepStop(AiBot bot)
+	{
+		final String k = bot.getName().toLowerCase();
+		final boolean running = (PREP.remove(k) != null) | (PREP_BUY.remove(k) != null);
+		if (running)
+		{
+			PREP_DONE.put(k, System.currentTimeMillis());
+			bot.event("prep", "время на закупку вышло - иду на сбор с тем, что есть");
+		}
+	}
+
 	/** The consumables below {@value AiSupply#PREP_TOP_UP_PCT} % of their stock the bag can pay (AiSupply.plan with prep). */
 	private static Deque<int[]> supplyList(AiBot bot, Player me, String why)
 	{

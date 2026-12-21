@@ -20,6 +20,7 @@ import java.util.logging.Logger;
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.data.xml.ExperienceData;
 import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
@@ -65,6 +66,21 @@ final class AiHunt
 	private static final int GREY_LEVELS = 5;
 	private static final int ENGAGE_RANGE = 900;
 	private static final long BAD_ZONE_MS = 15 * 60_000;
+	/**
+	 * ADR-0075 (owner quiz 16.12; the run 16.12: 58 % of the kills 11+ levels below the bot - the core gives no exp for them): the median of
+	 * a zone chosen by level is at most this many levels below the bot (a party: below its senior member).
+	 */
+	static final int ZONE_BELOW_MAX = 8;
+	/** ADR-0075 (owner quiz 16.12): the working level at most this many levels below - the window of AiRoutes.fits starts 2 below it. */
+	static final int WORK_BELOW_MAX = ZONE_BELOW_MAX - 2;
+	/** ADR-0075 (owner quiz 16.12): a zone that does not fit while nothing has changed is chosen again only after this long, ms. */
+	static final long ZONE_KEEP_MS = 10 * 60_000L;
+	/** ADR-0075 (owner quiz 16.12): this long of hunting in a zone by level without any exp, ms - the zone is given up. */
+	static final long NO_EXP_MS = 8 * 60_000L;
+	/** ADR-0075 (owner quiz 16.12): a zone without exp is not chosen for this long, ms. */
+	static final long NO_EXP_AVOID_MS = 2 * 60 * 60_000L;
+	/** ADR-0075 (owner quiz 16.12): a longer gap between two hunting ticks (a rest, a trip, the road, a death) is not hunting time, ms. */
+	static final long NO_EXP_GAP_MS = 10_000;
 	/** Next to the gatekeeper (talk distance) and how far to look for him around his town node. */
 	/** After a failed gatekeeper attempt (no way to him, could not pay) the bot walks for this long. */
 	private static final long NO_GK_MS = 10 * 60_000;
@@ -160,6 +176,12 @@ final class AiHunt
 	private final Set<Integer> _failedSpots = new HashSet<>(); // Spot indexes of the current zone: unreachable or empty.
 
 	private boolean _inZone;
+	/** ADR-0075 (owner quiz 16.12): the working level, the zone floor and the time of the last choice of {@link #_zone}. */
+	private int _chosenWork;
+	private int _chosenFloor;
+	private long _chosenAt;
+	/** ADR-0075 (owner quiz 16.12): the hunting time without exp in the zone by level. */
+	private final NoExp _noExp = new NoExp();
 	// R3 quests (AiQuest): a hunting place of quest monsters, or only a place to travel to (an NPC far away).
 	private volatile AiData.Zone _questZone;
 	private volatile Set<Integer> _questMobs = Set.of();
@@ -325,11 +347,74 @@ final class AiHunt
 	private AiData.Zone farmZone(Player player)
 	{
 		final String name = _bot.getName();
-		final boolean free = !player.isInParty() && (_questZone == null) && (_manualZone == null) && (_dungeonUntil == 0) && (_revengeUntil == 0) && (player.getKarma() == 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(name) && !AiQuestLab.is(name);
+		final boolean inParty = player.isInParty();
+		final String blocker = farmBlocker(player, name, inParty);
 		final long now = System.currentTimeMillis();
-		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), free, player.isInParty(), _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> player.getKnownSkill(AiFarm.SPOIL_SKILL) != null, player.getX(), player.getY(), player.getZ(), now < _noGkUntil ? 0 : player.getAdena(), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now));
+		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), blocker.isEmpty(), inParty, _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> player.getKnownSkill(AiFarm.SPOIL_SKILL) != null, player.getX(), player.getY(), player.getZ(), now < _noGkUntil ? 0 : player.getAdena(), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now, blocker));
 		setFarmTarget(target == null ? null : target.zone(), target == null ? null : target.mobs());
 		return _farmZone;
+	}
+
+	/** The first condition that prevents the bot from starting or continuing a farm session. */
+	private String farmBlocker(Player player, String name, boolean inParty)
+	{
+		if (inParty)
+		{
+			return "party";
+		}
+		if (_questZone != null)
+		{
+			return "quest_zone";
+		}
+		if (_manualZone != null)
+		{
+			return "manual_zone";
+		}
+		if (_dungeonUntil != 0)
+		{
+			return "dungeon";
+		}
+		if (_revengeUntil != 0)
+		{
+			return "revenge";
+		}
+		if (player.getKarma() != 0)
+		{
+			return "karma";
+		}
+		if (AiCompanion.serving(_bot))
+		{
+			return "serving_companion";
+		}
+		if (AiCraftLab.isLab(name))
+		{
+			return "craft_lab";
+		}
+		return AiQuestLab.is(name) ? "quest_lab" : "";
+	}
+
+	/** Extra context on the kill line for monsters at least eleven levels below the bot. */
+	String lowLevelKillContext(int npcId)
+	{
+		final AiData.Zone manual = _manualZone;
+		if (manual != null)
+		{
+			return ", lowLevelContext=manual_zone, zoneId=" + manual.id();
+		}
+		final AiData.Zone quest = _questZone;
+		if (quest != null)
+		{
+			final boolean questTarget = _questMobs.contains(npcId);
+			final String context = _questBlocked ? "quest_wait" : (_questTravelOnly ? "quest_travel" : (questTarget ? "quest_target" : "quest_other_mob"));
+			final String activeQuest = _bot.getQuest().panelText();
+			return ", lowLevelContext=" + context + ", questTarget=" + questTarget + ", questPlace=" + quest.id() + ", questStep=" + quest.name() + (activeQuest.isEmpty() ? "" : ", activeQuest=" + activeQuest);
+		}
+		final AiData.Zone farm = _farmZone;
+		if (farm != null)
+		{
+			return ", lowLevelContext=" + (_farmMobs.contains(npcId) ? "farm_target" : "farm_other_mob") + ", farmZone=" + farm.id();
+		}
+		return ", lowLevelContext=ordinary";
 	}
 
 	/** The zones the hunt avoids now: failed lately (bad) and banned for every bot (R4-fix P2) - the zone choice and the farm check. */
@@ -1229,13 +1314,27 @@ final class AiHunt
 
 	/**
 	 * 11.12 (walk quiz: AssistLeader = False, the module's follow replaces the core's): the autoplay's target of a party member as the core's
-	 * assist picked it - its leader's target (a monster, or a player not of the party) while within {@link #assistRange} of him, else none (no
-	 * monster of its own: the fan follow walks it, {@link #followLeader}); the leader itself, no party, a dead leader - the core's choice.
+	 * assist picked it - its leader's target while within {@link #assistRange} of him, else none (no monster of its own: the fan follow
+	 * walks it, {@link #followLeader}); the leader itself, no party, a dead leader - the core's choice.<br>
+	 * ADR-0089 (owner report and quiz 20.12: "I only selected a character and Haldir fell on him - a clanmate of his"): the target of a
+	 * LIVE leader is taken only with the assist mode on (his words, {@code AiAssist}), and a player in the leader's target is never
+	 * handed to the autoplay at all - {@code AiAssist.strike} decides about him (own side refused, a stranger by the verdict) and
+	 * starts the fight through {@code AiCombat.engage}; one event for both is the exception.
 	 */
 	static Creature assistPick(Player me, Creature core)
 	{
 		final org.l2jmobius.gameserver.entity.groups.Party party = me.getParty(); // Once: the party may break up meanwhile (another thread).
 		final Player leader = party == null ? null : party.getLeader();
+		// ADR-0090 (owner quiz 20.12, round 2): a live member's word turned the assist on - his monster first, for the leader bot too.
+		final Player giver = party == null ? null : AiAssist.giver(me);
+		if ((giver != null) && !giver.isDead() && (giver.calculateDistance3D(me) < assistRange()))
+		{
+			final Creature byWord = AiAssist.monster(me, giver);
+			if (byWord != null)
+			{
+				return byWord;
+			}
+		}
 		if ((leader == null) || (leader == me) || leader.isDead())
 		{
 			return core;
@@ -1244,12 +1343,7 @@ final class AiHunt
 		{
 			return null;
 		}
-		final WorldObject target = leader.getTarget();
-		if ((target instanceof Creature c) && (target.isAttackable() || (target.isPlayable() && !party.containsPlayer(target.asPlayer()))))
-		{
-			return c;
-		}
-		return null;
+		return AiAssist.monster(me, leader);
 	}
 
 	/** {x, y, z, arrive} of the member's fan spot behind its leader, {@code null} - none yet. */
@@ -1900,7 +1994,8 @@ final class AiHunt
 		final int weapon = AiSocial.weaponGrade(player);
 		final org.l2jmobius.gameserver.entity.item.instance.Item chest = player.getInventory().getPaperdollItem(org.l2jmobius.gameserver.entity.itemcontainer.Inventory.PAPERDOLL_CHEST);
 		final AiData.Gear cg = chest == null ? null : AiData.getGear(chest.getId());
-		final int armor = cg == null ? 0 : cg.grade();
+		// ADR-0077 (owner quiz 16.12): the No grade robe the D row of the bot's plan names (Devotion) counts as D.
+		final int armor = cg == null ? 0 : (cg.grade() == 0) && (expected >= 1) ? AiBrain.planGrade(AiSocial.profile(player), cg, player.getLevel()) : cg.grade();
 		return Math.min(12, (Math.max(0, expected - weapon) * 5) + (Math.max(0, expected - armor) * 2));
 	}
 
@@ -2164,10 +2259,12 @@ final class AiHunt
 	 * Owner 10.12 (quiz 10.12: "the bots level too slowly"): a party leader takes the level of the party's SENIOR member (the highest level,
 	 * {@link #partyBase}) with its own career risk, not its own level; the gear behind the level of each member counts less by how far the
 	 * member is below the senior one ({@link #partyLag}). A solo bot - its own level, as before. The other penalties are kept.
+	 * ADR-0075 (owner quiz 16.12): all the penalties together take at most {@value #WORK_BELOW_MAX} levels off ({@link #boundedWork}).
 	 */
 	int workLevel(Player player)
 	{
-		int biased;
+		final int career = _bot.getCareer().levelBias(); // R4: career risk SAFE -2 / BOLD +2.
+		int base;
 		int lag;
 		if (_bot.getGroup().leadsHunt() && player.isInParty())
 		{
@@ -2182,35 +2279,172 @@ final class AiHunt
 				levels[i] = m.getLevel();
 				lags[i] = gearLag(m);
 			}
-			biased = partyBase(levels, _bot.getCareer().levelBias()); // Owner 10.12: the senior member; R4: career risk SAFE -2 / BOLD +2.
+			base = partyBase(levels, 0); // Owner 10.12: the senior member.
 			lag = partyLag(levels, lags);
 		}
 		else
 		{
-			biased = Math.max(1, player.getLevel() + _bot.getCareer().levelBias()); // R4: career risk SAFE -2 / BOLD +2.
+			base = player.getLevel();
 			lag = gearLag(player);
 		}
-		if (lag > 0)
-		{
-			biased = Math.max(1, biased - lag); // Core 07.11: gear behind the level - weaker monsters (cause GEAR in 75% of the deaths).
-		}
+		int penalty = 0; // The gear lag (Core 07.11: gear behind the level - weaker monsters, cause GEAR in 75% of the deaths) goes apart.
 		if (AiSocial.profile(player).mage() && (player.getInventory().getItemByItemId(1060) == null) && (player.getInventory().getItemByItemId(1061) == null) && (player.getInventory().getItemByItemId(AiBrain.GHP) == null) && player.getAutoSoulShot().isEmpty())
 		{
-			biased = Math.max(1, biased - 2); // R4-fix P3: a caster without potions and spiritshots hunts 2 levels lower (30.10: Oleok, 4 deaths).
+			penalty += 2; // R4-fix P3: a caster without potions and spiritshots hunts 2 levels lower (30.10: Oleok, 4 deaths).
 		}
 		if (AiQuest.professionLate(player))
 		{
-			biased = Math.max(1, biased - PROF_LATE_LEVELS); // Core 03.12 (user quiz 03.12): no profession yet - the old skills, weaker monsters.
+			penalty += PROF_LATE_LEVELS; // Core 03.12 (user quiz 03.12): no profession yet - the old skills, weaker monsters.
 		}
 		if (isRetreating())
 		{
-			biased = Math.max(1, biased - 2); // R4-fix2b: AiCoach - weaker monsters for a while (level up, earn for gear).
+			penalty += 2; // R4-fix2b: AiCoach - weaker monsters for a while (level up, earn for gear).
 		}
 		else if (System.currentTimeMillis() < _levelCapUntil)
 		{
-			biased = Math.max(1, biased - 1); // R4-fix2b: AiCoach - the monsters were too strong.
+			penalty += 1; // R4-fix2b: AiCoach - the monsters were too strong.
 		}
-		return biased;
+		return boundedWork(base, career, lag, penalty);
+	}
+
+	/**
+	 * ADR-0075 (owner quiz 16.12; pure, harness): the working level - the base with the career risk, minus the gear lag and the other
+	 * penalties, but never more than {@value #WORK_BELOW_MAX} below the base (they used to add up to 23 levels), at least 1.
+	 */
+	static int boundedWork(int base, int career, int lag, int penalty)
+	{
+		return Math.max(Math.max(1, base - WORK_BELOW_MAX), (base + career) - Math.max(0, lag) - Math.max(0, penalty));
+	}
+
+	/** ADR-0075 (owner quiz 16.12; pure, harness): the lowest median of a zone by level for a bot / a party of this base level, at least 1. */
+	static int zoneFloor(int base)
+	{
+		return Math.max(1, base - ZONE_BELOW_MAX);
+	}
+
+	/**
+	 * ADR-0075 (owner quiz 16.12): the level {@link #zoneFloor} counts from - the bot's own, for the leader of a party the bots made its
+	 * senior member's ({@link #partyBase} without the career risk: the exp of a kill goes by the senior).
+	 */
+	private int levelBase(Player player)
+	{
+		final org.l2jmobius.gameserver.entity.groups.Party party = player.getParty(); // Once: the party may break up meanwhile (another thread).
+		if ((party == null) || !_bot.getGroup().leadsHunt())
+		{
+			return player.getLevel();
+		}
+		final List<Player> members = new ArrayList<>(party.getMembers());
+		final int[] levels = new int[members.size()];
+		for (int i = 0; i < levels.length; i++)
+		{
+			levels[i] = members.get(i).getLevel();
+		}
+		return partyBase(levels, 0);
+	}
+
+	/**
+	 * ADR-0075 (owner quiz 16.12; pure, harness): is the zone by level chosen now (the run 16.12: 37 726 of 42 536 choices took the same zone
+	 * again, every tick). At once - no zone, a bad one, the aggressive-zone rule, or the floor has risen above it (the bot grew; a zone taken
+	 * without the floor waits, {@code floorChanged} false). A zone that only does not fit - when the working level has changed since the
+	 * last choice or {@link #ZONE_KEEP_MS} have passed.
+	 */
+	static boolean choosesZone(boolean none, boolean bad, boolean aggro, boolean belowFloor, boolean floorChanged, boolean fits, boolean workChanged, long sinceChoice)
+	{
+		if (none || bad || aggro || (belowFloor && floorChanged))
+		{
+			return true;
+		}
+		return (!fits || belowFloor) && (workChanged || (sinceChoice >= ZONE_KEEP_MS));
+	}
+
+	/**
+	 * ADR-0075 (owner quiz 16.12; pure, harness): the hunting time in one zone without any exp. Ticks farther apart than
+	 * {@link #NO_EXP_GAP_MS} (a rest, a trip, the road, a death between them) do not count; any exp or another zone - from zero again.
+	 */
+	static final class NoExp
+	{
+		private int _zoneId = Integer.MIN_VALUE;
+		private long _exp;
+		private long _last;
+		private long _spent;
+
+		/** A hunting tick inside the zone. @return {@code true} once {@link #NO_EXP_MS} of hunting gave no exp (then from zero again) */
+		boolean tick(int zoneId, long exp, long now)
+		{
+			final long gap = now - _last;
+			if ((zoneId != _zoneId) || (exp > _exp))
+			{
+				_spent = 0;
+			}
+			else if ((gap > 0) && (gap <= NO_EXP_GAP_MS))
+			{
+				_spent += gap;
+			}
+			_zoneId = zoneId;
+			_exp = exp; // Less after a death: the next gain still counts.
+			_last = now;
+			if (_spent < NO_EXP_MS)
+			{
+				return false;
+			}
+			_spent = 0;
+			return true;
+		}
+	}
+
+	/**
+	 * ADR-0075 (owner quiz 16.12: "a zone with no exp for 8 minutes is not chosen for 2 hours"): a hunting tick (inside the zone, the autoplay
+	 * on). Only the zone chosen by level - not a quest / manual / farm / dungeon / revenge place, not for a red name, not in a party with a
+	 * living player, not when the exp is full (the top level).
+	 * @return {@code true} if the zone was given up now (the next tick chooses another one)
+	 */
+	private boolean noExpHere(Player player, AiData.Zone zone)
+	{
+		// The same object may be the revenge / farm place too, so those are asked directly; a blocked quest place leaves the zone by level.
+		if ((zone == null) || (zone != _zone) || (_manualZone != null) || (_farmZone != null) || (zone == _questZone) || (player.getKarma() > 0) || !player.isAutoPlaying() || withLivingPlayer(player))
+		{
+			return false;
+		}
+		final ExperienceData table = ExperienceData.getInstance();
+		if (player.getExp() >= (table.getExpForLevel(table.getMaxLevel()) - 1))
+		{
+			return false; // Full: the core adds nothing any more.
+		}
+		final long now = System.currentTimeMillis();
+		if (!_noExp.tick(zone.id(), player.getExp(), now))
+		{
+			return false;
+		}
+		_badZones.put(zone.id(), now + NO_EXP_AVOID_MS);
+		_zone = null;
+		_spot = null;
+		_failedSpots.clear();
+		_inZone = false;
+		_bot.getMove().reset();
+		_bot.event("zone", (NO_EXP_MS / 60_000) + " минут охоты в " + zone.name() + " не дали опыта - ищу другое место");
+		if (dbg())
+		{
+			dbg("ZONE", "zone #" + zone.id() + " " + zone.name() + " lvl " + zone.lvlMin() + "-" + zone.lvlMax() + " (median " + zone.lvlMedian() + ") NO EXP for " + (NO_EXP_MS / 60_000) + " min of hunting (Lv " + player.getLevel() + ", work " + workLevel(player) + ") - avoided for " + (NO_EXP_AVOID_MS / 60_000) + " min");
+		}
+		return true;
+	}
+
+	/** ADR-0075 (owner quiz 16.12): a member of the bot's party is a living player. */
+	private static boolean withLivingPlayer(Player player)
+	{
+		final org.l2jmobius.gameserver.entity.groups.Party party = player.getParty();
+		if (party == null)
+		{
+			return false;
+		}
+		for (Player m : party.getMembers())
+		{
+			if ((m != player) && !AiBotManager.getInstance().isBot(m))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Owner 10.12 (pure, harness): the base of a party's working level - the level of its senior member with the career risk, at least 1. */
@@ -2309,31 +2543,39 @@ final class AiHunt
 		{
 			_noHealerZoneTried.clear(); // A healer came (or the party is over): next time the zones are judged again.
 		}
-		if ((zone == null) || !AiRoutes.fits(zone, biased) || isBad(zone.id()) || ((aggroLevels > 0) && (zone.aggroShare() > NO_HEALER_MAX_AGGRO) && !_noHealerZoneTried.contains(zone.id())))
+		final int floor = zoneFloor(levelBase(player)); // ADR-0075 (owner quiz 16.12): no zone whose monsters give no exp.
+		final boolean aggro = (zone != null) && (aggroLevels > 0) && (zone.aggroShare() > NO_HEALER_MAX_AGGRO) && !_noHealerZoneTried.contains(zone.id());
+		if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor, (zone != null) && AiRoutes.fits(zone, biased), biased != _chosenWork, System.currentTimeMillis() - _chosenAt))
 		{
 			if ((zone != null) && (aggroLevels > 0))
 			{
 				_noHealerZoneTried.add(zone.id()); // Asked once per zone: when no other zone fits, the party stays.
 			}
 			final Set<Integer> excluded = excludedZones(); // Failed lately, banned for every bot (R4-fix P2).
-			final AiData.Zone chosen = AiRoutes.chooseZone(biased, player.getX(), player.getY(), player.getZ(), _bot.getGoals().getWishZones(), excluded, (System.currentTimeMillis() < _noGkUntil) || (player.getKarma() > 0) ? 0 : player.getAdena(), crowd(player), aggroLevels); // Core 16.11: a red name walks (AltKarmaPlayerCanUseGK = False).
+			final AiData.Zone chosen = AiRoutes.chooseZone(biased, player.getX(), player.getY(), player.getZ(), _bot.getGoals().getWishZones(), excluded, (System.currentTimeMillis() < _noGkUntil) || (player.getKarma() > 0) ? 0 : player.getAdena(), crowd(player), aggroLevels, floor); // Core 16.11: a red name walks (AltKarmaPlayerCanUseGK = False).
 			if ((chosen != null) && (chosen != zone))
 			{
 				LOGGER.info("AiBot: " + _bot.getName() + " (Lv " + level + ") heads to hunting zone #" + chosen.id() + " " + chosen.name() + " (lvl " + chosen.lvlMin() + "-" + chosen.lvlMax() + ").");
 			}
-			if (dbg())
+			if (dbg() && ((chosen == null) || (chosen != zone)))
 			{
-				dbg("ZONE", chosen == null ? "NO hunting zone fits Lv " + level + " (KB zones " + AiData.getZones().size() + ", avoided " + excluded + ") - hunting around " + AiBot.pos(player) : "chose zone #" + chosen.id() + " " + chosen.name() + " lvl " + chosen.lvlMin() + "-" + chosen.lvlMax() + " center " + chosen.x() + "," + chosen.y() + "," + chosen.z() + " r" + chosen.radius() + ", " + chosen.spots().length + " spot(s), nearest spot " + (int) chosen.spotDistance(player.getX(), player.getY()) + " away, previous " + (zone == null ? "none" : "#" + zone.id() + " " + zone.name()) + ", wish zones " + _bot.getGoals().getWishZones() + ", avoided " + excluded);
+				dbg("ZONE", chosen == null ? "NO hunting zone fits Lv " + level + " (floor " + floor + ", KB zones " + AiData.getZones().size() + ", avoided " + excluded + ") - hunting around " + AiBot.pos(player) : "chose zone #" + chosen.id() + " " + chosen.name() + " lvl " + chosen.lvlMin() + "-" + chosen.lvlMax() + " center " + chosen.x() + "," + chosen.y() + "," + chosen.z() + " r" + chosen.radius() + ", " + chosen.spots().length + " spot(s), nearest spot " + (int) chosen.spotDistance(player.getX(), player.getY()) + " away, previous " + (zone == null ? "none" : "#" + zone.id() + " " + zone.name()) + ", wish zones " + _bot.getGoals().getWishZones() + ", avoided " + excluded);
 			}
 			AiData.Zone picked = chosen;
 			final boolean inTown = nearTown(player);
 			if (picked == null)
 			{
 				// R4-fix P3: an easier zone with monsters instead of an empty spot around the bot (N1: from town at any distance).
-				picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown);
-				if (dbg())
+				// ADR-0075 (owner quiz 16.12): with the floor first; nothing - without it (an easy hunt is better than standing).
+				picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown, floor);
+				final boolean lifted = picked == null;
+				if (lifted)
 				{
-					dbg("ZONE", picked == null ? "no easier zone either at " + AiBot.pos(player) + (inTown ? " (in town)" : " - re-plans from the nearest town") : "no zone fits - EASIER zone #" + picked.id() + " " + picked.name() + " lvl " + picked.lvlMin() + "-" + picked.lvlMax() + ", nearest spot " + (int) picked.spotDistance(player.getX(), player.getY()) + " away");
+					picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown);
+				}
+				if (dbg() && ((picked == null) || (picked != zone)))
+				{
+					dbg("ZONE", picked == null ? "no easier zone either at " + AiBot.pos(player) + (inTown ? " (in town)" : " - re-plans from the nearest town") : "no zone fits - EASIER zone" + (lifted ? " (FLOOR " + floor + " LIFTED)" : "") + " #" + picked.id() + " " + picked.name() + " lvl " + picked.lvlMin() + "-" + picked.lvlMax() + ", nearest spot " + (int) picked.spotDistance(player.getX(), player.getY()) + " away");
 				}
 			}
 			if ((picked == null) && !inTown)
@@ -2344,6 +2586,18 @@ final class AiHunt
 				_failedSpots.clear();
 				startTownReplan(player, "no zone has a way from here");
 				return null;
+			}
+			_chosenWork = biased;
+			_chosenFloor = floor;
+			_chosenAt = System.currentTimeMillis();
+			if ((picked != null) && (picked == zone))
+			{
+				// ADR-0075 (owner quiz 16.12): the same zone again - the place in it, the spot and the spots tried are kept.
+				if (dbg())
+				{
+					dbg("ZONE", "keeps zone #" + zone.id() + " (median " + zone.lvlMedian() + ", work " + biased + ", floor " + floor + ")");
+				}
+				return zone;
 			}
 			_zone = zone = picked;
 			_inZone = false;
@@ -3087,6 +3341,10 @@ final class AiHunt
 			return;
 		}
 		setHunting(true);
+		if (noExpHere(player, zone))
+		{
+			return; // ADR-0075 (owner quiz 16.12): no exp here - another zone from the next tick.
+		}
 		if ((player.getTarget() != null) || player.isInCombat())
 		{
 			_lastPrey = System.currentTimeMillis();

@@ -28,7 +28,6 @@ final class AiCompanionWords
 	static final String SAY_HOME_AGAIN = "Возвращаюсь на площадь Гирана - позови ещё раз.";
 	static final String SAY_NO_BUFFER = "Баффера рядом нет.";
 	static final String SAY_BUFF_FAILED = "Не вышло набафаться.";
-	static final String SAY_GEAR_ASK = "Мне бы вещи %s-грейда. Дашь через трейд - надену.";
 	static final String SAY_POWERS_ON = "Да будет так. Мир слушает.";
 	static final String SAY_POWERS_OFF = "Воля Эйнхазад. Силы спят.";
 	static final String SAY_CLOUD_ON = "И правда, красиво. Вижу дальше.";

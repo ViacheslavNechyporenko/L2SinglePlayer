@@ -44,6 +44,14 @@ final class AiQuestWork
 	static final int CROWD_PER_MOB = 2;
 	/** A hunt of this few monsters still takes this many bots (a single quest monster is not "crowded" by two bots). */
 	static final int CROWD_MIN_BOTS = 4;
+	/** ADR-0086 (owner quiz 19.12): a bot hunts without waiting with this many of the quest's monsters to itself ({@link #loadFactor}). */
+	static final int LOAD_MOBS_PER_BOT = 3;
+	/** ADR-0086: the load makes a quest look at most this many times longer (a place past it is closed by {@link #crowded}). */
+	static final double LOAD_MAX = 6.0;
+	/** ADR-0086 (owner quiz 19.12): below this level a quest without beginner shots is taken only around the bot's own starting village. */
+	static final int HOME_QUEST_BELOW = 10;
+	/** ADR-0086: "around the village" - the start NPC within this distance of the village (Talking Island is ~37 000 across, the Elven and the Dark Elven villages are 48 000 apart). */
+	static final int HOME_QUEST_RANGE = 30_000;
 	/** Probe: kills of one monster kind with no quest item before the next kind is tried (a 20 % drop misses 12 times in 7 % of cases). */
 	static final int PROBE_KILLS = 12;
 	/** Probe: kills of a monster kind that keeps giving items before the NPCs are asked anyway. */
@@ -205,6 +213,36 @@ final class AiQuestWork
 	static boolean crowded(int bots, int monsters)
 	{
 		return (monsters > 0) && (bots >= Math.max(CROWD_MIN_BOTS, monsters * CROWD_PER_MOB));
+	}
+
+	/**
+	 * ADR-0086 (owner quiz 19.12, "the price of a quest by its load"; the run of 19.12: 89 of 101 bots took Bring Wolf Pelts, 20-87
+	 * minutes instead of the plan's 30, {@link #crowded} never said a word): how many times longer the hunt of the quest takes with
+	 * {@code bots} other bots at its {@code monsters} monsters. A bot hunts at full speed with {@value #LOAD_MOBS_PER_BOT} monsters to
+	 * itself; one more bot than the monsters feed makes everybody wait. 1 - room for everybody; never above {@value #LOAD_MAX}.
+	 */
+	static double loadFactor(int bots, int monsters)
+	{
+		if (monsters <= 0)
+		{
+			return 1.0;
+		}
+		final double room = Math.max(1.0, monsters / (double) LOAD_MOBS_PER_BOT);
+		return Math.max(1.0, Math.min(LOAD_MAX, (Math.max(0, bots) + 1) / room));
+	}
+
+	/**
+	 * ADR-0086 (owner quiz 19.12, "small quests at the own village"): a quest the bot has not started is left out when the bot is
+	 * below level {@value #HOME_QUEST_BELOW}, the quest gives no beginner shots and its start NPC stands farther than
+	 * {@value #HOME_QUEST_RANGE} from the bot's own starting village ({@code village} - null when the village is not known: no rule).
+	 */
+	static boolean awayFromHome(int level, boolean shots, boolean started, int[] village, int[] start)
+	{
+		if ((level >= HOME_QUEST_BELOW) || shots || started || (village == null) || (village.length < 2) || (start == null) || (start.length < 2))
+		{
+			return false;
+		}
+		return Math.hypot(village[0] - start[0], village[1] - start[1]) > HOME_QUEST_RANGE;
 	}
 
 	// ---------------------------------------------------------------- drops

@@ -49,6 +49,8 @@ public final class QuestWorkTest
 			trouble();
 			wiring();
 			crowd();
+			load();
+			home();
 			drops();
 			spots();
 			probe();
@@ -172,6 +174,16 @@ public final class QuestWorkTest
 		check(choose.contains("allMatch(p -> _banned.containsKey(p.id()))"), "the profession is bought when every proof quest is given up by the bot itself");
 		check(choose.contains("refusedToAll(p.id(), level)"), "the start NPC's refusal (REFUSED) is kept");
 		check(choose.contains("AiQuestWork.crowded("), "the crowd (CROWDED) is kept");
+		// ADR-0086 (owner quiz 19.12): the load in the price, the village below level 10, the mark of the chooser.
+		check(choose.contains("load = AiQuestWork.loadFactor(there, monsters);"), "the choice reads the load of the quest's monsters");
+		check(choose.contains("final double minutes = (p.minutes() * load) + (way / WAY_PER_MIN)"), "the plan's minutes are multiplied by the load");
+		check(choose.contains("AiQuestWork.awayFromHome(level, shotsFarFromHome(player, p, level, classId), (qs != null) && !qs.isCreated(), village, p.startXyz())"), "the choice keeps a small quest around the bot's own village");
+		check(choose.contains("final int[] village = homeVillage(player);"), "the village is the start NPC of the race's shot quest");
+		check(choose.contains("AiQuestWork.noteHunting(best.id(), _bot.getName(), now);"), "the bot counts at the quest's monsters from the choice on");
+		final String far = flat(body(quest, "private static boolean shotsFarFromHome(Player player, AiQuestPlan.Plan p, int level, int classId)"));
+		check(far.contains("!FIRST_SHOT_QUESTS.contains(p.id()) || (p.id() == raceShotQuest(player)) || !firstShotsPending(player, level, classId)"), "the shot quest of another race is no reason to leave the village while the bot's own one fits");
+		final String raceQuest = flat(body(quest, "private static int raceShotQuest(Player player)"));
+		check(raceQuest.contains("case HUMAN -> 257;") && raceQuest.contains("case ELF -> 260;") && raceQuest.contains("case DARK_ELF -> 265;") && raceQuest.contains("case ORC -> 273;") && raceQuest.contains("case DWARF -> 293;"), "every race has its own shot quest: 257 / 260 / 265 / 273 / 293");
 		final String proof = flat(body(quest, "AiQuestPlan.Plan proofPick(Player player)"));
 		check(!proof.isEmpty() && !proof.toLowerCase(Locale.ROOT).contains("stalled") && proof.contains("if (!_banned.containsKey(p.id()) && (level >= p.min())"), "proofPick: only the bot's own give-ups leave a proof quest out");
 		check(flat(quest).contains("progress(player, plan, now); if (AiQuestWork.timedOut("), "the step: nothing drops the quest between the progress and the bot's own timeout");
@@ -261,6 +273,53 @@ public final class QuestWorkTest
 		return n;
 	}
 	
+	/** ADR-0086 (owner quiz 19.12, "the price of a quest by its load"): the load of the quest's monsters makes its hunt longer. */
+	private static void load()
+	{
+		check(AiQuestWork.LOAD_MOBS_PER_BOT == 3, "a bot hunts without waiting with 3 monsters to itself");
+		check(AiQuestWork.loadFactor(0, 50) == 1.0, "nobody at 50 wolves - the plan's own minutes");
+		check(AiQuestWork.loadFactor(10, 50) == 1.0, "10 bots at 50 wolves (16 have room) - no load yet");
+		check(AiQuestWork.loadFactor(16, 50) > 1.0, "the 17th bot at 50 wolves waits");
+		check(Math.abs(AiQuestWork.loadFactor(33, 50) - 2.04) < 0.01, "33 bots at 50 wolves - the quest takes twice the time: " + AiQuestWork.loadFactor(33, 50));
+		check(Math.abs(AiQuestWork.loadFactor(79, 50) - 4.8) < 0.01, "run 12.12, quest 258: 79 bots at 50 wolves - 4.8 times longer (not CROWDED yet): " + AiQuestWork.loadFactor(79, 50));
+		check(AiQuestWork.loadFactor(500, 50) == AiQuestWork.LOAD_MAX, "the load is capped at " + AiQuestWork.LOAD_MAX);
+		check(AiQuestWork.loadFactor(1, 1) == 2.0, "a single quest monster and one bot at it - twice the time");
+		check(AiQuestWork.loadFactor(500, 0) == 1.0, "monsters the script spawns itself (none in the world) - no load");
+		check(AiQuestWork.loadFactor(-3, 6) == 1.0, "a negative count is nobody");
+		boolean grows = true;
+		for (int bots = 0; bots < 200; bots++)
+		{
+			grows &= AiQuestWork.loadFactor(bots + 1, 50) >= AiQuestWork.loadFactor(bots, 50);
+		}
+		check(grows, "more bots never make the quest cheaper");
+		// The run of 19.12: Bring Wolf Pelts scored ~760 against the 150 of a profitable quest - 89 of 101 bots took it.
+		final double score = 760.0 / AiQuestWork.loadFactor(89, 50);
+		check(score < 150, "89 bots at the 50 wolves: the score 760 falls below the profitable 150 (" + (int) score + ")");
+	}
+
+	/** ADR-0086 (owner quiz 19.12, "small quests around its own village"): below level 10, no beginner shots, not started. */
+	private static void home()
+	{
+		final int[] talking = {-82236, 241573, -3728}; // the start NPC of Q257 (kb\quest_plan.json)
+		final int[] elven = {42812, 51138, -2992}; // Q260
+		final int[] darkElven = {7644, 18048, -4376}; // Q265
+		final int[] lector = {-86385, 243267, -3717}; // Q258 Bring Wolf Pelts, Talking Island
+		check(AiQuestWork.HOME_QUEST_BELOW == 10, "the rule works below level 10");
+		check(AiQuestWork.HOME_QUEST_RANGE == 30_000, "around the village - within 30 000");
+		check(AiQuestWork.awayFromHome(5, false, false, elven, lector), "an elf of level 5 does not fly to Talking Island for the wolf pelts");
+		check(!AiQuestWork.awayFromHome(5, false, false, talking, lector), "a human of level 5 takes them - its own village");
+		check(!AiQuestWork.awayFromHome(5, true, false, elven, talking), "a quest with beginner shots is taken anywhere");
+		check(!AiQuestWork.awayFromHome(5, false, true, elven, lector), "a quest already started is finished wherever it is");
+		check(!AiQuestWork.awayFromHome(10, false, false, elven, lector), "from level 10 the rule is off");
+		check(AiQuestWork.awayFromHome(9, false, false, elven, lector), "level 9 - still at home");
+		check(AiQuestWork.awayFromHome(5, false, false, elven, darkElven), "the Elven and the Dark Elven villages (48 000 apart) are two villages");
+		check(!AiQuestWork.awayFromHome(5, false, false, null, lector), "the village is not known - no rule");
+		check(!AiQuestWork.awayFromHome(5, false, false, elven, null) && !AiQuestWork.awayFromHome(5, false, false, new int[1], lector), "no point of the start NPC - no rule");
+		final int[] edge = {elven[0] + 30_000, elven[1], 0};
+		check(!AiQuestWork.awayFromHome(5, false, false, elven, edge), "exactly 30 000 away - still the village");
+		check(AiQuestWork.awayFromHome(5, false, false, elven, new int[] {elven[0] + 30_001, elven[1], 0}), "30 001 away - not the village");
+	}
+
 	private static void crowd()
 	{
 		check(AiQuestWork.CROWD_PER_MOB == 2, "owner quiz 12.12: monsters x 2");

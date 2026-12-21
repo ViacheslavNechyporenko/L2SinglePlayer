@@ -284,6 +284,10 @@ final class AiCompanionOrders
 	static boolean heard(AiBot bot, Player me, Player speaker, String text)
 	{
 		final String owner = speaker.getName();
+		if (AiCompanionFit.heard(bot, me, speaker, text))
+		{
+			return true; // ADR-0090: «стань Spellsinger», «будь хилом», «сама выбери класс» - by code, no model.
+		}
 		final boolean right = AiCompanion.powersFor(bot, owner, text);
 		final boolean obeys = AiCompanion.obeys(bot, owner);
 		final String foe = obeys ? attackTarget(text, bot.getName()) : null;
@@ -442,5 +446,42 @@ final class AiCompanionOrders
 		{
 			AiSocial.whisper(speaker, sender, line);
 		}
+	}
+
+	/**
+	 * What keeps the bot from the service now, in its own words, or {@code null}: the same flags the neighbours check before taking a bot
+	 * (AiFestival, AiFeud: Olympiad, event, duel, private store, siege duty, raid, festival, Seven Signs dungeon).
+	 */
+	static String busyWhy(AiBot bot, Player me)
+	{
+		if (me.isInOlympiadMode())
+		{
+			return AiCompanionWords.BUSY_OLYMPIAD;
+		}
+		if (me.isOnEvent() || me.isRegisteredOnEvent())
+		{
+			return AiCompanionWords.BUSY_EVENT;
+		}
+		if (me.isInDuel())
+		{
+			return AiCompanionWords.BUSY_DUEL;
+		}
+		if (me.isInStoreMode())
+		{
+			return AiCompanionWords.BUSY_STORE;
+		}
+		if (AiSiege.busy(bot))
+		{
+			return AiCompanionWords.BUSY_SIEGE;
+		}
+		if (AiRaid.busy(bot))
+		{
+			return AiCompanionWords.BUSY_RAID;
+		}
+		if (AiFestival.busy(bot))
+		{
+			return AiCompanionWords.BUSY_FESTIVAL;
+		}
+		return AiSignsDungeon.busy(bot) ? AiCompanionWords.BUSY_DUNGEON : null;
 	}
 }

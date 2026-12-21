@@ -18,6 +18,7 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
+import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Creature;
@@ -221,6 +222,14 @@ final class AiPkDrop
 			final int dropper = dropperOf(i);
 			if ((dropper != 0) ? (dropper != victim.getObjectId()) : (Math.abs(i.getDropTime() - at) > DROP_TIME_SLACK_MS))
 			{
+				continue;
+			}
+			if (AiCompanion.keeps(victim, i))
+			{
+				// ADR-0089 (owner quiz 20.12: "what is given does not drop at death"): a thing of the companion's kit is nobody's to pick up -
+				// it leaves the ground at once, and the next round of her service gives the piece again (the kit of the companion).
+				i.decayMe();
+				dbg(victim.getName(), "PK DROP: " + i.getName() + " of the kit fell out - removed from the ground, given again by the service");
 				continue;
 			}
 			DROPS.put(i.getObjectId(), new Drop(i.getObjectId(), i.getId(), i.getName(), i.getCount(), victim.getName(), killer, i.getX(), i.getY(), i.getZ(), at));
@@ -543,6 +552,74 @@ final class AiPkDrop
 		}
 		debt.nextTry = System.currentTimeMillis() + RETRY_MS;
 		dbg(finder.getName(), "PK DROP: the hand-over to " + debt.owner + " fell through (meeting " + debt.meetings + ") - tries again in " + (RETRY_MS / 60_000) + " min (until " + (RETURN_BOT_MS / 60_000) + " min after the pick-up)");
+	}
+
+	// ---------------------------------------------------------------- ADR-0086: how fast the karma goes (kills and deaths)
+
+	/** The core's RateKarmaLost as the core read it (kept at the first plug: life.ini KarmaWashRate 1 puts it back). */
+	private static volatile float _coreKarmaRate = Float.NaN;
+	/** The module takes its share of the karma this long after the death - the core has taken its quarter by then (Player.doDie), ms. */
+	private static final long KARMA_DEATH_DELAY_MS = 1500;
+
+	/**
+	 * ADR-0086 (owner quiz 19.12: "make the karma rates much higher - they cannot wash it off at all; 2-3 monster kills"): the core
+	 * divides the experience of a kill by RatesConfig.RATE_KARMA_LOST (Formulas.calculateKarmaLost) - the module writes RateXp / rate
+	 * there ({@link AiKarma#washDivisor}); for the bots and the live players alike. Called after every read of life.ini.
+	 */
+	static void plugKarmaWash(int rate)
+	{
+		try
+		{
+			if (Float.isNaN(_coreKarmaRate))
+			{
+				_coreKarmaRate = RatesConfig.RATE_KARMA_LOST;
+			}
+			final float value = AiKarma.washDivisor(RatesConfig.RATE_XP, _coreKarmaRate, rate);
+			if (RatesConfig.RATE_KARMA_LOST != value)
+			{
+				RatesConfig.RATE_KARMA_LOST = value;
+				LOGGER.info("AiPkDrop: life.ini KarmaWashRate = " + rate + " - a monster kill washes the karma off " + (rate <= 1 ? "as in the core" : rate + " times faster than the core") + " (the core's RateKarmaLost is " + value + " now, RateXp " + RatesConfig.RATE_XP + ").");
+			}
+		}
+		catch (RuntimeException | LinkageError e)
+		{
+			LOGGER.warning("AiPkDrop: the karma rate of a monster kill stays the core's own - " + e);
+		}
+	}
+
+	/**
+	 * ADR-0086 (owner quiz 19.12: "...or deaths"): a death takes life.ini KarmaDeathLossPercent of the karma. The core takes a quarter
+	 * itself (Player.doDie); the rest is taken here a moment later ({@link AiKarma#afterDeath}). A bot or a live player; never the
+	 * holder of a cursed weapon (its karma is the weapon's).
+	 */
+	static void karmaAtDeath(Player player)
+	{
+		final int loss = AiLife.karmaDeathLoss();
+		if ((player == null) || (loss <= AiKarma.CORE_DEATH_LOSS) || (player.getKarma() <= 0) || (player.getKarma() >= AiKarma.CURSED_KARMA_FROM) || player.isCursedWeaponEquipped())
+		{
+			return;
+		}
+		ThreadPool.schedule(() ->
+		{
+			try
+			{
+				final int was = player.getKarma();
+				if ((was <= 0) || (was >= AiKarma.CURSED_KARMA_FROM) || player.isCursedWeaponEquipped())
+				{
+					return;
+				}
+				final int left = AiKarma.afterDeath(was, loss);
+				if (left < was)
+				{
+					player.setKarma(left);
+					dbg(player.getName(), "KARMA after the death: " + was + " -> " + left + " (life.ini KarmaDeathLossPercent " + loss + ")");
+				}
+			}
+			catch (RuntimeException e)
+			{
+				LOGGER.warning("AiPkDrop: the karma of " + player.getName() + " after its death: " + e);
+			}
+		}, KARMA_DEATH_DELAY_MS);
 	}
 
 	/** The owed things the finder still has (worn ones count - they are taken off before the hand-over). */

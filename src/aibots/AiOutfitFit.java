@@ -161,6 +161,16 @@ public final class AiOutfitFit
 	 */
 	public static Target target(Collection<Integer> owned, Map<String, Integer> worn, String armorType, List<Integer> prefs, int maxGrade, Sets data)
 	{
+		return target(owned, worn, armorType, prefs, maxGrade, data, Set.of());
+	}
+
+	/**
+	 * ADR-0077 (owner quiz 16.12: "Devotion for the battle mages until C"): the same; a full No grade set all of whose parts the D row of the bot's
+	 * plan names stands among the D sets once D may be worn.
+	 * @param planD the parts of the plan's sets of D (empty - no such rule)
+	 */
+	public static Target target(Collection<Integer> owned, Map<String, Integer> worn, String armorType, List<Integer> prefs, int maxGrade, Sets data, Set<Integer> planD)
+	{
 		final Set<Integer> have = new HashSet<>(owned);
 		for (Integer id : worn.values())
 		{
@@ -187,7 +197,8 @@ public final class AiOutfitFit
 				continue; // Another type, not named by the class table.
 			}
 			// Lower is better: grade (high first), named before others by their order, the worn set, the KB order.
-			final long rank = ((5L - s.grade()) * 1_000_000_000L) + ((pref < 0 ? 100_000L : pref) * 1_000L) + (s.chest() == wornChest ? 0 : 500L) + Math.min(499, order.indexOf(id));
+			final int grade = (s.grade() == 0) && (maxGrade >= 1) && planD.containsAll(s.parts().values()) ? 1 : s.grade(); // ADR-0077.
+			final long rank = ((5L - grade) * 1_000_000_000L) + ((pref < 0 ? 100_000L : pref) * 1_000L) + (s.chest() == wornChest ? 0 : 500L) + Math.min(499, order.indexOf(id));
 			if (rank < bestRank)
 			{
 				bestRank = rank;
@@ -381,7 +392,13 @@ public final class AiOutfitFit
 			}
 			_prefs = classKey < 0 ? List.of() : AiOutfit.setPrefs(classKey, pre, careerGet);
 			final String type = armorType(maxGrade);
-			_target = AiOutfitFit.target(have.wearable(), worn, type != null ? type : armor, _prefs, maxGrade, AiOutfit.sets());
+			final Set<Integer> planD = new HashSet<>(); // ADR-0077.
+			if (_plans[1] != null)
+			{
+				planD.addAll(_plans[1].set1());
+				planD.addAll(_plans[1].set2());
+			}
+			_target = AiOutfitFit.target(have.wearable(), worn, type != null ? type : armor, _prefs, maxGrade, AiOutfit.sets(), planD);
 		}
 
 		/**

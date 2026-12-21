@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -60,6 +61,16 @@ final class AiKb
 	{
 	}
 
+	/** ADR-0076: Galladucci, the weapons of the Giran Luxury Shop for crystals (kb\shops.json, multisell 300974001). */
+	static final int LUXURY_WEAPONS_NPC = 30097;
+	/** ADR-0076: Alexandria, the armor, the shields and the jewels of the Giran Luxury Shop for crystals (kb\shops.json, multisell 300984001). */
+	static final int LUXURY_ARMOR_NPC = 30098;
+
+	/** ADR-0076: one line of the Luxury Shop's multisells - the piece {@code itemId} for {@code pay} (crystal id -> count). */
+	record LuxuryGood(int listId, int npcId, int itemId, Map<Integer, Integer> pay)
+	{
+	}
+
 	/** NPC of npcs.json with its first spawn. */
 	record Npc(int id, String name, String title, String type, int level, String region, int x, int y, int z, boolean aggro, String norm)
 	{
@@ -93,6 +104,7 @@ final class AiKb
 	private static volatile Map<Integer, List<Integer>> _questKills = Map.of();
 	private static volatile Map<Integer, List<Integer>> _questItems = Map.of();
 	private static volatile Map<Integer, List<int[]>> _buylists = Map.of(); // npcId -> [itemId, price]
+	private static volatile Map<Integer, LuxuryGood> _luxury = Map.of(); // ADR-0076: item id -> its exchange for crystals.
 	private static volatile Map<Integer, List<Source>> _sources = Map.of();
 	private static volatile Map<Integer, String> _townNames = Map.of(); // AiData town index -> name
 	private static volatile List<String[]> _synonyms = List.of(); // [normalised key, expansion]
@@ -193,7 +205,9 @@ final class AiKb
 			npcs.put(id, new Npc(id, name, title == null ? "" : title, AiData.getString(o, "type", ""), AiData.getInt(o, "level"), AiData.getString(o, "region", ""), AiData.getInt(first, "x"), AiData.getInt(first, "y"), AiData.getInt(first, "z"), AiData.getBoolean(o, "aggro", false), norm(name + " " + (title == null ? "" : title))));
 		}
 		final Map<Integer, List<int[]>> buylists = new HashMap<>();
-		for (Object o : list(read("shops.json"), "lists"))
+		final Object shops = read("shops.json");
+		final Map<Integer, LuxuryGood> luxury = luxuryOf(list(shops, "lists"));
+		for (Object o : list(shops, "lists"))
 		{
 			if (!"buylist".equals(AiData.getString(o, "kind", "")) || !AiData.getBoolean(o, "usable", false))
 			{
@@ -306,7 +320,9 @@ final class AiKb
 		_questKills = Collections.unmodifiableMap(questKills);
 		_questItems = Collections.unmodifiableMap(questItems);
 		_buylists = Collections.unmodifiableMap(buylists);
+		_luxury = Collections.unmodifiableMap(luxury);
 		_sources = Collections.unmodifiableMap(sources);
+		_sellers = new java.util.concurrent.ConcurrentHashMap<>(); // After the data it is built from.
 		_townNames = Collections.unmodifiableMap(towns);
 		_ready = !items.isEmpty();
 		LOGGER.info("AiKb: loaded " + items.size() + " items, " + npcs.size() + " NPCs, " + buylists.size() + " shops, " + quests.size() + " quests, " + towns.size() + " towns, " + _synonyms.size() + " synonym lines in " + (System.currentTimeMillis() - started) + " ms.");
@@ -314,6 +330,42 @@ final class AiKb
 		{
 			AiDebugLog.log("-", "SYS", "AiKb loaded: " + items.size() + " items, " + npcs.size() + " NPCs, " + buylists.size() + " shops, " + quests.size() + " quests, " + towns.size() + " towns, " + _synonyms.size() + " synonyms, " + (System.currentTimeMillis() - started) + " ms");
 		}
+	}
+
+	/** ADR-0076 (owner quiz 16.12): the exchanges of the Giran Luxury Shop paid with D / C crystals alone, one piece a line ({@code lists} of shops.json). */
+	private static Map<Integer, LuxuryGood> luxuryOf(List<?> lists)
+	{
+		final Map<Integer, LuxuryGood> out = new LinkedHashMap<>();
+		for (Object o : lists)
+		{
+			if (!"multisell".equals(AiData.getString(o, "kind", "")) || !AiData.getBoolean(o, "usable", false))
+			{
+				continue;
+			}
+			int npcId = 0;
+			for (Object npc : AiData.getList(o, "npcs"))
+			{
+				if ((npc instanceof Double d) && ((d.intValue() == LUXURY_WEAPONS_NPC) || (d.intValue() == LUXURY_ARMOR_NPC)))
+				{
+					npcId = d.intValue();
+				}
+			}
+			for (Object e : npcId == 0 ? List.of() : AiData.getList(o, "entries"))
+			{
+				final List<?> goods = AiData.getList(e, "out");
+				final Map<Integer, Integer> pay = new LinkedHashMap<>();
+				for (Object i : AiData.getList(e, "in"))
+				{
+					pay.merge(AiData.getInt(i, "id"), AiData.getInt(i, "count"), Integer::sum);
+				}
+				if ((goods.size() == 1) && (AiData.getInt(goods.get(0), "count") == 1) && !pay.isEmpty() && pay.keySet().stream().allMatch(id -> (id == AiPet.CRYSTAL_D) || (id == AiPet.CRYSTAL_C)))
+				{
+					final int itemId = AiData.getInt(goods.get(0), "id");
+					out.putIfAbsent(itemId, new LuxuryGood(AiData.getInt(o, "list"), npcId, itemId, Collections.unmodifiableMap(pay)));
+				}
+			}
+		}
+		return out;
 	}
 
 	private static Object read(String file)
@@ -688,6 +740,27 @@ final class AiKb
 		return _townNames;
 	}
 
+	/** ADR-0076: the Luxury Shop's exchange for this piece of gear, {@code null} - none (or the KB is not loaded yet). */
+	static LuxuryGood luxury(int itemId)
+	{
+		final LuxuryGood g = _luxury.get(itemId);
+		return (g == null) || (AiData.getGear(itemId) == null) ? null : g;
+	}
+
+	/** ADR-0076: the gear the Luxury Shop exchanges for crystals, in the order of the KB (the crystals of souls are no gear; AiData may load after this KB - asked here). */
+	static List<LuxuryGood> luxuryGoods()
+	{
+		final List<LuxuryGood> out = new ArrayList<>(_luxury.size());
+		for (LuxuryGood g : _luxury.values())
+		{
+			if (AiData.getGear(g.itemId()) != null)
+			{
+				out.add(g);
+			}
+		}
+		return out;
+	}
+
 	/** Goods of an NPC merchant: [itemId, price]; empty if it sells nothing. */
 	static List<int[]> buylist(int npcId)
 	{
@@ -707,10 +780,19 @@ final class AiKb
 		return -1;
 	}
 
-	/** NPC ids of merchants that sell the item. */
+	/** ADR-0090: merchants of an item, found once per KB load (JFR 20.12, 701 bots: the scan of every buylist was 5 % of the server's CPU). */
+	private static volatile Map<Integer, HashSet<Integer>> _sellers = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** NPC ids of merchants that sell the item (the caller's own copy, in the order of the first search: callers remove from it). */
+	@SuppressWarnings("unchecked")
 	static Set<Integer> sellersOf(int itemId)
 	{
-		final Set<Integer> out = new HashSet<>();
+		return (Set<Integer>) _sellers.computeIfAbsent(itemId, AiKb::findSellers).clone();
+	}
+
+	private static HashSet<Integer> findSellers(int itemId)
+	{
+		final HashSet<Integer> out = new HashSet<>();
 		for (Source s : _sources.getOrDefault(itemId, List.of()))
 		{
 			if (s.how().equals("shop"))

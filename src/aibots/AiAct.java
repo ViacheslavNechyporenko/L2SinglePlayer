@@ -657,6 +657,12 @@ final class AiAct
 		}
 		if (target instanceof Player other)
 		{
+			// ADR-0089 (owner 20.12: "they must not attack their own"): an order never turns a bot on its party, clan or alliance.
+			final String refusal = AiAssist.refusal(me, other);
+			if (refusal != null)
+			{
+				return refusal;
+			}
 			me.setTarget(other);
 			other.onForcedAttack(me); // Ctrl+click, the same call as the client's AttackRequest.
 			return "напал на " + other.getName();

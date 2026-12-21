@@ -1,7 +1,8 @@
 // 14.12 (owner): the page "server settings" - the tabs "server", "traders", "bots" and "phantoms"; the tab "AI" is ai.html (the same tab
 // strip of plain links). Reads GET /api/ai/state every 5 s (the part "settings": every life.ini key with its tab; the part "traders": the
 // goods of the Luxury Shop); every change is a POST with the header X-AiMap - /api/ai/settings for a life.ini key, /api/ai/traders for a
-// good (T2). A switch is saved at once by its click, a number / text by its button or Enter.
+// good (T2), /api/ai/signs/open for the button "open the Seven Signs registration" (ADR-0086; the part "signs" of the state).
+// A switch is saved at once by its click, a number / text by its button or Enter.
 // Server values go into the page as text only (textContent / value), never as markup. The pure part runs under Node
 // (tools\map_page_test\settings_check.js); the page part starts only in a browser.
 'use strict';
@@ -11,6 +12,7 @@ const SettingsPage = (function () {
 	const SETTINGS_PATH = '/api/ai/settings';
 	const STATE_PATH = '/api/ai/state';
 	const TRADERS_PATH = '/api/ai/traders';
+	const SIGNS_OPEN_PATH = '/api/ai/signs/open';
 	const DASH = '—';
 
 	// Russian words for the keys that have them (the rest show the key and the comment of life.ini - its unit is there).
@@ -18,6 +20,14 @@ const SettingsPage = (function () {
 		GmShop: {
 			title: 'ГМ-шоп включён',
 			hint: 'Выключено: торговец ГМ-шопа убран из мира для всех — ботов и игроков; боты добывают и крафтят вещи сами.'
+		},
+		KarmaWashRate: {
+			title: 'Отмыв кармы убийством монстра, во сколько раз быстрее ядра',
+			hint: '1 — как в ядре (первое ПК отмывается примерно за 150 монстров своего уровня); 60 — за 2–3 монстра. От 1 до 1000. Для ботов и игроков.'
+		},
+		KarmaDeathLossPercent: {
+			title: 'Сколько кармы снимает смерть, %',
+			hint: '25 — как в ядре; 75 — первое ПК сходит за две смерти. От 25 до 100. Для ботов и игроков.'
 		}
 	};
 
@@ -120,7 +130,36 @@ const SettingsPage = (function () {
 		return JSON.stringify(goods.map((g) => (g ? [g.id, g.name] : null)));
 	}
 
-	const api = { PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, LABELS, forTab, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
+	// ------------------------------------------------------------ the Seven Signs (ADR-0086): pure part
+
+	const SIGNS_PERIODS = ['Набор перед состязанием — запись ещё закрыта', 'Состязание — запись у жрецов открыта', 'Подсчёт итогов — запись закрыта', 'Подтверждение печатей — запись закрыта'];
+
+	/** Minutes as "2 д 3 ч" / "3 ч 15 мин" / "15 мин"; not a number or below 0 - a dash. */
+	function spanOf(minutes) {
+		const m = Number(minutes);
+		if (!Number.isFinite(m) || m < 0) return DASH;
+		const whole = Math.floor(m);
+		if (whole >= 1440) return Math.floor(whole / 1440) + ' д ' + Math.floor((whole % 1440) / 60) + ' ч';
+		if (whole >= 60) return Math.floor(whole / 60) + ' ч ' + (whole % 60) + ' мин';
+		return whole + ' мин';
+	}
+
+	/** The week in one Russian line; no part "signs" in the state - "not known". */
+	function signsLine(s) {
+		if (!s || typeof s !== 'object') return 'Период Семи Печатей неизвестен: сервер его не отдал.';
+		const p = Number(s.period);
+		const name = Number.isInteger(p) && p >= 0 && p < SIGNS_PERIODS.length ? SIGNS_PERIODS[p] : 'Период ' + String(s.name || s.period);
+		return 'Сейчас: ' + name + '. Цикл ' + (Number.isFinite(Number(s.cycle)) ? Number(s.cycle) : DASH) + ', смена периода через ' + spanOf(s.minutes) + '.';
+	}
+
+	/** The button: off without the state and while the registration is open already. */
+	function signsButton(s) {
+		if (!s || typeof s !== 'object') return { label: 'Открыть запись', disabled: true };
+		if (s.open === true) return { label: 'Запись открыта', disabled: true };
+		return { label: 'Открыть запись', disabled: false };
+	}
+
+	const api = { PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, SIGNS_PERIODS, spanOf, signsLine, signsButton, LABELS, forTab, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
 
 	// ------------------------------------------------------------ the page (browser only)
 
@@ -503,6 +542,44 @@ const SettingsPage = (function () {
 			}
 		}
 
+		// ---------------------------------------------------- the Seven Signs (ADR-0086)
+
+		function renderSigns(s) {
+			const btn = $('signsOpenBtn');
+			text($('signsLine'), signsLine(s));
+			if (!btn || btn.dataset.busy === '1') return;
+			const b = signsButton(s);
+			text(btn, b.label);
+			btn.disabled = b.disabled;
+		}
+
+		function startSigns() {
+			const btn = $('signsOpenBtn');
+			const res = $('signsRes');
+			if (!btn) return;
+			btn.addEventListener('click', async () => {
+				if (!window.confirm('Перевести Семь Печатей в период состязания сейчас? Идущий период закроется: стороны, печати и счёт прошлой недели обнулятся.')) return;
+				btn.disabled = true;
+				btn.dataset.busy = '1';
+				result(res, null, 'переключаю…');
+				try {
+					const j = await post(SIGNS_OPEN_PATH, {});
+					if (!j.ok) throw new Error(j.error || 'не переключено');
+					result(res, true, 'запись открыта');
+					delete btn.dataset.busy;
+					renderSigns(j.signs);
+					refresh();
+				} catch (e) {
+					result(res, false, 'ошибка: ' + errText(e));
+				} finally {
+					if (btn.dataset.busy === '1') {
+						delete btn.dataset.busy;
+						btn.disabled = false;
+					}
+				}
+			});
+		}
+
 		async function refresh() {
 			clearTimeout(timer);
 			const conn = $('conn');
@@ -513,6 +590,7 @@ const SettingsPage = (function () {
 				renderTab('server', s.settings);
 				renderTab('bots', s.settings);
 				renderTraders(s.traders);
+				renderSigns(s.signs);
 				conn.className = '';
 				text(conn, 'обновлено ' + new Date().toLocaleTimeString('ru-RU'));
 			} catch (e) {
@@ -527,6 +605,7 @@ const SettingsPage = (function () {
 		window.addEventListener('hashchange', () => showPane(paneOf(location.hash)));
 		showPane(paneOf(location.hash));
 		startAdd();
+		startSigns();
 		refresh();
 	}
 

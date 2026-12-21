@@ -482,7 +482,7 @@ public final class RaidOrdersTest
 		check(flat(end).startsWith("private static boolean end(Raid r, boolean won, String why, String cancelledBy) { if (!RAIDS_OF.remove(r.clanId, r))"), "end: only the raid still in the map is ended (no double end, no end of a replaced raid)");
 		check(flat(end).contains("if (!won && !cancelled) { for (AiBot b : members(r)) { if (!b.getPlayer().isDead()) { b.teleportToTown("), "end: town only for a failed raid that was not cancelled");
 		check(count(raid, "teleportToTown(") == 1, "AiRaid: one teleportToTown in the file (the failed raid)");
-		check(flat(end).contains("if (cancelled) { for (AiBot b : members(r)) { disperse(r, b,"), "end: a cancel lets the members go where they stand");
+		check(flat(end).contains("if (cancelled || !won) {") && flat(end).contains("for (AiBot b : members(r)) { disperse(r, b,"), "end: a cancel and a failed raid (ADR-0090) let the members go where they stand");
 		final String disperse = body(raid, "private static void disperse(Raid r, AiBot b, String why)");
 		check(!disperse.isEmpty() && !disperse.contains("teleportToTown") && disperse.contains("dropFight(why)") && disperse.contains("getGroup().leave(why, false)"), "disperse: the boss dropped the usual way, out of the raid party, no town");
 		final String sw = body(raid, "static OrderResult switchBoss(int clanId, String wish, String who)");
@@ -504,7 +504,8 @@ public final class RaidOrdersTest
 		check(!raid.contains("static final Set<Integer> REFUSED") && !raid.contains("Map<Integer, Set<Integer>> REFUSED"), "no refused bosses kept beyond one raid");
 
 		// P5 (ADR-0059): the RAID lines of the debug log - one helper, the category "RAID", lines at the call, the phases, the end and the orders.
-		final String dbg = body(raid, "private static void dbg(String who, String message)");
+		// ADR-0089: the helper is package-private - AiRaidGather (the gathering, taken out of AiRaid) writes its RAID lines through it.
+		final String dbg = body(raid, "static void dbg(String who, String message)");
 		check(!dbg.isEmpty(), "AiRaid.dbg (the RAID line helper) is found");
 		check(dbg.contains("if (AiDebugLog.on())") && dbg.contains("AiDebugLog.log(") && dbg.contains("\"RAID\""), "dbg: checks AiDebugLog.on() and writes the category RAID");
 		check(!raid.replace(dbg, "").contains("\"RAID\""), "AiRaid: the category RAID is written only by dbg (no on() spread over the file)");

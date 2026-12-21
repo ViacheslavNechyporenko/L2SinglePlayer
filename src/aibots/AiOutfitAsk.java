@@ -119,7 +119,8 @@ final class AiOutfitAsk
 		}
 		// The grade of the level; the next one too within NEXT_LEVELS of it - the Market sells the next grade's pieces that early (AiBazaarBot.gearGain).
 		final int now = AiBrain.gradeForLevel(a.level());
-		final int next = AiBrain.gradeForLevel(a.level() + NEXT_LEVELS);
+		// ADR-0084: D and C are planned 10 levels ahead (AiCraft.planGrade) - the kit is asked when the plan starts, not when half of it is gathered.
+		final int next = Math.max(AiBrain.gradeForLevel(a.level() + NEXT_LEVELS), AiCraft.planGrade(a.level()));
 		for (int grade = now; grade <= next; grade++)
 		{
 			final AiOutfit.Pick code = c.pick(grade);

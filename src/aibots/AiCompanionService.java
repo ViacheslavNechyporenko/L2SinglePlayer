@@ -22,8 +22,6 @@ final class AiCompanionService
 {
 	private static final Logger LOGGER = Logger.getLogger(AiCompanionService.class.getName());
 
-	private static final String[] GRADES = { "No", "D", "C", "B", "A", "S" };
-
 	/** The run of one companion. */
 	static final class Run
 	{
@@ -36,7 +34,6 @@ final class AiCompanionService
 		volatile boolean homePending;
 		volatile long roundAt;
 		volatile long lastBuff;
-		volatile long lastGearAsk;
 		/** HUNT_HERE of the owner: the hunt is not turned into the rest of the service until the next order or the release. */
 		volatile boolean huntOrder;
 		/** ADR-0037: a dangerous power waits for the "yes" of {@link #powerAsked}. */
@@ -203,7 +200,7 @@ final class AiCompanionService
 		return true;
 	}
 
-	/** Released: the record changed / deleted, the run dropped, back to the own business of an ordinary bot. */
+	/** Released: the record changed / deleted, the run dropped; an ordinary bot - back to its own business, {@value AiCompanion#NAME} - home to the square (ADR-0089). */
 	static void free(AiBot bot)
 	{
 		AiCompanionState.release(bot.getName());
@@ -213,14 +210,21 @@ final class AiCompanionService
 		{
 			cancel(run);
 			run.huntOrder = false;
-			run.homePending = false;
+			run.homePending = claude; // ADR-0089 (owner quiz 20.12): the tick takes her home to wait for the next call (AiCompanionCall.home).
 			run.absence.called(); // Her run stays (the jump limiter of the next service): the next absence goes home again.
 			run.powerYes.clear();
 			run.strong.clear();
 			run.strongPlan = false;
 		}
 		bot.pace(true); // Owner 10.12: an ordinary bot runs (she may have walked after a walking owner).
-		bot.getGoals().setMode(AiGoals.Mode.HUNT, null);
+		bot.getGoals().setMode(claude ? AiGoals.Mode.STAY : AiGoals.Mode.HUNT, null);
+	}
+
+	/** ADR-0089, the wipe: the run of every companion dropped (the bots are gone; the mode of powers stays as it is). */
+	static void wiped()
+	{
+		RUNS.clear();
+		CLOUD_MISSES.clear();
 	}
 
 	/** A new order or plan: the call / buffer trip dropped, the hunt ordered before ends. */
@@ -535,7 +539,7 @@ final class AiCompanionService
 		{
 			AiSocial.whisper(me, boss, Math.hypot(me.getX() - AiTrip.SQUARE_X, me.getY() - AiTrip.SQUARE_Y) <= AiCompanion.HOME_NEAR ? AiCompanionWords.SAY_BACK_ON_SQUARE : AiCompanionWords.SAY_BACK_WAITING);
 		}
-		// c. Every round: the owner's level (hers only - AiCompanionBody.levelTo checks it), the gear she lacks; whether to see the buffer.
+		// c. Every round: the owner's level and the kit of his grade (hers only - AiCompanionBody.levelTo and AiCompanionKit.serve check it); whether to see the buffer.
 		boolean buffRound = false;
 		if ((now - run.roundAt) >= AiCompanion.ROUND_MS)
 		{
@@ -543,16 +547,12 @@ final class AiCompanionService
 			buffRound = true;
 			if (boss != null)
 			{
-				// Never down, every due profession at once and free; refused (a fight) - the next round tries again.
-				AiCompanionBody.levelTo(bot, me, Math.max(boss.getLevel(), me.getLevel()));
-				// i. Ask the owner for the gear of the grade (never given: he trades it or not).
-				final boolean near = me.calculateDistance3D(boss) <= AiCompanion.GEAR_OWNER_NEAR;
-				final int lag = (run.call == null) && (run.buffRun == null) && near ? AiHunt.gearLag(me) : 0;
-				if (AiCompanionState.gearAskDue(now, run.lastGearAsk, lag, near, me.isInCombat()))
+				if (AiCompanionFit.round(bot, me, boss))
 				{
-					run.lastGearAsk = now;
-					AiSocial.whisper(me, boss, String.format(AiCompanionWords.SAY_GEAR_ASK, GRADES[Math.min(GRADES.length - 1, Math.max(0, AiBrain.gradeForLevel(me.getLevel())))]));
+					return true; // ADR-0090: born again for this owner (his level down too, a class for him). Else: the level up, the professions free, the kit (ADR-0089).
 				}
+				AiCompanionBody.levelTo(bot, me, Math.max(boss.getLevel(), me.getLevel()));
+				AiCompanionKit.serve(bot, me, boss);
 			}
 		}
 		// d. The waiting flag follows the mode.

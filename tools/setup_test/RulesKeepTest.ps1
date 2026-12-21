@@ -527,13 +527,18 @@ try {
   $playerFile = Join-Path $p1 'server\game\config\Player.ini'
   [IO.File]::WriteAllText($ratesFile, (Set-Val ([IO.File]::ReadAllText($ratesFile)) 'RateXp' '5'), $Utf8)
   [IO.File]::WriteAllText($playerFile, ([IO.File]::ReadAllText($playerFile)).Replace('AutoLearnSkills = True', 'AutoLearnSkills = False'), $Utf8)
-  $ratesBytes = Get-TestBytes $ratesFile
+  $ratesBefore = [IO.File]::ReadAllText($ratesFile)
   $playerBytes = Get-TestBytes $playerFile
   $log = Invoke-Step $p1
   Check 'S3: FINISHED; RateXp 5 and AutoLearnSkills False stay' ((Test-Finished $log) -and ((Get-SrvValue $p1 'game\config\Rates.ini' 'RateXp') -eq '5') -and ((Get-SrvValue $p1 'game\config\Player.ini' 'AutoLearnSkills') -eq 'False'))
   Check "S3: the log lines `"RateXp: your value 5 is kept (the project's is 25)`" and the Player.ini one" (($log -match "  RateXp: your value 5 is kept \(the project's is 25\)") -and ($log -match "  AutoLearnSkills: your value False is kept \(the project's is True\)") -and ($log -match 'Your values kept: 2\.'))
   Check 'S3: the core copy has the project value' (((Get-DistValue $p1 'game\config\Rates.ini' 'RateXp') -eq '25') -and ((Get-DistValue $p1 'game\config\Player.ini' 'AutoLearnSkills') -eq 'True'))
-  Check 'S3: nothing else in the two files changed (byte for byte)' (((Get-TestBytes $ratesFile) -ceq $ratesBytes) -and ((Get-TestBytes $playerFile) -ceq $playerBytes))
+  # ADR-0083 (owner quiz 19.12, "parity with experience"): the four drop / spoil multipliers follow the user's RateXp 5 - the parity
+  # 2.5 x 2 (drop) and 1 x 5 (spoil); the rest of Rates.ini and the whole Player.ini stay as they were.
+  $ratesWant = $ratesBefore
+  foreach ($parityPair in @(@('DeathDropChanceMultiplier', '2.5'), @('DeathDropAmountMultiplier', '2'), @('SpoilDropChanceMultiplier', '1'), @('SpoilDropAmountMultiplier', '5'))) { $ratesWant = Set-L2IniValue $ratesWant $parityPair[0] $parityPair[1] }
+  Check 'S3 (ADR-0083): the four drop / spoil keys follow the user''s RateXp 5 (2.5 x 2 and 1 x 5), the log line says so' (($ratesWant -cne $ratesBefore) -and ((Get-SrvValue $p1 'game\config\Rates.ini' 'DeathDropChanceMultiplier') -eq '2.5') -and ((Get-SrvValue $p1 'game\config\Rates.ini' 'SpoilDropAmountMultiplier') -eq '5') -and ($log -match 'drop and spoil follow the experience rate x5 of this server \(ADR-0083\): drop chance x2\.5 amount x2, spoil chance x1 amount x5'))
+  Check 'S3: nothing else in the two files changed (Rates.ini but the four keys, Player.ini byte for byte)' ((([IO.File]::ReadAllText($ratesFile)) -ceq $ratesWant) -and ((Get-TestBytes $playerFile) -ceq $playerBytes))
 
   "== B. S11 adena 57,5 by step 16"
   [IO.File]::WriteAllText($ratesFile, (Set-Val ([IO.File]::ReadAllText($ratesFile)) 'ADENA' '5'), $Utf8)

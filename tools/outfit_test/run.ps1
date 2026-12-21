@@ -10,11 +10,17 @@
 #                    free ports (never 8080 / 8081) and stopped by its PID; no python / no free port - NOT EVALUATED, exit code 1;
 #   ScoreDump      - the scores of profiles without a choice, by the module of HEAD (git archive, read only) and by the working
 #                    tree, on the same KB: the two dumps must be equal (the regression "the same numbers as before").
+#   DevotionTest   - ADR-0077: the No grade set the D row of the mages names, from the same temp run folder (the class_gear.json of HEAD
+#                    beside it), then five spoiled copies of the sources - each must fail there.
+# -DepsRoot <folder>: where tools\jdk-27* and server\ are (a git worktree has none); without it - this project.
 # Writes nothing into the project: everything goes to %TEMP%\l2bot_outfit_test. Exit code 0 = all ALL OK.
-param()
+param([string]$DepsRoot = '')
 $ErrorActionPreference = 'Stop'
 $projectDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$jdkBin = Join-Path $projectDir 'tools\jdk-27+35\bin'
+if ($DepsRoot -eq '') { $DepsRoot = $projectDir }
+$jdkDir = Get-ChildItem (Join-Path $DepsRoot 'tools') -Directory -Filter 'jdk-27*' -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'bin\javac.exe') } | Select-Object -First 1
+if ($null -eq $jdkDir) { Write-Output ('OUTFIT TEST: NOT EVALUATED - no tools\jdk-27* in ' + $DepsRoot); exit 1 }
+$jdkBin = Join-Path $jdkDir.FullName 'bin'
 $tempDir = Join-Path $env:TEMP 'l2bot_outfit_test'
 $modDir = Join-Path $tempDir 'mod'
 $testDir = Join-Path $tempDir 'test'
@@ -29,7 +35,7 @@ foreach ($dir in @($modDir, $testDir, $kbCopy, $headMod, $dumpSrc, $dumpNew, $du
 {
 	New-Item -ItemType Directory -Force $dir | Out-Null
 }
-$libs = Join-Path $projectDir 'server\libs\*'
+$libs = Join-Path $DepsRoot 'server\libs\*'
 $sources = Get-ChildItem (Join-Path $projectDir 'src\aibots\*.java') | ForEach-Object { $_.FullName }
 $javacExe = Join-Path $jdkBin 'javac.exe'
 $javaExe = Join-Path $jdkBin 'java.exe'
@@ -51,7 +57,7 @@ cmd /c "`"$javaExe`" -Dstdout.encoding=UTF-8 -cp `"$classPath`" org.l2jmobius.ga
 $fitCode = $LASTEXITCODE
 
 Write-Output '--- OutfitPickTest'
-Push-Location (Join-Path $projectDir 'server\game')
+Push-Location (Join-Path $DepsRoot 'server\game')
 try
 {
 	# The KB loader logs to stderr - kept in a file, shown only on a failure.
@@ -79,6 +85,68 @@ finally
 {
 	Pop-Location
 }
+
+Write-Output '--- DevotionTest (ADR-0077)'
+# The Mammon multisells (the A / S pieces of AiCraft) - read from the server.
+$multiCopy = Join-Path $runDir 'data\multisell'
+New-Item -ItemType Directory -Force $multiCopy | Out-Null
+foreach ($multiId in @('311262504', '311262505', '311262506', '311262507'))
+{
+	$multiFile = Join-Path $DepsRoot ('server\game\data\multisell\' + $multiId + '.xml')
+	if (Test-Path $multiFile) { Copy-Item $multiFile $multiCopy -Force }
+}
+$headGear = Join-Path $kbCopy 'head_class_gear.json'
+if (Test-Path $headGear) { Remove-Item -Force $headGear }
+cmd /c "git -C `"$projectDir`" show HEAD:kb/class_gear.json > `"$headGear`" 2>nul"
+if ($LASTEXITCODE -ne 0) { Remove-Item -Force $headGear -ErrorAction SilentlyContinue }
+$srcCopy = Join-Path $tempDir 'src'
+if (Test-Path $srcCopy) { Remove-Item -Recurse -Force $srcCopy }
+New-Item -ItemType Directory -Force $srcCopy | Out-Null
+Copy-Item $sources $srcCopy
+function Invoke-Devotion([string]$JavaPath, [string]$TextDir)
+{
+	$devoLog = Join-Path $tempDir 'devotion_stderr.log'
+	$lines = @(cmd /c "cd /d `"$runDir`" && `"$javaExe`" -Dstdout.encoding=UTF-8 -cp `"$JavaPath`" org.l2jmobius.gameserver.aibots.DevotionTest `"$TextDir`" `"$headGear`" 2>`"$devoLog`"")
+	return @{ Code = $LASTEXITCODE; Lines = $lines }
+}
+$devo = Invoke-Devotion $classPath $srcCopy
+$devo.Lines | ForEach-Object { Write-Output $_ }
+$devoCode = $devo.Code
+# One rule taken out of one file each: the test must fail by a check, not by an exception.
+$spoils = @(
+	@('a No grade piece of the D row counts as D', 'AiBrain', '(d.set1().contains(g.id()) || d.set2().contains(g.id())) ? 1 : 0', '(d.set1().contains(g.id()) || d.set2().contains(g.id())) ? 0 : 0'),
+	@('the armor type of the grade it counts as', 'AiBrain', 'if ((!g.atype().isEmpty() && !g.atype().equals(type))', 'if ((!g.atype().isEmpty() && !g.atype().equals(p.armorFor(g.grade())))'),
+	@('the set of the plan by the level', 'AiGearDeal', 'AiBrain.planSet(p, g, s.level()) == 1', 'AiBrain.planSet(p, g) == 1'),
+	@('the whole set stands among the D sets', 'AiOutfitFit', 'planD.containsAll(s.parts().values()) ? 1', 'planD.containsAll(s.parts().values()) ? 0'),
+	@('the gear lag of the hunt (the text)', 'AiHunt', 'AiBrain.planGrade(AiSocial.profile(player), cg, player.getLevel())', '0')
+)
+$spoilNo = 0
+foreach ($spoil in $spoils)
+{
+	if ($devoCode -ne 0) { break }
+	$spoilNo++
+	$text = [System.IO.File]::ReadAllText((Join-Path $srcCopy ($spoil[1] + '.java')))
+	$at = $text.IndexOf($spoil[2])
+	if (($at -lt 0) -or ($text.IndexOf($spoil[2], $at + 1) -ge 0))
+	{
+		Write-Output ('FAIL spoil "' + $spoil[0] + '": the text to spoil is not once in ' + $spoil[1] + '.java')
+		$devoCode = 1
+		break
+	}
+	$spoilDir = Join-Path $tempDir ('spoil' + $spoilNo)
+	if (Test-Path $spoilDir) { Remove-Item -Recurse -Force $spoilDir }
+	New-Item -ItemType Directory -Force (Join-Path $spoilDir 'classes') | Out-Null
+	Copy-Item (Join-Path $srcCopy 'AiHunt.java') $spoilDir
+	$spoilFile = Join-Path $spoilDir ($spoil[1] + '.java')
+	[System.IO.File]::WriteAllText($spoilFile, $text.Replace($spoil[2], $spoil[3]))
+	& $javacExe -proc:none -nowarn -encoding UTF-8 -d (Join-Path $spoilDir 'classes') -cp "$modDir;$libs" $spoilFile
+	if ($LASTEXITCODE -ne 0) { Write-Output ('FAIL spoil "' + $spoil[0] + '": does not compile'); $devoCode = 1; break }
+	$spoiled = Invoke-Devotion ((Join-Path $spoilDir 'classes') + ';' + $classPath) $spoilDir
+	$caught = @($spoiled.Lines | Where-Object { $_ -match '^FAIL \d+: ' })
+	if (($spoiled.Code -eq 1) -and ($caught.Count -gt 0)) { Write-Output ('ok   spoil "' + $spoil[0] + '" is caught by ' + $caught.Count + ': ' + $caught[0].Substring(5)) }
+	else { Write-Output ('FAIL spoil "' + $spoil[0] + '" is not caught (code ' + $spoiled.Code + ')'); $devoCode = 1 }
+}
+if ($devoCode -eq 0) { Write-Output ('DevotionTest: ALL OK with ' + $spoilNo + ' spoils') }
 
 Write-Output '--- OutfitAskTest (fake llama-server on free ports)'
 # The model's question on the real path (AiOutfitAsk -> AiLlm -> tools\llm_lane_test\fake_llm.py). Two free ports of our own (never
@@ -217,6 +285,27 @@ public class ScoreDump
 				}
 			}
 		}
+		// ADR-0077: with a choice of the class table - the four mages below 20, the other classes at every level.
+		final int[][] chosen = { { 12, 11, 10 }, { 13, 11, 10 }, { 27, 26, 25 }, { 40, 39, 38 }, { 14, 11, 10 }, { 28, 26, 25 }, { 41, 39, 38 }, { 16, 15, 10 }, { 17, 15, 10 }, { 30, 29, 25 }, { 51, 50, 49 }, { 52, 50, 49 }, { 2, 1, 0 }, { 9, 7, 0 }, { 5, 4, 0 } };
+		for (int n = 0; n < chosen.length; n++)
+		{
+			final List<Integer> c = new ArrayList<>();
+			for (int id : chosen[n])
+			{
+				c.add(id);
+			}
+			final AiBrain.Profile p = AiBrain.profile(c);
+			for (int level : n < 4 ? new int[] { 1, 10, 19 } : new int[] { 10, 19, 20, 30, 45, 55, 70, 80 })
+			{
+				final java.util.Map<String, String> career = new java.util.HashMap<>();
+				final AiBrain.Profile q = p.withOutfit(AiOutfitFit.Choice.of(c.get(0), false, p.role(), p.armor(), "Dump" + n, 0.5, level, AiOutfitFit.Have.of(List.of(), java.util.Map.of()), career::get, career::put));
+				for (AiData.Gear g : all)
+				{
+					sb.append("choice ").append(c.get(0)).append(' ').append(level).append(' ').append(g.id()).append(' ').append(AiBrain.score(g, q, level)).append('\n');
+					lines++;
+				}
+			}
+		}
 		Files.writeString(Path.of(args[0]), sb.toString());
 		System.out.println("dump " + lines + " lines");
 		System.exit(0);
@@ -278,7 +367,7 @@ else
 		$lineCount = ($newText -split "`n").Count - 1
 		if (($lineCount -gt 0) -and ($oldText -ceq $newText))
 		{
-			Write-Output ('ScoreDump: ALL OK - ' + $lineCount + ' scores of profiles without a choice equal (HEAD = working tree)')
+			Write-Output ('ScoreDump: ALL OK - ' + $lineCount + ' scores equal (HEAD = working tree): profiles without a choice; with one - the mages below 20, 11 other classes')
 			$dumpCode = 0
 		}
 		else
@@ -299,14 +388,14 @@ else
 	}
 }
 
-if (($fitCode -eq 0) -and ($pickCode -eq 0) -and ($wireCode -eq 0) -and ($askCode -eq 0) -and ($dumpCode -eq 0))
+if (($fitCode -eq 0) -and ($pickCode -eq 0) -and ($wireCode -eq 0) -and ($devoCode -eq 0) -and ($askCode -eq 0) -and ($dumpCode -eq 0))
 {
-	Write-Output 'OUTFIT TEST: ALL OK (fit, pick, wire, ask, score dump)'
+	Write-Output 'OUTFIT TEST: ALL OK (fit, pick, wire, devotion, ask, score dump)'
 	exit 0
 }
 if ($askCode -eq 2)
 {
 	Write-Output 'OUTFIT TEST: NOT EVALUATED - the model question test did not run (see above)'
 }
-Write-Output ('OUTFIT TEST FAILED: fit=' + $fitCode + ' pick=' + $pickCode + ' wire=' + $wireCode + ' ask=' + $askCode + ' dump=' + $dumpCode)
+Write-Output ('OUTFIT TEST FAILED: fit=' + $fitCode + ' pick=' + $pickCode + ' wire=' + $wireCode + ' devotion=' + $devoCode + ' ask=' + $askCode + ' dump=' + $dumpCode)
 exit 1

@@ -27,6 +27,13 @@
 		<p class="note">Правила мира для всех — игроков и ботов. Переключатель сохраняется сразу по щелчку; число и текст — кнопкой «Сохранить» или Enter. Часть параметров применяется после <code>//aibot reload</code> или перезапуска сервера.</p>
 		<div id="serverErr" class="err" role="alert"></div>
 		<div id="serverList" class="opts"></div>
+		<h3 id="signsTitle">Семь Печатей</h3>
+		<div id="signsLine" class="line" role="status"></div>
+		<div class="btns">
+			<button type="button" id="signsOpenBtn" class="primary" disabled>Открыть запись</button>
+			<span id="signsRes" class="res" role="status"></span>
+		</div>
+		<p class="note">Жрецы Рассвета и Заката записывают только в период состязания. Кнопка сразу переводит неделю в состязание: идущий период закрывается так же, как при обычной смене, — стороны, печати и счёт прошлой недели обнуляются. Состязание продлится до ближайшей смены по календарю сервера (понедельник, 18:00). Боты записываются с 20 уровня, когда окажутся в городе; катакомбы и некрополи в состязание открыты всем записавшимся.</p>
 	</section>
 
 	<section class="card wide tabpane" id="pane-traders" data-pane="traders" aria-labelledby="tradersTitle" hidden>

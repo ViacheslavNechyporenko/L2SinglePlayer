@@ -344,12 +344,13 @@ public final class AiLlm
 	 * Without the model the outcome itself is said (it is already a first-person sentence).
 	 * @param onDone receives the line to say (never empty)
 	 */
-	void requestReport(AiBot bot, String persona, String state, String requester, String channel, List<String> transcript, String outcome, Consumer<String> onDone)
+	void requestReport(AiBot bot, String persona, String state, String requester, String channel, List<String> transcript, String outcome, String plain, Consumer<String> onDone)
 	{
 		final String name = bot.getName();
+		final String fallback = (plain == null) || plain.isBlank() ? outcome : plain; // ADR-0090: the line for the chat, not the fact with the word for the model.
 		if (!enqueue(name, "report: " + outcome))
 		{
-			onDone.accept(outcome);
+			onDone.accept(fallback);
 			return;
 		}
 		final List<String> lines = forModel(transcript, names(name, requester, transcript)); // ADR-0038: the players' translit in Cyrillic.
@@ -403,7 +404,7 @@ public final class AiLlm
 						say = null; // R4-fix2: 30.10 Oleok thanked for 10 000 adena with his "я не трус" line for the third time.
 					}
 				}
-				onDone.accept((say == null) || say.isBlank() ? outcome : say);
+				onDone.accept((say == null) || say.isBlank() ? fallback : say);
 			}
 			catch (Exception e)
 			{

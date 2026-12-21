@@ -859,6 +859,10 @@ public final class AiGoals
 			{
 				return; // Core 18.11e: bringing / killing the monsters it pulled to the sitters.
 			}
+			if (AiAssist.strike(_bot, me, leader))
+			{
+				return; // ADR-0089: a player the leader points at - own side refused, a stranger by the verdict; the fight is AiCombat's.
+			}
 			final Creature found = _bot.findThreat(leader);
 			// Phase 2: a buffer / healer of a party the bots made heals and buffs from the spot; it hits only what attacks it.
 			Creature threat = (found != null) && _bot.getGroup().supportOnly() && !AiBot.onMe(found, me) ? null : found;

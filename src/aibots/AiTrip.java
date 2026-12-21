@@ -54,6 +54,8 @@ final class AiTrip
 		ESCAPE,
 		/** Core 18.11c: the clan warehouse - the share, gear given / taken / returned, loans, raid loot, the leader's withdrawal. */
 		CLAN_WH,
+		/** ADR-0088: the piece the clan's treasury pays for by the dressing queue (AiClanFund) - at a merchant of this town. */
+		CLAN_GEAR,
 		/** Core 18.11c: the leader buys the clan's eggs / level items / mana potions in the GM shop (bots only). */
 		CLAN_SHOP,
 		/** Core 18.11c: the leader raises the clan level / learns clan skills at a village master. */
@@ -68,6 +70,15 @@ final class AiTrip
 		/** G1b (owner 14.12): the gear of the plan a merchant of this town sells (AiTripGear; the GM shop closed, or the merchant cheaper). */
 		GEAR_SHOP,
 		TRAVEL,
+		/** ADR-0076 (owner quiz 16.12): a C piece for crystals in the Luxury Shop of Giran (AiTripGear) - before the steps that spend the crystals on shots and crafts. */
+		LUXURY,
+		/**
+		 * ADR-0087 (owner quiz 19.12, round 5): the GM shop closed - the leader buys the item of the clan level 3-5 at the Luxury trader
+		 * of Giran (bots only, AiClanLife.doLuxury; the trip goes to Giran for it).
+		 */
+		CLAN_LUXURY,
+		/** ADR-0087: the clan level at a village master of Giran - CLAN_MASTER waited for the item (or its town had no master). */
+		CLAN_GIRAN,
 		MARKET_BUY,
 		/** Core 14.11: buy missing goal items from another bot - it comes to this town (AiMarket, AiMeet sale). */
 		BOT_MARKET,
@@ -186,7 +197,7 @@ final class AiTrip
 	}
 
 	/** Core 16.11e: the bag's adena without the money the bot owes live players (buffs paid and not given - kept aside for them). */
-	private static int spendable(Player me)
+	static int spendable(Player me)
 	{
 		return Math.max(0, me.getAdena() - AiBuffs.owedBy(me.getName()));
 	}
@@ -216,6 +227,17 @@ final class AiTrip
 	void checkTripSoon()
 	{
 		_nextTripCheck = 0;
+	}
+
+	/** ADR-0090: a running trip waits for the end of a party / raid / fight this long at most (ms), then it is dropped. */
+	static final long PARTY_WAIT_MS = 2 * 60_000L;
+	/** Since when the running trip waits in a party (0 - it does not). */
+	private long _partyWaitSince;
+
+	/** The rule of the wait (pure): the trip waited from {@code since} (0 - not yet) longer than {@value #PARTY_WAIT_MS} ms. */
+	static boolean partyWaitOver(long since, long now)
+	{
+		return (since > 0) && ((now - since) > PARTY_WAIT_MS);
 	}
 
 	/** Core 27.11e: a running trip is dropped (a siege duty came: no shop / warehouse trip over it); the next check after the usual gap. */
@@ -282,11 +304,14 @@ final class AiTrip
 			case BANK_OUT -> "идёшь к кладовщику взять из копилки на шмот";
 			case SUPPLY_BANK -> "идёшь к кладовщику взять из копилки на заряды и банки";
 			case CLAN_WH -> "идёшь к кладовщику: дела клана (взнос, склад клана)";
+			case CLAN_GEAR -> "идёшь к торговцу за вещью, которую оплачивает казна клана";
 			case CLAN_SHOP -> "идёшь в ГМ-шоп за вещами для клана";
-			case CLAN_MASTER -> "идёшь к магистру: уровень клана и клановые умения";
+			case CLAN_MASTER, CLAN_GIRAN -> "идёшь к магистру: уровень клана и клановые умения";
+			case CLAN_LUXURY -> "идёшь к торговцу Luxury в Гиране за предметом на уровень клана";
 			case GM_SHOP -> "идёшь в ГМ-шоп за экипировкой";
 			case GEAR_SHOP -> "идёшь к торговцу за экипировкой";
 			case TRAVEL -> "добираешься до Гирана через телепортистов";
+			case LUXURY -> "идёшь в Luxury Shop Гирана за " + AiBrain.itemName(_trip.luxury());
 			case MARKET_BUY -> "ищешь на рынке Гирана: " + describe(_wish.missing());
 			case BOT_MARKET -> "покупаешь у другого бота то, чего не хватает на " + String.join(", ", _wish.targets());
 			case CRAFT_BUY -> "докупаешь кристаллы и материалы на " + String.join(", ", _wish.targets());
@@ -297,6 +322,12 @@ final class AiTrip
 			case MARKET_SELL -> "сидишь в личной лавке на площади Гирана";
 			case EQUIP, DONE -> "переодеваешься в купленное";
 		};
+	}
+
+	/** ADR-0076: the shot kit of this trip still to be crafted (CRYSTALLIZE), {@code null} - none; the step LUXURY leaves its crystals and fee. */
+	AiShotKit.Kit kit()
+	{
+		return _kit;
 	}
 
 	/** Nearest NPC of the filter within the search range that the bot has not failed to reach during this trip. */
@@ -321,6 +352,21 @@ final class AiTrip
 	{
 		return _lastMarket == 0 ? Long.MAX_VALUE / 2 : (System.currentTimeMillis() - _lastMarket) / 60_000;
 	}
+
+	/** One snapshot per trip check of a bot at C-grade levels. */
+	private void logCGradeTrip(Player me, AiBrain.Snapshot snap, AiBrain.TripPlan planned, String need, String decision)
+	{
+		final AiData.GearPlan outfit = snap.profile() == null ? null : snap.profile().plan(AiBrain.gradeForLevel(snap.level()));
+		final Map<Integer, Integer> bag = snap.bag();
+		final Map<Integer, Integer> warehouse = snap.wh();
+		dbg("TRIP", "C_GRADE level=" + snap.level() + " class=" + me.getPlayerClass() + " professionTier=" + me.getPlayerClass().level() + " at=" + AiBot.pos(me)
+			+ " professionFund=" + snap.professionFund() + " professionByQuest=" + snap.profByQuest() + " adena=" + me.getAdena() + " adenaAfterDebts=" + snap.adena() + " bank=" + snap.bank() + " travelReserve=" + snap.travelReserve()
+			+ " crystalsBagD=" + bag.getOrDefault(AiPet.CRYSTAL_D, 0) + " crystalsBagC=" + bag.getOrDefault(AiPet.CRYSTAL_C, 0)
+			+ " crystalsWarehouseD=" + warehouse.getOrDefault(AiPet.CRYSTAL_D, 0) + " crystalsWarehouseC=" + warehouse.getOrDefault(AiPet.CRYSTAL_C, 0)
+			+ " weaponId=" + weaponId(me) + " weaponGrade=" + snap.weaponGrade() + " armorTargets=" + (outfit == null ? "[]" : "[" + outfit.set1Name() + ", " + outfit.set2Name() + "]")
+			+ " plannedTownGear=" + planned.gmGear().stream().map(AiBrain::itemName).toList() + " plannedLuxury=" + (planned.luxury() == 0 ? "none" : AiBrain.itemName(planned.luxury()))
+			+ " luxuryPaused=" + snap.luxuryOff() + " plannedGiran=" + planned.giran() + " plannedBankOut=" + planned.fromBank() + " decision=" + decision + " need=" + need + " plan=" + planned.reason());
+	}
 	
 	/**
 	 * HUNT mode: every {@value #TRIP_CHECK_MS} ms update the craft wish list and decide (AiBrain.planTrip) whether to go to town;
@@ -333,8 +379,24 @@ final class AiTrip
 		final long now = System.currentTimeMillis();
 		if (me.isInParty() || _bot.getCombat().isGroupBusy())
 		{
-			return _trip != null; // Never leave a party / raid / event / siege / fight; a running trip waits (R4).
+			// Never leave a party / raid / event / siege / fight; a running trip waits (R4) - but not for ever. ADR-0090 (run 20.12: nine
+			// bots taken by a raid in the middle of a trip stood up to 2.3 hours in the raid's party, their own parties with them): a trip
+			// waiting longer than PARTY_WAIT_MS is dropped, the next check plans a new one when the bot is free.
+			if (_trip == null)
+			{
+				_partyWaitSince = 0;
+				return false;
+			}
+			if (partyWaitOver(_partyWaitSince, now))
+			{
+				_partyWaitSince = 0;
+				drop("ждал в пати дольше " + (PARTY_WAIT_MS / 60_000) + " мин");
+				return false;
+			}
+			_partyWaitSince = _partyWaitSince == 0 ? now : _partyWaitSince;
+			return true;
 		}
+		_partyWaitSince = 0;
 		if (_trip != null)
 		{
 			if (_bot.isUnderAttack())
@@ -394,14 +456,16 @@ final class AiTrip
 			{
 				snap = snap.withoutFull(); // Core 08.11: the last trip could not lighten the bag - no new trip for it yet.
 			}
+			AiGearDeal.noteSaving(_bot.getName(), snap); // ADR-0074 (second pass 16.12): the Market knows of the weapon the bot saves for.
 			// Core 05.12: the meter of the consumables (use per hour, income per hour) - Core 06.12: read by AiBot over the hours of fighting.
 			final AiSupply.Rates rates = _bot.getSupply().rates();
-			AiBrain.TripPlan plan = _gear.unpaused(AiBrain.planTrip(snap, _bot.getCareer().saveShare(), rates)); // G1b: no gear nobody here sold.
+			AiBrain.TripPlan plan = _gear.unpaused(AiBrain.planTrip(snap, _bot.getCareer().saveShare(), rates, _gear.weaponUnsold())); // G1b: no gear nobody here sold.
 			// Core 14.11: the craft goal ready to be made, a blacksmith job, a bot that sells missing goal items.
-			final boolean craftReady = AiCraftChain.readyCost(snap, wish) >= 0;
+			final int readyCost = AiCraftChain.readyCost(snap, wish);
+			final boolean craftReady = (readyCost >= 0) && !AiGearDeal.jewelWaits(snap, wish.item(), readyCost); // ADR-0074 (owner quiz 16.12): a jewel waits for the weapon.
 			final List<AiCraft.SmithJob> smithJobs = new ArrayList<>(AiCraft.smithJobs(snap, weaponId(me)));
 			final AiCraft.SmithJob augment = AiEnchant.augmentJob(me); // Core 28.11b: a life stone for the weapon (town blacksmith).
-			if (augment != null)
+			if ((augment != null) && !AiCraft.waitsForWeapon(augment, snap)) // ADR-0074: a paid re-roll waits for the weapon.
 			{
 				smithJobs.add(augment);
 			}
@@ -473,6 +537,7 @@ final class AiTrip
 					}
 				}
 			}
+			final AiBrain.TripPlan considered = plan;
 			if (!plan.isEmpty() && (need == null))
 			{
 				if (dbg())
@@ -489,7 +554,12 @@ final class AiTrip
 			// Core 01.12c (bug report 01.12 #1): a bag at 80 %+ of its slots - the unload does not wait for the hourly pause (AiBag.unloadNow).
 			final boolean bagUrgent = AiBag.unloadNow(AiBag.stacks(me), me.getInventoryLimit(), now, _fullIgnoredUntil);
 			final boolean urgent = bagUrgent || AiClanLife.errandUrgent(_bot) || AiBrain.tripUrgent(snap, rates) || _bot.getHunt().diedWithoutSupplies() || (_bot.getHunt().diedUndergeared() && (AiBrain.gearNeed(snap, plan) != null)) || ((_bot.getEnchant().burntRecently() || AiSocial.bareSlot(me)) && (!whGear.isEmpty() || (AiBrain.gearNeed(snap, plan) != null)));
-			final boolean tooSoon = !plan.isEmpty() && !_forced && !cheap && !urgent && (_lastTripStart > 0) && (sinceLast < TRIP_MIN_INTERVAL_MS);
+			final boolean weaponDue = AiGearDeal.weaponTripDue(snap, plan.gmGear(), sinceLast); // ADR-0074 (owner quiz 16.12): the money for the weapon is there - at once.
+			final boolean tooSoon = !plan.isEmpty() && !_forced && !cheap && !urgent && !weaponDue && (_lastTripStart > 0) && (sinceLast < TRIP_MIN_INTERVAL_MS);
+			if ((snap.level() >= 40) && (snap.level() < 52) && dbg())
+			{
+				logCGradeTrip(me, snap, considered, need, tooSoon ? "THROTTLED" : plan.isEmpty() ? "NO_TRIP" : "START");
+			}
 			if (tooSoon)
 			{
 				if (dbg())
@@ -510,6 +580,11 @@ final class AiTrip
 				}
 				_forced = false;
 				return false;
+			}
+			if (AiClanLife.luxuryWork(_bot))
+			{
+				// ADR-0087 (owner quiz 19.12, round 5): the GM shop closed - the item of the clan level is at the Luxury trader of Giran.
+				plan = plan.toGiran("за предметом на уровень клана - к торговцу Luxury");
 			}
 			_forced = false;
 			_escapeTried = false;
@@ -551,11 +626,11 @@ final class AiTrip
 			LOGGER.info("AiBot: " + _bot.getName() + " goes to town (" + need + "):" + (plan.reason().isEmpty() ? "" : " " + plan.reason()) + (plan.sellJunk() > 0 ? ", sell " + plan.sellJunk() + " items" : "") + (plan.warehouse() ? ", warehouse" : "") + ".");
 			if (dbg())
 			{
-				dbg("TRIP", "TRIP START from " + AiBot.pos(me) + ": NEED \"" + need + "\", plan \"" + plan.reason() + "\", supplies " + describe(plan.supplies()) + ", GM gear " + plan.gmGear() + ", crafts " + plan.crafts() + ", giran " + plan.giran() + ", sell junk " + plan.sellJunk() + ", warehouse " + plan.warehouse() + ", market " + plan.market());
+				dbg("TRIP", "TRIP START from " + AiBot.pos(me) + ": NEED \"" + need + "\", plan \"" + plan.reason() + "\", supplies " + describe(plan.supplies()) + ", GM gear " + plan.gmGear() + (plan.luxury() == 0 ? "" : " (in the Luxury Shop: " + AiBrain.itemName(plan.luxury()) + ")") + ", crafts " + plan.crafts() + ", giran " + plan.giran() + ", sell junk " + plan.sellJunk() + ", warehouse " + plan.warehouse() + ", market " + plan.market());
 			}
 		}
 		final boolean holding = ((_tripStep == TripStep.MARKET_SELL) && (_marketUntil > now)) || ((_tripStep == TripStep.BOT_MARKET) && (_sale != null)); // Core 14.11: a bot sale may take 15 min.
-		final long stepTimeout = (_tripStep == TripStep.ESCAPE) || (_tripStep == TripStep.TRAVEL) || (_tripStep == TripStep.RECOVERY) || ((_tripStep == TripStep.SHOP) && (_shopTown >= 0)) ? WALK_STEP_TIMEOUT_MS : TRIP_STEP_TIMEOUT_MS; // Core 07.12: SHOP flying to a seller's town.
+		final long stepTimeout = (_tripStep == TripStep.ESCAPE) || (_tripStep == TripStep.TRAVEL) || (_tripStep == TripStep.RECOVERY) || (_tripStep == TripStep.LUXURY) || ((_tripStep == TripStep.SHOP) && (_shopTown >= 0)) ? WALK_STEP_TIMEOUT_MS : TRIP_STEP_TIMEOUT_MS; // Core 07.12: SHOP flying to a seller's town. ADR-0076: LUXURY walks to three NPCs.
 		if (!holding && (((now - _tripStarted) > TRIP_TIMEOUT_MS) || ((now - _stepStarted) > stepTimeout)))
 		{
 			LOGGER.info("AiBot: " + _bot.getName() + " gives up trip step " + _tripStep + " (timeout).");
@@ -566,6 +641,10 @@ final class AiTrip
 			if (_tripStep == TripStep.MARKET_SELL)
 			{
 				AiSocial.closeStore(me);
+			}
+			if (_tripStep == TripStep.LUXURY)
+			{
+				luxuryMissed("the step timed out");
 			}
 			nextStep();
 		}
@@ -597,11 +676,20 @@ final class AiTrip
 				{
 					if (keeper != null)
 					{
-						for (String line : AiClanLife.doWh(_bot, me, keeper))
+						// ADR-0088: with the prices of this town's merchants - the treasury may order a piece for the first of the queue.
+						for (String line : AiClanLife.doWh(_bot, me, keeper, new AiClanFund.Town(id -> _gear.priceHere(me, id), AiClanFund.slotsOf(_trip.gmGear()))))
 						{
 							_bot.event("clan", line);
 						}
 					}
+					nextStep();
+				}
+				break;
+			}
+			case CLAN_GEAR:
+			{
+				if (_gear.clanStep(me, AiClanFund.order(_bot))) // ADR-0088: AiTripGear - the treasury pays at the merchant.
+				{
 					nextStep();
 				}
 				break;
@@ -622,7 +710,32 @@ final class AiTrip
 				}
 				break;
 			}
+			case CLAN_LUXURY:
+			{
+				final Npc trader = find(me, n -> n.getId() == AiTraders.LUXURY_NPC);
+				if ((trader == null) || walkTo(me, trader))
+				{
+					if (trader != null)
+					{
+						for (String line : AiClanLife.doLuxury(_bot, me, trader)) // ADR-0087: the clan level item, the GM shop closed.
+						{
+							_bot.event("clan", line);
+						}
+					}
+					else
+					{
+						if (dbg())
+						{
+							dbg("TRIP", "the Luxury trader " + AiTraders.LUXURY_NPC + " is not in reach of " + AiBot.pos(me) + " - the clan level item is not bought, the errand ends");
+						}
+						AiClanLife.luxuryMissed(_bot);
+					}
+					nextStep();
+				}
+				break;
+			}
 			case CLAN_MASTER:
+			case CLAN_GIRAN:
 			{
 				final Npc master = find(me, n -> n instanceof org.l2jmobius.gameserver.entity.actor.instance.VillageMaster);
 				if ((master == null) || walkTo(me, master))
@@ -650,6 +763,7 @@ final class AiTrip
 						{
 							_bot.event("bank", "взял из копилки " + taken + " адены на заряды и банки");
 						}
+						recipesOut(me, keeper);
 					}
 					else if (dbg())
 					{
@@ -683,7 +797,7 @@ final class AiTrip
 			case GM_SHOP:
 			case GEAR_SHOP:
 			{
-				if (_gear.step(me, _tripStep == TripStep.GM_SHOP, _trip.gmGear())) // G1b: AiTripGear.
+				if (_gear.step(me, _tripStep == TripStep.GM_SHOP, _trip.townGear())) // G1b: AiTripGear. ADR-0076: without the piece of the Luxury Shop.
 				{
 					nextStep();
 				}
@@ -692,6 +806,14 @@ final class AiTrip
 			case TRAVEL:
 			{
 				travelStep(me);
+				break;
+			}
+			case LUXURY:
+			{
+				if (_gear.luxuryStep(me, _trip.luxury())) // ADR-0076: AiTripGear.
+				{
+					nextStep();
+				}
 				break;
 			}
 			case MARKET_BUY:
@@ -725,7 +847,7 @@ final class AiTrip
 				{
 					if (crafter != null)
 					{
-						for (Item item : AiSocial.junk(me, AiSocial.profile(me)))
+						for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items()))
 						{
 							if (AiSocial.canCrystallize(item))
 							{
@@ -898,6 +1020,36 @@ final class AiTrip
 		}
 	}
 
+	/**
+	 * ADR-0078 (owner quiz 17.12: "the warehouse too - on the way"): at a warehouse keeper the trip visits anyway BEFORE its SHOP step
+	 * (SUPPLY_BANK, the room before SHOP - after SHOP nobody buys them on this trip, and a bag near its limit starts a trip of its own), the
+	 * stored recipes nobody needs (AiMarket.toMerchant against the bot's whole need - AiMarket.needs; not of a live lot of the bot) come out
+	 * for the merchant, as many as the bag takes (AiSocial.withdraw - AiBag.roomToTake): the SHOP step ahead sells them. No step, no visit
+	 * and no trip of their own.
+	 */
+	private void recipesOut(Player me, Npc keeper)
+	{
+		final List<String> taken = new ArrayList<>();
+		final Set<Integer> needs = AiMarket.needs(_wish);
+		for (Item it : new ArrayList<>(me.getWarehouse().getItems()))
+		{
+			if (AiMarket.toMerchant(me.getObjectId(), it.getId(), needs) && !AiMarket.inOwnLot(me.getObjectId(), it.getId())) // A shot recipe too, after its term on the Market.
+			{
+				final String name = it.getTemplate().getName();
+				final int n = AiSocial.withdraw(me, it.getId(), it.getCount(), keeper);
+				if (n <= 0)
+				{
+					break; // The bag has no room left for them.
+				}
+				taken.add(name + " x" + n);
+			}
+		}
+		if (dbg() && !taken.isEmpty())
+		{
+			dbg("WH", "RECIPES out of the warehouse for the merchant (ADR-0078): " + taken);
+		}
+	}
+
 	private static String describe(Map<Integer, Integer> items)
 	{
 		final List<String> names = new ArrayList<>();
@@ -962,11 +1114,15 @@ final class AiTrip
 				case RECOVERY -> recoveryUseful();
 				case SUPPLY_BANK -> _trip.supplyFromBank() > 0;
 				case CLAN_WH -> AiClanLife.whWork(_bot);
+				case CLAN_GEAR -> AiClanFund.order(_bot) != null; // ADR-0088: the order of this trip's clan warehouse visit.
 				case CLAN_SHOP -> AiClanLife.shopWork(_bot);
 				case CLAN_MASTER -> AiClanLife.masterWork(_bot);
 				case BANK_OUT -> _trip.fromBank() > 0; // N1: gear, or the profession fee.
-				case GM_SHOP -> AiGmShop.open() && !_trip.gmGear().isEmpty(); // G1a: a closed GM shop - no step.
-				case GEAR_SHOP -> _gear.left(_trip.gmGear()); // G1b: what the GM shop did not sell.
+				case GM_SHOP -> AiGmShop.open() && !_trip.townGear().isEmpty(); // G1a: a closed GM shop - no step.
+				case GEAR_SHOP -> _gear.left(_trip.townGear()); // G1b: what the GM shop did not sell.
+				case LUXURY -> _trip.luxury() != 0; // ADR-0076
+				case CLAN_LUXURY -> _trip.giran() && AiClanLife.luxuryWork(_bot); // ADR-0087
+				case CLAN_GIRAN -> _trip.giran() && AiClanLife.masterWork(_bot); // ADR-0087
 				case TRAVEL, CRYSTALLIZE, WAREHOUSE_OUT -> _trip.giran();
 				// Core 15.11e (user: "no time wasted sitting in stores - the chat and the Market"): the Giran stores and the meeting sales
 				// are replaced by the Market (AiBazaarBot, every ~10 min out of a fight) - these steps are never taken.
@@ -1307,7 +1463,7 @@ final class AiTrip
 			final AiData.Recipe shots = AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me)));
 			if (AiShotKit.applies(shots, _toBuy, _trip.giran(), id -> sellerOf(me, id) != null)) // S (owner quiz 14.12): the shots nobody sells - a kit for the Supply Crafter.
 			{
-				_kit = AiShotKit.swap(_bot.getName(), _toBuy, shots, AiSocial.bagCounts(me), AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots)));
+				_kit = AiShotKit.swap(_bot.getName(), _toBuy, shots, AiSocial.bagCounts(me), AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots), _wish.items()));
 				marketSupplies(me); // The kit's crystals and ore: own junk (CRYSTALLIZE) first, the Market, then the counter / a merchant.
 			}
 		}
@@ -1361,6 +1517,10 @@ final class AiTrip
 				final int before = AiBag.stacks(me);
 				final int free = AiSocial.makeRoom(me, keeper, need, _wish.items(), _toBuy.keySet());
 				_storedStacks += Math.max(0, before - AiBag.stacks(me));
+				if (target instanceof Merchant)
+				{
+					recipesOut(me, keeper); // ADR-0078: sold right below, before the purchases take the slots.
+				}
 				if (dbg())
 				{
 					dbg("WH", "SHOP: the list needs " + need + " new slot(s), the bag has " + free + " free after the warehouse");
@@ -1381,8 +1541,13 @@ final class AiTrip
 		if (target instanceof Merchant)
 		{
 			final int before = AiBag.stacks(me);
-			for (Item item : AiSocial.junk(me, AiSocial.profile(me)))
+			final Set<Integer> needs = AiMarket.needs(_wish);
+			for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items())) // ADR-0078: a recipe of the goal is no junk.
 			{
+				if ((AiMarket.recipeFate(item.getId()) != null) && needs.contains(item.getId()))
+				{
+					continue; // ADR-0078: a recipe of the bot's own plan or stock (AiMarket.needs) is not sold either.
+				}
 				if (!_trip.giran() || !AiSocial.canCrystallize(item)) // Going to Giran: D/C junk becomes crystals for shots.
 				{
 					sold += AiSocial.sellToNpc(me, item, target);
@@ -1420,14 +1585,14 @@ final class AiTrip
 			LOGGER.info("AiBot: " + _bot.getName() + " sold junk for " + sold + " adena.");
 			_bot.event("sell", "продал хлам торговцу " + target.getName() + " за " + sold + " адены");
 			// R4-fix2: the money from the junk goes to gear - the GM shop list is planned again with the new adena.
-			final AiBrain.TripPlan fresh = _gear.unpaused(AiBrain.planTrip(AiSocial.snapshot(me, minutesSinceMarket(), _wish.items()), _bot.getCareer().saveShare(), _bot.getSupply().rates()));
-			if (!fresh.gmGear().equals(_trip.gmGear()))
+			final AiBrain.TripPlan fresh = _gear.unpaused(AiBrain.planTrip(AiSocial.snapshot(me, minutesSinceMarket(), _wish.items()), _bot.getCareer().saveShare(), _bot.getSupply().rates(), _gear.weaponUnsold()));
+			if (!fresh.gmGear().equals(_trip.gmGear()) || (fresh.luxury() != _trip.luxury())) // ADR-0076: the way of a piece may change too.
 			{
 				if (dbg())
 				{
 					dbg("TRIP", "GM gear planned again after selling junk for " + sold + " (adena " + me.getAdena() + "): " + _trip.gmGear() + " -> " + fresh.gmGear() + " (" + fresh.reason() + ")");
 				}
-				_trip = _trip.withGear(fresh.gmGear(), fresh.fromBank(), fresh.saveAdena());
+				_trip = _trip.withGear(fresh.gmGear(), fresh.fromBank(), fresh.saveAdena(), fresh.luxury());
 			}
 		}
 		_bot.useRecoveryScrolls(); // R4-fix2: death penalty off right after buying the scrolls.
@@ -1823,6 +1988,15 @@ final class AiTrip
 		return true;
 	}
 
+	/** ADR-0076: the trip does not get to its piece of the Luxury Shop - the shop is no way for this bot for a while (AiGearDeal.luxuryFailed). */
+	private void luxuryMissed(String why)
+	{
+		if (_trip.luxury() != 0)
+		{
+			AiGearDeal.luxuryFailed(_bot.getName(), why);
+		}
+	}
+
 	/** Gatekeeper hops to Giran (cheapest route), paying each fee like a player. */
 	private void travelStep(Player me)
 	{
@@ -1842,6 +2016,7 @@ final class AiTrip
 			}
 			if ((town < 0) || (_bot.go(AiData.getTowns().get(town).x(), AiData.getTowns().get(town).y(), AiData.getTowns().get(town).z(), 1500, "идёт в город к телепортисту") == AiMove.Result.BLOCKED))
 			{
+				luxuryMissed("the walk to the gatekeeper is blocked");
 				_tripStep = TripStep.MARKET_SELL; // nextStep() continues with warehouse / equip.
 				nextStep();
 			}
@@ -1856,6 +2031,7 @@ final class AiTrip
 			{
 				dbg("TRIP", "TRAVEL: cannot get from town " + here + " to Giran " + giran + ": " + (route == null ? "no route" : route.isEmpty() ? "empty route" : "need " + total + " adena, have " + me.getAdena()));
 			}
+			luxuryMissed("no road to Giran");
 			_tripStep = TripStep.MARKET_SELL; // nextStep() continues with warehouse / equip.
 			nextStep();
 			return;
@@ -1960,7 +2136,7 @@ final class AiTrip
 		final long bank = me.getWarehouse().getInventoryItemCount(57, -1);
 		final AiCraftChain.Made made = AiCraftChain.make(_wish.make(), counts, AiCraftChain.tripBudget(me.getAdena(), bank));
 		final List<Integer> crafts = new ArrayList<>(made.crafts());
-		for (int id : AiBrain.pickCrafts(s.level(), s.profile(), made.left(), s.worn(), (int) Math.max(0, Math.min(Integer.MAX_VALUE, (me.getAdena() + bank) - 100_000)), null))
+		for (int id : AiBrain.pickCrafts(s.level(), s.profile(), made.left(), s.worn(), (int) Math.max(0, Math.min(Integer.MAX_VALUE, (me.getAdena() + bank) - 100_000)), null, (id, fee) -> !AiGearDeal.jewelWaits(s, id, fee))) // ADR-0074
 		{
 			crafts.add(id);
 		}
@@ -2030,7 +2206,7 @@ final class AiTrip
 		}
 		nextStep();
 	}
-	
+
 	/** Core 14.11: the worn weapon's item id (0 = none). */
 	static int weaponId(Player me)
 	{
@@ -2173,6 +2349,15 @@ final class AiTrip
 				if (dbg())
 				{
 					dbg("CRAFT", "CRAFT_BUY: goal " + _wish.targets() + " needs " + cost + " adena (purchases " + describe(buy) + " + fee), the bot has " + me.getAdena() + " + bank " + bank);
+				}
+				nextStep();
+				return;
+			}
+			if (AiGearDeal.jewelWaits(s, _wish.item(), cost)) // ADR-0074 (owner quiz 16.12): no jewel before the weapon.
+			{
+				if (dbg())
+				{
+					dbg("CRAFT", "CRAFT_BUY: goal " + _wish.targets() + " waits - the weapon first");
 				}
 				nextStep();
 				return;
@@ -2322,9 +2507,10 @@ final class AiTrip
 	{
 		if (_smithJobs == null)
 		{
-			_smithJobs = new ArrayList<>(AiCraft.smithJobs(AiSocial.snapshot(me, minutesSinceMarket(), _wish.items()), weaponId(me)));
+			final AiBrain.Snapshot s = AiSocial.snapshot(me, minutesSinceMarket(), _wish.items());
+			_smithJobs = new ArrayList<>(AiCraft.smithJobs(s, weaponId(me)));
 			final AiCraft.SmithJob augment = AiEnchant.augmentJob(me); // Core 28.11b: a life stone into the weapon.
-			if (augment != null)
+			if ((augment != null) && !AiCraft.waitsForWeapon(augment, s)) // ADR-0074: a paid re-roll waits for the weapon.
 			{
 				_smithJobs.add(augment);
 			}
@@ -2508,6 +2694,7 @@ final class AiTrip
 			}
 			if (result.success() && (AiData.getGear(r.product()) != null))
 			{
+				AiEconomy.made(AiEconomy.Way.CRAFT, r.product(), 1, _bot.getName()); // ADR-0085: the ECONOMY line.
 				AiSocial.say(me, org.l2jmobius.gameserver.network.enums.ChatType.GENERAL, "yes! " + r.name());
 			}
 			if (AiData.getGear(r.product()) != null)

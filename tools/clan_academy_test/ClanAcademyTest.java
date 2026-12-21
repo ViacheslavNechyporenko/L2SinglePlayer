@@ -202,9 +202,10 @@ public final class ClanAcademyTest
 		check(body(read(src.resolve("AiClanTrial.java")), "static void onKill(Player killer, Player victim)").contains("AiClanCore.isAcademy(victim)"), "the clan trial counts no kill of a pupil");
 		check(read(src.resolve("AiFeud.java")).contains("AiClanCore.warFoes(me, killer)"), "a feud: a war death only as the core counts it");
 		// The review of 13.12: a pupil of another clan is no raid helper, no return of a peace; the clan's gear helps him; the Clans tab shows the academy.
-		check(body(read(src.resolve("AiRaid.java")), "private static boolean free(AiBot b)").contains("!AiClanCore.isAcademy(p)"), "a raid helper: never a pupil of an academy (his own clan's bots are AiClan.bots already)");
+		check(body(read(src.resolve("AiRaid.java")), "static boolean free(AiBot b)").contains("!AiClanCore.isAcademy(p)"), "a raid helper: never a pupil of an academy (his own clan's bots are AiClan.bots already)");
 		check(body(war, "private static List<String[]> conditions(AiClan.State s, Clan clan, Clan enemy)").contains("AiClanCore.members(enemy, false)"), "a peace: the member to return is never a pupil");
-		check(body(life, "private static boolean usefulForClan(").contains("AiClan.everyBot(clan)"), "the clan's gear: useful for a pupil too (the help he gets)");
+		// ADR-0088: the rule moved into AiClanStock - the members of the dressing queue are every bot of the clan, the pupils too.
+		check(body(read(src.resolve("AiClanStock.java")), "static Roll roll(Clan clan)").contains("AiClan.everyBot(clan)"), "the clan's gear: useful for a pupil too (the help he gets)");
 		final String board = read(src.resolve("AiClanBoard.java"));
 		check(flat(body(board, "static String people(Clan c)")).contains("AiClanCore.academyCount(c)") && flat(body(board, "static String people(Clan c)")).contains("(c.getMembersCount() - pupils) + \"+\" + pupils"), "the Clans tab: full members + pupils");
 		check(body(board, "private static void adminList(StringBuilder sb, int w)").contains(".append(people(c))"), "the Clans list shows the people through people()");

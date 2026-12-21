@@ -8,12 +8,19 @@
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.entity.actor.Player;
@@ -66,7 +73,10 @@ final class AiMarket
 	 * What this bot can sell: tradable items of the bag (not worn) and the warehouse that its own craft goal does not use. Core 26.11c (user
 	 * quiz 26.11: the lab's TK listed 9 999 free B soulshots at 66 each): never its own consumables (AiBrain.isBagSupply; Core 05.12 - nothing is free now).
 	 * Core 06.12c (owner quiz 06.12: "keep the raw materials for your own plan"): by count - what is over the plan's need (AiBrain.Wish.plan:
-	 * the goal, the rest of the set, the weapon, the jewels), AiCraftChain.surplus.
+	 * the goal, the rest of the set, the weapon, the jewels), AiCraftChain.surplus. ADR-0076 (owner quiz 16.12): nor the crystals of its next piece
+	 * of the Luxury Shop ({@link #luxuryKept}). ADR-0078 (owner quiz 17.12): nor a recipe that goes to a merchant ({@link #toMerchant}) - a recipe
+	 * somebody needs stays in it (the BUY lots and BOT_MARKET take it); a shot recipe that stood its term unsold is not posted nor topped up
+	 * again while nobody needs it ({@link #toMerchant(int, int, Set)} with the owner) - a need come back makes it surplus again.
 	 */
 	static Map<Integer, Integer> surplusOf(AiBot bot)
 	{
@@ -80,19 +90,31 @@ final class AiMarket
 		final Set<Integer> keep = wish.items();
 		for (Item it : p.getInventory().getItems())
 		{
-			if (!it.isEquipped() && tradable(it.getId()) && !keep.contains(it.getId()) && !AiBrain.isBagSupply(it.getId())) // Core 05.12: its own consumables are not surplus (were free - Core 26.11c)
+			if (!it.isEquipped() && tradable(it.getId()) && !keep.contains(it.getId()) && !AiBrain.isBagSupply(it.getId()) && !toMerchant(p.getObjectId(), it.getId(), keep)) // Core 05.12: its own consumables are not surplus (were free - Core 26.11c). ADR-0078: nor a recipe for the merchant.
 			{
 				held.merge(it.getId(), (int) Math.min(Integer.MAX_VALUE, it.getCount()), Integer::sum);
 			}
 		}
 		for (Item it : p.getWarehouse().getItems())
 		{
-			if (tradable(it.getId()) && !keep.contains(it.getId()) && !AiBrain.isBagSupply(it.getId()))
+			if (tradable(it.getId()) && !keep.contains(it.getId()) && !AiBrain.isBagSupply(it.getId()) && !toMerchant(p.getObjectId(), it.getId(), keep))
 			{
 				held.merge(it.getId(), (int) Math.min(Integer.MAX_VALUE, it.getCount()), Integer::sum);
 			}
 		}
-		return AiCraftChain.surplus(held, keep, wish.plan());
+		final Map<Integer, Integer> out = AiCraftChain.surplus(held, keep, wish.plan());
+		if (out.containsKey(AiPet.CRYSTAL_D) || out.containsKey(AiPet.CRYSTAL_C))
+		{
+			luxuryKept(p).forEach((id, n) -> out.computeIfPresent(id, (k, v) -> v > n ? v - n : null));
+		}
+		return out;
+	}
+
+	/** ADR-0076: the crystals (id -> count) this bot keeps for its next piece of the Luxury Shop (AiGearDeal.luxuryKeep); empty - none. */
+	static Map<Integer, Integer> luxuryKept(Player p)
+	{
+		final AiBrain.Profile prof = AiSocial.profile(p);
+		return prof == null ? Map.of() : AiGearDeal.luxuryKeep(prof, p.getLevel(), AiSocial.lastingScores(p, prof, null));
 	}
 
 	/** Surplus of every bot in the world (cached for {@value #SURPLUS_MS} ms). */
@@ -128,6 +150,225 @@ final class AiMarket
 			n += s.getOrDefault(itemId, 0);
 		}
 		return n;
+	}
+
+	// ---------------------------------------------------------------- ADR-0078 (owner quiz 17.12): the recipes nobody needs - a merchant
+
+	/** ADR-0078: the kinds of a recipe (kb\trade.json cls "recipe") by its products - {@link #recipeFate}. */
+	enum RecipeFate
+	{
+		/** A top recipe (trade.json top) - the Market at a premium, as before. */
+		TOP,
+		/** A product is a soulshot / spiritshot of any grade, a compressed package of them too - the warehouse and the Market, as before. */
+		SHOTS,
+		/** The highest grade of the products is C or above - the warehouse and the Market, as before. */
+		HIGH,
+		/** Every product is No grade gear - the merchant always. */
+		NONE_GEAR,
+		/** D gear, a No grade / D resource, arrows, potions, elixirs - the merchant when nobody needs it ({@link #toMerchant}). */
+		LOW,
+		/** A product the KB does not know (kb\items.json not loaded yet) - the warehouse, as before. */
+		UNKNOWN
+	}
+
+	/** ADR-0078: a recipe whose products reach this grade (C, AiData.GRADES) is kept as before. */
+	static final int RECIPE_KEPT_GRADE = 2;
+
+	/** ADR-0078: the bots' craft goals of the world (name -> wish); a harness puts its own world instead. */
+	static volatile Supplier<Map<String, AiBrain.Wish>> goals = AiMarket::liveGoals;
+	/** ADR-0078: the lots of the Market; a harness puts its own instead. */
+	static volatile Supplier<Collection<AiBazaar.Lot>> lots = AiBazaar::lots;
+	/** ADR-0078: the clock of the demand cache and of the live lots; a harness puts its own. */
+	static volatile LongSupplier clock = System::currentTimeMillis;
+	/** ADR-0078: whether this owner's shot recipe stood a term on the Market unsold (owner id, recipe id); a harness puts its own. */
+	static volatile BiPredicate<Integer, Integer> stood = AiBazaar::stood;
+	private static volatile long _demandAt;
+	private static volatile Set<Integer> _demand = Set.of();
+
+	/** ADR-0078: what a recipe is (kb\trade.json products; the grade - kb\gear.json for gear, kb\items.json for the rest); {@code null} - not a recipe. */
+	static RecipeFate recipeFate(int itemId)
+	{
+		final AiData.Good good = AiData.getGood(itemId);
+		if ((good == null) || !"recipe".equals(good.cls()))
+		{
+			return null;
+		}
+		if (good.top())
+		{
+			return RecipeFate.TOP;
+		}
+		int grade = -1;
+		boolean unknown = good.products().isEmpty();
+		boolean noneGear = true;
+		for (int product : good.products())
+		{
+			final AiData.Gear gear = AiData.getGear(product);
+			final AiKb.Item item = gear == null ? AiKb.getItem(product) : null;
+			if (AiBrain.isShot(product) || ((item != null) && shotName(item.name())))
+			{
+				return RecipeFate.SHOTS;
+			}
+			if ((gear == null) && (item == null))
+			{
+				unknown = true;
+				continue;
+			}
+			final int g = gear != null ? gear.grade() : AiData.grade(item.grade());
+			grade = Math.max(grade, g);
+			noneGear &= (gear != null) && (g == 0);
+		}
+		if (grade >= RECIPE_KEPT_GRADE)
+		{
+			return RecipeFate.HIGH;
+		}
+		if (unknown)
+		{
+			return RecipeFate.UNKNOWN;
+		}
+		return noneGear ? RecipeFate.NONE_GEAR : RecipeFate.LOW;
+	}
+
+	/** ADR-0078: a soulshot / spiritshot by the name of kb\items.json - the plain, the blessed, the beast ones and their compressed packages. */
+	static boolean shotName(String name)
+	{
+		final String n = name.toLowerCase(Locale.ROOT);
+		return n.contains("soulshot") || n.contains("spiritshot");
+	}
+
+	/**
+	 * ADR-0078 (owner quiz 17.12): the one rule - this recipe goes to a merchant: not of the bot's own goals ({@code wish}, the plan of the
+	 * other places and the stock come with {@link #demand} - the bot itself is in it); No grade gear always, a {@link RecipeFate#LOW} one when no
+	 * BUY lot of the Market wants it and no bot's craft goal needs it. Top, C and above, unknown - never; shots - only with the owner
+	 * ({@link #toMerchant(int, int, Set)}); a dear one (keep_items, AiBag.expensive) never.
+	 */
+	static boolean toMerchant(int itemId, Set<Integer> wish)
+	{
+		if (AiBag.expensive(itemId))
+		{
+			return false; // Core 03.12: the user marked it dear - the Market, the warehouse, never a merchant (nor in and out of the warehouse).
+		}
+		if (wish.contains(itemId))
+		{
+			return false;
+		}
+		final RecipeFate fate = recipeFate(itemId);
+		return (fate == RecipeFate.NONE_GEAR) || ((fate == RecipeFate.LOW) && !demand().contains(itemId));
+	}
+
+	/**
+	 * ADR-0078 (owner quiz 17.12: "the shot recipes stand on the Market first"): the rule above for this owner, and a {@link RecipeFate#SHOTS}
+	 * recipe too - after a public lot of its owner held it unsold a whole term ({@link #stood}, AiBazaar.sweep), when it is not dear, not of the
+	 * bot's own goals and nobody needs it ({@link #demand}). Without the owner a shot recipe never goes.
+	 */
+	static boolean toMerchant(int ownerId, int itemId, Set<Integer> wish)
+	{
+		if (toMerchant(itemId, wish))
+		{
+			return true;
+		}
+		return (recipeFate(itemId) == RecipeFate.SHOTS) && !AiBag.expensive(itemId) && !wish.contains(itemId) && stood.test(ownerId, itemId) && !demand().contains(itemId);
+	}
+
+	/** ADR-0078: what a craft goal needs - the goal's items (keep, missing), the stock of the next grade, the plan of the other places. */
+	static Set<Integer> needs(AiBrain.Wish wish)
+	{
+		final Set<Integer> out = new HashSet<>(wish.items());
+		out.addAll(wish.stock().keySet());
+		out.addAll(wish.plan().keySet());
+		return out;
+	}
+
+	/**
+	 * ADR-0078: the recipes somebody needs - a craft goal of a bot in the world (not of a lab, AiCraftLab.isLab) or a live BUY lot of the Market
+	 * (any owner but a lab bot, the asks of AiFarmAsk too). Counted again after {@value #SURPLUS_MS} ms, like the surplus; an immutable set swapped whole
+	 * (sortBag and the snapshot run on other threads too); the goals are read without a lock (AiGoals.getWish - ADR-0050).
+	 */
+	static Set<Integer> demand()
+	{
+		final long now = clock.getAsLong();
+		if ((now - _demandAt) > SURPLUS_MS)
+		{
+			_demand = demandOf(goals.get(), lots.get(), AiCraftLab::isLab, now); // Not of the labs' bots (the quest lab too - AiCraftLab.isLab).
+			_demandAt = now;
+		}
+		return _demand;
+	}
+
+	/** ADR-0078: the pure part of {@link #demand} - the recipes of the goals and of the live BUY lots, neither of a {@code lab} bot (by name). */
+	static Set<Integer> demandOf(Map<String, AiBrain.Wish> goals, Collection<AiBazaar.Lot> lots, Predicate<String> lab, long now)
+	{
+		final Set<Integer> out = new HashSet<>();
+		for (Map.Entry<String, AiBrain.Wish> e : goals.entrySet())
+		{
+			if (!lab.test(e.getKey()))
+			{
+				for (int id : needs(e.getValue()))
+				{
+					if (recipeFate(id) != null)
+					{
+						out.add(id);
+					}
+				}
+			}
+		}
+		for (AiBazaar.Lot l : lots)
+		{
+			if ((l.kind == AiBazaar.Kind.BUY) && (l.expires >= now) && !lab.test(l.owner))
+			{
+				out.addAll(lineItems(l));
+			}
+		}
+		return Set.copyOf(out);
+	}
+
+	/** ADR-0078: the spawned bots and their goals (a volatile read each). */
+	private static Map<String, AiBrain.Wish> liveGoals()
+	{
+		final Map<String, AiBrain.Wish> out = new HashMap<>();
+		for (AiBot b : AiBotManager.getInstance().getBots())
+		{
+			final AiBrain.Wish wish = (b.isSpawned() && (b.getPlayer() != null)) ? b.getGoals().getWish() : null;
+			if (wish != null)
+			{
+				out.put(b.getName(), wish);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * ADR-0078: the item is a recipe in a live SELL lot of its owner - it waits for its lot (the goods stay with the owner until a deal), not
+	 * for a merchant; after the lot the recipe goes by the rule.
+	 */
+	static boolean inOwnLot(int ownerId, int itemId)
+	{
+		if (recipeFate(itemId) == null)
+		{
+			return false;
+		}
+		final long now = clock.getAsLong();
+		for (AiBazaar.Lot l : lots.get())
+		{
+			if ((l.ownerId == ownerId) && (l.kind == AiBazaar.Kind.SELL) && (l.expires >= now) && lineItems(l).contains(itemId))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The item ids of a lot's lines (they change under AiBazaar's lock: read as an array - no ConcurrentModificationException here). */
+	private static Set<Integer> lineItems(AiBazaar.Lot l)
+	{
+		final Set<Integer> out = new HashSet<>();
+		for (AiBazaar.Line x : l.lines.toArray(new AiBazaar.Line[0]))
+		{
+			if (x != null)
+			{
+				out.add(x.itemId);
+			}
+		}
+		return out;
 	}
 
 	/** A bot that may leave its hunt to sell: in the world, hunting on its own, nothing else going on. */
