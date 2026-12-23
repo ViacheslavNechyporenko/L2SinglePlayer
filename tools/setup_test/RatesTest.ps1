@@ -9,6 +9,10 @@
 #  - setup\10_server_rules.ps1 (parsed): RatePartyXp / RatePartySp / PetXpRate '1' in $rates and the project's earlier 25 / 25 / 10 in
 #    $rulesWas, the rates loop passes -Was; the buffs list (the summoners' 4699 / 4700 / 4702 / 4703, the earlier list in $rulesWas);
 #    the profession prices half (and the earlier ones in $rulesWas).
+# ADR-0083 (owner quiz 19.12, "parity with experience"): Get-L2ParityRates stands in steps 10 and 16 - the two texts are equal, both run
+#    on numbers (25 -> drop 5 x 5, spoil 1 x 25; 10 -> 3.3333 x 3 and 1 x 10; a rate that is not whole; below 1; zero / not a number -
+#    nothing; chance x amount = the rate and a whole amount for the rates 1..100; ru-RU); step 10: the four keys of $rates are the parity
+#    with its RateXp, the earlier 3 / 2 / 3 / 2 in $rulesWas, the loop writes the parity of the server's RateXp; step 16: the question.
 # Every check also runs a spoiled copy (of the script or of its text) - it must be caught. Nothing depends on the line ends of the
 # checkout (texts are brought to CRLF). The steps are not started; the real server is not touched.
 # Exit code: 0 all checks passed, 1 a check failed.
@@ -155,7 +159,96 @@ function Test-RatesWas {
 }
 function Test-RatesLoop {
   param($stepText)
-  return ($stepText -match "foreach \(\`$k in \`$rates\.Keys\) \{\r\n\s+\`$ruleResult = Set-L2Rule 'game\\config\\Rates\.ini' \`$k \`$rates\[\`$k\] -Must -Was \`$rulesWas\[\`$k\]")
+  return (($stepText -match "foreach \(\`$k in \`$rates\.Keys\) \{\r\n\s+\`$ruleValue = \`$rates\[\`$k\]\r\n") -and ($stepText -match "\r\n\s+\`$ruleResult = Set-L2Rule 'game\\config\\Rates\.ini' \`$k \`$ruleValue -Must -Was \`$rulesWas\[\`$k\]"))
+}
+# ---------------------------------------------------------------- ADR-0083: the parity with experience
+$ParityKeys = @('DeathDropChanceMultiplier', 'DeathDropAmountMultiplier', 'SpoilDropChanceMultiplier', 'SpoilDropAmountMultiplier')
+# The four values of a parity table as "a / b / c / d"; 'null' - no table.
+function Join-Parity {
+  param($parityTable)
+  if ($null -eq $parityTable) { return 'null' }
+  return (@($ParityKeys | ForEach-Object { [string]$parityTable[$_] }) -join ' / ')
+}
+function Get-InvNumber { param($numberText) return [double]::Parse([string]$numberText, [Globalization.CultureInfo]::InvariantCulture) }
+# The cases: name -> a block that takes the function (a script block) and gives $true when it behaves.
+$ParityCases = [ordered]@{
+  'RateXp 25: drop 5 x 5, spoil 1 x 25' = { param($parityFn) (Join-Parity (& $parityFn '25')) -ceq '5 / 5 / 1 / 25' }
+  'RateXp 10: drop 3.3333 x 3, spoil 1 x 10' = { param($parityFn) (Join-Parity (& $parityFn '10')) -ceq '3.3333 / 3 / 1 / 10' }
+  'RateXp 1 (retail): 1 / 1 / 1 / 1' = { param($parityFn) (Join-Parity (& $parityFn '1')) -ceq '1 / 1 / 1 / 1' }
+  'RateXp 3: drop 1.5 x 2, spoil 1 x 3' = { param($parityFn) (Join-Parity (& $parityFn '3')) -ceq '1.5 / 2 / 1 / 3' }
+  'RateXp 100: drop 10 x 10, spoil 1 x 100' = { param($parityFn) (Join-Parity (& $parityFn '100')) -ceq '10 / 10 / 1 / 100' }
+  'RateXp 2.7 (not whole): drop 1.35 x 2, spoil 1.35 x 2 - the amounts are whole' = { param($parityFn) (Join-Parity (& $parityFn '2.7')) -ceq '1.35 / 2 / 1.35 / 2' }
+  'RateXp 0.5 (below 1): the amounts stay 1, the chances 0.5' = { param($parityFn) (Join-Parity (& $parityFn '0.5')) -ceq '0.5 / 1 / 0.5 / 1' }
+  'a comma = a point (10,0 as 10)' = { param($parityFn) (Join-Parity (& $parityFn ' 10,0 ')) -ceq '3.3333 / 3 / 1 / 10' }
+  'zero, a text, nothing, a negative: no parity ($null)' = { param($parityFn) ($null -eq (& $parityFn '0')) -and ($null -eq (& $parityFn 'abc')) -and ($null -eq (& $parityFn '')) -and ($null -eq (& $parityFn '-5')) }
+  'ru-RU: written with a point (3.3333, not 3,3333)' = { param($parityFn) Invoke-InRussian { ((Join-Parity (& $parityFn '10')) -ceq '3.3333 / 3 / 1 / 10') -and ((Join-Parity (& $parityFn '2,7')) -ceq '1.35 / 2 / 1.35 / 2') } }
+  'rates 1..100: chance x amount = the rate (to 0.001), whole amounts of 1 or more, the spoil chance 1' = {
+    param($parityFn)
+    $bad = 0
+    foreach ($wholeRate in 1..100) {
+      $got = & $parityFn ([string]$wholeRate)
+      if ($null -eq $got) { $bad++; continue }
+      $dropChance = Get-InvNumber $got['DeathDropChanceMultiplier']; $dropCount = Get-InvNumber $got['DeathDropAmountMultiplier']
+      $spoilCount = Get-InvNumber $got['SpoilDropAmountMultiplier']
+      if ([Math]::Abs($dropChance * $dropCount - $wholeRate) -gt 0.001) { $bad++ }
+      if (($dropCount -lt 1) -or ($dropCount -ne [Math]::Floor($dropCount))) { $bad++ }
+      if (($got['SpoilDropChanceMultiplier'] -cne '1') -or ($spoilCount -ne $wholeRate)) { $bad++ }
+    }
+    $bad -eq 0
+  }
+  'the four keys, in the order of Rates.ini' = { param($parityFn) (@((& $parityFn '25').Keys) -join ',') -ceq ($ParityKeys -join ',') }
+}
+# The names of the parity cases that fail for the function of $scriptFile (a throw counts as a failure).
+function Test-ParityCases {
+  param($scriptFile, [string[]]$only = @())
+  $wrong = @()
+  $parityBody = $null
+  try { $parityBody = Get-Body $scriptFile 'Get-L2ParityRates' } catch { return @($ParityCases.Keys) }
+  foreach ($caseName in @($ParityCases.Keys)) {
+    if ($only.Count -and ($only -notcontains $caseName)) { continue }
+    $ok = $false
+    try { $ok = [bool](& $ParityCases[$caseName] $parityBody) } catch { $ok = $false }
+    if (-not $ok) { $wrong += $caseName }
+  }
+  return $wrong
+}
+# A spoiled copy of $scriptFile: the names of the parity cases it fails; '(the spoil did not apply)' when $old is not in the text.
+function Test-ParitySpoiled {
+  param($scriptFile, $old, $new, [string[]]$only = @())
+  $spoiledText = Edit-Spoil (Read-Crlf $scriptFile) $old $new
+  if ($null -eq $spoiledText) { return '(the spoil did not apply)' }
+  $spoiledFile = Join-Path $Work ('spoiled_parity_' + [IO.Path]::GetFileName($scriptFile))
+  [IO.File]::WriteAllText($spoiledFile, $spoiledText, $Utf8Bom)
+  return @(Test-ParityCases $spoiledFile $only)
+}
+# The text of the function in a script, CRLF; '' - no function.
+function Get-ParityText {
+  param($scriptFile)
+  $fn = (Get-Tree $scriptFile).FindAll({ param($node) ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and ($node.Name -eq 'Get-L2ParityRates') }, $true) | Select-Object -First 1
+  if (-not $fn) { return '' }
+  return ($fn.Extent.Text -replace '\r?\n', "`r`n")
+}
+# Step 10: the four keys of $rates are the parity with the RateXp of the same table; the project's earlier 3 / 2 / 3 / 2 are in $rulesWas.
+function Test-ParityTable {
+  param($stepText)
+  $tree = Get-TextTree $stepText
+  if (-not $tree) { return $false }
+  $rates = Get-Table $tree 'rates'
+  $was = Get-WasTable $tree
+  $want = & (Get-Body $Step10 'Get-L2ParityRates') $rates['RateXp']
+  if ($null -eq $want) { return $false }
+  foreach ($parityKey in $ParityKeys) { if ($rates[$parityKey] -cne $want[$parityKey]) { return $false } }
+  return ((@($was['DeathDropChanceMultiplier']) -contains '3') -and (@($was['DeathDropAmountMultiplier']) -contains '2') -and (@($was['SpoilDropChanceMultiplier']) -contains '3') -and (@($was['SpoilDropAmountMultiplier']) -contains '2'))
+}
+# Step 10: the loop takes the parity of the server's own RateXp for the four keys and writes it to the server and to the lab backup.
+function Test-ParityLoop {
+  param($stepText)
+  return (($stepText -match "\`$expNow = Get-L2IniValue \(Read-L2Text \`$srvRates\)\.Text 'RateXp'") -and ($stepText -match "\`$parityFound = Get-L2ParityRates \`$expNow") -and ($stepText -match "if \(\`$parityNow\.Contains\(\`$k\)\) \{ \`$ruleValue = \`$parityNow\[\`$k\] \}") -and ($stepText -match "\`$labNew = Set-L2IniValue \`$labText \`$k \`$ruleValue"))
+}
+# Step 16: the question stands before the four keys, counts from the RateXp typed in this run and its answer skips their questions.
+function Test-ParityAsk {
+  param($stepText)
+  return (($stepText -match "if \(\(\`$g\.File -eq \`$Ini\) -and \(\`$key -eq 'DeathDropChanceMultiplier'\)\)") -and ($stepText -match "if \(\`$typed\.ContainsKey\('RateXp'\)\) \{ \`$expNow = \`$typed\['RateXp'\] \}") -and ($stepText -match "\`$parityOffer = Get-L2ParityRates \`$expNow") -and ($stepText -match "if \(\`$parityPicked\.ContainsKey\(\`$key\)\) \{"))
 }
 $SummonBuffs = @('4699,7200', '4700,7200', '4702,7200', '4703,7200')
 function Test-Durations {
@@ -241,6 +334,34 @@ try {
   Check '16: the total items RatePartyXp / RatePartySp / PetXpRate with their base keys RateXp / RateSp' (Test-TotalItems $text16)
   Check 'spoil caught (PetXpRate not a total item)' (Test-TextSpoil 'Test-TotalItems' $text16 "@('PetXpRate', " "@('PetXpRate2', ")
 
+  "== ADR-0083: the parity with experience (steps 10 and 16)"
+  $parity16 = Get-ParityText $Step16
+  $parity10 = Get-ParityText $Step10
+  Check 'Get-L2ParityRates stands in step 16 and in step 10, the two texts are equal' (($parity16 -ne '') -and ($parity16 -ceq $parity10))
+  foreach ($parityStep in @(@('16', $Step16), @('10', $Step10))) {
+    foreach ($caseName in @($ParityCases.Keys)) { Check "step $($parityStep[0]): $caseName" (@(Test-ParityCases $parityStep[1] @($caseName)).Count -eq 0) }
+  }
+  $paritySpoils = @(
+    @('RateXp 25: drop 5 x 5, spoil 1 x 25', 'the whole drop rate in the amount (no square root)', '[Math]::Sqrt($parityRate)', '$parityRate'),
+    @('RateXp 10: drop 3.3333 x 3, spoil 1 x 10', 'the spoil amount as the drop one', '[Math]::Floor($parityRate)', '$dropAmount'),
+    @('RateXp 2.7 (not whole): drop 1.35 x 2, spoil 1.35 x 2 - the amounts are whole', 'the spoil amount rounded up', '[Math]::Floor($parityRate)', '[Math]::Ceiling($parityRate)'),
+    @('RateXp 0.5 (below 1): the amounts stay 1, the chances 0.5', 'an amount of 0 below 1', '$spoilAmount = [Math]::Max(1, ', '$spoilAmount = [Math]::Max(0, '),
+    @('zero, a text, nothing, a negative: no parity ($null)', 'zero let through', 'if ($parityRate -le 0) { return $null }', 'if ($parityRate -lt 0) { return $null }'),
+    @('a comma = a point (10,0 as 10)', 'a comma not turned into a point', "`"`$expRateText`".Trim().Replace(',', '.')", "`"`$expRateText`".Trim().Replace(';', '.')"),
+    @('ru-RU: written with a point (3.3333, not 3,3333)', 'written in the culture of the PC', '$parityCulture = [Globalization.CultureInfo]::InvariantCulture', '$parityCulture = [Globalization.CultureInfo]::CurrentCulture'),
+    @('rates 1..100: chance x amount = the rate (to 0.001), whole amounts of 1 or more, the spoil chance 1', 'the drop chance is the rate itself', '[Math]::Round($parityRate / $dropAmount, 4,', '[Math]::Round($parityRate, 4,'),
+    @('the four keys, in the order of Rates.ini', 'a key under another name', "`$parityOut['SpoilDropAmountMultiplier'] =", "`$parityOut['SpoilAmountMultiplier'] =")
+  )
+  foreach ($parityStep in @(@('16', $Step16), @('10', $Step10))) {
+    foreach ($spoil in $paritySpoils) {
+      $outcome = Test-ParitySpoiled $parityStep[1] $spoil[2] $spoil[3] @($spoil[0])
+      Check "step $($parityStep[0]): spoil caught ($($spoil[1])) by: $($spoil[0])" (Test-Caught $outcome $spoil[0])
+    }
+  }
+  Check '16: the parity question before the four keys, from the RateXp typed in this run, its answer skips their questions' (Test-ParityAsk $text16)
+  Check 'spoil caught (the RateXp typed in this run not looked at)' (Test-TextSpoil 'Test-ParityAsk' $text16 "if (`$typed.ContainsKey('RateXp')) { `$expNow = `$typed['RateXp'] }" '')
+  Check 'spoil caught (the picked parity still asked key by key)' (Test-TextSpoil 'Test-ParityAsk' $text16 'if ($parityPicked.ContainsKey($key)) {' 'if ($false) {')
+
   "== step 10: the party / pet rates, the buffs, the profession prices"
   $text10 = Read-Crlf $Step10
   Check '10: parses without errors' ($null -ne (Get-TextTree $text10))
@@ -251,7 +372,13 @@ try {
   Check 'spoil caught (the earlier PetXpRate not 10)' (Test-TextSpoil 'Test-RatesWas' $text10 "`$rulesWas['PetXpRate'] = @('10')" "`$rulesWas['PetXpRate'] = @('1')")
   Check 'spoil caught (no earlier RatePartySp)' (Test-TextSpoil 'Test-RatesWas' $text10 "`$rulesWas['RatePartySp'] = @('25')" '')
   Check '10: the rates loop passes -Was $rulesWas[$k] to Set-L2Rule' (Test-RatesLoop $text10)
-  Check 'spoil caught (the rates loop without -Was)' (Test-TextSpoil 'Test-RatesLoop' $text10 '$rates[$k] -Must -Was $rulesWas[$k]' '$rates[$k] -Must')
+  Check 'spoil caught (the rates loop without -Was)' (Test-TextSpoil 'Test-RatesLoop' $text10 '$ruleValue -Must -Was $rulesWas[$k]' '$ruleValue -Must')
+  Check '10: $rates - the four drop / spoil keys are the parity with its RateXp, the earlier 3 / 2 / 3 / 2 in $rulesWas' (Test-ParityTable $text10)
+  Check 'spoil caught (the spoil chance x3 again)' (Test-TextSpoil 'Test-ParityTable' $text10 "'SpoilDropChanceMultiplier' = '1'" "'SpoilDropChanceMultiplier' = '3'")
+  Check 'spoil caught (no earlier DeathDropAmountMultiplier 2)' (Test-TextSpoil 'Test-ParityTable' $text10 "`$rulesWas['DeathDropAmountMultiplier'] = @('2')" '')
+  Check '10: the loop writes the parity of the server''s own RateXp (the server and the lab backup)' (Test-ParityLoop $text10)
+  Check 'spoil caught (the loop writes the table value, not the parity of the server)' (Test-TextSpoil 'Test-ParityLoop' $text10 '{ $ruleValue = $parityNow[$k] }' '{ $ruleValue = $rates[$k] }')
+  Check 'spoil caught (the lab backup gets the table value)' (Test-TextSpoil 'Test-ParityLoop' $text10 '$labNew = Set-L2IniValue $labText $k $ruleValue' '$labNew = Set-L2IniValue $labText $k $rates[$k]')
   Check '10: SkillDurationList - 129 buffs with 4699 / 4700 / 4702 / 4703 x 7200, the earlier 125 in $rulesWas, -Show 129' (Test-Durations $text10)
   Check 'spoil caught (4703 missing)' (Test-TextSpoil 'Test-Durations' $text10 ';4703,7200' '')
   Check 'spoil caught (-Show still 125)' (Test-TextSpoil 'Test-Durations' $text10 "-Show '129 buffs" "-Show '125 buffs")

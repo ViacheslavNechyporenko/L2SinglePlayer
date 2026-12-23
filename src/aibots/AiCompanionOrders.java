@@ -284,6 +284,10 @@ final class AiCompanionOrders
 	static boolean heard(AiBot bot, Player me, Player speaker, String text)
 	{
 		final String owner = speaker.getName();
+		if (AiCompanionFit.heard(bot, me, speaker, text))
+		{
+			return true; // ADR-0090: «стань Spellsinger», «будь хилом», «сама выбери класс» - by code, no model.
+		}
 		final boolean right = AiCompanion.powersFor(bot, owner, text);
 		final boolean obeys = AiCompanion.obeys(bot, owner);
 		final String foe = obeys ? attackTarget(text, bot.getName()) : null;
@@ -356,7 +360,7 @@ final class AiCompanionOrders
 		{
 			if (say != null)
 			{
-				AiSocial.whisper(me, owner, AiCompanionState.capital(say));
+				AiSocial.whisper(me, owner, spoken(bot, say));
 			}
 		});
 	}
@@ -442,5 +446,49 @@ final class AiCompanionOrders
 		{
 			AiSocial.whisper(speaker, sender, line);
 		}
+	}
+
+	/**
+	 * What keeps the bot from the service now, in its own words, or {@code null}: the same flags the neighbours check before taking a bot
+	 * (AiFestival, AiFeud: Olympiad, event, duel, private store, siege duty, raid, festival, Seven Signs dungeon).
+	 */
+	static String busyWhy(AiBot bot, Player me)
+	{
+		if (me.isInOlympiadMode())
+		{
+			return AiCompanionWords.BUSY_OLYMPIAD;
+		}
+		if (me.isOnEvent() || me.isRegisteredOnEvent())
+		{
+			return AiCompanionWords.BUSY_EVENT;
+		}
+		if (me.isInDuel())
+		{
+			return AiCompanionWords.BUSY_DUEL;
+		}
+		if (me.isInStoreMode())
+		{
+			return AiCompanionWords.BUSY_STORE;
+		}
+		if (AiSiege.busy(bot))
+		{
+			return AiCompanionWords.BUSY_SIEGE;
+		}
+		if (AiRaid.busy(bot))
+		{
+			return AiCompanionWords.BUSY_RAID;
+		}
+		if (AiFestival.busy(bot))
+		{
+			return AiCompanionWords.BUSY_FESTIVAL;
+		}
+		return AiSignsDungeon.busy(bot) ? AiCompanionWords.BUSY_DUNGEON : null;
+	}
+
+	/** ADR-0096: the outcome of a power done without the model, for the chat: a wonder he sees himself is not reported by Claude, she just says something. */
+	static String spoken(AiBot bot, String say)
+	{
+		final String ack = AiCompanion.gifted(bot) && !AiHands.bad(say) && !say.contains("?") ? AiTemper.claudeAck(java.util.concurrent.ThreadLocalRandom.current().nextInt()) : "";
+		return ack.isEmpty() ? AiCompanionState.capital(say) : ack;
 	}
 }

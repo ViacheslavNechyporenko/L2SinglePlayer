@@ -450,6 +450,10 @@ final class AiMove
 			}
 			return Result.BLOCKED;
 		}
+		if (AiClosedPlace.leaveFor(_bot, player, x, y, z, why))
+		{
+			return Result.MOVING; // ADR-0091: no walk leads out of a Seven Signs dungeon - the bot leaves it first, the caller plans again from town.
+		}
 		if (!_hasGoal || (Math.hypot(x - _gx, y - _gy) > SAME_GOAL))
 		{
 			_npc = npc;

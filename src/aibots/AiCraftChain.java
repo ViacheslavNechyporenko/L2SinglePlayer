@@ -541,7 +541,8 @@ final class AiCraftChain
 	/**
 	 * Where a bot of this level gets the item now, in words for the log, or {@code null} (no source yet): a merchant / the GM shop, a resource
 	 * quest of its level, a zone of its level where it drops or is spoiled, another bot's surplus. Core 06.12c: no "Resource Crafter" - an
-	 * intermediate is judged by its leaves ({@link #expand}).
+	 * intermediate is judged by its leaves ({@link #expand}). ADR-0101 (owner quiz 23.12: "no source" of the crystals C while the Luxury Shop
+	 * sells them): the same sellers as {@link #leafPrice} - while the GM shop is closed, the Luxury Shop's counter with a price ("luxury").
 	 */
 	static String source(int itemId, int level)
 	{
@@ -550,6 +551,10 @@ final class AiCraftChain
 		if (!sellers.isEmpty())
 		{
 			return sellers.contains(AiGmShop.NPC_ID) ? "GM shop" : "shop";
+		}
+		if ((sup != null) && !AiGmShop.open() && (AiTraders.counterPrice(itemId) > 0))
+		{
+			return "luxury"; // ADR-0101: the leaf leafPrice prices at the Luxury Shop (AiTrip CRAFT_BUY buys it there - AiShotKit.counterSells).
 		}
 		for (AiData.CraftQuest q : AiData.getCraftQuests())
 		{

@@ -5,6 +5,9 @@
  * the reference price x 1.5 x sqrt(the adena rate), up to three significant figures; the owner switches every good on / off, sets a price
  * of his own (not below the reference one), adds and removes goods on the settings page (AiConsole, tab "Traders"). The ready shots are
  * not among the defaults (only the craft from crystals and ore); the owner may add any good himself.
+ * ADR-0101 (owner quiz 23.12: "the gemstones D - S, on"): the gemstones D - S are defaults too. A default the file has never been offered is
+ * added once at load (on, auto price) - the file keeps the defaults already offered ({@code "offered"}), so a good the owner removed does not
+ * come back; the format stays 1 (a build of another format sells nothing).
  * One price for the bots and the live player; one way to buy for both - buy(...) over AiSocial.buyFromNpc. The bots' "counter"
  * (counterNpc / counterPrice): the GM shop while it is open, the Luxury Shop while it is closed.
  * Logic (CLAUDE.md 2.3): no Mobius core call - the core types Player / WorldObject are only handed on to AiSocial. Public: the datapack
@@ -34,7 +37,8 @@ import org.l2jmobius.gameserver.entity.actor.Player;
  * is (one warning). No file - made with the defaults; a broken file or another format - nothing is sold, one warning, the file is not
  * written over until the owner saves from the page (the broken text is kept beside it once, {@code traders.json.broken}). Written only by
  * the write methods under one lock (a temporary file, then a replace); the readers (the bots, the script) take a volatile immutable
- * snapshot.
+ * snapshot. ADR-0101: {@code "offered": [728, ...]} - the default ids the file has been offered once (missing - the first
+ * {@value #LEGACY_DEFAULTS}); any other key of the top object is kept as read.
  */
 public final class AiTraders
 {
@@ -53,7 +57,10 @@ public final class AiTraders
 	private static final int WRITE_TRIES = 5;
 	private static final long WRITE_RETRY_MS = 50;
 	private static final int ADENA = 57;
-	/** The default goods (ids and names from kb\items.json): Mana Potion, Greater CP Potion, Crystal D, C, B, A, S. */
+	/**
+	 * The default goods (ids and names from kb\items.json): Mana Potion, Greater CP Potion, Crystal D, C, B, A, S; ADR-0101 - Gemstone D, C,
+	 * B, A, S.
+	 */
 	static final int[] DEFAULT_IDS =
 	{
 		728,
@@ -62,8 +69,15 @@ public final class AiTraders
 		1459,
 		1460,
 		1461,
-		1462
+		1462,
+		2130,
+		2131,
+		2132,
+		2133,
+		2134
 	};
+	/** ADR-0101: the defaults before the gemstones (the first ones of {@link #DEFAULT_IDS}) - offered to a file that has no {@code "offered"}. */
+	static final int LEGACY_DEFAULTS = 7;
 	static final String[] DEFAULT_NAMES =
 	{
 		"Mana Potion",
@@ -72,16 +86,26 @@ public final class AiTraders
 		"Crystal: C-Grade",
 		"Crystal: B-Grade",
 		"Crystal: A-Grade",
-		"Crystal: S Grade"
+		"Crystal: S Grade",
+		"Gemstone D",
+		"Gemstone C",
+		"Gemstone B",
+		"Gemstone A",
+		"Gemstone S"
 	};
+	/** The keys of the file this code reads and writes itself; any other key of the top object is kept as it was read (ADR-0101). */
+	private static final List<String> OWN_KEYS = List.of("format", "comment", "offered", "traders");
 
 	/** One good of the Luxury Shop: {@code price} {@code null} - the auto price; a price below 1 or below the reference one is not sold. */
 	record Good(int id, String name, boolean on, Integer price)
 	{
 	}
 
-	/** The snapshot: the goods of NPC {@value #LUXURY_NPC}, the records of other NPCs as read, the reason nothing is sold ({@code null} - none). */
-	record State(List<Good> goods, List<Object> others, String error)
+	/**
+	 * The snapshot: the goods of NPC {@value #LUXURY_NPC}, the records of other NPCs as read, the reason nothing is sold ({@code null} - none);
+	 * ADR-0101: the defaults already offered to the file (ids) and the other keys of its top object as read (kept on a write).
+	 */
+	record State(List<Good> goods, List<Object> others, String error, List<Integer> offered, Map<String, Object> extra)
 	{
 	}
 
@@ -91,7 +115,7 @@ public final class AiTraders
 	}
 
 	private static final Object WRITE = new Object();
-	private static volatile State _state = new State(List.of(), List.of(), "traders.json not loaded yet");
+	private static volatile State _state = new State(List.of(), List.of(), "traders.json not loaded yet", allDefaults(), Map.of());
 	/** The adena rate of the server (Rates.ini DropAmountMultiplierByItemId for 57; given by AiBotManager). */
 	private static volatile double _adenaRate = 1;
 
@@ -118,7 +142,7 @@ public final class AiTraders
 				{
 					goods.add(new Good(DEFAULT_IDS[i], DEFAULT_NAMES[i], true, null));
 				}
-				final State made = new State(List.copyOf(goods), List.of(), null);
+				final State made = new State(List.copyOf(goods), List.of(), null, allDefaults(), Map.of());
 				final String failed = write(made);
 				_state = made;
 				LOGGER.info("AiTraders: " + FILE + (failed == null ? " made with the defaults (" + goods.size() + " goods, auto prices)." : " not written (" + failed + ") - the defaults in memory."));
@@ -131,6 +155,16 @@ public final class AiTraders
 			}
 			else
 			{
+				final State read = _state;
+				final State full = withDefaults(read);
+				if (full != read)
+				{
+					final String failed = write(full);
+					_state = full;
+					final List<Integer> added = new ArrayList<>(full.offered());
+					added.removeAll(read.offered());
+					LOGGER.info("AiTraders: " + FILE + " - the new default good(s) " + added + " offered once (on, auto price)" + (failed == null ? "." : ", in memory only (" + failed + ")."));
+				}
 				LOGGER.info("AiTraders: " + _state.goods().size() + " good(s) of the Luxury Shop, adena rate x" + _adenaRate + ", the GM shop " + (AiGmShop.open() ? "open - the Luxury Shop sells none of them now." : "closed - the Luxury Shop sells them."));
 			}
 		}
@@ -146,12 +180,12 @@ public final class AiTraders
 		}
 		catch (Exception e)
 		{
-			return new State(List.of(), List.of(), FILE + " is not readable JSON (" + e.getMessage() + ") - the Luxury Shop sells nothing until it is saved from the settings page.");
+			return new State(List.of(), List.of(), FILE + " is not readable JSON (" + e.getMessage() + ") - the Luxury Shop sells nothing until it is saved from the settings page.", allDefaults(), Map.of());
 		}
 		final Object format = AiData.get(root, "format");
 		if (!(format instanceof Double d) || (d.doubleValue() != FORMAT))
 		{
-			return new State(List.of(), List.of(), FILE + " has format " + format + ", this build reads only " + FORMAT + " - the Luxury Shop sells nothing until it is saved from the settings page.");
+			return new State(List.of(), List.of(), FILE + " has format " + format + ", this build reads only " + FORMAT + " - the Luxury Shop sells nothing until it is saved from the settings page.", allDefaults(), Map.of());
 		}
 		final List<Good> goods = new ArrayList<>();
 		final List<Object> others = new ArrayList<>();
@@ -186,7 +220,78 @@ public final class AiTraders
 				}
 			}
 		}
-		return new State(List.copyOf(goods), List.copyOf(others), null);
+		final Map<String, Object> extra = new LinkedHashMap<>();
+		if (root instanceof Map<?, ?> map)
+		{
+			for (Map.Entry<?, ?> e : map.entrySet())
+			{
+				if (!OWN_KEYS.contains(String.valueOf(e.getKey())))
+				{
+					extra.put(String.valueOf(e.getKey()), e.getValue());
+				}
+			}
+		}
+		return new State(List.copyOf(goods), List.copyOf(others), null, offeredOf(AiData.get(root, "offered")), java.util.Collections.unmodifiableMap(extra));
+	}
+
+	/**
+	 * ADR-0101: the defaults the file has been offered - its list {@code "offered"} (the numbers of it); a file without that list (written
+	 * before the gemstones) has been offered the first {@value #LEGACY_DEFAULTS} defaults.
+	 */
+	static List<Integer> offeredOf(Object offered)
+	{
+		final List<Integer> out = new ArrayList<>();
+		if (!(offered instanceof List<?> list))
+		{
+			for (int i = 0; i < LEGACY_DEFAULTS; i++)
+			{
+				out.add(DEFAULT_IDS[i]);
+			}
+			return List.copyOf(out);
+		}
+		for (Object o : list)
+		{
+			if ((o instanceof Double d) && (d == Math.rint(d)) && !out.contains(d.intValue()))
+			{
+				out.add(d.intValue());
+			}
+		}
+		return List.copyOf(out);
+	}
+
+	/** @return every default id - offered all at once (a new file, a list the owner saved over a broken file) */
+	static List<Integer> allDefaults()
+	{
+		final List<Integer> out = new ArrayList<>();
+		for (int id : DEFAULT_IDS)
+		{
+			out.add(id);
+		}
+		return List.copyOf(out);
+	}
+
+	/**
+	 * ADR-0101: the state with every default it has never been offered - added at the end of the list (on, auto price) unless it is listed
+	 * already, and marked offered; a default once offered is never added again (the owner may have removed it). The same state when nothing
+	 * is new.
+	 */
+	static State withDefaults(State s)
+	{
+		final List<Good> goods = new ArrayList<>(s.goods());
+		final List<Integer> offered = new ArrayList<>(s.offered());
+		for (int i = 0; i < DEFAULT_IDS.length; i++)
+		{
+			if (offered.contains(DEFAULT_IDS[i]))
+			{
+				continue;
+			}
+			offered.add(DEFAULT_IDS[i]);
+			if (find(goods, DEFAULT_IDS[i]) == null)
+			{
+				goods.add(new Good(DEFAULT_IDS[i], DEFAULT_NAMES[i], true, null));
+			}
+		}
+		return offered.size() == s.offered().size() ? s : new State(List.copyOf(goods), s.others(), s.error(), List.copyOf(offered), s.extra());
 	}
 
 	/** One good of the file, or {@code null} without a numeric id. A price that is not a whole number of adena is kept as 0 (not sold). */
@@ -550,7 +655,7 @@ public final class AiTraders
 	private static String commit(List<Good> goods)
 	{
 		final State current = _state;
-		final State next = new State(List.copyOf(goods), current.others(), null);
+		final State next = new State(List.copyOf(goods), current.others(), null, current.offered(), current.extra()); // A broken file: all defaults count as offered (allDefaults in read).
 		if ((current.error() != null) && Files.exists(FILE))
 		{
 			try
@@ -620,7 +725,17 @@ public final class AiTraders
 	{
 		final StringBuilder sb = new StringBuilder();
 		sb.append("{\"format\": ").append(FORMAT).append(",\r\n");
-		sb.append(" \"comment\": \"Goods of the Giran Luxury Shop (NPC ").append(LUXURY_NPC).append("), sold only while the GM shop is closed (life.ini GmShop = false). on - sold; price - adena a piece of your own (1 or more, not below the reference price); no price - auto: the reference price x 1.5 x sqrt(the adena rate). Written by the settings page; after a hand edit - //aibot reload.\",\r\n");
+		sb.append(" \"comment\": \"Goods of the Giran Luxury Shop (NPC ").append(LUXURY_NPC).append("), sold only while the GM shop is closed (life.ini GmShop = false). on - sold; price - adena a piece of your own (1 or more, not below the reference price); no price - auto: the reference price x 1.5 x sqrt(the adena rate). offered - the default goods this file has been offered once (a default not listed there is added at the next load; to stop selling one, remove it from goods, not from offered). Written by the settings page; after a hand edit - //aibot reload.\",\r\n");
+		sb.append(" \"offered\": [");
+		for (int i = 0; i < s.offered().size(); i++)
+		{
+			sb.append(i == 0 ? "" : ", ").append(s.offered().get(i));
+		}
+		sb.append("],\r\n");
+		for (Map.Entry<String, Object> e : s.extra().entrySet())
+		{
+			sb.append(' ').append(quote(e.getKey())).append(": ").append(AiLlm.toJsonText(e.getValue())).append(",\r\n");
+		}
 		sb.append(" \"traders\": [{\"npc\": ").append(LUXURY_NPC).append(", \"goods\": [");
 		for (int i = 0; i < s.goods().size(); i++)
 		{

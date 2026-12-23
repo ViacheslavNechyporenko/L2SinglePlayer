@@ -42,7 +42,7 @@ public class PowersTest
 		}
 	}
 
-	static final String[] EXPECTED = {"create", "adena", "level", "exp", "sp", "class", "sex", "karma", "noble", "hero", "heal", "res", "buff", "teleport", "summon", "unsummon", "remove", "kill", "killnear", "announce", "screen", "sky", "earthquake", "event_start", "event_stop", "recruit", "dismiss", "order", "say_as", "gm"};
+	static final String[] EXPECTED = {"create", "adena", "level", "exp", "sp", "class", "sex", "karma", "noble", "hero", "heal", "res", "buff", "teleport", "summon", "unsummon", "remove", "kill", "killnear", "announce", "screen", "sky", "earthquake", "event_start", "event_stop", "signs", "recruit", "dismiss", "order", "say_as", "gm"};
 
 	public static void main(String[] args)
 	{

@@ -2,6 +2,7 @@ package org.l2jmobius.gameserver.aibots;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,7 +27,7 @@ import java.util.logging.Logger;
  * <li>every change: read, change and write under one lock; the write goes to a temp file and is moved over the old one.</li>
  * </ul>
  * Besides the file - the register of the orders a power relayed (memory only, ADR-0038: moved here from the facade by the size limit) and
- * two pure helpers of the service (the gear question due, the capital letter; the same reason).
+ * a pure helper of the service (the capital letter; the same reason).
  * Logic only: JDK and {@link AiData} (the JSON reader). Only {@link AiCompanion} and {@link AiCompanionService} use this class.
  */
 final class AiCompanionState
@@ -35,6 +36,9 @@ final class AiCompanionState
 
 	static final int FORMAT = 2;
 	static final String FILE_NAME = "companion.json";
+	/** Tries of the move of the written file over the old one, and the pause between two, ms (the file held by another process for a moment). */
+	private static final int MOVE_TRIES = 5;
+	private static final long MOVE_PAUSE_MS = 60;
 	/** The folder of the state file; a harness points it to a temp folder (then {@link #forgetLoaded()}). */
 	static volatile Path dir = Path.of("data", "aibots");
 
@@ -303,18 +307,50 @@ final class AiCompanionState
 			}
 			_v1 = false;
 			Files.writeString(tmp, toJson(data), StandardCharsets.UTF_8);
-			try
-			{
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-			}
-			catch (AtomicMoveNotSupportedException e)
-			{
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-			}
+			replace(tmp, file);
 		}
 		catch (IOException e)
 		{
 			LOGGER.warning("AiCompanion: cannot write " + file + " (" + e + ") - the change lives in memory");
+		}
+	}
+
+	/**
+	 * The new file over the old one, with a few tries (ADR-0089): on Windows a file written a moment ago may be held by another process
+	 * (an antivirus scan) - the move fails with "access denied" then, and the record of a wipe would be lost at the next restart.
+	 */
+	private static void replace(Path tmp, Path file) throws IOException
+	{
+		for (int tries = 1;; tries++)
+		{
+			try
+			{
+				try
+				{
+					Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				}
+				catch (AtomicMoveNotSupportedException e)
+				{
+					Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+				}
+				return;
+			}
+			catch (AccessDeniedException e)
+			{
+				if (tries >= MOVE_TRIES)
+				{
+					throw e;
+				}
+				try
+				{
+					Thread.sleep(MOVE_PAUSE_MS);
+				}
+				catch (InterruptedException stop)
+				{
+					Thread.currentThread().interrupt();
+					throw e;
+				}
+			}
 		}
 	}
 
@@ -386,7 +422,10 @@ final class AiCompanionState
 		}
 	}
 
-	/** Released: {@value AiCompanion#NAME} keeps her record (free, no owner), the record of an ordinary bot is deleted. */
+	/**
+	 * Released: the record of an ordinary bot is deleted; {@value AiCompanion#NAME} keeps hers - no owner, waiting on the square of Giran
+	 * again (ADR-0089, owner quiz 20.12: between two services she stands there, she does not live as an ordinary bot).
+	 */
 	static void release(String name)
 	{
 		synchronized (LOCK)
@@ -398,7 +437,7 @@ final class AiCompanionState
 			}
 			if (AiCompanion.is(name))
 			{
-				change(name, e -> new Entry(e.name(), false, "", e.waiting(), e.waitX(), e.waitY(), e.waitZ(), 0));
+				change(name, e -> claudeDefault());
 				return;
 			}
 			if (entry(name) != null)
@@ -408,6 +447,23 @@ final class AiCompanionState
 		}
 	}
 
+	/** ADR-0089: {@value AiCompanion#NAME} of an older file lived free (not serving) - parked on the square. @return {@code true} = changed */
+	static boolean park()
+	{
+		synchronized (LOCK)
+		{
+			final Entry e = entry(AiCompanion.NAME);
+			return (e != null) && !e.serving() && (change(AiCompanion.NAME, old -> claudeDefault()) != null);
+		}
+	}
+
+	/** ADR-0089, the wipe: every bot is gone - only the record of {@value AiCompanion#NAME} stays, as at the first start (the cloud flag is kept). */
+	static void wiped()
+	{
+		update(d -> new Data(d.cloud(), List.of(stamped(claudeDefault()))));
+	}
+
+	/** The harness only (the old flag of the files before 21.12, read by AiCompanion.cloudBefore). */
 	static void setCloud(boolean on)
 	{
 		update(d -> new Data(on, d.companions()));
@@ -458,12 +514,6 @@ final class AiCompanionState
 	}
 
 	// ---------------------------------------------------------------- pure helpers of the service (ADR-0038: moved here by the size limit)
-
-	/** The gear question is due: she lags, the owner is close, no fight, not asked for {@value AiCompanion#GEAR_ASK_EVERY_MS} ms. */
-	static boolean gearAskDue(long now, long lastAsk, int gearLag, boolean ownerNear, boolean fighting)
-	{
-		return (gearLag > 0) && ownerNear && !fighting && ((lastAsk <= 0) || ((now - lastAsk) >= AiCompanion.GEAR_ASK_EVERY_MS));
-	}
 
 	/** The first letter in upper case (a phrase of the code said as a line). */
 	static String capital(String s)

@@ -323,7 +323,9 @@ public class WalkTest
 		final String pick = body(huntSrc, "static Creature assistPick(Player me, Creature core)");
 		check(pick != null, "AiHunt.assistPick exists");
 		check(has(pick, "assistRange()") && !has(pick, "3000"), "AiHunt.assistPick: the range from assistRange(), no bare 3000");
-		check(has(pick, "target.isAttackable() || (target.isPlayable() && !party.containsPlayer(target.asPlayer()))"), "AiHunt.assistPick: the leader's target as the core takes it (attackable, or a playable not of the party)");
+		// ADR-0089 (owner report and quiz 20.12: a bot struck whoever the live leader merely selected): the core's own rule below is no
+		// longer repeated - a monster of a live leader only with the assist mode on, a player never by the autoplay (AiAssist.strike decides).
+		check(has(pick, "return AiAssist.monster(me, leader);") && !has(pick, "isPlayable()"), "AiHunt.assistPick: the leader's target only through AiAssist.monster (no playable handed to the autoplay)");
 		check(has(pick, "(leader == null) || (leader == me) || leader.isDead()"), "AiHunt.assistPick: no leader / itself / a dead leader - the core's choice");
 		final String follow = body(huntSrc, "boolean followLeader(Player me, Player leader)");
 		check(has(follow, "> AiGroup.NEAR_LEADER") && has(follow, "return catchUp(leader);"), "AiHunt.followLeader: farther than NEAR_LEADER - catches up (no dead zone up to the assist range)");

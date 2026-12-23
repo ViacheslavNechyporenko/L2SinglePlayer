@@ -8,19 +8,20 @@ import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.item.instance.Item;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 
 /**
  * Companions (09.12, owner quiz; ADR-0036, ADR-0037): the facade - who serves whom, the code phrases (service and modes), the hooks the
- * other files of the module call. The bot {@value #NAME} serves one live player (the owner) or lives as any other bot; besides her up to
- * {@value #MAX_OTHERS} ordinary bots may serve ("&lt;nick&gt;, Valar Morghulis"), with their own level.
+ * other files of the module call. The bot {@value #NAME} serves one live player (the owner) or waits on the square of Giran for a call
+ * (ADR-0089: no life of an ordinary bot); besides her up to {@value #MAX_OTHERS} ordinary bots may serve ("&lt;nick&gt;, Valar Morghulis").
  * <ul>
  * <li><b>serving</b>: comes when called ({@link AiCompanionCall}), follows / assists the owner, "wait" = stands until a new order; the
  * business of the other bots does not take a companion away;</li>
  * <li><b>free</b>: an ordinary bot - every hook here answers "neutral" and does nothing.</li>
  * </ul>
- * Only {@value #NAME} gets the free level and professions ({@link #gifted}), has a home in Giran, waits there for an absent owner and
- * outlives a wipe; an ordinary companion is released when its owner leaves the game. The state file - {@link AiCompanionState}, the run
+ * Only {@value #NAME} gets the free level, professions and kit ({@link #gifted}, {@link AiCompanionKit}) and has a home in Giran; a wipe
+ * takes her too - born again at level 1, her memory stays. An ordinary companion is released when its owner leaves the game. The state file - {@link AiCompanionState}, the run
  * and the tick - {@link AiCompanionService}, the code phrases and lines - {@link AiCompanionWords}; the other files of the module name
  * only this class. Logic only: getters of Player / Party, the module methods.
  */
@@ -57,8 +58,6 @@ public final class AiCompanion
 	static final long BUFF_EVERY_MS = 55 * 60_000L;
 	static final long ROUND_MS = 10_000L;
 	static final long GREET_AFTER_MS = 10_000L;
-	static final long GEAR_ASK_EVERY_MS = 30 * 60_000L;
-	static final int GEAR_OWNER_NEAR = 1500;
 
 	// ---------------------------------------------------------------- the code phrases (normalized: lower case, no signs, no name)
 
@@ -176,35 +175,36 @@ public final class AiCompanion
 		return AiCompanionService.powers();
 	}
 
-	/** The mode of powers on / off; off - every {@link #onPowersOff} listener is called. */
 	static void setPowers(boolean on, String by)
 	{
 		AiCompanionService.setPowers(on, by);
 	}
 
-	/** A listener called at every {@code setPowers(false, ...)} (the animated NPCs go back, ...). */
+	/** A listener called at every {@code setPowers(false, ...)}. */
 	static void onPowersOff(Runnable listener)
 	{
 		AiCompanionService.onPowersOff(listener);
 	}
 
-	/** The talk of the companions with their owners goes to the cloud model (the flag of the state file, it outlives a restart). */
-	static boolean cloud()
+	/** Whom the companions' own flag (state file, before 21.12) gave the cloud: read once, while AiModels - the only switch now - has no list. */
+	static List<String> cloudBefore()
 	{
-		return AiCompanionState.cloud();
+		return AiCompanionState.cloud() ? AiCompanionState.entries().stream().filter(AiCompanionState.Entry::serving).map(AiCompanionState.Entry::name).toList() : List.of();
 	}
 
+	/** The phrases of the cloud: every companion of this player ({@value #NAME}, when he has none) gets the cloud model or the local one. */
 	static void setCloud(boolean on, String by)
 	{
-		AiCompanionState.setCloud(on);
-		LOGGER.info("AiCompanion: the cloud " + (on ? "ON" : "OFF") + " (" + by + ")");
+		final List<String> his = companionsOf(by).isEmpty() ? List.of(NAME) : companionsOf(by);
+		his.forEach(name -> AiModels.set(name, on));
+		LOGGER.info("AiCompanion: the cloud " + (on ? "ON" : "OFF") + " (" + by + "): " + String.join(", ", his));
 	}
 
-	/** The cloud for this line: the flag on, the bot serves (its record) and {@code speaker} is its owner (any case). */
+	/** The cloud for this line: the bot has the cloud model, it serves (its record) and {@code speaker} is its owner (any case). */
 	static boolean cloudFor(String botName, String speaker)
 	{
 		final AiCompanionState.Entry e = AiCompanionState.entry(botName);
-		return cloud() && (e != null) && e.serving() && (speaker != null) && speaker.equalsIgnoreCase(e.owner());
+		return (e != null) && AiModels.cloud(botName) && e.serving() && (speaker != null) && speaker.equalsIgnoreCase(e.owner());
 	}
 
 	/** The cloud's answer for a talk of {@code botName} came ({@code true}) or not. @return the misses in a row (twice - the strong model is offered) */
@@ -283,10 +283,10 @@ public final class AiCompanion
 
 	// ---------------------------------------------------------------- the temper of a serving bot (ADR-0038: memory only, not Claude)
 
-	/** AiLlm.persona: the temper block of a serving bot other than {@value #NAME} (chosen on the first call), else "". */
+	/** AiLlm.persona: the temper block of a serving bot (chosen on the first call; {@value #NAME} - her own, ADR-0096), else "". */
 	static String temper(AiBot bot)
 	{
-		return (bot == null) || is(bot.getName()) || !serving(bot) ? "" : AiTemper.block(AiTemper.pick(bot.getName(), owner(bot), "bot"));
+		return (bot == null) || !serving(bot) ? "" : is(bot.getName()) ? AiTemper.claudeBlock() : AiTemper.block(AiTemper.pick(bot.getName(), owner(bot), "bot"));
 	}
 
 	/** The world facts of a power for the check of the plan (the owner = {@code speaker} in the game, or none). */
@@ -315,8 +315,45 @@ public final class AiCompanion
 		}
 		AiCompanionService.free(bot);
 		LOGGER.info("AiCompanion: " + bot.getName() + " released by " + by);
-		dbg(bot, "RELEASED by " + by + " - an ordinary bot now");
+		dbg(bot, "RELEASED by " + by);
 		return true;
+	}
+
+	// ---------------------------------------------------------------- ADR-0089: the kit of the service, the square between two services, the wipe
+
+	/** The guard of every path that sells, trades, stores or drops a bot's item: a piece or a supply of her kit ({@link AiCompanionKit}) stays hers. */
+	static boolean keeps(Player p, Item item)
+	{
+		return (item != null) && AiCompanionKit.keeps(p, item.getId(), item.getObjectId());
+	}
+
+	/** As {@link #keeps(Player, Item)}, asked by the item id alone (a trade names the item, not the object). */
+	static boolean keeps(Player p, int itemId)
+	{
+		return AiCompanionKit.keeps(p, itemId, 0);
+	}
+
+	/** AiSocial.sortBag: the objects of her kit (they stay in the bag); empty for anybody else. */
+	static java.util.Set<Integer> kitObjects(Player p)
+	{
+		return AiCompanionKit.objects(p);
+	}
+
+	/** AiCompanionBody.ensure: {@value #NAME} of a world before lived free as an ordinary bot - from now on she waits on the square. */
+	static void park()
+	{
+		if (AiCompanionState.park())
+		{
+			LOGGER.info("AiCompanion: " + NAME + " lived free - from now on she waits on the square of Giran for a call (ADR-0089).");
+		}
+	}
+
+	/** AiBotManager.wipe, before her character goes: the kit, the runs and the records forgotten - she waits on the square again. */
+	static void onWipe()
+	{
+		AiCompanionKit.forget(bot());
+		AiCompanionService.wiped();
+		AiCompanionState.wiped();
 	}
 
 	// ---------------------------------------------------------------- the code phrases (AiCompanionWords: the roots and the match)
@@ -425,7 +462,7 @@ public final class AiCompanion
 			AiSocial.whisper(me, sender, String.format(SAY_SERVING_OTHER, owner));
 			return true;
 		}
-		final String busy = serving(bot) && sender.getName().equalsIgnoreCase(owner) ? null : busyWhy(bot, me);
+		final String busy = serving(bot) && sender.getName().equalsIgnoreCase(owner) ? null : AiCompanionOrders.busyWhy(bot, me);
 		if (busy != null)
 		{
 			reply(me, sender, type, String.format(AiCompanionWords.SAY_BUSY, busy)); // ADR-0037: a bot busy with its own business is not taken.
@@ -454,43 +491,6 @@ public final class AiCompanion
 		}
 		dbg(bot, "SERVE from " + sender.getName() + " (" + type + ", " + (int) me.calculateDistance3D(sender) + " away)");
 		return true;
-	}
-
-	/**
-	 * What keeps the bot from the service now, in its own words, or {@code null}: the same flags the neighbours check before taking a bot
-	 * (AiFestival, AiFeud: Olympiad, event, duel, private store, siege duty, raid, festival, Seven Signs dungeon).
-	 */
-	static String busyWhy(AiBot bot, Player me)
-	{
-		if (me.isInOlympiadMode())
-		{
-			return AiCompanionWords.BUSY_OLYMPIAD;
-		}
-		if (me.isOnEvent() || me.isRegisteredOnEvent())
-		{
-			return AiCompanionWords.BUSY_EVENT;
-		}
-		if (me.isInDuel())
-		{
-			return AiCompanionWords.BUSY_DUEL;
-		}
-		if (me.isInStoreMode())
-		{
-			return AiCompanionWords.BUSY_STORE;
-		}
-		if (AiSiege.busy(bot))
-		{
-			return AiCompanionWords.BUSY_SIEGE;
-		}
-		if (AiRaid.busy(bot))
-		{
-			return AiCompanionWords.BUSY_RAID;
-		}
-		if (AiFestival.busy(bot))
-		{
-			return AiCompanionWords.BUSY_FESTIVAL;
-		}
-		return AiSignsDungeon.busy(bot) ? AiCompanionWords.BUSY_DUNGEON : null;
 	}
 
 	private static boolean releaseBy(Player sender, ChatType type, Player whisperTarget, AiBot named, Phrase ph)
@@ -575,7 +575,7 @@ public final class AiCompanion
 		{
 			reply(me, by, type, bye);
 		}
-		dbg(bot, "RELEASED by " + by.getName() + " - an ordinary bot now");
+		dbg(bot, "RELEASED by " + by.getName());
 	}
 
 	/** ADR-0038: the ready line of the temper of a serving bot other than {@value #NAME} - after its taking or at its release; "" - none. */
@@ -610,7 +610,7 @@ public final class AiCompanion
 			return true; // ADR-0039: «кого именно», the quick order of a power, «бей» - by code, no model.
 		}
 		final Phrase ph = phrase(text, bot.getName());
-		if (((ph == Phrase.STRONG_ON) || (ph == Phrase.STRONG_OFF)) && speaker.getName().equalsIgnoreCase(owner(bot)))
+		if ((((ph == Phrase.STRONG_ON) && !AiHands.can(bot)) || (ph == Phrase.STRONG_OFF)) && speaker.getName().equalsIgnoreCase(owner(bot)))
 		{
 			AiSocial.whisper(me, speaker, AiCompanionService.strongWords(bot, speaker.getName(), ph == Phrase.STRONG_ON));
 			return true;

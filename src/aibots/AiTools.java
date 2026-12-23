@@ -232,7 +232,7 @@ final class AiTools
 			return new Checked(new AiGoals.Step(AiGoals.Action.POWER, player, call.id(), call.count(), AiPowers.pack(call), null), null);
 		}
 		final AiGoals.Action action = AiGoals.Action.parse(name);
-		if ((action == AiGoals.Action.POWER) || ((name != null) && name.trim().toLowerCase(Locale.ROOT).startsWith(AiPowers.ACTION_PREFIX)))
+		if ((action == AiGoals.Action.POWER) || (action == AiGoals.Action.BODY) || ((name != null) && name.trim().toLowerCase(Locale.ROOT).startsWith(AiPowers.ACTION_PREFIX)))
 		{
 			return new Checked(null, name.trim().toLowerCase(Locale.ROOT) + ": такого действия нет");
 		}

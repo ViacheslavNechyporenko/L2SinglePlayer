@@ -188,7 +188,8 @@ final class AiCraftLab
 	/** Core 28.11 (user): a lab bot - by the running lab or by its name. */
 	static boolean labSide(String name)
 	{
-		return (name != null) && (isLab(name) || LAB_NAME.matcher(name).matches());
+		// ADR-0091 (profile 21.12: 3.5 % of the server's CPU): the pattern only for a name that begins like a lab bot's.
+		return (name != null) && (isLab(name) || (name.startsWith("Lb") && LAB_NAME.matcher(name).matches()));
 	}
 
 	/**

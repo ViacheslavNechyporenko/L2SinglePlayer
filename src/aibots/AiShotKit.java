@@ -58,6 +58,20 @@ final class AiShotKit
 			return sum;
 		}
 
+		/** ADR-0076: the crystals the crafts left take from the bag (crystal id -> count) - without those the junk gives in CRYSTALLIZE. */
+		Map<Integer, Integer> crystals()
+		{
+			for (int[] ing : recipe.ingredients())
+			{
+				final long need = ((long) crafts * ing[1]) - fromJunk;
+				if ((ing[0] == crystalOf(recipe)) && (need > 0))
+				{
+					return Map.of(ing[0], (int) Math.min(Integer.MAX_VALUE, need));
+				}
+			}
+			return Map.of();
+		}
+
 		/** The same kit with {@code made} crafts done (no fewer than 0 left). */
 		Kit after(int made)
 		{
@@ -296,6 +310,15 @@ final class AiShotKit
 			return null;
 		}
 		return gate(AiGmShop.open(), r.grade(), merchantSells(shot) || (AiTraders.counterPrice(shot) > 0)) ? r : null;
+	}
+
+	/** ADR-0076: AiBrain.planTrip - the crystals of the bag (id -> count) the kit of the planned shots takes: they pay for no piece of the Luxury Shop. */
+	static Map<Integer, Integer> bagCrystals(AiBrain.Snapshot s, AiSupply.Rates rates, Map<Integer, Integer> buy)
+	{
+		final AiData.Recipe r = planned(s, rates, buy);
+		final int crystal = crystalOf(r);
+		final int n = r == null ? 0 : kit(r, buy.get(r.product()), s.bag(), 0).fromBag().getOrDefault(crystal, 0);
+		return n > 0 ? Map.of(crystal, n) : Map.of();
 	}
 
 	/**

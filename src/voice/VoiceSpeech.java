@@ -1,6 +1,5 @@
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,18 +28,37 @@ final class VoiceSpeech
 	static final double PITCH_SPAN = 0.125;
 	static final double FEMALE_PITCH = 0.03;
 
-	private final Path _piper;
-	private final Path _espeak;
 	private final Path _voices;
 	private final Consumer<String> _log;
 	private final Map<String, Integer> _rates = new ConcurrentHashMap<>();
+	private final VoiceEngine.Piper _engine; // ADR-0096: the loaded voices wait for the next line.
 
 	VoiceSpeech(Path piper, Path espeak, Path voices, Consumer<String> log)
 	{
-		_piper = piper;
-		_espeak = espeak;
 		_voices = voices;
 		_log = log;
+		_engine = new VoiceEngine.Piper(piper, espeak);
+	}
+
+	/** ADR-0096: loads the voice of a speaker before its first line (its sound is thrown away). */
+	void warm(String voice, String speaker)
+	{
+		final double[] params = voiceParams(voice, speaker);
+		try
+		{
+			_engine.line(model(modelFor(voice)), params[1] / params[0], "Да.", (data, length) ->
+			{
+			});
+		}
+		catch (IOException e)
+		{
+			_log.accept("озвучка: голос заранее не загрузился: " + e.getMessage());
+		}
+	}
+
+	void stop()
+	{
+		_engine.stop();
 	}
 
 	// ---------------------------------------------------------------- PCM and WAV
@@ -324,48 +342,12 @@ final class VoiceSpeech
 		return rate.intValue();
 	}
 
-	private Process piper(String name, double lengthScale, String text) throws IOException
-	{
-		final ProcessBuilder builder = new ProcessBuilder(_piper.toString(), "--model", model(name).toString(), "--output_raw", "-q", "--length_scale", String.format(Locale.ROOT, "%.3f", lengthScale), "--espeak_data", _espeak.toString());
-		builder.directory(_piper.getParent().toFile());
-		builder.redirectError(ProcessBuilder.Redirect.DISCARD);
-		final Process process = builder.start();
-		try (OutputStream in = process.getOutputStream())
-		{
-			in.write((text.replaceAll("[\r\n]+", " ").trim() + "\n").getBytes(StandardCharsets.UTF_8));
-		}
-		return process;
-	}
-
 	/** Whole PCM (16-bit mono at the voice's sample rate) of a text. */
 	byte[] synth(String text, String name, double lengthScale) throws IOException
 	{
-		final Process process = piper(name, lengthScale, text);
-		final byte[] pcm;
-		try (InputStream out = process.getInputStream())
-		{
-			pcm = out.readAllBytes();
-		}
-		final int code = waitFor(process);
-		if (code != 0)
-		{
-			throw new IOException("piper вышел с кодом " + code);
-		}
-		return pcm;
-	}
-
-	private static int waitFor(Process process)
-	{
-		try
-		{
-			return process.waitFor();
-		}
-		catch (InterruptedException e)
-		{
-			Thread.currentThread().interrupt();
-			process.destroyForcibly();
-			return -1;
-		}
+		final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+		_engine.line(model(name), lengthScale, text, (data, length) -> pcm.write(data, 0, length));
+		return pcm.toByteArray();
 	}
 
 	/**
@@ -397,35 +379,27 @@ final class VoiceSpeech
 				play(bytes(heard), new AudioFormat(rate, 16, 1, true, false));
 				return;
 			}
-			final Process process = piper(name, lengthScale, line.text());
-			out.start();
-			try (InputStream pcm = process.getInputStream())
+			final SourceDataLine sound = out;
+			final long asked = System.currentTimeMillis();
+			final long[] first = new long[1];
+			sound.start();
+			try
 			{
-				final byte[] buffer = new byte[8192];
-				int carry = 0;
-				int n;
-				while ((n = pcm.read(buffer, carry, buffer.length - carry)) > 0)
+				_engine.line(model(name), lengthScale, line.text(), (data, length) ->
 				{
-					final int have = carry + n;
-					final int whole = have - (have % 2);
-					out.write(buffer, 0, whole);
-					carry = have - whole;
-					if (carry > 0)
+					if (first[0] == 0)
 					{
-						buffer[0] = buffer[whole];
+						first[0] = System.currentTimeMillis();
 					}
-				}
-				out.drain();
+					sound.write(data, 0, length);
+				});
+				sound.drain();
 			}
 			finally
 			{
-				out.close();
+				sound.close();
 			}
-			final int code = waitFor(process);
-			if (code != 0)
-			{
-				_log.accept("озвучка: piper вышел с кодом " + code);
-			}
+			VoiceDiag.log("реплика прочитана: первый звук через " + ((first[0] == 0) ? "-" : String.valueOf(first[0] - asked)) + " мс");
 		}
 		catch (IOException | LineUnavailableException | IllegalArgumentException e)
 		{

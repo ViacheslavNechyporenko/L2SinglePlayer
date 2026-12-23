@@ -67,11 +67,22 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
  * asks again and goes. Roles: a party lacking a healer / buffer / tank asks for it and gets it first; a healer or a buffer the
  * party lacks is never turned away (room up to {@value #MAX_WITH_SUPPORT}); without a healer the leader avoids aggressive zones.
  * A live player passing a hunting bot of his level is sometimes invited (50%, once in a while).</li>
+ * <li><b>ADR-0087 (owner quiz 19.12, round 5: "from 12 always, fives below 20")</b> - from level {@value #MIN_LEVEL} a free bot looks
+ * for a party at once and answers the posts of the others, at every level - not only when solo goes badly ({@link #wish}). A party
+ * with a member below {@value #YOUNG_BELOW} is a young one: any professions, {@value #YOUNG_MEMBERS} at most, no roles asked for
+ * ({@link #young}, {@link #capOf}). From {@value #YOUNG_BELOW} the rules above. The contract, the cooldowns and "the profession quest
+ * comes before the party" stay as they were.</li>
  * </ul>
  */
 final class AiGroup
 {
-	static final int MIN_LEVEL = 20;
+	/** ADR-0087 (owner quiz 19.12, round 5): was 20 - "the bots must strive to group up as early as possible, from about 12". */
+	static final int MIN_LEVEL = 12;
+	/** ADR-0087: a party with a member below this level is a young one - any professions, {@link #YOUNG_MEMBERS} at most. */
+	static final int YOUNG_BELOW = 20;
+	static final int YOUNG_MEMBERS = 5;
+	/** ADR-0087: why a bot that does fine alone still looks for a party (the post, the panel). */
+	static final String TOGETHER = "вместе быстрее";
 	static final int BAND = 5;
 	static final int BAND_MYSTIC = 9;
 	/** Core 03.12 (user quiz 03.12): parties up to the full 9 (was 5). */
@@ -265,13 +276,14 @@ final class AiGroup
 
 	static String fitFacts(int cls, int level, boolean mystic, List<int[]> members, int maxMembers)
 	{
-		if (members.size() >= maxMembers)
+		final boolean young = young(level, members);
+		if (members.size() >= capOf(young, maxMembers))
 		{
 			return "группа полная";
 		}
 		for (int[] m : members)
 		{
-			if (m[0] == cls)
+			if (!young && (m[0] == cls))
 			{
 				return "в группе уже есть такая же профессия";
 			}
@@ -282,6 +294,51 @@ final class AiGroup
 			}
 		}
 		return null;
+	}
+
+	/** ADR-0087 (pure): a young party - the joiner or a member ({class id, level, mystic}) is below {@link #YOUNG_BELOW}. */
+	static boolean young(int level, List<int[]> members)
+	{
+		if (level < YOUNG_BELOW)
+		{
+			return true;
+		}
+		for (int[] m : members)
+		{
+			if (m[1] < YOUNG_BELOW)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ADR-0087 (pure): the room of a party - {@link #YOUNG_MEMBERS} at most in a young one, else {@code maxMembers}. */
+	static int capOf(boolean young, int maxMembers)
+	{
+		return young ? Math.min(maxMembers, YOUNG_MEMBERS) : maxMembers;
+	}
+
+	/** ADR-0087: the room of these members' party ({@link #MAX_MEMBERS}, a young one - {@link #YOUNG_MEMBERS}). */
+	private static int roomOf(List<Player> members)
+	{
+		for (Player m : members)
+		{
+			if (m.getLevel() < YOUNG_BELOW)
+			{
+				return capOf(true, MAX_MEMBERS);
+			}
+		}
+		return MAX_MEMBERS;
+	}
+
+	/**
+	 * ADR-0087 (pure; owner quiz 19.12, round 5): why a free bot wants a party - its trouble ({@link #struggle}), else, from level
+	 * {@link #MIN_LEVEL}, simply "together"; null - too young.
+	 */
+	static String wish(String trouble, int level)
+	{
+		return trouble != null ? trouble : level >= MIN_LEVEL ? TOGETHER : null;
 	}
 
 	// ---------------------------------------------------------------- the board of "looking for group"
@@ -855,6 +912,16 @@ final class AiGroup
 		{
 			return;
 		}
+		final String crew = AiSignsCrew.wish(_bot, p); // ADR-0101: signed up for a Seven Signs crew - the crew post only, no roll of character.
+		if (crew != null)
+		{
+			crewTick(p, now, crew);
+			return;
+		}
+		if ((own != null) && AiSignsCrew.WHY.equals(own.why()))
+		{
+			BOARD.remove(key(_bot.getName())); // Its crew is over: the crew post goes with it.
+		}
 		if (now >= _nextUrgeRoll)
 		{
 			_nextUrgeRoll = now + RANDOM_URGE_GAP_MS + Rnd.get(0, 600_000);
@@ -867,7 +934,7 @@ final class AiGroup
 		{
 			return;
 		}
-		final String why = struggle(p);
+		final String why = wish(struggle(p), p.getLevel()); // ADR-0087: from 12 at once, not only when solo goes badly.
 		if ((now >= _noJoinUntil) && answer(p, now, why != null))
 		{
 			return;
@@ -911,6 +978,37 @@ final class AiGroup
 		if (realPlayerOnline() && shoutSlot())
 		{
 			AiSocial.say(p, ChatType.SHOUT, pick("Lv" + p.getLevel() + " " + post.cls() + " ищу пати, " + post.place(), "+ в пати: " + post.cls() + " " + p.getLevel() + " ур, " + post.place(), "кто в пати? " + post.cls() + " " + p.getLevel() + ", " + post.place()));
+		}
+	}
+
+	/**
+	 * ADR-0101 (owner 23.12: the bots gather a pack for a Seven Signs dungeon themselves): a solo bot signed up for a crew (AiSignsCrew)
+	 * joins a crew post that takes it ({@link #fit}, {@code AiSignsCrew.mayJoin}) - no roll of character, it signed up already; none -
+	 * its own crew post. The party is made here, as every party of the bots ({@link #join}).
+	 */
+	private void crewTick(Player p, long now, String why)
+	{
+		for (Post post : BOARD.values())
+		{
+			if (!why.equals(post.why()) || post.owner().equalsIgnoreCase(_bot.getName()))
+			{
+				continue;
+			}
+			final AiBot owner = AiBotManager.getInstance().getBot(post.owner());
+			final Player op = owner == null ? null : owner.getPlayer();
+			if ((op == null) || !owner.isSpawned() || op.isDead() || (op.isInParty() && !owner.getGroup().isManaged()))
+			{
+				continue;
+			}
+			final List<Player> members = membersOf(op);
+			if ((fit(p, members) == null) && AiSignsCrew.mayJoin(p, members) && join(p, owner, now))
+			{
+				return;
+			}
+		}
+		if (!BOARD.containsKey(key(_bot.getName())))
+		{
+			post(p, now, why);
 		}
 	}
 
@@ -961,9 +1059,9 @@ final class AiGroup
 		double bestD = Double.MAX_VALUE;
 		for (Post post : BOARD.values())
 		{
-			if (post.owner().equalsIgnoreCase(_bot.getName()))
+			if (post.owner().equalsIgnoreCase(_bot.getName()) || AiSignsCrew.WHY.equals(post.why()))
 			{
-				continue;
+				continue; // ADR-0101: a crew post is for the bots signed up for it (crewTick).
 			}
 			final Long until = _declined.get(key(post.owner()));
 			if ((until != null) && (until > now))
@@ -1082,7 +1180,7 @@ final class AiGroup
 			}
 			owner.getGroup().startContract(op, now);
 			startContract(p, now);
-			if (op.getParty().getMemberCount() >= MAX_MEMBERS) // Core 03.12: the post stays until the party is full (was 4).
+			if (op.getParty().getMemberCount() >= roomOf(op.getParty().getMembers())) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five.
 			{
 				BOARD.remove(key(owner.getName()));
 			}
@@ -1595,6 +1693,14 @@ final class AiGroup
 	/** The leader of a small party posts for one more (a support when the party has none) - not every time. */
 	private void wantMore(Player p, long now, int deaths)
 	{
+		if (AiSignsCrew.gathering(_bot.getName()))
+		{
+			if (leadsHunt() && !BOARD.containsKey(key(_bot.getName())))
+			{
+				post(p, now, AiSignsCrew.WHY); // ADR-0101: the crew post stays up while the crew gathers (AiSignsCrew.readiness).
+			}
+			return;
+		}
 		if (!leadsHunt() || ((now - _postedAt) < POST_GAP_MS) || BOARD.containsKey(key(_bot.getName())))
 		{
 			return;
@@ -1603,14 +1709,17 @@ final class AiGroup
 		final List<Player> members = membersOf(p);
 		final String missing = missingRole(members);
 		// Core 17.11 (user quiz): roles first - a healer, a buffer; a tank only when it does not go well without one (deaths).
-		final String need = "healer".equals(missing) ? "лекарь" : "buffer".equals(missing) ? "баффер" : ("tank".equals(missing) && (deaths > 0)) ? "танк" : null;
-		// Core 03.12 (user quiz 03.12): a party looks for more up to the full 9 (was: 4 and no more posts).
-		if ((need == null) && ((party.size() >= MAX_MEMBERS) || ((deaths == 0) && (Rnd.nextDouble() > (0.5 * AiBuffs.socialOf(_bot))))))
+		final int room = roomOf(members);
+		final boolean youngParty = room < MAX_MEMBERS; // ADR-0087: below 20 nobody is a healer or a buffer yet - no role is asked for.
+		final String need = youngParty ? null : "healer".equals(missing) ? "лекарь" : "buffer".equals(missing) ? "баффер" : ("tank".equals(missing) && (deaths > 0)) ? "танк" : null;
+		// Core 03.12 (user quiz 03.12): a party looks for more up to the full 9 (was: 4 and no more posts). ADR-0087: a young one - up to
+		// five, and it always asks (the owner: "to group up as early as possible").
+		if ((need == null) && ((party.size() >= room) || (!youngParty && (deaths == 0) && (Rnd.nextDouble() > (0.5 * AiBuffs.socialOf(_bot))))))
 		{
 			_postedAt = now; // Asked itself; not again for a while.
 			return;
 		}
-		if (members.size() >= (("лекарь".equals(need) || "баффер".equals(need)) ? MAX_WITH_SUPPORT : MAX_MEMBERS))
+		if (members.size() >= (("лекарь".equals(need) || "баффер".equals(need)) ? MAX_WITH_SUPPORT : room))
 		{
 			_postedAt = now;
 			return;
@@ -1858,7 +1967,7 @@ final class AiGroup
 		}
 		else
 		{
-			final String why = p == null ? null : struggle(p);
+			final String why = p == null ? null : wish(struggle(p), p.getLevel());
 			sb.append(why == null ? "соло ок" : "хочет пати: " + why);
 		}
 		sb.append("; ").append(rate()).append("; смертей ").append(_deaths).append(", побегов ").append(_flees).append(", медиана убийства ").append(medianKill() / 1000).append(" с; групп ").append(_parties);

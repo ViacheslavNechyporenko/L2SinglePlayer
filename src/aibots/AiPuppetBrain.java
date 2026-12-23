@@ -539,7 +539,8 @@ final class AiPuppetBrain
 	/** Neither the owner's side nor a live player (with his summon): a creature the puppet may hit or cast at. */
 	static boolean stranger(AiPuppet.Puppet p, Creature c)
 	{
-		return side(p, c, World.getPlayer(p.owner)) == AiPuppetTalk.Side.STRANGER;
+		// ADR-0097: the very target the owner's director named for a scene (AiPuppet.Puppet#scene) is hit whoever it is; a real epic boss is locked apart.
+		return ((c != null) && (c == p.scene)) || (side(p, c, World.getPlayer(p.owner)) == AiPuppetTalk.Side.STRANGER);
 	}
 
 	/** The owner's side: him, his companions on service, the members of his party, the summons of them all, his other puppets. */

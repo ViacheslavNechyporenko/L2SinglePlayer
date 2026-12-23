@@ -225,8 +225,21 @@ final class AiBazaarBot
 		return AiBuffs.greedOf(_bot);
 	}
 
-	/** Adena the bot may spend on the market: bag + bank minus the buff wallet and the road. */
+	/** ADR-0074 (second pass 16.12): adena of one deal on the market - {@link #funds}, a small part of them while the bot saves for its weapon. */
 	private long budget(Player p)
+	{
+		return AiGearDeal.marketLimit(_bot.getName(), null, null, funds(p));
+	}
+
+	/** ADR-0074: the same for an item - the weapon of a better grade and a piece for an empty slot are not held by the saving. */
+	private long budget(Player p, int itemId)
+	{
+		final AiBrain.Profile prof = AiSocial.profile(p);
+		return AiGearDeal.marketLimit(_bot.getName(), AiData.getGear(itemId), prof == null ? null : AiSocial.lastingScores(p, prof, null), funds(p));
+	}
+
+	/** Adena the bot may spend on the market: bag + bank minus the buff wallet and the road. */
+	private long funds(Player p)
 	{
 		return Math.max(0, AiBazaar.adenaOf(p) - AiBuffs.walletFor(p.getLevel()) - AiRoutes.travelReserve(p.getLevel(), p.getX(), p.getY(), p.getAdena()));
 	}
@@ -258,6 +271,11 @@ final class AiBazaarBot
 
 	// ---------------------------------------------------------------- the tick (AiBot slow block)
 
+	private boolean busy(Player p)
+	{
+		return p.isDead() || p.isInCombat() || _bot.isUnderAttack() || _bot.getCombat().isFighting() || _bot.getBuffs().isDealing() || p.isTeleporting() || p.isCastingNow();
+	}
+
 	void tick(Player p)
 	{
 		final long now = System.currentTimeMillis();
@@ -265,7 +283,7 @@ final class AiBazaarBot
 		{
 			return;
 		}
-		final boolean busy = p.isDead() || p.isInCombat() || _bot.isUnderAttack() || _bot.getCombat().isFighting() || _bot.getBuffs().isDealing() || p.isTeleporting() || p.isCastingNow();
+		final boolean busy = busy(p);
 		if (!busy && (now >= _nextAd))
 		{
 			_nextAd = now + AD_GAP_MS + Rnd.get(0, 120_000);
@@ -349,7 +367,7 @@ final class AiBazaarBot
 	private static Map<Integer, Integer> needs(AiBrain.Wish wish, Player p)
 	{
 		final Map<Integer, Integer> out = needs(wish);
-		if (!wish.stock().isEmpty() && (AiBazaar.adenaOf(p) >= STOCK_BUY_MIN))
+		if (!wish.stock().isEmpty() && (AiBazaar.adenaOf(p) >= STOCK_BUY_MIN) && !AiGearDeal.stockWaits(p.getName())) // ADR-0074: the weapon first.
 		{
 			for (Map.Entry<Integer, Integer> e : wish.stock().entrySet())
 			{
@@ -359,41 +377,141 @@ final class AiBazaarBot
 		return out;
 	}
 
-	/** Takes SELL lots with what the goal needs, cheapest per value first. */
+	private static boolean hasRecipe(Player p, int itemId)
+	{
+		return (p.getInventory().getInventoryItemCount(itemId, -1) > 0) || (p.getWarehouse().getInventoryItemCount(itemId, -1) > 0);
+	}
+
+	/** Counts the filters encountered during a single D-recipe check, keeping one example of each. */
+	private static final class RecipePurchaseLog
+	{
+		private final int itemId;
+		private final Map<String, Integer> reasons = new LinkedHashMap<>();
+		private final Map<String, String> examples = new LinkedHashMap<>();
+		private int sellLots;
+		private long availableUnits;
+
+		RecipePurchaseLog(int itemId)
+		{
+			this.itemId = itemId;
+		}
+
+		void record(String reason, String example)
+		{
+			reasons.merge(reason, 1, Integer::sum);
+			examples.putIfAbsent(reason, example);
+		}
+
+		String summary()
+		{
+			final String status = reasons.isEmpty() && (sellLots == 0) ? "NO_SELL_LOT" : reasons.toString();
+			return " sellLots=" + sellLots + " availableUnits=" + availableUnits + " reasons=" + status + " examples=" + examples;
+		}
+	}
+
+	/** Before a new farm for this recipe, try the same market trade as on the regular tick. */
+	boolean getDRecipeBeforeFarm(AiBrain.Wish wish, int itemId)
+	{
+		final Player p = _bot.getPlayer();
+		if (p == null)
+		{
+			return false;
+		}
+		if (hasRecipe(p, itemId))
+		{
+			return true;
+		}
+		if (busy(p))
+		{
+			logRecipePurchase(wish, itemId, false, " reasons=BOT_BUSY");
+			return false;
+		}
+		final String marketBusy = AiBazaar.busy(p);
+		if (marketBusy != null)
+		{
+			logRecipePurchase(wish, itemId, false, " reasons=MARKET_BUSY detail=" + marketBusy);
+			return false;
+		}
+		final RecipePurchaseLog trace = dbg() ? new RecipePurchaseLog(itemId) : null;
+		final boolean bought = buy(p, wish, Map.of(itemId, 1), trace);
+		if (trace != null)
+		{
+			logRecipePurchase(wish, itemId, bought, trace.summary());
+		}
+		return bought;
+	}
+
+	private void logRecipePurchase(AiBrain.Wish wish, int itemId, boolean bought, String details)
+	{
+		AiDebugLog.log(_bot.getName(), "FARM", "D_RECIPE PRE_FARM " + (bought ? "BOUGHT " : "NO DEAL ") + AiBazaar.name(itemId) + " (#" + itemId + ") for " + wish.targets() + details);
+	}
+
+	/** Takes SELL lots with what the goal needs. */
 	private void buy(Player p, AiBrain.Wish wish)
 	{
 		final Map<Integer, Integer> need = needs(wish, p);
+		final int recipe = AiFarm.goalRecipeD(wish);
+		if ((recipe > 0) && hasRecipe(p, recipe))
+		{
+			need.remove(recipe); // A market or farm purchase can be newer than the town trip's wish.
+		}
+		buy(p, wish, need, null);
+	}
+
+	private boolean buy(Player p, AiBrain.Wish wish, Map<Integer, Integer> need, RecipePurchaseLog trace)
+	{
 		if (need.isEmpty())
 		{
-			return;
+			return false;
 		}
 		// Core 28.11b (28.11 run: 3 376 deals "Your bag is full" in 4.5 h, the same lots every tick): no room - no deal until a trip
 		// unloads the bag (AiBag: spellbooks, old shots to the merchant, the unknown to the warehouse).
-		if (AiBag.freeSlots(p) < AiBag.ROOM_BUY)
+		final int freeSlots = AiBag.freeSlots(p);
+		if (freeSlots < AiBag.ROOM_BUY)
 		{
+			if (trace != null)
+			{
+				trace.record("BAG_FULL", "free=" + freeSlots + " required=" + AiBag.ROOM_BUY);
+			}
 			final long now = System.currentTimeMillis();
 			if (dbg() && ((now - _fullSaid) > 600_000))
 			{
 				_fullSaid = now;
 				dbg("BUY skipped: the bag has " + AiBag.freeSlots(p) + " free slots (" + p.getInventory().getSize() + " stacks) - waits for a trip");
 			}
-			return;
+			return false;
 		}
 		for (AiBazaar.Lot lot : new ArrayList<>(AiBazaar.lotsFor(_bot.getName())))
 		{
+			final boolean recipeLot = (trace != null) && (lot.kind == AiBazaar.Kind.SELL) && lot.lines.stream().anyMatch(l -> l.itemId == trace.itemId);
+			if (recipeLot)
+			{
+				trace.sellLots++;
+			}
 			if ((lot.kind != AiBazaar.Kind.SELL) || (lot.ownerId == p.getObjectId()) || !lot.visibleTo(p.getName()))
 			{
+				if (recipeLot)
+				{
+					trace.record(lot.ownerId == p.getObjectId() ? "OWN_LOT" : "NOT_VISIBLE", "lot=" + lot.id);
+				}
 				continue;
 			}
 			final int[] avail = AiBazaar.available(lot);
 			final int[] q = new int[lot.lines.size()];
 			long price = 0;
 			long useful = 0;
+			long recipeAvailable = 0;
 			boolean barterOk = true;
 			for (int i = 0; i < q.length; i++)
 			{
 				final AiBazaar.Line l = lot.lines.get(i);
 				final int want = need.getOrDefault(l.itemId, 0);
+				final boolean recipeLine = recipeLot && (l.itemId == trace.itemId);
+				if (recipeLine)
+				{
+					recipeAvailable += avail[i];
+					trace.availableUnits += avail[i];
+				}
 				if (lot.perUnit)
 				{
 					q[i] = Math.min(avail[i], want);
@@ -401,13 +519,23 @@ final class AiBazaarBot
 					{
 						continue;
 					}
-					if (l.unitAdena > (worth(wish, l.itemId) * MAX_PRICE)) // Core 06.12c: an intermediate - at most its chain.
+					final double ceiling = worth(wish, l.itemId) * MAX_PRICE; // Core 06.12c: an intermediate - at most its chain.
+					if (l.unitAdena > ceiling)
 					{
+						if (recipeLine)
+						{
+							trace.record("PRICE_LIMIT", "lot=" + lot.id + " available=" + avail[i] + " price=" + l.unitAdena + " cap=" + (long) ceiling);
+						}
 						q[i] = 0;
 						continue;
 					}
-					if (l.unitAdena > AiBazaar.gmCapped(l.itemId, l.enchant, l.unitAdena, 1.0)) // Owner report 11.12 (quiz 11.12): under the GM shop's price.
+					final long gmCeiling = AiBazaar.gmCapped(l.itemId, l.enchant, l.unitAdena, 1.0); // Owner report 11.12 (quiz 11.12): under the GM shop's price.
+					if (l.unitAdena > gmCeiling)
 					{
+						if (recipeLine)
+						{
+							trace.record("GM_PRICE_LIMIT", "lot=" + lot.id + " available=" + avail[i] + " price=" + l.unitAdena + " cap=" + gmCeiling);
+						}
 						q[i] = 0;
 						continue;
 					}
@@ -423,6 +551,10 @@ final class AiBazaarBot
 				}
 				useful += Math.round(Math.min(q[i], want) * worth(wish, l.itemId));
 			}
+			if (recipeLot && (recipeAvailable <= 0))
+			{
+				trace.record("UNAVAILABLE", "lot=" + lot.id + " available=0");
+			}
 			if (!lot.perUnit)
 			{
 				if ((avail.length == 0) || (avail[0] <= 0))
@@ -435,15 +567,47 @@ final class AiBazaarBot
 					barterOk &= canPay(p, wish, w.itemId(), w.count(), w.minEnchant());
 					price += barterValue(w.itemId(), w.minEnchant()) * w.count();
 				}
-				if ((useful <= 0) || (price > (useful * MAX_PRICE)) || (price > gmBundleCeiling(lot, avail)))
+				final double ceiling = useful * MAX_PRICE;
+				if ((useful <= 0) || (price > ceiling))
 				{
+					if (recipeLot && (useful > 0))
+					{
+						trace.record("BUNDLE_PRICE_LIMIT", "lot=" + lot.id + " available=" + recipeAvailable + " value=" + price + " cap=" + (long) ceiling);
+					}
+					continue;
+				}
+				final long gmCeiling = gmBundleCeiling(lot, avail);
+				if (price > gmCeiling)
+				{
+					if (recipeLot)
+					{
+						trace.record("GM_BUNDLE_PRICE_LIMIT", "lot=" + lot.id + " available=" + recipeAvailable + " value=" + price + " cap=" + gmCeiling);
+					}
 					continue;
 				}
 				price = lot.adena;
 			}
-			if ((useful <= 0) || !barterOk || (price > budget(p)))
+			if ((useful <= 0) || !barterOk)
 			{
+				if (recipeLot && (useful > 0))
+				{
+					trace.record("BARTER_REQUIRED", "lot=" + lot.id + " available=" + recipeAvailable + " adena=" + price);
+				}
 				continue;
+			}
+			final long limit = lot.lines.size() == 1 ? budget(p, lot.lines.get(0).itemId) : budget(p); // ADR-0074: the saving for the weapon.
+			if (price > limit)
+			{
+				if (recipeLot)
+				{
+					trace.record("BUDGET_LIMIT", "lot=" + lot.id + " available=" + recipeAvailable + " price=" + price + " budget=" + limit);
+				}
+				continue;
+			}
+			final int[] ids = new int[q.length]; // ADR-0085: the items by the line before the deal - a line sold out leaves the lot.
+			for (int i = 0; (i < q.length) && (i < lot.lines.size()); i++)
+			{
+				ids[i] = lot.lines.get(i).itemId;
 			}
 			final AiBazaar.Result r = AiBazaar.take(p, lot.id, q);
 			if (dbg())
@@ -452,11 +616,24 @@ final class AiBazaarBot
 			}
 			if (r.ok())
 			{
+				if (recipeLot)
+				{
+					trace.record("TRANSACTION_OK", "lot=" + lot.id + " available=" + recipeAvailable + " price=" + price + " budget=" + limit);
+				}
+				for (int i = 0; i < q.length; i++)
+				{
+					AiEconomy.made(AiEconomy.Way.MARKET, ids[i], q[i], p.getName()); // ADR-0085: the ECONOMY line counts the gear.
+				}
 				_bought++;
 				_bot.event("market", "купил" + _bot.getPersona().g("", "а") + " на рынке у " + lot.owner + ": " + r.text().replace("Done: ", ""));
-				return; // One deal a tick - the wish is computed again next time.
+				return true; // One deal a tick - the wish is computed again next time.
+			}
+			if (recipeLot)
+			{
+				trace.record("TRANSACTION_REFUSED", "lot=" + lot.id + " available=" + recipeAvailable + " price=" + price + " budget=" + limit + " reply=" + r.text());
 			}
 		}
+		return false;
 	}
 
 	/**
@@ -474,11 +651,12 @@ final class AiBazaarBot
 		}
 		final long[] worn = AiSocial.lastingScores(p, prof, null);
 		final int grade = AiBrain.gradeForLevel(p.getLevel());
-		final boolean nearNext = AiBrain.gradeForLevel(p.getLevel() + 3) > grade;
+		final boolean nearNext = AiCraft.nearNext(p.getLevel()); // ADR-0084: D / C 10 levels before the grade opens, B and up 3.
 		final long budget = budget(p);
 		final List<Integer> spares = AiEnchantSpare.sparesToGet(p); // A3 (owner quiz 14.12 evening): the enchant spare - after every upgrade (gain 1).
 		// A3 (review 14.12): the spare is bought only on the money left after the saving for the profession - as the trip plan (gearFund).
-		final long spareBudget = Math.max(0, budget - (p.isSubClassActive() ? 0 : AiBrain.professionFund(p.getPlayerClass().level(), p.getLevel())));
+		final long spareBudget = Math.max(0, budget - (p.isSubClassActive() ? 0 : AiBrain.professionFund(p.getPlayerClass().level(), p.getLevel(), AiSocial.weaponGrade(p), AiCraftGrade.setGrade(prof, worn)))); // ADR-0074
+		final long funds = funds(p);
 		AiBazaar.Lot best = null;
 		int bestLine = -1;
 		long bestGain = 0;
@@ -500,7 +678,7 @@ final class AiBazaarBot
 				// Core 16.11c: B+ - at most the market's middle price (was the reference price - 20 times under the x25 market for A).
 				// Owner report 11.12 (quiz 11.12): and under the live GM shop price (the cap at greed 1; the KB gmPrice may differ from it).
 				final long limit = AiBazaar.gmCapped(l.itemId, l.enchant, g.grade() <= 2 ? Math.round(g.gmPrice() * (1 + (ENCHANT_STEP * l.enchant))) : AiBazaar.fair(l.itemId, l.enchant), 1.0);
-				if ((price <= 0) || (price > limit) || (price > budget))
+				if ((price <= 0) || (price > limit) || (price > AiGearDeal.marketLimit(_bot.getName(), g, worn, funds)))
 				{
 					continue;
 				}
@@ -525,6 +703,7 @@ final class AiBazaarBot
 		}
 		final int[] q = new int[best.lines.size()];
 		q[bestLine] = 1;
+		final int bought = bestLine < best.lines.size() ? best.lines.get(bestLine).itemId : 0; // ADR-0085: before the deal - a line sold out leaves the lot.
 		final AiBazaar.Result r = AiBazaar.take(p, best.id, q);
 		if (dbg())
 		{
@@ -533,6 +712,7 @@ final class AiBazaarBot
 		if (r.ok())
 		{
 			_bought++;
+			AiEconomy.made(AiEconomy.Way.MARKET, bought, 1, p.getName()); // ADR-0085: the ECONOMY line.
 			_bot.event("market", "купил" + _bot.getPersona().g("", "а") + " на рынке у " + best.owner + ": " + r.text().replace("Done: ", ""));
 		}
 		return r.ok();
@@ -540,7 +720,8 @@ final class AiBazaarBot
 
 	/**
 	 * Core 16.11d (from buyGear): how much better this piece is than the worn one of its slot; 1 - the bot grows into it (its next grade
-	 * within 3 levels); 0 - no use.
+	 * within 3 levels; ADR-0084: D / C within 10, one piece a place of the slot); 0 - no use (ADR-0084: a piece below C for a slot with D or
+	 * better from Lv 45).
 	 */
 	static long gearGain(Player p, AiBrain.Profile prof, long[] worn, int grade, boolean nearNext, AiData.Gear g)
 	{
@@ -550,8 +731,13 @@ final class AiBazaarBot
 		}
 		final long sc = AiBrain.score(g, prof, p.getLevel());
 		final int slot = AiBrain.worstSlot(g.slot(), worn);
+		if ((slot >= 0) && AiCraft.dStopped(p.getLevel(), g.grade(), worn[slot]))
+		{
+			return 0; // ADR-0084 (owner 19.12: "nobody walks in D after 45"): a slot with D or better takes no other piece below C.
+		}
 		long gain = (sc > 0) && (slot >= 0) && (sc > worn[slot]) && AiBrain.slotOpen(prof, g) ? sc - worn[slot] : 0; // Core 08.12: not a loose piece for a slot of the worn set.
-		if ((gain <= 0) && nearNext && (g.grade() == (grade + 1)) && (AiBrain.score(g, prof, 99) > 0) && AiBrain.slotOpen(prof, g))
+		// ADR-0084: once a place of the slot - the window is 10 levels for D / C now, a bot would buy every such piece on sale.
+		if ((gain <= 0) && nearNext && (g.grade() == (grade + 1)) && (AiBrain.score(g, prof, 99) > 0) && AiBrain.slotOpen(prof, g) && !AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g))
 		{
 			gain = 1; // Grows into it: bought before the level, worn at it.
 		}
@@ -560,11 +746,13 @@ final class AiBazaarBot
 
 	/**
 	 * The bot can pay this barter item without touching its goal. Core 06.12c (owner quiz 06.12: "keep the raw materials for your own plan"):
-	 * nor what its plan takes by count (AiBrain.Wish.plan - counted on the bag + the warehouse, like countFree).
+	 * nor what its plan takes by count (AiBrain.Wish.plan - counted on the bag + the warehouse, like countFree). ADR-0076 (owner quiz 16.12): nor
+	 * the crystals of its next piece of the Luxury Shop (AiMarket.luxuryKept).
 	 */
 	private static boolean canPay(Player p, AiBrain.Wish wish, int itemId, int count, int minEnchant)
 	{
-		return (itemId == AiBazaar.ADENA) || (!wish.items().contains(itemId) && ((AiBazaar.countFree(p, itemId, minEnchant) - wish.plan().getOrDefault(itemId, 0)) >= count));
+		final int luxury = (itemId == AiPet.CRYSTAL_D) || (itemId == AiPet.CRYSTAL_C) ? AiMarket.luxuryKept(p).getOrDefault(itemId, 0) : 0;
+		return (itemId == AiBazaar.ADENA) || (!wish.items().contains(itemId) && ((AiBazaar.countFree(p, itemId, minEnchant) - wish.plan().getOrDefault(itemId, 0) - luxury) >= count));
 	}
 
 	/** Fills others' BUY orders with its surplus. */
@@ -958,6 +1146,10 @@ final class AiBazaarBot
 		{
 			final AiBazaar.Result took = AiBazaar.take(best, r.lotId(), null);
 			deal = took.ok() ? "DONE" : took.text();
+			if (took.ok())
+			{
+				AiEconomy.made(AiEconomy.Way.MARKET, it.getId(), 1, best.getName()); // ADR-0085: the ECONOMY line.
+			}
 		}
 		if (bot)
 		{
@@ -1045,12 +1237,12 @@ final class AiBazaarBot
 		long price = 0;
 		final AiBrain.Profile prof = AiSocial.profile(p);
 		final int grade = AiBrain.gradeForLevel(p.getLevel());
-		final int next = AiBrain.gradeForLevel(p.getLevel() + 3);
+		final int next = Math.max(AiBrain.gradeForLevel(p.getLevel() + 3), AiCraft.planGrade(p.getLevel())); // ADR-0084: D / C 10 levels ahead.
 		final AiData.GearPlan plan = (prof == null) || prof.role().isEmpty() || (next <= grade) || (next > 2) ? null : prof.plan(next);
 		if ((plan != null) && !plan.weapons().isEmpty())
 		{
 			final AiData.Gear g = AiData.getGear(plan.weapons().get(0));
-			if ((g != null) && (AiBazaar.countFree(p, g.id()) == 0))
+			if ((g != null) && (AiBazaar.countFree(p, g.id()) == 0) && !AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g)) // ADR-0084: one weapon ahead.
 			{
 				want = g.id();
 				price = Math.round(g.gmPrice() * 0.9);
@@ -1064,7 +1256,7 @@ final class AiBazaarBot
 		// Owner report 11.12 (quiz 11.12): under the live GM shop price (the KB gmPrice above may differ from what the GM shop has now).
 		final long rawPrice = price;
 		price = want > 0 ? AiBazaar.gmCapped(want, 0, price, 1.0) : price;
-		if ((want <= 0) || (price <= 0) || ordered.contains(want) || (price > budget))
+		if ((want <= 0) || (price <= 0) || ordered.contains(want) || (price > ((budget + budget(p, want)) - budget(p)))) // ADR-0074: the weapon is not held by the saving for it.
 		{
 			return;
 		}
@@ -1630,7 +1822,7 @@ final class AiBazaarBot
 		final AiBrain.Profile prof = AiSocial.profile(p);
 		final long[] worn = prof == null ? null : AiSocial.lastingScores(p, prof, null);
 		final int grade = AiBrain.gradeForLevel(p.getLevel());
-		final boolean nearNext = AiBrain.gradeForLevel(p.getLevel() + 3) > grade;
+		final boolean nearNext = AiCraft.nearNext(p.getLevel()); // ADR-0084: D / C 10 levels before the grade opens, B and up 3.
 		final long budget = budget(p);
 		record Cand(AiBazaar.Lot lot, int[] q, long useful, long ask)
 		{
@@ -1745,7 +1937,7 @@ final class AiBazaarBot
 		final AiBrain.Profile prof = me == null ? null : AiSocial.profile(me);
 		final long[] worn = prof == null ? null : AiSocial.lastingScores(me, prof, null);
 		final int grade = me == null ? 0 : AiBrain.gradeForLevel(me.getLevel());
-		final boolean nearNext = (me != null) && (AiBrain.gradeForLevel(me.getLevel() + 3) > grade);
+		final boolean nearNext = (me != null) && AiCraft.nearNext(me.getLevel()); // ADR-0084.
 		double v = o.adena;
 		for (AiBazaar.Want w : o.items)
 		{

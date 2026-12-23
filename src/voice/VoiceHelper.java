@@ -41,7 +41,7 @@ import javax.sound.sampled.TargetDataLine;
 public final class VoiceHelper
 {
 	static final int POLL_KEY_MS = 20;
-	static final int POLL_HEARD_MS = 300;
+	static final int POLL_HEARD_MS = 100;
 	static final int SERVER_RETRY_MS = 2000;
 	static final int HINT_EVERY_MS = 60_000;
 	static final int MAX_RECORD_MS = 30_000;
@@ -59,12 +59,13 @@ public final class VoiceHelper
 		{ "WhisperKey", "NumpadAdd", "Кнопка «шепнуть» (личка) - держать, пока говорите: фраза уйдёт боту, чьё имя названо, без имени - тому, кому шептали в прошлый раз. NumpadAdd - «+» цифровой клавиатуры; имена кнопок - как у Key, но не та же кнопка." },
 		{ "GameProcess", "l2", "Имена программы игры без .exe через запятую: кнопка работает, только когда активно её окно. Пусто - в любом окне." },
 		{ "WhisperPort", "8791", "Порт распознавания речи на этом компьютере (3306, 8080, 8081, 8787, 8790 заняты другими программами проекта)." },
-		{ "WhisperThreads", "4", "Сколько потоков процессора отдать распознаванию." },
+		{ "WhisperThreads", "6", "Сколько потоков процессора отдать распознаванию." },
 		{ "Language", "ru", "Язык речи (код whisper: ru, en, ...)." },
 		{ "MinMs", "400", "Миллисекунды: фраза короче не распознаётся (случайное нажатие)." },
-		{ "SettleMs", "1500", "Миллисекунды: сколько ждать продолжения реплики одного говорящего, прежде чем читать её вслух." },
+		{ "SettleMs", "100", "Миллисекунды: сколько ждать продолжения реплики одного говорящего, прежде чем читать её вслух." },
 		{ "Speak", "true", "true - читать реплики спутников вслух, false - только печатать их здесь." },
 		{ "Listen", "true", "true - распознавать речь по кнопке, false - кнопка не работает." },
+		{ "Format", "2", "Номер вида этого файла - помощник ставит его сам, не менять." },
 		// @formatter:on
 	};
 
@@ -221,7 +222,7 @@ public final class VoiceHelper
 	static String ensureIni(String text)
 	{
 		final Map<String, String> have = parseIni(text);
-		final StringBuilder sb = new StringBuilder(text);
+		final StringBuilder sb = new StringBuilder(have.containsKey("Format") ? text : faster(text));
 		if (text.isBlank())
 		{
 			sb.setLength(0);
@@ -240,6 +241,12 @@ public final class VoiceHelper
 			sb.append("\r\n# ").append(entry[2]).append("\r\n").append(entry[0]).append(" = ").append(entry[1]).append("\r\n");
 		}
 		return sb.toString();
+	}
+
+	/** ADR-0096: a file of the first kind - the old default pause and threads become the new ones, once; a value the player chose stays. */
+	private static String faster(String text)
+	{
+		return text.replaceAll("(?im)^([ \\t]*SettleMs[ \\t]*=[ \\t]*)1500(?=[ \\t]*\\r?$)", "$1" + defaultOf("SettleMs")).replaceAll("(?im)^([ \\t]*WhisperThreads[ \\t]*=[ \\t]*)4(?=[ \\t]*\\r?$)", "$1" + defaultOf("WhisperThreads"));
 	}
 
 	static Config config(Map<String, String> values)
@@ -520,6 +527,8 @@ public final class VoiceHelper
 			if (Files.exists(piper))
 			{
 				_speech = new VoiceSpeech(piper, voice.resolve("piper").resolve("espeak-ng-data"), voice.resolve("voices"), VoiceHelper::note);
+				Runtime.getRuntime().addShutdownHook(new Thread(_speech::stop, "voice-silent"));
+				daemon(() -> _speech.warm("claude", "Claude"), "warm").start();
 			}
 			else
 			{
@@ -649,12 +658,19 @@ public final class VoiceHelper
 	private void recognize(byte[] pcm, String mode)
 	{
 		final byte[] wav = VoiceSpeech.wav(pcm, SAMPLE_RATE);
+		final long released = System.currentTimeMillis();
+		final String hint = _hint;
 		String text = null;
 		for (int attempt = 1; text == null; attempt++)
 		{
 			try
 			{
-				text = _whisper.transcribe(wav, _cfg.language, _hint);
+				text = _whisper.transcribe(wav, _cfg.language, hint);
+				if (VoiceNet.echo(text, hint))
+				{
+					VoiceDiag.log("распознана сама подсказка - повторяю без неё");
+					text = _whisper.transcribe(wav, _cfg.language, null);
+				}
 			}
 			catch (IOException e)
 			{
@@ -673,7 +689,7 @@ public final class VoiceHelper
 			print("не расслышала");
 			return;
 		}
-		VoiceDiag.log("распознано, символов: " + text.length());
+		VoiceDiag.log("распознано за " + (System.currentTimeMillis() - released) + " мс, символов: " + text.length());
 		print("Вы: " + text);
 		send(text, mode);
 	}

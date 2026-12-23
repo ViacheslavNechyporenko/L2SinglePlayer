@@ -169,6 +169,21 @@ final class AiPull
 	}
 
 	/**
+	 * ADR-0101 (owner 23.12: "inside they pull 1-2, they never walk into the crowd of a room"): the leader of a party in a Seven Signs
+	 * dungeon ({@code AiSignsCrew.careful}) does not take a monster with more free aggressive neighbours within {@code AiSignsCrew.CROWD_RANGE}
+	 * than {@code AiSignsCrew.crowded} allows; a monster on the bot or on anybody already is never "a crowd" - it is fought anyway.
+	 * AiHunt's target choice (findTarget, autoPlayTarget) asks it.
+	 */
+	static boolean crewCrowded(AiBot bot, Player me, Monster m)
+	{
+		if (!AiSignsCrew.careful(me.isInParty() && bot.getGroup().leadsHunt(), bot.getHunt().dungeonUntil() > 0) || AiBot.onMe(m, me) || (AiBot.victimOf(m) != null))
+		{
+			return false;
+		}
+		return AiSignsCrew.crowded(World.getVisibleObjectsInRange(m, Monster.class, AiSignsCrew.CROWD_RANGE, o -> (o != m) && !o.isAlikeDead() && o.isAggressive() && (AiBot.victimOf(o) == null)).size());
+	}
+
+	/**
 	 * The pull tick: called by AiGoals (an ASSIST member) and AiHunt (the bot leader waiting for a member) before they would sit or stand
 	 * idle. A pull in progress goes on (bring, kill); a new one starts only while somebody sits and the bot is fit.
 	 * @return {@code true} if the bot pulls / fights a pulled monster this tick

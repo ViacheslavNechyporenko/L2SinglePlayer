@@ -22,7 +22,7 @@ import java.util.stream.Stream;
  * T1 / T3 (owner quiz 14.12) harness: the goods of the Luxury Shop while the GM shop is closed (AiTraders, data\aibots\traders.json).
  * No game, no database, no datapack: the KB is a copy of kb\*.json in data\aibots\kb of the run folder (run.ps1 puts it there).
  * <ul>
- * <li>the defaults (a missing file is made: 728, 5592, 1458 - 1462, all on, auto prices, format 1);</li>
+ * <li>the defaults (a missing file is made: 728, 5592, 1458 - 1462, ADR-0101 - the gemstones 2130 - 2134, all on, auto prices, format 1);</li>
  * <li>the auto price at the adena rates 0.5 / 1 / 5 / 25 / 100, the rounding up to three significant figures (an own BigDecimal rule
  * and the owner's table at x25);</li>
  * <li>the thresholds and the refusals (a price 0, below the reference one, an unknown item, adena, the count, a cost over int);</li>
@@ -152,7 +152,7 @@ public class TradersTest
 			allOn &= AiData.getBoolean(g, "on", false);
 			noPrice &= AiData.get(g, "price") == null;
 		}
-		check(ids.equals(List.of(728, 5592, 1458, 1459, 1460, 1461, 1462)), "the defaults: Mana Potion, Greater CP Potion, crystals D - S (" + ids + ")");
+		check(ids.equals(List.of(728, 5592, 1458, 1459, 1460, 1461, 1462, 2130, 2131, 2132, 2133, 2134)), "the defaults: Mana Potion, Greater CP Potion, crystals D - S, gemstones D - S (ADR-0101) (" + ids + ")");
 		check(allOn, "the defaults are all on");
 		check(noPrice, "the defaults have no price (auto)");
 		check(AiData.getString(goods.get(0), "name", "").equals("Mana Potion") && AiData.getString(goods.get(6), "name", "").equals("Crystal: S Grade"), "the names written for the reader (kb\\items.json)");
@@ -246,7 +246,7 @@ public class TradersTest
 		check(AiTraders.resetPrice(1459) == null && AiTraders.price(1459) == 22_500, "back to auto: 22 500");
 		check(contains(AiTraders.setPrice(SOULSHOT_D, 100), "not in the list"), "a price of a good not in the list is refused");
 		check(AiTraders.setOn(1460, false) == null && AiTraders.price(1460) == -1, "a good switched off: -1");
-		check(AiTraders.offers().stream().noneMatch(o -> o.id() == 1460) && (AiTraders.offers().size() == 6), "the window shows the 6 goods on");
+		check(AiTraders.offers().stream().noneMatch(o -> o.id() == 1460) && (AiTraders.offers().size() == 11), "the window shows the 11 goods on");
 		check(contains(AiTraders.buy(null, null, 1460, 1), "not sold"), "buying a good switched off is refused");
 		check(AiTraders.setOn(1460, true) == null && AiTraders.price(1460) == 67_500, "switched on again: 67 500");
 		check(contains(AiTraders.add(57, -1), "Adena"), "adena is not added");
@@ -322,7 +322,7 @@ public class TradersTest
 		check((AiData.getInt(reread, "format") == 1) && (AiData.getList(reread, "traders").size() == 2), "the written file parses: format 1, two records");
 		Files.delete(FILE);
 		AiTraders.load(25);
-		check(AiTraders.price(1459) == 22_500 && AiTraders.offers().size() == 7, "file deleted -> the defaults again");
+		check(AiTraders.price(1459) == 22_500 && AiTraders.offers().size() == 12, "file deleted -> the defaults again");
 	}
 
 	static void brokenChecks() throws Exception
@@ -349,7 +349,7 @@ public class TradersTest
 		Files.delete(kept);
 		Files.delete(FILE);
 		AiTraders.load(25);
-		check(AiTraders.offers().size() == 7, "(the defaults again)");
+		check(AiTraders.offers().size() == 12, "(the defaults again)");
 	}
 
 	static void counterChecks()
@@ -372,7 +372,7 @@ public class TradersTest
 		check(AiBazaar.gmCapped(1458, 0, 100_000, 0.0) < 4_880, "a bot sells crystal D on the Market under the Luxury price");
 		check(AiBazaar.gmWorth(SOULSHOT_D, 0, 900) == 900, "an item the Luxury Shop does not sell is not cut");
 		final Map<String, Object> st = AiTraders.state();
-		check(((Boolean) st.get("open")) && ((Double) st.get("adenaRate")) == 25.0 && ((List<?>) st.get("goods")).size() == 7, "state(): open, x25, 7 goods");
+		check(((Boolean) st.get("open")) && ((Double) st.get("adenaRate")) == 25.0 && ((List<?>) st.get("goods")).size() == 12, "state(): open, x25, 12 goods");
 		@SuppressWarnings("unchecked")
 		final Map<String, Object> first = (Map<String, Object>) ((List<?>) st.get("goods")).get(0);
 		check(first.keySet().equals(Set.of("id", "name", "on", "price", "auto", "ref", "live")) && first.get("price") == null && Integer.valueOf(22_500).equals(first.get("auto")) && Integer.valueOf(3000).equals(first.get("ref")) && Integer.valueOf(22_500).equals(first.get("live")), "state(): a good {id, name, on, price null, auto, ref, live} " + first);
@@ -398,7 +398,7 @@ public class TradersTest
 						{
 							wrong.incrementAndGet();
 						}
-						if (AiTraders.offers().size() != 7)
+						if (AiTraders.offers().size() != 12)
 						{
 							wrong.incrementAndGet();
 						}
@@ -435,7 +435,7 @@ public class TradersTest
 		check(wrong.get() == 0 && reads.get() > 0, "the readers saw only whole states (" + reads.get() + " reads, " + wrong.get() + " wrong)");
 		check(AiTraders.price(1459) == 22_500, "the last write (back to auto) is the state");
 		final Object reread = AiData.parseJson(Files.readString(FILE, StandardCharsets.UTF_8));
-		check(AiData.getList(AiData.getList(reread, "traders").get(0), "goods").size() == 7, "the file after the writes is whole");
+		check(AiData.getList(AiData.getList(reread, "traders").get(0), "goods").size() == 12, "the file after the writes is whole");
 	}
 
 	static boolean contains(String reason, String part)

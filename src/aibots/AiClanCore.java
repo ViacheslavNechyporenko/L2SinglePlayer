@@ -481,6 +481,68 @@ final class AiClanCore
 		}
 	}
 
+	/**
+	 * ADR-0087 (owner quiz 19.12, round 5: "dissolve the empty ones"): a clan with no character left leaves the world. A world wipe
+	 * deletes the characters, not their clans (GameClient.deleteCharByObjId) - on 19.12 seven clans of the worlds before stood in the
+	 * clan table: the strongest ones to join by AiClan.fit, with nobody in them to answer. The alliance, the castle and the auction hall
+	 * are let go first (ClanTable.destroyClan frees neither a castle nor an auction hall). A clan with one character left - a live
+	 * player's, the companion's - is never touched, nor the craft lab's.
+	 * @param deleted character ids deleted a moment ago (the wipe: the clan objects still list them); empty at a server start
+	 * @return the names of the clans dissolved
+	 */
+	static List<String> dissolveEmpty(java.util.Set<Integer> deleted)
+	{
+		final List<String> gone = new ArrayList<>();
+		for (Clan clan : new ArrayList<>(ClanTable.getInstance().getClans()))
+		{
+			if (AiCraftLab.isLabClan(clan.getId()) || !emptyOf(clan.getMembers().stream().map(ClanMember::getObjectId).toList(), deleted))
+			{
+				continue;
+			}
+			try
+			{
+				leaveAlly(clan);
+				final org.l2jmobius.gameserver.mechanics.siege.Castle castle = clan.getCastleId() > 0 ? org.l2jmobius.gameserver.managers.CastleManager.getInstance().getCastleById(clan.getCastleId()) : null;
+				if (castle != null)
+				{
+					castle.removeOwner(clan);
+					AiSiege.quietOwner(castle);
+				}
+				final org.l2jmobius.gameserver.entity.residences.AuctionableHall hall = org.l2jmobius.gameserver.data.sql.ClanHallTable.getInstance().getClanHallByOwner(clan);
+				if (hall != null)
+				{
+					// As the core takes a hall back for an unpaid fee (AuctionableHall.FeeTask): on auction again, then free.
+					org.l2jmobius.gameserver.managers.ClanHallAuctionManager.getInstance().initNPC(hall.getId());
+					org.l2jmobius.gameserver.data.sql.ClanHallTable.getInstance().setFree(hall.getId());
+				}
+				ClanTable.getInstance().destroyClan(clan.getId());
+				gone.add(clan.getName() + (castle != null ? " (castle " + castle.getName() + " freed)" : "") + (hall != null ? " (hall " + hall.getName() + " freed)" : ""));
+			}
+			catch (RuntimeException e)
+			{
+				LOGGER.warning("AiClanCore: the empty clan " + clan.getName() + " was not dissolved: " + e);
+			}
+		}
+		if (!gone.isEmpty())
+		{
+			LOGGER.info("AiClanCore: " + gone.size() + " clan(s) without a single character dissolved (ADR-0087): " + String.join(", ", gone) + ".");
+		}
+		return gone;
+	}
+
+	/** ADR-0087 (pure): a clan is empty - it has no member, or every member is among the characters deleted a moment ago. */
+	static boolean emptyOf(List<Integer> members, java.util.Set<Integer> deleted)
+	{
+		for (Integer id : members)
+		{
+			if ((deleted == null) || !deleted.contains(id))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/** Rank of a member: officers 2 (invite, expel, warehouse, titles), members 5; rank 2 privileges are set once per clan. */
 	static void setGrade(Clan clan, String name, int grade)
 	{
@@ -679,6 +741,10 @@ final class AiClanCore
 	/** One stack (or a piece of gear) into the clan warehouse. @return count put in */
 	static int putItem(Player p, Item item, int count, Npc keeper)
 	{
+		if (AiCompanion.keeps(p, item))
+		{
+			return 0; // ADR-0089 (owner quiz 20.12): a thing of the companion's kit never goes into a clan warehouse.
+		}
 		final Clan clan = p.getClan();
 		if ((clan == null) || (item == null) || item.isEquipped() || !item.isDepositable(false) || (p.getInventory().getItemByObjectId(item.getObjectId()) == null) || (p.getAdena() < WAREHOUSE_FEE))
 		{
@@ -810,6 +876,12 @@ final class AiClanCore
 	static int levelItem(int level)
 	{
 		return level == 2 ? BLOOD_MARK : level == 3 ? ALLIANCE_MANIFESTO : level == 4 ? SEAL_OF_ASPIRATION : 0;
+	}
+
+	/** ADR-0087: an item a clan level needs (Blood Mark, Alliance Manifesto, Seal of Aspiration - the levels 3, 4 and 5). */
+	static boolean isLevelItem(int itemId)
+	{
+		return (itemId == BLOOD_MARK) || (itemId == ALLIANCE_MANIFESTO) || (itemId == SEAL_OF_ASPIRATION);
 	}
 
 	/** Reputation the next level needs (Feature.ini ClanLevel6Cost...; levels 5+). */

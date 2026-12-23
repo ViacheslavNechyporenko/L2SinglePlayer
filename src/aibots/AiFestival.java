@@ -560,7 +560,8 @@ final class AiFestival
 		{
 			bot.leaveParty();
 		}
-		if (!me.isInsideZone(ZoneId.PEACE) || inOracle(me))
+		// ADR-0091: from the Oracle's hall an escape lands in the same hall - AiSignsDungeon.oracleTick leads out through the Festival Guide.
+		if (!me.isInsideZone(ZoneId.PEACE) && !inOracle(me))
 		{
 			if (!bot.useEscapeScroll("the Festival of Darkness is over"))
 			{

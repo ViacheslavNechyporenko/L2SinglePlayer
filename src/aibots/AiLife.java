@@ -136,6 +136,18 @@ final class AiLife
 		"CloudTokensPerHour = 200000", //
 		"CloudTokensPerDay = 1500000", //
 		"CloudUsdPerDay = 0.50", //
+		"# The cloud tutor (ADR-0091; works while CloudEnabled = true): it reads lost raids, repeated deaths, stuck quests and failed dungeon outings, changes the bot by a closed list and may lead one step by step.", //
+		"# Its own money, apart from the limits above: US dollars an hour (0 - the tutor is off) and a day (0 - no limit); bots it leads at once (0..5).", //
+		"CloudTutorUsdPerHour = 1", //
+		"CloudTutorUsdPerDay = 10", //
+		"CloudTutorDrives = 1", //
+		"# Whose troubles the tutor takes: true - every bot (the general analysis), false - only the bots with the cloud model (chosen on the settings page).", //
+		"CloudTutorAll = false", //
+		"# The cloud agent (ADR-0095): writes open commands for its characters - requests of players, quests nobody passes, raids. false - the closed list of actions of before.", //
+		"# Its money is the tutor's day limit above; CloudTutorDrives = 0 or CloudTutorAll = false - it takes no work of its own, only requests.", //
+		"CloudAgent = true", //
+		"# Questions to the model one work may take (5..300).", //
+		"CloudAgentSteps = 100", //
 		"# Prices, US dollars per 1 million tokens in / out, of the model and of the strong model (0 = the built-in table by model id;", //
 		"# a model not in the table - price 0, marked \"price not set\" in the status, the dollar limit does not see it).", //
 		"CloudPriceIn = 0", //
@@ -162,7 +174,14 @@ final class AiLife
 		"# G1a (owner 14.12): the GM shop - its merchant by every town gatekeeper - for the bots and the live players (true / false,", //
 		"# default true); false - the merchant leaves the world, an open GM shop window stops selling, the bots plan no GM shop purchase.", //
 		"# Works at once after the settings page or //aibot reload, no restart.", //
-		"GmShop = true");
+		"GmShop = true", //
+		"# ADR-0086 (owner quiz 19.12): how fast the karma is washed off, for the bots and the live players alike.", //
+		"# KarmaWashRate - the karma a monster kill takes, times the core's own (1 - as the core: about 150 kills for the first PK;", //
+		"# 60 - 2-3 kills of monsters of the player's level). KarmaDeathLossPercent - the share of the karma a death takes, percent", //
+		"# (25 - as the core; 75 - the first PK is gone in two deaths). Both work after //aibot reload; the core's //reload config", //
+		"# puts the core's own kill rate back until the next //aibot reload.", //
+		"KarmaWashRate = 60", //
+		"KarmaDeathLossPercent = 75");
 
 	private static volatile int _timeout = 60;
 	private static volatile int _lifeTimeout = 1200;
@@ -221,6 +240,22 @@ final class AiLife
 	/** G1a (owner 14.12): life.ini GmShop - the GM shop is open (AiGmShop.open); only "false" closes it. */
 	static final boolean GM_SHOP_DEFAULT = true;
 	private static volatile boolean _gmShop = GM_SHOP_DEFAULT;
+
+	/** ADR-0086 (owner quiz 19.12): life.ini KarmaWashRate (times the core's own, 1..1000) and KarmaDeathLossPercent (percent, 25..100). */
+	private static volatile int _karmaWashRate = AiKarma.WASH_RATE_DEFAULT;
+	private static volatile int _karmaDeathLoss = AiKarma.DEATH_LOSS_DEFAULT;
+
+	/** @return life.ini KarmaWashRate - the karma a monster kill takes, times the core's own (1 - as the core); the consumer is AiPkDrop.plugKarmaWash */
+	static int karmaWashRate()
+	{
+		return _karmaWashRate;
+	}
+
+	/** @return life.ini KarmaDeathLossPercent - the share of the karma a death takes, percent (25 - as the core); the consumer is AiPkDrop.karmaAtDeath */
+	static int karmaDeathLoss()
+	{
+		return _karmaDeathLoss;
+	}
 
 	/** @return life.ini GmShop (true / false, default true): the only consumer is AiGmShop.open */
 	static boolean gmShop()
@@ -424,6 +459,8 @@ final class AiLife
 					case "bantermaxminutes" -> _banterMax = Math.max(0, Math.min(240, (int) num(value, BANTER_MAX_DEFAULT)));
 					case "goalroads" -> goalRoads = !value.equalsIgnoreCase("false");
 					case "gmshop" -> gmShop = !value.equalsIgnoreCase("false");
+					case "karmawashrate" -> _karmaWashRate = Math.max(1, Math.min(1000, (int) num(value, AiKarma.WASH_RATE_DEFAULT)));
+					case "karmadeathlosspercent" -> _karmaDeathLoss = Math.max(AiKarma.CORE_DEATH_LOSS, Math.min(100, (int) num(value, AiKarma.DEATH_LOSS_DEFAULT)));
 					default -> cloud.accept(key, value); // Cloud* keys (the rest is ignored there)
 				}
 			}
@@ -440,8 +477,22 @@ final class AiLife
 		AiTemper.setSwearing(_swearing);
 		AiBanter.setMinutes(_banterMin, _banterMax); // ADR-0038: max 0 - no banter (a legal value).
 		AiGmShop.settingRead(); // G1a: GmShop changed - the NPCs and the open windows in the thread pool, not under this lock.
+		plugKarma(); // ADR-0086: the core's karma rate of a monster kill follows life.ini KarmaWashRate.
 		LOGGER.info("AiLife: translit to Cyrillic for the model " + (_translit ? "on" : "off") + ", bot chat to Latin " + (_chatTranslit ? "on" : "off") + ", swearing tempers " + (_swearing ? "on" : "off") + ", companions' banter " + (_banterMax == 0 ? "off" : "after " + _banterMin + ".." + _banterMax + " min of the owner's silence") + ".");
 		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, consumables " + _supplyHoursMin + " / " + _supplyHoursBase + " / " + _supplyHoursMax + " h, at most " + _supplySharePercent + "% of the bag a trip, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ", second slot of the chat model " + (_parallelJobs ? "used when it has one" : "off (ParallelJobs false)") + ".");
+	}
+
+	/** ADR-0086: life.ini KarmaWashRate goes to the core (AiPkDrop, the body); a harness without the core's classes has no body to load. */
+	private static void plugKarma()
+	{
+		try
+		{
+			AiPkDrop.plugKarmaWash(_karmaWashRate);
+		}
+		catch (LinkageError e)
+		{
+			LOGGER.fine("AiLife: no core here - KarmaWashRate is not applied (" + e + ").");
+		}
 	}
 
 	/** Core 28.11: "DEATH ANALYSIS, MEMORY" -> {DEATH ANALYSIS, MEMORY} (upper case); empty -> none. */
@@ -712,6 +763,11 @@ final class AiLife
 				// ADR-0054: the meter of the caches - how many walking fields were counted and how many came from the cache, the NPC searches.
 				AiDebugLog.log("-", "SYS", "PERF " + AiRoutes.fieldStats() + "; " + AiSocial.npcIndexStats());
 			}
+			if (((_tickNo % AiEconomy.EVERY_TICKS) == 0) && AiDebugLog.on("-"))
+			{
+				AiEconomy.log(bots); // ADR-0085: the meter of the economy - how the bots of every grade are dressed, what they lack, what was made.
+				AiDebugLog.log("-", "SYS", AiClanStock.line()); // ADR-0088: the clans' common stocks - parts and gear in / out, the treasuries' purchases.
+			}
 			// Core 06.11: decisions first, on their own lane (the chat model on the GPU) - a quest the bot is stuck at, then the
 			// career strategy of the bot whose turn is the most overdue (never asked first). The stories below never hold them up.
 			if (!bots.isEmpty() && !llm.decisionBusy() && !storyTurn)
@@ -765,14 +821,18 @@ final class AiLife
 			{
 				return;
 			}
-			// 4. Legends of long biographies.
-			for (AiBot b : bots)
+			// 4. Legends of long biographies. ADR-0075 (run 16.12): in turn - the search goes on after the bot asked last (was: from the head
+			// of the list every time; the request of the 48th bot always failed and the 385 bots behind it got no legend in 5 h 47 min).
+			final List<String> names = bots.stream().map(AiBot::getName).toList();
+			final int next = nextInTurn(names, _legendLast, _legendAt, i -> bots.get(i).getPersona().needsLegend());
+			if (next >= 0)
 			{
-				if (b.getPersona().needsLegend())
+				if (legend(llm, bots.get(next)))
 				{
-					legend(llm, b);
-					return;
+					_legendLast = names.get(next);
+					_legendAt = next;
 				}
+				return;
 			}
 			// 6. Two bots near each other talk.
 			if ((_ambientMs > 0) && ((System.currentTimeMillis() - _lastAmbient) > _ambientMs))
@@ -792,6 +852,32 @@ final class AiLife
 	/** ADR-0054: the PERF line of the debug log every this many ticks (5 minutes). */
 	static final int PERF_EVERY = 20;
 	private static int _tickNo;
+	/**
+	 * ADR-0075 (run 16.12): the bot whose legend was asked last and its place in the list. A round over hundreds of bots takes hours, so
+	 * after a start of the server it begins at a random place - otherwise the tail of the list would wait for a run longer than a round.
+	 */
+	private static String _legendLast;
+	private static int _legendAt = java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
+
+	/**
+	 * ADR-0075 (run 16.12): whose turn is it - the first due one after {@code last}, round the whole list ({@code last} itself comes at the end).
+	 * @param lastAt where {@code last} stood: the search starts there when it is not in the list any more (or there was none yet)
+	 * @return the index in {@code names}, -1 - nobody is due
+	 */
+	static int nextInTurn(List<String> names, String last, int lastAt, java.util.function.IntPredicate due)
+	{
+		final int size = names.size();
+		final int found = last == null ? -1 : names.indexOf(last);
+		for (int i = 0; i < size; i++)
+		{
+			final int index = (int) (((found >= 0 ? found + 1L : lastAt) + i) % size);
+			if (due.test(index))
+			{
+				return index;
+			}
+		}
+		return -1;
+	}
 
 	/** ADR-0054: is this tick the stories' (no new decision is queued, so the chat lane is free for one story)? */
 	static boolean storyTurn(int tickNo, boolean due)
@@ -946,6 +1032,7 @@ final class AiLife
 			user.append(line).append('\n');
 		}
 		user.append("Прежде: ").append(p.relationText(r.name)).append('\n');
+		user.append("Прежние записи не повторяй: запомни только новое из этого разговора. Нового нет — memory оставь пустой строкой.\n"); // ADR-0090.
 		user.append("Ответь JSON:\n- memory: что ").append(p.getName()).append(" запомнит об этой встрече — одна фраза от первого лица, в его манере (не пересказ всего разговора, а суть: что узнал, что почувствовал, что обещано);\n");
 		user.append("- affinity: изменение симпатии к ").append(r.name).append(" от -20 до 20;\n- trust: изменение доверия от -20 до 20;\n");
 		user.append("- notable: true, если встреча достойна летописи (клятва, ссора, угроза, сделка, тайна, начало дружбы или вражды);\n- chronicle: если notable — одна фраза для летописи в голосе барда, иначе пустая строка.");
@@ -959,8 +1046,8 @@ final class AiLife
 			final String mem = AiLlm.cleanup(AiData.getString(json, "memory", ""));
 			final int aff = Math.max(-20, Math.min(20, AiData.getInt(json, "affinity")));
 			final int trust = Math.max(-20, Math.min(20, AiData.getInt(json, "trust")));
-			p.adjust(other, aff, trust, mem);
-			if ((mem != null) && !mem.isBlank())
+			final boolean kept = p.adjust(other, aff, trust, mem); // ADR-0090: a memory that loops or repeats a note already kept is dropped.
+			if (kept)
 			{
 				p.remember(mem, other);
 			}
@@ -971,7 +1058,7 @@ final class AiLife
 			}
 			if (AiDebugLog.on(p.getName()))
 			{
-				AiDebugLog.log(p.getName(), "STORY", "MEMORY of " + other + ": \"" + mem + "\" affinity " + (aff >= 0 ? "+" : "") + aff + ", trust " + (trust >= 0 ? "+" : "") + trust + " -> " + p.relationText(other) + (AiData.getBoolean(json, "notable", false) ? " | CHRONICLE: " + line : ""));
+				AiDebugLog.log(p.getName(), "STORY", "MEMORY of " + other + ": \"" + mem + "\" affinity " + (aff >= 0 ? "+" : "") + aff + ", trust " + (trust >= 0 ? "+" : "") + trust + " -> " + p.relationText(other) + (kept || (mem == null) || mem.isBlank() ? "" : " | NOT KEPT: repeats what is remembered") + (AiData.getBoolean(json, "notable", false) ? " | CHRONICLE: " + line : ""));
 			}
 		});
 	}
@@ -983,6 +1070,40 @@ final class AiLife
 	private static final int CHAPTER_HEROES = 6;
 	/** Core 20.11: titles of this many last chapters are forbidden (on 19.11 twelve chapters in a row were «Имя, что зовёт...: I..XII»). */
 	private static final int CHAPTER_TITLES = 5;
+	/** After this many rejected chapters in a row, save the most important events of the last one. */
+	static final int CHAPTER_REJECTS = 3;
+	/** Rejected chapters in a row, carried only in memory. Guarded by the AiLife class monitor. */
+	private static int _chapterRejected;
+
+	/**
+	 * ADR-0078 (owner quiz 17.12, run 17.12): the line about the last chapter in the request - its title only. With its first 240
+	 * characters the 4B model began every new chapter with the same words, the copy was rejected and the same request came again.
+	 */
+	static String lastChapterLine(AiChronicle.Chapter last)
+	{
+		return last == null ? "Пролог: " + AiChronicle.sagaPrologue() : "Прошлая глава называлась «" + last.title() + "». Не повторяй её начало и фразы.";
+	}
+
+	/**
+	 * A chapter was rejected (no hero named or a copy). The {@value #CHAPTER_REJECTS}th in a row saves a factual fallback
+	 * from the last selection and starts the count again.
+	 * @return the saved fallback, or null until one is saved
+	 */
+	static synchronized AiChronicle.Chapter chapterRejected(List<AiChronicle.Event> chosen)
+	{
+		if (++_chapterRejected < CHAPTER_REJECTS)
+		{
+			return null;
+		}
+		_chapterRejected = 0;
+		return AiChronicle.addFallbackChapter(chosen);
+	}
+
+	/** ADR-0078: a written chapter ends the count of the rejected ones. */
+	static synchronized void chapterAccepted()
+	{
+		_chapterRejected = 0;
+	}
 
 	/** @return {@code true} if the chapter was asked (the model took the request) */
 	private static boolean chapter(AiLlm llm, String logBot)
@@ -1002,8 +1123,8 @@ final class AiLife
 		// The static part first (bard, canon, the turns of the threads) - the same in every chapter, llama.cpp reuses it from its cache.
 		final String system = bard() + "\nВозможные повороты нитей саги «" + AiChronicle.sagaTitle() + "»:\n" + AiChronicle.threadSeeds() + "Нити сейчас (id «название»: что сейчас):\n" + AiChronicle.threadsText();
 		final StringBuilder user = new StringBuilder();
-		// Core 20.11: only the start of the last chapter - with the whole text the model copied it chapter after chapter.
-		user.append(last == null ? "Пролог: " + AiChronicle.sagaPrologue() : "Прошлая глава «" + last.title() + "» начиналась так: " + AiChronicle.cut(last.text(), 240)).append('\n');
+		// Core 20.11: the whole text of the last chapter was copied chapter after chapter; ADR-0078: its start was too - only the title now.
+		user.append(lastChapterLine(last)).append('\n');
 		if (!recent.isEmpty())
 		{
 			final List<String> titles = new ArrayList<>();
@@ -1043,59 +1164,77 @@ final class AiLife
 		_chapterAskedAt = System.currentTimeMillis();
 		final boolean ok = llm.requestJson(logBot, "CHRONICLE chapter (" + chosen.size() + " events)", system, user.toString(), schema, 0.85, 900, json ->
 		{
-			_chronicleRunning = false;
-			if (json == null)
+			try
 			{
-				return;
-			}
-			String title = AiLlm.cleanup(AiData.getString(json, "title", ""));
-			final String text = AiLlm.cleanup(AiData.getString(json, "text", ""));
-			if ((text == null) || (text.length() < 80))
-			{
-				return;
-			}
-			// Core 20.11: a chapter without the names of its heroes is the loop again («имя, что зовёт...») - not saved, the events wait.
-			final String lower = text.toLowerCase(Locale.ROOT);
-			if (heroes.stream().noneMatch(h -> lower.contains(h.toLowerCase(Locale.ROOT))) || ((last != null) && AiChronicle.cut(last.text(), 80).equals(AiChronicle.cut(text, 80))))
-			{
-				LOGGER.info("AiLife: chronicle chapter rejected - no hero of its events named or the last chapter copied: " + AiChronicle.cut(text, 160));
-				if (AiDebugLog.on(logBot))
+				if (json == null)
 				{
-					AiDebugLog.log(logBot, "STORY", "CHRONICLE chapter rejected (no hero named / a copy): " + text);
+					LOGGER.info("AiLife: chronicle chapter response unavailable.");
+					return;
 				}
-				return;
-			}
-			if ((title == null) || title.isBlank() || recent.stream().anyMatch(c -> titleBase(c.title()).equals(titleBase(AiData.getString(json, "title", "")))))
-			{
-				title = AiChronicle.sagaTitle() + ", глава " + ((last == null ? 0 : last.number()) + 1);
-			}
-			final List<String> names = new ArrayList<>();
-			for (Object h : AiData.getList(json, "heroes"))
-			{
-				final String name = AiData.getString(h, "name", "");
-				final String line = AiLlm.cleanup(AiData.getString(h, "line", ""));
-				final AiBot b = AiBotManager.getInstance().getBot(name);
-				if (heroes.stream().anyMatch(x -> x.equalsIgnoreCase(name)))
+				String title = AiLlm.cleanup(AiData.getString(json, "title", ""));
+				final String text = AiLlm.cleanup(AiData.getString(json, "text", ""));
+				if ((text == null) || (text.length() < 80))
 				{
-					names.add(name);
-					if ((b != null) && (line != null) && !line.isBlank())
+					LOGGER.info("AiLife: chronicle chapter response missing or short (" + (text == null ? 0 : text.length()) + " characters).");
+					return;
+				}
+				// Core 20.11: a chapter without the names of its heroes is the loop again («имя, что зовёт...») - not saved, the events wait.
+				final String lower = text.toLowerCase(Locale.ROOT);
+				if (heroes.stream().noneMatch(h -> lower.contains(h.toLowerCase(Locale.ROOT))) || ((last != null) && AiChronicle.cut(last.text(), 80).equals(AiChronicle.cut(text, 80))))
+				{
+					LOGGER.info("AiLife: chronicle chapter rejected - no hero of its events named or the last chapter copied: " + AiChronicle.cut(text, 160));
+					if (AiDebugLog.on(logBot))
 					{
-						b.getPersona().addChapter(line);
+						AiDebugLog.log(logBot, "STORY", "CHRONICLE chapter rejected (no hero named / a copy): " + text);
+					}
+					final AiChronicle.Chapter fallback = chapterRejected(chosen);
+					if (fallback != null)
+					{
+						LOGGER.info("AiLife: chronicle fallback chapter " + fallback.number() + " after " + CHAPTER_REJECTS + " rejected chapters in a row.");
+						if (AiDebugLog.on(logBot))
+						{
+							AiDebugLog.log(logBot, "STORY", "CHRONICLE fallback chapter " + fallback.number() + " after " + CHAPTER_REJECTS + " rejected chapters in a row");
+						}
+					}
+					return;
+				}
+				chapterAccepted();
+				if ((title == null) || title.isBlank() || recent.stream().anyMatch(c -> titleBase(c.title()).equals(titleBase(AiData.getString(json, "title", "")))))
+				{
+					title = AiChronicle.sagaTitle() + ", глава " + ((last == null ? 0 : last.number()) + 1);
+				}
+				final List<String> names = new ArrayList<>();
+				for (Object h : AiData.getList(json, "heroes"))
+				{
+					final String name = AiData.getString(h, "name", "");
+					final String line = AiLlm.cleanup(AiData.getString(h, "line", ""));
+					final AiBot b = AiBotManager.getInstance().getBot(name);
+					if (heroes.stream().anyMatch(x -> x.equalsIgnoreCase(name)))
+					{
+						names.add(name);
+						if ((b != null) && (line != null) && !line.isBlank())
+						{
+							b.getPersona().addChapter(line);
+						}
+					}
+				}
+				final Map<String, String> threads = new LinkedHashMap<>();
+				for (Object t : AiData.getList(json, "threads"))
+				{
+					threads.put(AiData.getString(t, "id", ""), AiLlm.cleanup(AiData.getString(t, "development", "")));
+				}
+				final AiChronicle.Chapter c = AiChronicle.addChapter(title, text, names.isEmpty() ? heroes : names, chosen, threads);
+				for (String h : c.heroes())
+				{
+					if (AiDebugLog.on(h))
+					{
+						AiDebugLog.log(h, "STORY", "CHRONICLE chapter " + c.number() + " «" + c.title() + "»: " + c.text() + " | threads " + threads.keySet());
 					}
 				}
 			}
-			final Map<String, String> threads = new LinkedHashMap<>();
-			for (Object t : AiData.getList(json, "threads"))
+			finally
 			{
-				threads.put(AiData.getString(t, "id", ""), AiLlm.cleanup(AiData.getString(t, "development", "")));
-			}
-			final AiChronicle.Chapter c = AiChronicle.addChapter(title, text, names.isEmpty() ? heroes : names, chosen, threads);
-			for (String h : c.heroes())
-			{
-				if (AiDebugLog.on(h))
-				{
-					AiDebugLog.log(h, "STORY", "CHRONICLE chapter " + c.number() + " «" + c.title() + "»: " + c.text() + " | threads " + threads.keySet());
-				}
+				_chronicleRunning = false;
 			}
 		});
 		if (!ok)
@@ -1122,22 +1261,51 @@ final class AiLife
 
 	// ---------------------------------------------------------------- 4. legend
 
-	private static void legend(AiLlm llm, AiBot bot)
+	/** The longest answer of a legend request, in tokens (800 characters of the schema). */
+	static final int LEGEND_ANSWER_TOKENS = 450;
+	/**
+	 * ADR-0075 (run 16.12): characters of the old legend and the chapters in one legend request. The chat model has 8192 tokens for its two
+	 * slots, a fair half is 4096. Measured on the run: 2.9 characters a token; counted with 2.0 (Russian prose without names and places in
+	 * Latin): system 1409 + the frame of the request about 300 + 5000 = 6700 characters = 3350 tokens, with the answer 3800.
+	 */
+	static final int LEGEND_MAX_CHARS = 5000;
+
+	/** ADR-0075 (run 16.12): the characters left for the chapters beside the old legend (at most half of the request is the legend's). */
+	static int legendRoom(int legendChars)
+	{
+		return LEGEND_MAX_CHARS - Math.min(legendChars, LEGEND_MAX_CHARS / 2);
+	}
+
+	/** ADR-0075 (run 16.12): the request of a legend; the old legend is part of what is pressed, so a legend made of many portions keeps it. */
+	static String legendPrompt(String who, String legend, List<String> chapters)
+	{
+		final String past = AiChronicle.cut(legend, LEGEND_MAX_CHARS / 2);
+		return "Сожми в одну легенду (3-4 предложения, в голосе барда, без потери важных имён, клятв и врагов) прежнюю легенду и новые события героя " + who + ".\nПрежняя легенда: " + (past.isEmpty() ? "нет" : past) + "\nСобытия: " + AiChronicle.cut(String.join(" ", chapters), legendRoom(past.length())) + "\nОтветь JSON: legend.";
+	}
+
+	/** @return {@code false} if the model did not take the request (busy) - the bot keeps its turn */
+	private static boolean legend(AiLlm llm, AiBot bot)
 	{
 		final AiPersona p = bot.getPersona();
-		final List<String> old = p.oldChapters();
+		final String past = p.legend();
+		final List<String> old = p.oldChapters(legendRoom(past.length()));
 		final String system = bard();
-		final String user = "Сожми в легенду (3-4 предложения, в голосе барда, без потери важных имён, клятв и врагов) былое героя " + p.getName() + " (" + p.raceWord() + ").\nПрежняя легенда: " + (p.legend().isEmpty() ? "нет" : p.legend()) + "\nСобытия: " + String.join(" ", old) + "\nОтветь JSON: legend.";
-		llm.requestJson(p.getName(), "LEGEND", system, user, schema("legend:{\"type\":\"string\",\"maxLength\":800}"), 0.6, 450, json ->
+		final String user = legendPrompt(p.getName() + " (" + p.raceWord() + ")", past, old);
+		return llm.requestJson(p.getName(), "LEGEND", system, user, schema("legend:{\"type\":\"string\",\"maxLength\":800}"), 0.6, LEGEND_ANSWER_TOKENS, json ->
 		{
 			final String legend = AiLlm.cleanup(AiData.getString(json, "legend", ""));
-			if ((legend != null) && (legend.length() > 40))
+			if ((legend == null) || (legend.length() <= 40))
 			{
-				p.setLegend(legend, old);
+				p.legendFailed(); // ADR-0075 (run 16.12): the next try in LEGEND_RETRY_MS, the queue goes on without it.
 				if (AiDebugLog.on(p.getName()))
 				{
-					AiDebugLog.log(p.getName(), "STORY", "LEGEND: " + legend);
+					AiDebugLog.log(p.getName(), "STORY", "LEGEND failed (" + old.size() + " chapters, " + user.length() + " chars) - the next try in " + (AiPersona.LEGEND_RETRY_MS / 60_000) + " min");
 				}
+				return;
+			}
+			if (p.setLegend(legend, old) && AiDebugLog.on(p.getName()))
+			{
+				AiDebugLog.log(p.getName(), "STORY", "LEGEND (" + old.size() + " chapters pressed): " + legend);
 			}
 		});
 	}

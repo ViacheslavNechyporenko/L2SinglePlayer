@@ -273,7 +273,7 @@ public final class AiRoutes
 	 * ADR-0054: the walking costs changed (the graph, a trap, the danger of the roads) - a new stamp first, then the cached fields
 	 * are dropped. Call it AFTER the change is in place.
 	 */
-	private static void costsChanged()
+	static void costsChanged()
 	{
 		COSTS_STAMP.incrementAndGet();
 		NODE_FIELDS.clear();
@@ -1639,15 +1639,24 @@ public final class AiRoutes
 	 */
 	public static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels)
 	{
+		return chooseZone(level, x, y, z, preferred, excluded, adena, crowd, aggroLevels, 0);
+	}
+
+	/**
+	 * @param minMedian ADR-0075 (owner quiz 16.12): zones whose typical monster (the median) is below this level are not chosen at all
+	 *            (AiHunt.zoneFloor: their monsters give no exp); 0 - no floor
+	 */
+	public static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach reach = AiJourney.reach(from, AiJourney.budget(adena), null);
 		Zone best = null;
 		double bestScore = Double.MAX_VALUE;
 		for (Zone zone : AiData.getZones())
 		{
-			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || (AiData.dungeonOf(zone.id()) != null))
+			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || (zone.lvlMedian() < minMedian) || (AiData.dungeonOf(zone.id()) != null))
 			{
-				continue; // Avoided, or too dangerous; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
+				continue; // Avoided, or too dangerous; ADR-0075 (owner quiz 16.12): or below the floor; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
 			}
 			// Prefer monsters above the bot's level (better exp; Owner 10.12 - two levels, was one), avoid far mismatches; cheap check before the ways.
 			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) +(Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS) + (zone.aggroShare() * aggroLevels);
@@ -1690,13 +1699,19 @@ public final class AiRoutes
 	 */
 	public static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance)
 	{
+		return easierZone(level, x, y, z, excluded, anyDistance, 0);
+	}
+
+	/** @param minMedian ADR-0075 (owner quiz 16.12): the floor of the zone's median as in {@link #chooseZone}; 0 - no floor */
+	public static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance, int minMedian)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach walking = AiJourney.reach(from, 0, null);
 		Zone best = null;
 		double bestCost = anyDistance ? (Double.MAX_VALUE / 4) : (MAX_WAY * 3.0);
 		for (Zone zone : AiData.getZones())
 		{
-			if (excluded.contains(zone.id()) || (zone.lvlMin() > level) || (zone.lvlMedian() > level) || (zone.spots().length == 0) || (AiData.dungeonOf(zone.id()) != null))
+			if (excluded.contains(zone.id()) || (zone.lvlMin() > level) || (zone.lvlMedian() > level) || (zone.lvlMedian() < minMedian) || (zone.spots().length == 0) || (AiData.dungeonOf(zone.id()) != null))
 			{
 				continue;
 			}
@@ -1724,6 +1739,36 @@ public final class AiRoutes
 		{
 			return TRAVEL_RESERVE;
 		}
+		// ADR-0091 (profiles 20.12 and 21.12: 5-10 % of the server's CPU): a pure function of the town, the level, the adena and the walking
+		// costs. Above RESERVE_RICH no chain of gatekeepers is out of the budget - one answer for every such bot of the level.
+		final int stamp = COSTS_STAMP.get();
+		final ReserveKey key = new ReserveKey(t, level, Math.min(adena, RESERVE_RICH));
+		final Reserve known = RESERVES.get(key);
+		if ((known != null) && (known.stamp() == stamp))
+		{
+			return known.adena();
+		}
+		final int reserve = countReserve(t, level, key.adena());
+		RESERVES.put(key, new Reserve(stamp, reserve));
+		return reserve;
+	}
+
+	/** ADR-0091: every fee of a gatekeeper is at most a few thousands (kb\teleports.json), a journey has a handful of them. */
+	static final long RESERVE_RICH = 200_000;
+	private static final int RESERVE_CACHE = 4096;
+
+	private record ReserveKey(int town, int level, long adena)
+	{
+	}
+
+	private record Reserve(int stamp, int adena)
+	{
+	}
+
+	private static final Map<ReserveKey, Reserve> RESERVES = Collections.synchronizedMap(lru(RESERVE_CACHE));
+
+	static int countReserve(int t, int level, long adena)
+	{
 		final AiData.Town town = AiData.getTowns().get(t);
 		final Zone zone = chooseZone(level, town.x(), town.y(), town.z(), Set.of(), Set.of(), adena);
 		if (zone == null)

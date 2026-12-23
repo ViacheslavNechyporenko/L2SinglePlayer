@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.entity.item.ItemTemplate;
 import org.l2jmobius.gameserver.entity.item.enums.BodyPart;
 import org.l2jmobius.gameserver.entity.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.mechanics.skill.CommonSkill;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 import org.l2jmobius.gameserver.network.serverpackets.CreatureSay;
 import org.l2jmobius.gameserver.network.serverpackets.JoinParty;
@@ -107,8 +108,9 @@ public final class AiSocial
 		{
 			return;
 		}
-		final String lore = AiSpeech.lore(rawText, bot.getPlayerClass().isMage());
-		final String text = template ? AiSpeech.flavor(bot, lore) : lore;
+		final boolean plain = AiTemper.plain(bot.getName()); // ADR-0096
+		final String lore = plain ? rawText : AiSpeech.lore(rawText, bot.getPlayerClass().isMage());
+		final String text = template && !plain ? AiSpeech.flavor(bot, lore) : lore;
 		AiVoice.said(bot, to, ChatType.WHISPER, text); // ADR-0037: a companion's line to its owner is read aloud (Russian, before the translit).
 		final List<String> parts = parts(text);
 		long delay = 0;
@@ -158,7 +160,7 @@ public final class AiSocial
 			return;
 		}
 		String text = rawText;
-		if (channel != ChatType.TRADE)
+		if ((channel != ChatType.TRADE) && !AiTemper.plain(bot.getName()))
 		{
 			text = AiSpeech.lore(text, bot.getPlayerClass().isMage());
 			if (template)
@@ -717,6 +719,11 @@ public final class AiSocial
 		org.l2jmobius.commons.threads.ThreadPool.schedule(() ->
 		{
 			final Item goods = bot.getInventory().getItemByItemId(itemId);
+			if (AiCompanion.keeps(bot, itemId))
+			{
+				onDone.accept(0); // ADR-0089: a thing of the companion's kit is never sold.
+				return;
+			}
 			if (!bot.isOnline() || !buyer.isOnline() || bot.isProcessingTransaction() || buyer.isProcessingTransaction() || (bot.calculateDistance3D(buyer) > TRADE_RANGE) || (goods == null) || (goods.getCount() < count))
 			{
 				onDone.accept(0);
@@ -855,6 +862,10 @@ public final class AiSocial
 	 */
 	static int giveItem(Player donor, Player receiver, int itemId, int count)
 	{
+		if (AiCompanion.keeps(donor, itemId))
+		{
+			return 0; // ADR-0089 (owner quiz 20.12): a thing of the companion's kit is never traded away.
+		}
 		if ((donor == null) || (receiver == null) || (count <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName()))) // ADR-0059: the quest lab's items do not leave its bots, nor come to them.
 		{
 			return 0;
@@ -1009,7 +1020,7 @@ public final class AiSocial
 		for (int i = 0; i < recipe.ingredients().length; i++)
 		{
 			final int[] ing = recipe.ingredients()[i];
-			final int have = player.getInventory().getInventoryItemCount(ing[0], -1, false);
+			final int have = player.getInventory().getInventoryItemCount(ing[0], -1, false) - AiCrystal.owes(player.getName(), ing[0]); // Review 23.12: the crystals owed to a live player are his.
 			if (have < ing[1])
 			{
 				sb.append(sb.length() > 0 ? ", " : "").append(recipe.ingredientNames().get(i)).append(' ').append(ing[1] - have);
@@ -1114,10 +1125,10 @@ public final class AiSocial
 	}
 	
 	/** @return how many crystals of this kind the bot's own junk gives at the Supply Crafter - the count {@link #crystallize} hands out (14.12, shot kit) */
-	public static int junkCrystals(Player player, int crystalId)
+	public static int junkCrystals(Player player, int crystalId, java.util.Set<Integer> wish)
 	{
 		int sum = 0;
-		for (Item item : junk(player, profile(player)))
+		for (Item item : AiCrystal.candidates(player, wish)) // ADR-0101: what the CRYSTALLIZE step breaks - only the Low pieces (ADR-0078: the same wish).
 		{
 			if (canCrystallize(item) && (item.getTemplate().getCrystalItemId() == crystalId))
 			{
@@ -1131,6 +1142,10 @@ public final class AiSocial
 	public static synchronized CraftResult crystallize(Player player, int objectId, WorldObject npc)
 	{
 		final Item item = player.getInventory().getItemByObjectId(objectId);
+		if (AiCompanion.keeps(player, item))
+		{
+			return new CraftResult(false, false, "This item cannot be crystallized."); // ADR-0089: a thing of the companion's kit.
+		}
 		if ((item == null) || !canCrystallize(item))
 		{
 			return new CraftResult(false, false, "This item cannot be crystallized.");
@@ -1158,7 +1173,417 @@ public final class AiSocial
 		}
 		return new CraftResult(true, true, name + " -> " + crystals + " crystals.");
 	}
-	
+
+	// ---------------------------------------------------------------- ADR-0101: a crystallizer bot (Crystallize 248) - AiCrystalDeal
+
+	/** @return the level of the character's Crystallize (the Artisan line), 0 - none; RequestCrystallizeItem reads the same */
+	static int crystallizeLevel(Player player)
+	{
+		return player == null ? 0 : Math.max(0, player.getSkillLevel(CommonSkill.CRYSTALLIZE.getId()));
+	}
+
+	/**
+	 * The rules of RequestCrystallizeItem for the crystallizer's own skill: a crystallizable piece with crystals, its grade within the skill
+	 * level (C needs 2, B 3, A 4, S 5), not hero / shadow / time-limited / augmented; besides - not worn, not a quest item, not a stack.
+	 */
+	static boolean mayBreak(Player gnome, Item item)
+	{
+		if ((item == null) || item.isEquipped() || item.isQuestItem() || item.isStackable() || item.isHeroItem() || item.isShadowItem() || item.isTimeLimitedItem() || item.isAugmented())
+		{
+			return false;
+		}
+		final ItemTemplate t = item.getTemplate();
+		final int grade = t.getCrystalType().getLevel();
+		return t.isCrystallizable() && (grade > 0) && (t.getCrystalCount() > 0) && (item.getCrystalCount() > 0) && (crystallizeLevel(gnome) >= grade);
+	}
+
+	/** {@link #mayBreak(Player, Item)} of a piece of the crystallizer's bag by its object id ({@code false} - not there). */
+	static boolean mayBreak(Player gnome, int objectId)
+	{
+		return (gnome != null) && mayBreak(gnome, gnome.getInventory().getItemByObjectId(objectId));
+	}
+
+	/**
+	 * Review 23.12: a piece of a bot's own bag another rule keeps - the enchant spare (ADR-0066), the spare under a PK-limited weapon
+	 * (ADR-0086), the clan's piece and the one carried to a live player (ADR-0088), the companion's kit (ADR-0089), a dear item - is never
+	 * crystallized, whoever asks (the path asks itself, not only AiCrystal.candidates).
+	 */
+	static boolean keptFromBreak(Player player, Item item)
+	{
+		final int id = item.getObjectId();
+		return AiCompanion.keeps(player, item) || AiClanBring.carried(id) || AiBag.expensive(item.getId()) || AiClanStock.heldForClan(player).contains(id) || AiEnchantSpare.spareObjects(player).contains(id) || (pkSpare(player, profile(player)) == id);
+	}
+
+	/** The crystallizer breaks a piece of its bag itself (the dwarf's skill as RequestCrystallizeItem: no NPC, no fee). */
+	static synchronized CraftResult crystallizeOwn(Player player, int objectId)
+	{
+		final Item item = player == null ? null : player.getInventory().getItemByObjectId(objectId);
+		// A piece of an order (AiCrystal.held) is the client's - his rules were asked when it came; the crystallizer's own rules are not its.
+		if ((item == null) || AiCompanion.keeps(player, item) || (!AiCrystal.held(objectId) && keptFromBreak(player, item)) || !mayBreak(player, item))
+		{
+			return new CraftResult(false, false, "This item cannot be crystallized.");
+		}
+		if (player.isInStoreMode() || (player.getActiveTradeList() != null))
+		{
+			return new CraftResult(false, false, "Busy."); // RequestCrystallizeItem: not in a store; a piece of an open trade window is not destroyed.
+		}
+		final int crystalId = item.getTemplate().getCrystalItemId();
+		final int crystals = item.getCrystalCount();
+		final String name = item.getTemplate().getName();
+		if (!AiBag.roomFor(player, crystalId, crystals, 1, "crystals of " + name))
+		{
+			return new CraftResult(false, false, "Your inventory is full.");
+		}
+		if (!player.destroyItem(ItemProcessType.CRAFT, item, player, false))
+		{
+			return new CraftResult(false, false, "Could not crystallize the item.");
+		}
+		player.addItem(ItemProcessType.CRAFT, crystalId, crystals, player, true);
+		if (dbg(player))
+		{
+			dbg(player, "CRAFT", "crystallized with its own skill " + name + " -> " + itemName(crystalId) + " x" + crystals);
+		}
+		return new CraftResult(true, true, name + " -> " + crystals + " crystals.");
+	}
+
+	/**
+	 * A bot's piece broken by the crystallizer bot next to it, in one call: the piece goes over in a trade, the crystallizer breaks it, the
+	 * crystals come back in a trade less {@code feePercent} % (rounded down). The piece that could not be broken comes back as it is.
+	 * @return the crystals the client got (0 - nothing broken)
+	 */
+	static synchronized int crystallizeFor(Player client, Player gnome, int objectId, int feePercent)
+	{
+		final Item item = client == null ? null : client.getInventory().getItemByObjectId(objectId);
+		if ((gnome == null) || (item == null) || keptFromBreak(client, item) || !mayBreak(gnome, item))
+		{
+			return 0;
+		}
+		final int crystalId = item.getTemplate().getCrystalItemId();
+		final int crystals = item.getCrystalCount();
+		if (giveObject(client, gnome, objectId) <= 0)
+		{
+			return 0;
+		}
+		if (!crystallizeOwn(gnome, objectId).success())
+		{
+			if (giveObject(gnome, client, objectId) <= 0)
+			{
+				handOver(gnome, client, objectId);
+			}
+			return 0;
+		}
+		final int back = crystals - Math.max(0, (crystals * feePercent) / 100);
+		if (back <= 0)
+		{
+			return 0;
+		}
+		int got = giveItem(gnome, client, crystalId, back);
+		if (got < back)
+		{
+			got += handOverStack(gnome, client, crystalId, back - got);
+		}
+		return got;
+	}
+
+	/** One piece (by its object id) from one bot to another through a real trade window, like {@link #giveItem}. @return 1 - it went, 0 - no */
+	static int giveObject(Player donor, Player receiver, int objectId)
+	{
+		final Item item = donor == null ? null : donor.getInventory().getItemByObjectId(objectId);
+		if ((item == null) || (receiver == null) || item.isEquipped() || AiCompanion.keeps(donor, item) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName())))
+		{
+			return 0;
+		}
+		donor.startTrade(receiver);
+		final org.l2jmobius.gameserver.network.holders.TradeList mine = donor.getActiveTradeList();
+		final org.l2jmobius.gameserver.network.holders.TradeList theirs = receiver.getActiveTradeList();
+		if ((mine == null) || (theirs == null) || (mine.addItem(objectId, item.getCount()) == null))
+		{
+			donor.cancelActiveTrade();
+			return 0;
+		}
+		theirs.confirm();
+		mine.confirm();
+		if (donor.getActiveTradeList() != null)
+		{
+			donor.cancelActiveTrade();
+		}
+		final boolean went = receiver.getInventory().getItemByObjectId(objectId) != null;
+		if (dbg(donor))
+		{
+			dbg(donor, "TRADE", (went ? "gave " : "could not give ") + item.getName() + " to " + receiver.getName());
+		}
+		return went ? 1 : 0;
+	}
+
+	/**
+	 * The core's transfer of one piece (by object id) straight into another's bag - the wipe and a failed trade of an order (nothing is
+	 * created). @return the count moved
+	 */
+	static int handOver(Player from, Player to, int objectId)
+	{
+		final Item item = from == null ? null : from.getInventory().getItemByObjectId(objectId);
+		if ((item == null) || (to == null) || item.isEquipped() || AiCompanion.keeps(from, item) || from.isProcessingTransaction() || to.isProcessingTransaction())
+		{
+			return 0;
+		}
+		final int count = item.getCount();
+		final Item moved = from.transferItem(ItemProcessType.TRANSFER, objectId, count, to.getInventory(), to);
+		if (dbg(from))
+		{
+			dbg(from, "TRADE", (moved == null ? "could not hand over " : "handed over ") + item.getName() + " x" + count + " to " + to.getName());
+		}
+		return moved == null ? 0 : count;
+	}
+
+	/** {@link #handOver} of a stack by item id. @return the count moved */
+	static int handOverStack(Player from, Player to, int itemId, int count)
+	{
+		final Item item = from == null ? null : from.getInventory().getItemByItemId(itemId);
+		if ((item == null) || (count <= 0) || item.isEquipped() || AiCompanion.keeps(from, itemId))
+		{
+			return 0;
+		}
+		final int n = Math.min(count, item.getCount());
+		final long before = to == null ? 0 : to.getInventory().getInventoryItemCount(itemId, -1);
+		if ((to == null) || from.isProcessingTransaction() || to.isProcessingTransaction() || (from.transferItem(ItemProcessType.TRANSFER, item.getObjectId(), n, to.getInventory(), to) == null))
+		{
+			return 0;
+		}
+		final int got = (int) Math.max(0, to.getInventory().getInventoryItemCount(itemId, -1) - before);
+		if (dbg(from))
+		{
+			dbg(from, "TRADE", "handed over " + itemName(itemId) + " x" + got + " to " + to.getName());
+		}
+		return got;
+	}
+
+	/** @return {item id, crystal id, crystals} of a piece in the bag, {@code null} - not there (or not crystallizable) */
+	static int[] crystalsOf(Player player, int objectId)
+	{
+		final Item item = player == null ? null : player.getInventory().getItemByObjectId(objectId);
+		if ((item == null) || !item.getTemplate().isCrystallizable() || (item.getCrystalCount() <= 0))
+		{
+			return null;
+		}
+		return new int[]
+		{
+			item.getId(),
+			item.getTemplate().getCrystalItemId(),
+			item.getCrystalCount()
+		};
+	}
+
+	/** @return the item's name for the module's words (AiCrystalDeal) */
+	static String itemNameOf(int itemId)
+	{
+		return itemName(itemId);
+	}
+
+	/**
+	 * A live player's order, the first trade (hook H4): the bot accepts and takes his pieces - it confirms only when every piece he put
+	 * {@code fits}, and puts nothing in. {@code onDone} gets the object ids that came, an empty list - the trade ended without an exchange,
+	 * {@code null} - he put a piece that does not fit (the trade is cancelled).
+	 */
+	static void takeItemsTrade(Player bot, Player requester, java.util.function.Predicate<Item> fits, java.util.function.Consumer<List<Integer>> onDone)
+	{
+		ThreadPool.schedule(() ->
+		{
+			if (!bot.isOnline() || !requester.isOnline() || bot.isProcessingTransaction() || requester.isProcessingTransaction() || (bot.calculateDistance3D(requester) > TRADE_RANGE))
+			{
+				onDone.accept(List.of());
+				return;
+			}
+			bot.startTrade(requester);
+			final long started = System.currentTimeMillis();
+			final List<Integer> offered = new ArrayList<>();
+			final boolean[] state = new boolean[3]; // 0 - confirmed by the bot, 1 - refused, 2 - reported (onDone once)
+			final java.util.concurrent.ScheduledFuture<?>[] task = new java.util.concurrent.ScheduledFuture<?>[1];
+			final Runnable report = () ->
+			{
+				if (state[2])
+				{
+					return;
+				}
+				state[2] = true;
+				if (state[1])
+				{
+					onDone.accept(null);
+					return;
+				}
+				final List<Integer> came = new ArrayList<>();
+				for (int id : offered)
+				{
+					if (state[0] && (bot.getInventory().getItemByObjectId(id) != null))
+					{
+						came.add(id);
+					}
+				}
+				if (dbg(bot))
+				{
+					dbg(bot, "TRADE", "order trade with " + requester.getName() + " ended: " + came.size() + " piece(s) came");
+				}
+				onDone.accept(came);
+			};
+			task[0] = ThreadPool.scheduleAtFixedRate(() ->
+			{
+				try
+				{
+					final org.l2jmobius.gameserver.network.holders.TradeList mine = bot.getActiveTradeList();
+					if (mine == null)
+					{
+						task[0].cancel(false);
+						report.run();
+						return;
+					}
+					final org.l2jmobius.gameserver.network.holders.TradeList theirs = requester.getActiveTradeList();
+					if ((theirs != null) && !state[0] && theirs.isConfirmed() && (mine.getItemCount() == 0))
+					{
+						offered.clear();
+						boolean all = theirs.getItemCount() > 0;
+						for (org.l2jmobius.gameserver.network.holders.TradeItem ti : theirs.getItems())
+						{
+							final Item item = requester.getInventory().getItemByObjectId(ti.getObjectId());
+							all &= (item != null) && fits.test(item);
+							offered.add(ti.getObjectId());
+						}
+						if (all)
+						{
+							state[0] = true;
+							mine.confirm();
+						}
+						else
+						{
+							state[1] = true;
+							bot.cancelActiveTrade();
+						}
+					}
+					if ((System.currentTimeMillis() - started) > 120_000)
+					{
+						bot.cancelActiveTrade();
+					}
+				}
+				catch (Exception e)
+				{
+					// Review 23.12: an error still reports what came - the pieces become an order (held), not the bot's own.
+					task[0].cancel(false);
+					java.util.logging.Logger.getLogger(AiSocial.class.getName()).warning("AiSocial: the order trade of " + bot.getName() + " with " + requester.getName() + " broke: " + e);
+					if (bot.getActiveTradeList() != null)
+					{
+						bot.cancelActiveTrade();
+					}
+					report.run();
+				}
+			}, 1000, 1000);
+		}, 1200 + Rnd.get(1500));
+	}
+
+	/**
+	 * A live player's order, the second trade (hook H4): the bot puts in what it owes - crystal stacks (item id -> count, what it has of
+	 * them) and pieces by object id - and confirms when he confirmed and put nothing in. {@code onDone} gets what went (crystal id -> count,
+	 * object ids); {@code null}, {@code null} - no exchange.
+	 */
+	static void giveItemsTrade(Player bot, Player to, Map<Integer, Integer> stacks, List<Integer> objects, java.util.function.BiConsumer<Map<Integer, Integer>, List<Integer>> onDone)
+	{
+		ThreadPool.schedule(() ->
+		{
+			if (!bot.isOnline() || !to.isOnline() || bot.isProcessingTransaction() || to.isProcessingTransaction() || (bot.calculateDistance3D(to) > TRADE_RANGE))
+			{
+				onDone.accept(null, null);
+				return;
+			}
+			final Map<Integer, Long> before = new HashMap<>();
+			bot.startTrade(to);
+			final org.l2jmobius.gameserver.network.holders.TradeList mine = bot.getActiveTradeList();
+			boolean any = false;
+			if (mine != null)
+			{
+				for (Map.Entry<Integer, Integer> e : stacks.entrySet())
+				{
+					final Item item = bot.getInventory().getItemByItemId(e.getKey());
+					final int n = item == null ? 0 : Math.min(e.getValue(), item.getCount());
+					before.put(e.getKey(), (long) bot.getInventory().getInventoryItemCount(e.getKey(), -1));
+					if ((n > 0) && !item.isEquipped() && !AiCompanion.keeps(bot, e.getKey()) && (mine.addItem(item.getObjectId(), n) != null))
+					{
+						any = true;
+					}
+				}
+				for (int id : objects)
+				{
+					final Item item = bot.getInventory().getItemByObjectId(id);
+					if ((item != null) && !item.isEquipped() && !AiCompanion.keeps(bot, item) && (mine.addItem(id, item.getCount()) != null))
+					{
+						any = true;
+					}
+				}
+			}
+			if ((mine == null) || !any)
+			{
+				bot.cancelActiveTrade();
+				onDone.accept(null, null);
+				return;
+			}
+			final long started = System.currentTimeMillis();
+			final java.util.concurrent.ScheduledFuture<?>[] task = new java.util.concurrent.ScheduledFuture<?>[1];
+			final boolean[] reported = new boolean[1];
+			final Runnable report = () ->
+			{
+				if (reported[0])
+				{
+					return;
+				}
+				reported[0] = true;
+				final Map<Integer, Integer> went = new HashMap<>();
+				before.forEach((id, was) -> went.put(id, (int) Math.max(0, was - bot.getInventory().getInventoryItemCount(id, -1))));
+				final List<Integer> back = new ArrayList<>();
+				for (int id : objects)
+				{
+					if (bot.getInventory().getItemByObjectId(id) == null)
+					{
+						back.add(id);
+					}
+				}
+				if (dbg(bot))
+				{
+					dbg(bot, "TRADE", "order trade with " + to.getName() + " ended: crystals " + went + ", pieces back " + back.size());
+				}
+				onDone.accept(went, back);
+			};
+			task[0] = ThreadPool.scheduleAtFixedRate(() ->
+			{
+				try
+				{
+					final org.l2jmobius.gameserver.network.holders.TradeList own = bot.getActiveTradeList();
+					if (own == null)
+					{
+						task[0].cancel(false);
+						report.run();
+						return;
+					}
+					final org.l2jmobius.gameserver.network.holders.TradeList theirs = to.getActiveTradeList();
+					if ((theirs != null) && theirs.isConfirmed() && !own.isConfirmed() && (theirs.getItemCount() == 0))
+					{
+						own.confirm();
+					}
+					if ((System.currentTimeMillis() - started) > 120_000)
+					{
+						bot.cancelActiveTrade();
+					}
+				}
+				catch (Exception e)
+				{
+					// Review 23.12: an error still reports what went - the debt goes down by what he got, no more, no less.
+					task[0].cancel(false);
+					java.util.logging.Logger.getLogger(AiSocial.class.getName()).warning("AiSocial: the order trade of " + bot.getName() + " with " + to.getName() + " broke: " + e);
+					if (bot.getActiveTradeList() != null)
+					{
+						bot.cancelActiveTrade();
+					}
+					report.run();
+				}
+			}, 1000, 1000);
+		}, 1200 + Rnd.get(1500));
+	}
+
 	/** Buys from an NPC merchant at the shop price (bots only; players use the normal shop window). */
 	/**
 	 * Core 14.11: a blacksmith's exchange the way multisell does it (MultiSellChoose: ingredients taken, the product given; with
@@ -1491,6 +1916,10 @@ public final class AiSocial
 	/** Sells an item to an NPC merchant for half of its reference price (the Interlude shop rule). */
 	public static int sellToNpc(Player player, Item item, WorldObject npc)
 	{
+		if (AiCompanion.keeps(player, item))
+		{
+			return 0; // ADR-0089 (owner quiz 20.12): a thing of the companion's kit is never sold.
+		}
 		if ((item == null) || item.isEquipped() || item.isQuestItem() || !item.getTemplate().isSellable() || (item.getId() == 57))
 		{
 			return 0;
@@ -1767,7 +2196,7 @@ public final class AiSocial
 		final List<Item> out = new ArrayList<>();
 		for (Item it : sortBag(player, profile, wish, null, null).get(AiBrain.Use.TRADE))
 		{
-			if (!it.isStackable() && it.isTradeable() && (AiData.getGear(it.getId()) != null))
+			if (!it.isStackable() && it.isTradeable() && (AiData.getGear(it.getId()) != null) && !AiCrystal.low(player, it)) // ADR-0101: a Low piece is broken, not listed.
 			{
 				out.add(it);
 			}
@@ -1791,6 +2220,10 @@ public final class AiSocial
 		final boolean whFull = player.getWarehouse().getSize() >= (player.getWareHouseLimit() - WH_FREE_SLOTS); // Core 16.11
 		final AiBag.Context bagCtx = AiBag.context(player, profile, whFull); // Core 28.11b: what of the unknown items the bot keeps.
 		final java.util.Set<Integer> spares = AiEnchantSpare.spareObjects(player); // A3 (owner quiz 14.12 evening): the enchant spare is kept.
+		final int pkSpare = pkSpare(player, profile); // ADR-0086 (owner quiz 19.12): the weapon for the day the core takes the coupon one off.
+		final java.util.Set<Integer> clanHeld = AiClanStock.heldForClan(player); // ADR-0088: a piece borrowed from the clan, one carried to a live player.
+		final java.util.Set<Integer> kit = AiCompanion.kitObjects(player); // ADR-0089: the pieces of the companion's kit (empty for anybody else).
+		final java.util.Set<Integer> owedCrystals = AiCrystal.owedBy(player.getName()).keySet(); // Review 23.12: a crystallizer's crystals owed to a live player.
 		final boolean roomy = AiBag.freeSlots(player) >= AiBag.ROOM_HOLD;
 		// Core 01.12c (bug report 01.12 #1): a bag at 80 %+ of its slots holds no gear for the Market; the warehouse's free slots are used up
 		// by the new stacks this pass sends there (AiBag.unloadTo).
@@ -1802,8 +2235,21 @@ public final class AiSocial
 			{
 				continue;
 			}
-			if (petKeep.contains(item.getId()))
+			if (kit.contains(item.getObjectId()))
 			{
+				result.get(AiBrain.Use.KEEP).add(item); // ADR-0089: not hers to sell, list or store.
+				continue;
+			}
+			if (AiCrystal.held(item.getObjectId()) || owedCrystals.contains(item.getId()))
+			{
+				// ADR-0101: a live player's piece of a crystal order - his, waiting to be broken or given back; review 23.12: the crystal stack
+				// a live player is owed stays in the bag (not the warehouse, not the merchant) until the second trade.
+				result.get(AiBrain.Use.KEEP).add(item);
+				continue;
+			}
+			if (petKeep.contains(item.getId()) || clanHeld.contains(item.getObjectId()))
+			{
+				// ADR-0088: the clan's piece is not the bot's to sell, list or store - it waits in the bag for the clan warehouse / its wearer.
 				result.get(AiBrain.Use.KEEP).add(item);
 				continue;
 			}
@@ -1821,10 +2267,18 @@ public final class AiSocial
 				// Still growing into it: gear of the next grade for the class is kept for later, not sold.
 				better |= (sc == 0) && (AiBrain.score(g, profile, 99) > 0) && (g.grade() == (AiBrain.gradeForLevel(player.getLevel()) + 1));
 				better |= spares.contains(item.getObjectId()); // A3: the copy of a worn piece kept for the enchant ladder - not sold, listed or stored.
+				better |= item.getObjectId() == pkSpare; // ADR-0086: the spare under a PK-limited weapon - not sold, listed or stored either.
 			}
 			// A2 (owner quiz 14.12 evening): a piece the bot would keep but cannot put on (a datapack condition - the PK count of the Traveler's
 			// weapons) lies in the warehouse, not in the bag (it is not counted - countsAsGear).
 			AiBrain.Use use = better && !countsAsGear(player, item) ? AiBrain.Use.STORE : AiBrain.use(item.getId(), better, wish);
+			// ADR-0078 (owner quiz 17.12): a shot recipe that stood its term on the Market unsold and nobody needs goes to the merchant (with
+			// the owner - AiMarket.toMerchant); a recipe of a live SELL lot of the bot waits for its lot - the warehouse, never the merchant.
+			use = (use == AiBrain.Use.STORE) && AiMarket.toMerchant(player.getObjectId(), item.getId(), wish) ? AiBrain.Use.SELL : use;
+			final boolean lotHeld = (use == AiBrain.Use.SELL) && AiMarket.inOwnLot(player.getObjectId(), item.getId());
+			use = lotHeld ? AiBrain.Use.STORE : use;
+			// ADR-0078 (review 17.12): a recipe of a live own lot that stays STORE (somebody needs it) - never the merchant for a full warehouse either.
+			final boolean inLot = lotHeld || ((AiMarket.recipeFate(item.getId()) != null) && AiMarket.inOwnLot(player.getObjectId(), item.getId()));
 			// Core 28.11b (user quiz 28.11: "unload the bag, keep only the useful"): an item the KB does not know and the bag supplies -
 			// life stones, enchant scrolls, spellbooks, clan eggs, old shots / arrows, dyes, keys... - AiBag decides (before: KEEP forever,
 			// the bags reached the 250 slots and no recipe, crystal or material could come in).
@@ -1835,7 +2289,8 @@ public final class AiSocial
 			// Core 15.11g (user 15.11: "I don't see the bots selling the weapons, armor and jewelry they no longer use"): outgrown gear goes
 			// to the market first - kept in the bag while its lot is up (48 h) or it waits to be listed; then the merchant, as before.
 			// Core 28.11b: a piece not listed yet waits only while the bag has room (AiBag.ROOM_HOLD free slots).
-			if ((use == AiBrain.Use.SELL) && (g != null) && AiBag.mayHold(roomy, listed.contains(item.getObjectId()), unloading) && AiBazaarBot.holdForMarket(player, item, listed, heldWeight))
+			// ADR-0101 (owner quiz 23.12): a Low piece of its grade is not held for the Market - it is broken into crystals (AiCrystal).
+			if ((use == AiBrain.Use.SELL) && (g != null) && AiBag.mayHold(roomy, listed.contains(item.getObjectId()), unloading) && !AiCrystal.low(player, item) && AiBazaarBot.holdForMarket(player, item, listed, heldWeight))
 			{
 				use = AiBrain.Use.KEEP;
 				heldWeight += (long) item.getTemplate().getWeight() * item.getCount();
@@ -1857,7 +2312,7 @@ public final class AiSocial
 			}
 			final boolean newWh = !item.isStackable() || (player.getWarehouse().getItemByItemId(item.getId()) == null);
 			final AiBrain.Use wanted = use;
-			use = AiBag.unloadTo(use, !item.isQuestItem() && item.isSellable(), item.isDepositable(true), !newWh || (whLeft > 0), newWh && (whLeft <= WH_FREE_SLOTS), AiBag.npcWhenFull(item.getId(), wish));
+			use = AiBag.unloadTo(use, !item.isQuestItem() && item.isSellable(), item.isDepositable(true), !newWh || (whLeft > 0), newWh && (whLeft <= WH_FREE_SLOTS), !inLot && AiBag.npcWhenFull(item.getId(), wish));
 			if (newWh && item.isDepositable(true) && (whLeft > 0) && ((use == AiBrain.Use.STORE) || (use == AiBrain.Use.TRADE)))
 			{
 				whLeft--;
@@ -1892,10 +2347,46 @@ public final class AiSocial
 		return sb.append(" | load ").append(player.getCurrentLoad()).append('/').append(player.getMaxLoad()).toString();
 	}
 	
-	/** Unequipped items to sell to NPCs (or crystallize in Giran). */
-	public static List<Item> junk(Player player, AiBrain.Profile profile)
+	/**
+	 * ADR-0086 (owner report 19.12: "the red ones take their weapon off"; quiz: "let it at least put the starting one on"): under a weapon
+	 * the core takes off at the first PK ({@link AiBrain#pkLimited}: the coupon weapons, forever) the best other weapon of the bag stays
+	 * there as the spare - the starting one, as a rule. The run of 19.12: every red bot had sold it and fought with its fists (Aldanne
+	 * 23 minutes, Loddin 33) - a red name does not go to town for a new one.
+	 * @return the object id of the spare, 0 - no PK-limited weapon in the hands or nothing to keep
+	 */
+	static int pkSpare(Player player, AiBrain.Profile profile)
 	{
-		return sortBag(player, profile, java.util.Set.of()).get(AiBrain.Use.SELL);
+		final Item worn = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		if ((worn == null) || !AiBrain.pkLimited(AiData.getGear(worn.getId())))
+		{
+			return 0;
+		}
+		Item best = null;
+		long bestScore = 0;
+		for (Item item : player.getInventory().getItems())
+		{
+			final AiData.Gear g = AiData.getGear(item.getId());
+			if (item.isEquipped() || (g == null) || !"weapon".equals(g.slot()) || (g.coupon() > 0) || !countsAsGear(player, item))
+			{
+				continue; // A coupon weapon (PK-limited or a Shadow one that expires) is no spare; nor one the bot cannot wear (ADR-0066: one rule).
+			}
+			final long score = AiBrain.score(g, profile, player.getLevel());
+			if ((score > bestScore) || ((score == bestScore) && (score > 0) && (best != null) && (item.getEnchantLevel() > best.getEnchantLevel())))
+			{
+				best = item;
+				bestScore = score;
+			}
+		}
+		return best == null ? 0 : best.getObjectId();
+	}
+
+	/**
+	 * Unequipped items to sell to NPCs (or crystallize in Giran). ADR-0078 (owner quiz 17.12): with the bot's {@code wish} - a recipe of its own
+	 * goal is no junk (an empty wish would sell it).
+	 */
+	public static List<Item> junk(Player player, AiBrain.Profile profile, java.util.Set<Integer> wish)
+	{
+		return sortBag(player, profile, wish).get(AiBrain.Use.SELL);
 	}
 	
 	/** @return item id -> count in the private warehouse */
@@ -1979,11 +2470,13 @@ public final class AiSocial
 		// Core 01.12c: the slots by AiBag.mustUnload (80 % and more - before: more than 80 %, Player#isInventoryUnder80).
 		final boolean full = AiBag.mustUnload(AiBag.stacks(player), player.getInventoryLimit()) || (player.getCurrentLoad() > (player.getMaxLoad() * 0.7));
 		// Core 16.11e: the money the bot owes live players (paid for buffs it could not give) is not for its shopping.
-		final int fund = player.isSubClassActive() ? 0 : AiBrain.professionFund(player.getPlayerClass().level(), player.getLevel(), weaponGrade(player));
+		// ADR-0074 (owner quiz 16.12): the 3rd profession only once the set is C or better.
+		final long[] worn = lastingScores(player, profile, null);
+		final int fund = player.isSubClassActive() ? 0 : AiBrain.professionFund(player.getPlayerClass().level(), player.getLevel(), weaponGrade(player), AiCraftGrade.setGrade(profile, worn));
 		// A2 (owner quiz 14.12 evening): the profession earned by the class quests - asked only near it (AiQuest decides from the same level).
-		final AiBot bot = fund <= 0 ? null : AiBotManager.getInstance().getBot(player.getName());
-		final boolean byQuest = (bot != null) && (player.getLevel() >= (AiBrain.professionLevel(player.getPlayerClass().level()) - AiQuest.PROF_QUEST_BEFORE)) && bot.getQuest().profByQuestNow();
-		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), plannerCounts(player, player.getInventory().getItems()), wh, lastingScores(player, profile, null), weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), fund, reagents(player), byQuest, AiEnchantSpare.sparesToGet(player));
+		final AiBot bot = AiBotManager.getInstance().getBot(player.getName());
+		final boolean byQuest = (fund > 0) && (bot != null) && (player.getLevel() >= bot.getQuest().proofStart(player)) && bot.getQuest().profByQuestNow();
+		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), plannerCounts(player, player.getInventory().getItems()), wh, worn, weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), fund, reagents(player), byQuest, AiEnchantSpare.sparesToGet(player), AiGearDeal.luxuryOff(player.getName()), bot == null ? Map.of() : AiMultisell.craftCrystals(bot.getGoals().getWish().plan())); // ADR-0076: luxuryOff, craftCrystals.
 	}
 	
 	// ---------------------------------------------------------------- warehouse (same rules as the client packets)
@@ -2000,6 +2493,10 @@ public final class AiSocial
 			if ((item == null) || !item.isDepositable(true) || (player.getInventory().getItemByObjectId(item.getObjectId()) == null))
 			{
 				continue;
+			}
+			if (AiCompanion.keeps(player, item))
+			{
+				continue; // ADR-0089: a thing of the companion's kit stays in her bag (a piece gone from it is given again).
 			}
 			final boolean newSlot = !item.isStackable() || (player.getWarehouse().getItemByItemId(item.getId()) == null);
 			if (newSlot && !player.getWarehouse().validateCapacity(1))
@@ -2179,6 +2676,10 @@ public final class AiSocial
 	/** Deposits {@code count} of one stack (the rest stays in the bag), fee as in {@link #deposit}. @return count deposited, 0 on failure */
 	public static int depositCount(Player player, Item item, int count, Npc keeper)
 	{
+		if (AiCompanion.keeps(player, item))
+		{
+			return 0; // ADR-0089: a thing of the companion's kit stays in her bag.
+		}
 		if ((item == null) || !item.isDepositable(true) || (count <= 0) || (player.getInventory().getItemByObjectId(item.getObjectId()) == null))
 		{
 			return 0;
@@ -2427,7 +2928,12 @@ public final class AiSocial
 	 */
 	public static boolean countsAsGear(Player player, Item item)
 	{
-		return item.isEquipped() || (AiData.getGear(item.getId()) == null) || wearable(player, item);
+		if (!item.isEquipped() && AiCrystal.held(item.getObjectId()))
+		{
+			return false; // ADR-0101: a live player's piece of a crystal order is not the crystallizer's gear.
+		}
+		// ADR-0088: a piece the bot carries to a live player of its clan (AiClanBring) is not its gear either.
+		return item.isEquipped() || (AiData.getGear(item.getId()) == null) || (!AiClanBring.carried(item.getObjectId()) && wearable(player, item));
 	}
 
 	/** A2: item id -> count the planner sees ({@link #bagCounts} / {@link #warehouseCounts} without what {@link #countsAsGear} leaves out). */
@@ -2500,7 +3006,7 @@ public final class AiSocial
 			for (Item item : player.getInventory().getItems())
 			{
 				// ADR-0055: a holder of a cursed weapon gets no weapon and no shield as a candidate - its hands are locked.
-				if (!item.isEquipped() && !tried.contains(item.getObjectId()) && wearable(player, item) && mayChange(player, item) && (AiData.getGear(item.getId()) != null))
+				if (!item.isEquipped() && !tried.contains(item.getObjectId()) && !AiCrystal.held(item.getObjectId()) && wearable(player, item) && mayChange(player, item) && (AiData.getGear(item.getId()) != null) && !AiClanBring.carried(item.getObjectId()))
 				{
 					items.add(item);
 				}
@@ -2545,6 +3051,7 @@ public final class AiSocial
 			}
 			equipped++;
 		}
+		jewelWatch(player, profile, tried, equipped >= 15);
 		// Core 08.12 (review): "keeps" once per set and piece until that changes (it was written on every call - every 30 s).
 		final String keptNow = blocked == null ? null : t.setId() + ":" + blocked.getId();
 		final String keptBefore = keptNow == null ? KEPT_LOGGED.remove(player.getName()) : KEPT_LOGGED.put(player.getName(), keptNow);
@@ -2563,6 +3070,90 @@ public final class AiSocial
 
 	/** Bot name -> the "set:item" of its last "keeps" line (one entry per bot). */
 	private static final Map<String, String> KEPT_LOGGED = new java.util.concurrent.ConcurrentHashMap<>();
+	/** ADR-0101: bot name -> the jewels of its last {@link #jewelWatch} lines (one entry per bot). */
+	private static final Map<String, String> JEWEL_LOGGED = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * ADR-0101 (owner report 23.12: the bots of 20-39 carry D jewels in the bag and wear No grade; no log): after {@link #equipBest} - a jewel
+	 * of the bag of a higher grade than the worn one of its slot (or above it by score) that stayed in the bag, with the reason; an EQUIP line
+	 * once per bot per change of that state. Diagnostics only: nothing is put on here.
+	 */
+	private static void jewelWatch(Player player, AiBrain.Profile profile, java.util.Set<Integer> tried, boolean roundLimit)
+	{
+		if (!dbg(player))
+		{
+			return;
+		}
+		final long[] worn = equippedScores(player, profile);
+		final List<String> lines = new ArrayList<>();
+		for (Item item : player.getInventory().getItems())
+		{
+			final AiData.Gear g = item.isEquipped() ? null : AiData.getGear(item.getId());
+			if ((g == null) || !("neck".equals(g.slot()) || "ear".equals(g.slot()) || "finger".equals(g.slot())))
+			{
+				continue;
+			}
+			final int slot = AiBrain.worstSlot(g.slot(), worn);
+			if (slot < 0)
+			{
+				continue;
+			}
+			final Item on = player.getInventory().getPaperdollItem(PAPERDOLL[slot]);
+			final AiData.Gear onGear = on == null ? null : AiData.getGear(on.getId());
+			final long sc = AiBrain.score(g, profile, player.getLevel());
+			if ((g.grade() <= (onGear == null ? (on == null ? -1 : 0) : onGear.grade())) && (sc <= worn[slot]))
+			{
+				continue; // Not better than what is worn there.
+			}
+			final String why;
+			if (sc <= 0)
+			{
+				why = "score 0 (AiBrain.score)";
+			}
+			else if (AiClanBring.carried(item.getObjectId()))
+			{
+				why = "carried to a live clan member";
+			}
+			else if (AiCrystal.held(item.getObjectId()))
+			{
+				why = "a piece of a crystal order";
+			}
+			else if (!countsAsGear(player, item))
+			{
+				why = "not wearable (an equip condition)";
+			}
+			else if (!mayChange(player, item))
+			{
+				why = "mayChange refused";
+			}
+			else if (tried.contains(item.getObjectId()))
+			{
+				why = "the core refused it";
+			}
+			else if (roundLimit)
+			{
+				why = "round limit 15";
+			}
+			else if (sc <= worn[slot])
+			{
+				why = "score " + sc + " not above the worn " + worn[slot];
+			}
+			else
+			{
+				why = "not chosen by the round (AiOutfitFit.upgrade)";
+			}
+			lines.add("jewel " + item.getTemplate().getName() + "(" + item.getId() + ") in the bag better than worn " + (on == null ? "nothing" : on.getTemplate().getName() + "(" + on.getId() + ")") + " not put on: " + why);
+		}
+		final String now = lines.isEmpty() ? null : String.join("|", lines);
+		final String before = now == null ? JEWEL_LOGGED.remove(player.getName()) : JEWEL_LOGGED.put(player.getName(), now);
+		if ((now != null) && !now.equals(before))
+		{
+			for (String line : lines)
+			{
+				dbg(player, "EQUIP", line);
+			}
+		}
+	}
 
 	/** Core 08.12: puts on every missing part of the target set (one call) and takes off the pieces no rule allows. @return items changed */
 	private static int dressSet(Player player, AiOutfitFit.Target t)

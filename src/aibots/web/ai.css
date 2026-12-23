@@ -140,3 +140,17 @@ table.traders td.res, .addgood .res { font-size: 12px; min-width: 120px; word-br
 table.traders td.res.ok, .addgood .res.ok { color: var(--ok); }
 table.traders td.res.bad, .addgood .res.bad { color: var(--bad); font-weight: 600; }
 .addgood label { color: var(--muted); }
+
+/* 21.12: who has the cloud - the main switch of three positions, the full list of the bots */
+.pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.pick label { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-content: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); cursor: pointer; }
+.pick label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pick .t { font-weight: 600; }
+.pick .s { grid-column: 2; color: var(--muted); font-size: 12px; }
+.scroll.tall { max-height: 420px; overflow-y: auto; color-scheme: dark; }
+.scroll.tall thead th { position: sticky; top: 0; background: var(--panel); }
+.find { margin: 6px 0; align-items: center; }
+table.grid tr.on td { background: var(--panel2); font-weight: 600; }
+[hidden] { display: none !important; }
+@media (max-width: 760px) { .pick { grid-template-columns: minmax(0, 1fr); } }
+.guide { border: 1px solid #334155; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }

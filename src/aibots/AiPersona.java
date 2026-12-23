@@ -43,6 +43,8 @@ final class AiPersona
 	static final int MAX_TALK = 14;
 	static final int MAX_MEMORIES = 24;
 	static final int MAX_CHAPTERS = 10;
+	/** ADR-0075 (run 16.12): a failed legend request of a bot is not repeated sooner (milliseconds); the other bots go on meanwhile. */
+	static final long LEGEND_RETRY_MS = 1_800_000;
 	/** Core 18.11: facts remembered about one person. */
 	static final int MAX_FACTS = 12;
 	private static final long SAVE_EVERY_MS = 60_000;
@@ -155,6 +157,8 @@ final class AiPersona
 	private volatile boolean _dirty;
 	private volatile long _lastSave;
 	private volatile long _bioTriedAt;
+	/** ADR-0075 (run 16.12): when the last legend request of this bot failed (0 - it did not). Memory only, not in the file. */
+	private volatile long _legendFailedAt;
 
 	private AiPersona(String name)
 	{
@@ -459,8 +463,12 @@ final class AiPersona
 	void addLesson(String from, String lesson)
 	{
 		final List<String> lessons = new ArrayList<>(lessons());
+		if (lessons.stream().anyMatch(l -> l.startsWith(AiChronicle.cut(lesson.replace("|", "/"), 120))))
+		{
+			return;
+		}
 		lessons.add(AiChronicle.cut(lesson.replace("|", "/"), 120) + " (" + from + ")");
-		while (lessons.size() > 5)
+		while (lessons.size() > (AiModels.cloud(_name) ? 12 : 5)) // ADR-0094: the cloud model learns the words of its player.
 		{
 			lessons.remove(0);
 		}
@@ -555,25 +563,75 @@ final class AiPersona
 	/** More than {@value #MAX_CHAPTERS} lines: the oldest half should be pressed into the legend ({@link AiLife}). */
 	synchronized boolean needsLegend()
 	{
-		return _chapters.size() > MAX_CHAPTERS;
+		return legendDue(_chapters.size(), _legendFailedAt, System.currentTimeMillis());
 	}
 
-	/** The oldest half of the chapters, to be pressed into the legend. */
-	synchronized List<String> oldChapters()
+	/** ADR-0075 (run 16.12): the rule of {@link #needsLegend} - enough chapters and no failed request within {@value #LEGEND_RETRY_MS} ms. */
+	static boolean legendDue(int chapters, long failedAt, long now)
 	{
-		final List<String> list = new ArrayList<>(_chapters);
-		return list.subList(0, list.size() / 2);
+		return (chapters > MAX_CHAPTERS) && ((failedAt == 0) || ((now - failedAt) >= LEGEND_RETRY_MS));
 	}
 
-	/** Replaces the given (oldest) chapters with the new legend. */
-	synchronized void setLegend(String legend, List<String> pressed)
+	/** ADR-0075 (run 16.12): the legend request of this bot gave nothing - it waits {@value #LEGEND_RETRY_MS} ms. */
+	void legendFailed()
 	{
-		for (int i = 0; i < pressed.size(); i++)
+		_legendFailedAt = System.currentTimeMillis();
+	}
+
+	/**
+	 * The chapters to be pressed into the legend now: from the oldest half, the oldest first, as many as fit {@code maxChars}.
+	 * ADR-0075 (run 16.12): was the whole half - 260 chapters of Ralis made a prompt longer than the model's context.
+	 */
+	synchronized List<String> oldChapters(int maxChars)
+	{
+		return legendPortion(new ArrayList<>(_chapters), maxChars);
+	}
+
+	/** ADR-0075 (run 16.12): the rule of {@link #oldChapters}. Never empty when there is an oldest half: one chapter goes even if it is longer. */
+	static List<String> legendPortion(List<String> chapters, int maxChars)
+	{
+		final List<String> portion = new ArrayList<>();
+		int chars = 0;
+		for (String chapter : chapters.subList(0, chapters.size() / 2))
 		{
-			_chapters.pollFirst();
+			chars += chapter.length() + 1; // One space between the chapters.
+			if (!portion.isEmpty() && (chars > maxChars))
+			{
+				break;
+			}
+			portion.add(chapter);
+		}
+		return portion;
+	}
+
+	/**
+	 * Replaces the given (oldest) chapters with the new legend; the other ones stay.
+	 * @return ADR-0075 (run 16.12): {@code false} if these chapters are not the oldest ones any more (pressed already) - nothing changes
+	 */
+	synchronized boolean setLegend(String legend, List<String> pressed)
+	{
+		if (!dropPressed(_chapters, pressed))
+		{
+			return false;
 		}
 		_legend = legend.trim();
+		_legendFailedAt = 0;
 		_dirty = true;
+		return true;
+	}
+
+	/** ADR-0075 (run 16.12): removes exactly {@code pressed} from the head of {@code chapters}; all of them or nothing. */
+	static boolean dropPressed(Deque<String> chapters, List<String> pressed)
+	{
+		if (pressed.isEmpty() || (chapters.size() < pressed.size()) || !new ArrayList<>(chapters).subList(0, pressed.size()).equals(pressed))
+		{
+			return false;
+		}
+		for (int i = 0; i < pressed.size(); i++)
+		{
+			chapters.pollFirst();
+		}
+		return true;
 	}
 
 	/** Biography for prompts: bio + legend + last lines, cut to {@code max} chars. */
@@ -686,9 +744,13 @@ final class AiPersona
 		}
 	}
 
-	/** Changes affinity / trust (clamped to -100..100) and optionally remembers a note about the person. */
-	void adjust(String who, int affinity, int trust, String note)
+	/**
+	 * Changes affinity / trust (clamped to -100..100) and optionally remembers a note about the person.
+	 * @return {@code true} when the note was kept; a note that loops or repeats one already kept is not (ADR-0090, AiEcho)
+	 */
+	boolean adjust(String who, int affinity, int trust, String note)
 	{
+		boolean kept = false;
 		final Relation r = relation(who);
 		synchronized (r)
 		{
@@ -702,9 +764,11 @@ final class AiPersona
 			{
 				r.grudge = false;
 			}
-			if ((note != null) && !note.isBlank())
+			final String cut = (note == null) || note.isBlank() ? null : AiChronicle.cut(note, 180);
+			if ((cut != null) && AiEcho.fresh(cut, r.notes))
 			{
-				r.notes.addLast(AiChronicle.cut(note, 180));
+				r.notes.addLast(cut);
+				kept = true;
 				while (r.notes.size() > MAX_NOTES)
 				{
 					r.notes.removeFirst();
@@ -712,6 +776,7 @@ final class AiPersona
 			}
 		}
 		_dirty = true;
+		return kept;
 	}
 
 	/**
@@ -928,29 +993,25 @@ final class AiPersona
 	 */
 	String chatPersona(String className, int level, String other, String path, String context)
 	{
+		return chatPersona(className, level, other, path, context, false);
+	}
+
+	/** @param plain ADR-0096: a character of her own is given apart (Claude on service): without the manner of the people, the motto and the saga */
+	String chatPersona(String className, int level, String other, String path, String context, boolean plain)
+	{
 		final StringBuilder sb = new StringBuilder();
-		sb.append("Ты — ").append(_name).append(", ").append(raceWord()).append(", ").append(className).append(' ').append(level).append(" уровня. Ты живёшь в мире Адена, это твой настоящий мир.\n");
-		final String raceText = AiChronicle.raceText(_race);
-		if (!raceText.isEmpty())
+		sb.append("Ты — ").append(_name).append(", ").append(raceWord()).append(", ").append(className).append(' ').append(level).append(" уровня.");
+		sb.append(plain ? "\n" : " Ты живёшь в мире Адена, это твой настоящий мир.\n");
+		if (!plain)
 		{
-			sb.append("Твой народ: ").append(AiChronicle.cut(raceText, 520)).append(AiChronicle.FEUD_RULE).append('\n'); // Core 03.12
+			manner(sb);
 		}
-		sb.append("Характер: ").append(traitsText()).append(". Мат: ").append(swearingText()).append('.');
-		if (!_speech.isBlank())
-		{
-			sb.append(" Манера речи: ").append(_speech).append('.');
-		}
-		if (!_motto.isBlank())
-		{
-			sb.append(" Твоя присказка: «").append(_motto).append("».");
-		}
-		sb.append("\nТвоя история: ").append(storyText(650)).append('\n');
 		final AiDossier d = _dossier;
 		if (d != null)
 		{
 			// Core 18.11: the past from the dossier (the truth - no other kin, places or events), and what is still forgotten.
-			sb.append("Твоё прошлое (правда, не выдумывай сверх этого): ").append(d.coreText()).append('\n');
-			final List<String> forgotten = d.forgotten();
+			sb.append("Твоё прошлое (правда, не выдумывай сверх этого): ").append(plain ? AiChronicle.cut(d.coreText(), 260) : d.coreText()).append('\n');
+			final List<String> forgotten = plain ? List.of() : d.forgotten();
 			if (!forgotten.isEmpty())
 			{
 				sb.append("Ещё не вспомнил").append(g("", "а")).append(" после Пробуждения: ").append(String.join(", ", forgotten)).append(" — об этом только обрывки, честно говори «не помню».\n");
@@ -970,17 +1031,17 @@ final class AiPersona
 		{
 			sb.append("Уроки, которые тебе дали (помни и следуй): ").append(String.join("; ", lessons)).append('\n');
 		}
-		final String mem = memoriesText(4, null);
+		final String mem = plain ? "" : memoriesText(4, null);
 		if (!mem.isEmpty())
 		{
 			sb.append("Твои воспоминания: ").append(mem).append('\n');
 		}
-		final String line = heritageLine();
+		final String line = plain ? "" : heritageLine();
 		if (!line.isEmpty())
 		{
 			sb.append(line).append('\n');
 		}
-		final String stories = heritageStories(other, context);
+		final String stories = plain ? "" : heritageStories(other, context);
 		if (!stories.isEmpty())
 		{
 			sb.append(stories);
@@ -990,6 +1051,26 @@ final class AiPersona
 			sb.append("Собеседник: ").append(relationText(other)).append('\n');
 		}
 		return sb.toString();
+	}
+
+	/** The people, the traits, the manner of speech, the motto and the story. */
+	private void manner(StringBuilder sb)
+	{
+		final String raceText = AiChronicle.raceText(_race);
+		if (!raceText.isEmpty())
+		{
+			sb.append("Твой народ: ").append(AiChronicle.cut(raceText, 520)).append(AiChronicle.FEUD_RULE).append('\n'); // Core 03.12
+		}
+		sb.append("Характер: ").append(traitsText()).append(". Мат: ").append(swearingText()).append('.');
+		if (!_speech.isBlank())
+		{
+			sb.append(" Манера речи: ").append(_speech).append('.');
+		}
+		if (!_motto.isBlank())
+		{
+			sb.append(" Твоя присказка: «").append(_motto).append("».");
+		}
+		sb.append("\nТвоя история: ").append(storyText(650)).append('\n');
 	}
 
 	// ---------------------------------------------------------------- N1c: the past generation
@@ -1139,7 +1220,10 @@ final class AiPersona
 		}
 		for (Object m : AiData.getList(json, "memories"))
 		{
-			_memories.addLast(new Memory((long) AiData.getDouble(m, "time"), AiData.getString(m, "text", ""), AiData.getString(m, "about", "")));
+			if (!AiEcho.loops(AiData.getString(m, "text", ""))) // ADR-0090: a looped memory is not read back.
+			{
+				_memories.addLast(new Memory((long) AiData.getDouble(m, "time"), AiData.getString(m, "text", ""), AiData.getString(m, "about", "")));
+			}
 		}
 		if (AiData.get(json, "career") instanceof Map<?, ?> map)
 		{
@@ -1170,10 +1254,12 @@ final class AiPersona
 			r.theyKilledMe = AiData.getInt(o, "theyKilledMe");
 			r.iKilledThem = AiData.getInt(o, "iKilledThem");
 			r.unsummarized = AiData.getInt(o, "unsummarized");
+			final List<String> notes = new ArrayList<>();
 			for (Object n : AiData.getList(o, "notes"))
 			{
-				r.notes.addLast(String.valueOf(n));
+				notes.add(String.valueOf(n));
 			}
+			r.notes.addAll(AiEcho.distinct(notes)); // ADR-0090: a file written before the echo guard - loops and repeats are left out.
 			for (Object n : AiData.getList(o, "talk"))
 			{
 				r.talk.addLast(String.valueOf(n));

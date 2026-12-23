@@ -31,7 +31,9 @@ CLASS_ALIASES = {'orc monk': 'monk'}
 SA_ALIASES = {'magic power': 'M. Atk.', 'bodily blessing': 'Blessed Body'}
 # Calling labels of the sections 32-40 -> 2nd professions (names as in class_gear.json _meta.professions).
 CALLING = {'глад': {'Gladiator'}, 'вл': {'Warlord'}, 'шк': {'Shillien Knight'}, 'бд': {'Bladedancer'},
-           'лук': {'Hawkeye', 'Silver Ranger', 'Phantom Ranger'}, 'нож': {'Treasure Hunter', 'Plains Walker', 'Abyss Walker'}}
+           'лук': {'Hawkeye', 'Silver Ranger', 'Phantom Ranger'}, 'нож': {'Treasure Hunter', 'Plains Walker', 'Abyss Walker'},
+           'нюкер': {'Necromancer', 'Sorcerer', 'Spellsinger', 'Spellhowler'},
+           'саммонер': {'Warlock', 'Elemental Summoner', 'Phantom Summoner'}}
 JEWEL_SLOTS = {'neck': 'Necklace', 'ear': 'Earring', 'finger': 'Ring'}
 
 

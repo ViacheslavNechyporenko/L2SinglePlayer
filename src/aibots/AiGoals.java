@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
+import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
 
@@ -119,7 +120,11 @@ public final class AiGoals
 		SELL_BUFFS("продать (кастануть) свои бафы игроку: count = цена, которую он назвал (0 = не назвал - ты назовёшь свою), target = город встречи (пусто = здесь)"),
 		BUY_BUFFS("купить бафы у игрока (он бафает тебя): count = цена, которую он просит (0 = не назвал - предложишь свою), target = город встречи (пусто = здесь)"),
 		/** ADR-0037: a storyteller power of a companion; the model names it {@code power_<verb>} (never "power"), target = AiPowers.pack. */
-		POWER("сила рассказчика по слову хозяина");
+		POWER("сила рассказчика по слову хозяина"),
+		/** ADR-0093: the plan of a bot with the cloud model only - the request goes to {@link AiHands} (AiBotManager), never to startStep. */
+		HANDS("исполнить просьбу самому по шагам"),
+		/** ADR-0093: one simple movement: target = {@link AiHands.Move#spec}, count = steps. Given by AiHands only, never by a model's plan. */
+		BODY("движение");
 
 		private final String _description;
 
@@ -214,6 +219,7 @@ public final class AiGoals
 	private AiBuffs.PlayerDeal _deal;
 	/** ADR-0037: the outcome of the running POWER step (completed on a pool thread; {@code null} value - nothing to report). */
 	private volatile java.util.concurrent.CompletableFuture<String> _power;
+	private AiHandsBody _body; // ADR-0093: the movement of the step BODY.
 	// R4-fix U5: "show me the way" - the leader's trail since this moment becomes a learned route on "вот он".
 	private volatile long _leadSince;
 	private volatile String _leadBy;
@@ -819,6 +825,15 @@ public final class AiGoals
 	private void leaderTick(Player me)
 	{
 		final Player leader = _bot.findPlayer(_modePlayer);
+		if (me.isFlying() && (leader != null) && (me.calculateDistance3D(leader) < LEADER_LOST))
+		{
+			// ADR-0095 (owner 21.12: "take a wyvern and fly after me"): in the air there is no geodata and no road - straight after him.
+			if (!me.isMoving() && (me.calculateDistance3D(leader) > 300))
+			{
+				me.getAI().setIntentionMoveTo(new Location(leader.getX() - 120, leader.getY() - 120, leader.getZ()));
+			}
+			return;
+		}
 		if (AiCompanion.leaderTick(_bot, me, leader))
 		{
 			return; // Companion (09.12, owner quiz): on service the owner gone / far away is her own business (home, a call).
@@ -858,6 +873,10 @@ public final class AiGoals
 			if (AiPull.active(_bot) && AiPull.tick(_bot, me))
 			{
 				return; // Core 18.11e: bringing / killing the monsters it pulled to the sitters.
+			}
+			if (AiAssist.strike(_bot, me, leader))
+			{
+				return; // ADR-0089: a player the leader points at - own side refused, a stranger by the verdict; the fight is AiCombat's.
 			}
 			final Creature found = _bot.findThreat(leader);
 			// Phase 2: a buffer / healer of a party the bots made heals and buffs from the spot; it hits only what attacks it.
@@ -1296,6 +1315,12 @@ public final class AiGoals
 				_power = AiCompanion.powerStep(_bot, step); // ADR-0037: the right and the check again; a dangerous one asks "yes" (no report).
 				break;
 			}
+			case BODY:
+			{
+				_bot.setHunting(false);
+				_body = AiHandsBody.begin(_bot, step.target(), step.count(), step.player());
+				break;
+			}
 			case LEAD:
 			{
 				setMode(Mode.FOLLOW, step.player());
@@ -1423,6 +1448,21 @@ public final class AiGoals
 				}
 				return true;
 			}
+			case BODY:
+			{
+				final String outcome = _body == null ? "не вышло: движение прервано" : _body.tick();
+				if (outcome == null)
+				{
+					return false;
+				}
+				_body = null;
+				if ((_mode == Mode.STAY) || (_mode == Mode.SIT))
+				{
+					AiCompanion.waitHere(_bot); // On service the place she was moved to is the place she waits at.
+				}
+				finish(step, "move", outcome);
+				return true;
+			}
 			case GO_HOME:
 			{
 				final AiMove.Result result = _bot.walkHome();
@@ -1450,7 +1490,7 @@ public final class AiGoals
 	}
 
 	/** R5-S: steps that teach (done for a player, succeeded) go to the history for remember_skill. */
-	static final Set<Action> TEACHABLE =EnumSet.of(Action.GO_TO, Action.GO_TOWN, Action.TELEPORT, Action.UNSTUCK, Action.TALK_NPC, Action.CHOOSE, Action.EQUIP, Action.UNEQUIP, Action.USE_ITEM, Action.USE_SKILL, Action.ATTACK, Action.PICKUP, Action.EMOTE, Action.BUY, Action.DEPOSIT, Action.WITHDRAW, Action.DO_SKILL);
+	static final Set<Action> TEACHABLE =EnumSet.of(Action.GO_TO, Action.GO_TOWN, Action.TELEPORT, Action.UNSTUCK, Action.TALK_NPC, Action.CHOOSE, Action.EQUIP, Action.UNEQUIP, Action.USE_ITEM, Action.USE_SKILL, Action.ATTACK, Action.PICKUP, Action.EMOTE, Action.BUY, Action.DEPOSIT, Action.WITHDRAW, Action.DO_SKILL, Action.BODY);
 
 	private synchronized void remember(Step step, String outcome)
 	{
@@ -1625,6 +1665,12 @@ public final class AiGoals
 	 */
 	static Action instant(String text, String botName)
 	{
+		return instant(text, botName, false);
+	}
+
+	/** @param exact ADR-0094, a bot with the cloud model: the phrase alone is an order («встань»), one with a tail goes to the model («встань и станцуй») */
+	static Action instant(String text, String botName, boolean exact)
+	{
 		if ((text == null) || (text.length() > 60) || text.contains("?"))
 		{
 			return null;
@@ -1646,14 +1692,14 @@ public final class AiGoals
 			{
 				final String phrase = group[i].replace('ё', 'е');
 				final int tail = LONG_TAIL.contains(group[0]) ? 5 : 3;
-				if (t.equals(phrase) || (t.startsWith(phrase + " ") && (t.split(" ").length <= (phrase.split(" ").length + tail))))
+				if (t.equals(phrase) || (!exact && t.startsWith(phrase + " ") && (t.split(" ").length <= (phrase.split(" ").length + tail))))
 				{
 					return Action.valueOf(group[0]);
 				}
 			}
 		}
 		final String[] words = t.split(" ");
-		if ((words.length <= 4) && RESUME_LAST.contains(words[words.length - 1]))
+		if (!exact && (words.length <= 4) && RESUME_LAST.contains(words[words.length - 1]))
 		{
 			return Action.RESUME;
 		}

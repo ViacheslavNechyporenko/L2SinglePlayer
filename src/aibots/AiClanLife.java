@@ -296,10 +296,21 @@ final class AiClanLife
 	}
 
 	/**
-	 * At a warehouse keeper: the leader's withdrawal, the share, loans, gear given and taken, mana potions for the Bishops.
+	 * At a warehouse keeper: the leader's withdrawal, the share, loans, the common stock and the gear by the queue (AiClanStock), mana
+	 * potions for the Bishops.
 	 * @return lines for the journal
 	 */
 	static List<String> doWh(AiBot bot, Player me, Npc keeper)
+	{
+		return doWh(bot, me, keeper, null);
+	}
+
+	/**
+	 * ADR-0088: {@link #doWh(AiBot, Player, Npc)} with the merchants in reach - the clan's treasury may order a piece for
+	 * the first of the dressing queue (AiClanFund; the trip step CLAN_GEAR buys it).
+	 * @param town the merchants in reach of this town and what the bot buys itself on this trip; {@code null} - no orders
+	 */
+	static List<String> doWh(AiBot bot, Player me, Npc keeper, AiClanFund.Town town)
 	{
 		final List<String> done = new ArrayList<>();
 		final Clan clan = me.getClan();
@@ -345,7 +356,7 @@ final class AiClanLife
 		}
 		AiRaid.depositLoot(bot, me, keeper, done);
 		share(bot, me, s, clan, keeper, done);
-		gear(bot, me, s, clan, keeper, done);
+		AiClanStock.visit(bot, me, s, clan, keeper, town, done); // ADR-0088: the common stock, the gear down the line, the treasury's order.
 		mana(bot, me, s, clan, keeper, done);
 		loan(bot, me, s, clan, keeper, done);
 		return done;
@@ -457,131 +468,8 @@ final class AiClanLife
 		{
 			x += 0.15;
 		}
-		return 0.05 + (0.15 * Math.max(0, Math.min(1, x)));
-	}
-
-	private static void gear(AiBot bot, Player me, AiClan.State s, Clan clan, Npc keeper, List<String> done)
-	{
-		AiBrain.Profile profile = AiSocial.profile(me);
-		final long[] worn = AiSocial.lastingScores(me, profile, null);
-		final AiPersona.Traits t = bot.getPersona().traits();
-		final Map<String, AiBrain.Profile> clanmates = new HashMap<>(); // Core 08.12 (review): one profile per clanmate a visit.
-		// 1. Lent gear the bot no longer wears goes back.
-		for (Item item : new ArrayList<>(me.getInventory().getItems()))
-		{
-			final String[] l = s.lent.get(item.getObjectId());
-			if ((l != null) && l[1].equalsIgnoreCase(bot.getName()) && !item.isEquipped() && (AiClanCore.putItem(me, item, 1, keeper) > 0))
-			{
-				l[1] = "";
-				s.dirty = true;
-				done.add("вернул" + bot.getPersona().g("", "а") + " в склад клана " + item.getName() + (l[0].isEmpty() ? "" : " (вещь " + l[0] + ")"));
-			}
-		}
-		// 2. Spare gear of the bot - a gift to the clan or lent (user 18.11: "give it to wear until they buy their own, or gift it").
-		final double generous = 0.3 + (0.5 * t.honor()) - (0.4 * t.greed()) + (s.style == AiClan.Style.KIND ? 0.2 : 0);
-		final Set<Integer> spares = AiEnchantSpare.spareObjects(me); // A3 (review 14.12): the enchant spare is not spare gear - it stays.
-		int given = 0;
-		for (Item item : new ArrayList<>(me.getInventory().getItems()))
-		{
-			final AiData.Gear g = item.isEquipped() || spares.contains(item.getObjectId()) ? null : AiData.getGear(item.getId());
-			// Core 26.11b (user 26.11: crafted grades go to a clanmate with a discount, else the market - AiBazaarBot.clanFirst): gifts and
-			// loans to the clan warehouse are D - C gear only.
-			if ((g == null) || (g.grade() < 1) || (g.grade() >= AiCraft.GRADE_B) || g.sealed() || (g.temp() > 0) || (given >= 3) || s.lent.containsKey(item.getObjectId()))
-			{
-				continue;
-			}
-			final long mine = AiBrain.score(g, profile, me.getLevel());
-			final int slot = AiBrain.worstSlot(g.slot(), worn);
-			if ((slot >= 0) && (mine > worn[slot]))
-			{
-				continue; // An upgrade for itself - it wears it.
-			}
-			if (!usefulForClan(s, clan, g, clanmates) || (Math.random() > generous))
-			{
-				continue;
-			}
-			final boolean lend = t.greed() > 0.55;
-			final int objectId = item.getObjectId();
-			if (AiClanCore.putItem(me, item, 1, keeper) > 0)
-			{
-				s.lent.put(objectId, new String[]
-				{
-					lend ? bot.getName() : "",
-					""
-				});
-				s.dirty = true;
-				given++;
-				AiClan.merit(s, bot.getName(), lend ? 2 : 4, (lend ? "дал поносить " : "подарил клану ") + g.name());
-				done.add((lend ? "положил" + bot.getPersona().g("", "а") + " в склад клана поносить " : "подарил" + bot.getPersona().g("", "а") + " клану ") + g.name());
-			}
-		}
-		// 3. Better gear from the clan warehouse (up to 2 a visit).
-		int taken = 0;
-		for (Item item : AiClanCore.clanItems(clan))
-		{
-			if (taken >= 2)
-			{
-				break;
-			}
-			final AiData.Gear g = AiData.getGear(item.getId());
-			if ((g == null) || g.sealed())
-			{
-				continue;
-			}
-			final String[] l = s.lent.get(item.getObjectId());
-			if ((l != null) && l[0].equalsIgnoreCase(bot.getName()))
-			{
-				continue; // Its own lent piece waits for a clanmate.
-			}
-			final long score = AiBrain.score(g, profile, me.getLevel());
-			final int slot = AiBrain.worstSlot(g.slot(), worn);
-			if ((score <= 0) || (slot < 0) || (score <= (worn[slot] + (worn[slot] / 20))) || !AiBrain.slotOpen(profile, g))
-			{
-				continue;
-			}
-			final Item got = AiClanCore.takeItem(me, item.getObjectId(), 1, keeper);
-			if (got == null)
-			{
-				continue;
-			}
-			taken++;
-			worn[slot] = score;
-			profile = AiSocial.profile(me); // Core 08.12 (review): the piece is in the bag now - slotOpen sees it.
-			final String owner = l == null ? "" : l[0];
-			if (l != null)
-			{
-				if (owner.isEmpty())
-				{
-					s.lent.remove(item.getObjectId());
-				}
-				else
-				{
-					l[1] = bot.getName();
-				}
-			}
-			s.dirty = true;
-			if (!owner.isEmpty())
-			{
-				AiClan.merit(s, owner, 5, "его вещь пригодилась " + bot.getName());
-				bot.getPersona().adjust(owner, 8, 6, "дал поносить " + g.name());
-			}
-			done.add("взял" + bot.getPersona().g("", "а") + " из склада клана " + g.name() + (owner.isEmpty() ? " (подарок клана)" : " (поносить, вещь " + owner + ")"));
-			s.log(bot.getName() + " взял из склада клана " + g.name() + (owner.isEmpty() ? "" : " (вещь " + owner + ")"));
-		}
-	}
-
-	/** A piece of D+ gear some clanmate of a fitting level could wear. @param profiles clanmate name -> profile, filled on the way */
-	private static boolean usefulForClan(AiClan.State s, Clan clan, AiData.Gear g, Map<String, AiBrain.Profile> profiles)
-	{
-		for (AiBot b : AiClan.everyBot(clan)) // ADR-0058: the academy pupils too - the clan's gear is the help they get.
-		{
-			final Player p = b.getPlayer();
-			if ((p != null) && (AiBrain.score(g, profiles.computeIfAbsent(p.getName(), k -> AiSocial.profile(p)), p.getLevel()) > 0))
-			{
-				return true;
-			}
-		}
-		return false;
+		// ADR-0088 (owner quiz 20.12): while the clan dresses its own on the treasury's money the shares are higher.
+		return AiClanFund.share(0.05 + (0.15 * Math.max(0, Math.min(1, x))), AiClanFund.dressing(s));
 	}
 
 	/**
@@ -643,6 +531,72 @@ final class AiClanLife
 		return !e.buy.isEmpty() && !e.levelUp && !e.learn;
 	}
 
+	/**
+	 * ADR-0087 (owner quiz 19.12, round 5: "the level items at the Luxury trader"): with the GM shop closed a bot clan stopped at level 2
+	 * (20 seats) - the items of the levels 3-5 were sold to the leader in the GM shop only. Now, while that shop is closed, the Luxury
+	 * trader of Giran (AiTraders.LUXURY_NPC) sells them to the bot leader at the same AiClan.ITEM_PRICE. They are no goods of the Luxury
+	 * list (traders.json) - a live player does not see them; the eggs of the clan skills and the mana stay goods of the GM shop only.
+	 * @return the leader has such an item to buy in Giran (the trip goes there; the village master waits for the item)
+	 */
+	static boolean luxuryWork(AiBot bot)
+	{
+		final AiClan.Errand e = myErrand(bot);
+		return (e != null) && luxuryPart(e.bought, e.buy.keySet(), AiGmShop.open());
+	}
+
+	/** ADR-0087 (pure): the errand has a clan level item to buy and the GM shop is closed. */
+	static boolean luxuryPart(boolean bought, Set<Integer> buy, boolean shopOpen)
+	{
+		if (shopOpen || bought)
+		{
+			return false;
+		}
+		for (int id : buy)
+		{
+			if (AiClanCore.isLevelItem(id))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ADR-0087: the Luxury trader is not in reach - the errand ends for this time (the goal is chosen again; no trip after trip). */
+	static void luxuryMissed(AiBot bot)
+	{
+		final AiClan.State s = AiClan.stateOf(bot.getName());
+		final AiClan.Errand e = myErrand(bot);
+		if ((s != null) && (e != null))
+		{
+			AiClan.errandDone(s, bot, "торговец Luxury не найден - не купил: " + e.why);
+		}
+	}
+
+	/** ADR-0087: at the Luxury trader of Giran - the clan level items of the errand, nothing else. @return lines for the journal */
+	static List<String> doLuxury(AiBot bot, Player me, Npc trader)
+	{
+		final List<String> done = new ArrayList<>();
+		final AiClan.Errand e = myErrand(bot);
+		if (e == null)
+		{
+			return done;
+		}
+		e.bought = true;
+		for (Map.Entry<Integer, Integer> b : e.buy.entrySet())
+		{
+			if (!AiClanCore.isLevelItem(b.getKey()))
+			{
+				continue;
+			}
+			final int price = e.prices.getOrDefault(b.getKey(), AiClan.ITEM_PRICE);
+			if (AiSocial.buyFromNpc(me, b.getKey(), b.getValue(), price, trader))
+			{
+				done.add("купил" + bot.getPersona().g("", "а") + " для клана у торговца Luxury " + AiClan.itemName(b.getKey()) + " x" + b.getValue() + " за " + AiClan.fmt((long) price * b.getValue()));
+			}
+		}
+		return done;
+	}
+
 	/** At the GM shop: the errand's items (bots only - AiClan prices). @return lines for the journal */
 	static List<String> doShop(AiBot bot, Player me, Npc shop)
 	{
@@ -672,11 +626,11 @@ final class AiClanLife
 		return done;
 	}
 
-	/** The leader has a level or skills to get at a village master. */
+	/** The leader has a level or skills to get at a village master. ADR-0087: not before the level item is bought in Giran. */
 	static boolean masterWork(AiBot bot)
 	{
 		final AiClan.Errand e = myErrand(bot);
-		return (e != null) && (e.levelUp || e.learn);
+		return (e != null) && (e.levelUp || e.learn) && !luxuryPart(e.bought, e.buy.keySet(), AiGmShop.open());
 	}
 
 	/** At a village master: the clan level and the clan skills (the eggs bought in the GM shop). @return lines for the journal */

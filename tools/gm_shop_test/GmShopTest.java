@@ -360,7 +360,7 @@ public class GmShopTest
 		r.put("gate: AiOutfit.reachable by AiGmShop.sellsGear", body(src.getOrDefault("AiOutfit.java", ""), "public static boolean reachable(int itemId)").contains("AiGmShop.sellsGear(g) ||") ? "" : "not so");
 		r.put("gate: AiCraftChain.source counts the sellers of AiGmShop.sellers", body(src.getOrDefault("AiCraftChain.java", ""), "static String source(int itemId, int level)").contains("AiGmShop.sellers(sup.sellers())") ? "" : "not so");
 		final String trip = src.getOrDefault("AiTrip.java", "");
-		r.put("gate: AiTrip step GM_SHOP only with the shop open", trip.contains("case GM_SHOP -> AiGmShop.open() && !_trip.gmGear().isEmpty();") ? "" : "not so");
+		r.put("gate: AiTrip step GM_SHOP only with the shop open", trip.contains("case GM_SHOP -> AiGmShop.open() && !_trip.townGear().isEmpty();") ? "" : "not so");
 		// S (owner quiz 14.12): unless the Luxury Shop sells it while the GM shop is closed (AiShotKit.counterSells - tools\shot_kit_test).
 		r.put("gate: AiTrip CRAFT_BUY plans no purchase only a closed GM shop sells", trip.contains("if ((sup == null) || (AiGmShop.sellers(sup.sellers()).isEmpty() && !AiShotKit.counterSells(sup)))") ? "" : "not so");
 
@@ -412,7 +412,7 @@ public class GmShopTest
 		spoil(src, "AiLife.java", "boolean gmShop = GM_SHOP_DEFAULT;", "_gmShop = GM_SHOP_DEFAULT;\n\t\t\tboolean gmShop = GM_SHOP_DEFAULT;", "AiLife.readConfig writes the GmShop field once");
 		spoil(src, "AiGmShop.java", "import java.util.ArrayList;", "import java.util.ArrayList;\nimport org.l2jmobius.gameserver.entity.World;", "AiGmShop.java imports no core");
 		spoil(src, "AiMultisell.java", "if (!AiGmShop.open())\n\t\t{\n\t\t\treturn AiTraders.price(itemId);", "if (!AiGmShop.open())\n\t\t{\n\t\t\treturn -1;", "gate: AiMultisell.gmPrice");
-		spoil(src, "AiTrip.java", "case GM_SHOP -> AiGmShop.open() && !_trip.gmGear().isEmpty();", "case GM_SHOP -> !_trip.gmGear().isEmpty();", "gate: AiTrip step GM_SHOP");
+		spoil(src, "AiTrip.java", "case GM_SHOP -> AiGmShop.open() && !_trip.townGear().isEmpty();", "case GM_SHOP -> !_trip.townGear().isEmpty();", "gate: AiTrip step GM_SHOP");
 		spoil(src, "AiConsole.java", "final class AiConsole", "final class AiConsole // AiGmShopBody.sync();", "AiGmShopBody is called only by its facade");
 		final String live = src.getOrDefault("LiveServer.java", "");
 		final String placeLine = "AiGmShop.place(pos[0], pos[1], pos[2], gk[3] & 0xFFFF);";

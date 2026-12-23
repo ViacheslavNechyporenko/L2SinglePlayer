@@ -164,6 +164,12 @@ final class AiPowersWorld
 			{
 				return sayAs(owner, target, call.text());
 			}
+			case "signs":
+			{
+				// ADR-0097: the same path as the button of the settings page (ADR-0086) - the core's own period changes, hook H9.
+				final String why = AiSigns.openRegistration("power of " + owner.getName());
+				return why == null ? AiPowersBody.ok("запись Семи Печатей открыта: идёт неделя состязания, жрецы записывают, катакомбы и некрополи пускают записавшихся") : AiPowersBody.fail(why);
+			}
 			case "event_start":
 			case "event_stop":
 			{

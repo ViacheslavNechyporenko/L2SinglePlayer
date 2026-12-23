@@ -78,9 +78,15 @@ final class AiCloudUsage
 		long in;
 		long out;
 		double usd;
+		/** ADR-0091: the tutor's part of the tokens and the money above - it has its own limits, the general ones do not count it. */
+		long tutorTokens;
+		double tutorUsd;
+		/** 21.12: who spent it - the bot -> [requests, tokens in + out, US dollars] (the key "bots" of an hour, absent in the older files). */
+		final TreeMap<String, double[]> bots = new TreeMap<>();
 	}
 
-	private record Recent(long time, String model, long in, long out, long ms, String result)
+	/** @param bot whose request it was ("-" - the page's test), {@code what} - for what (Russian) */
+	private record Recent(long time, String bot, String what, String model, long in, long out, long ms, String result)
 	{
 	}
 
@@ -120,6 +126,18 @@ final class AiCloudUsage
 	/** @return why the lane waits now (a pause, a broken usage file, a limit), or {@code null} */
 	static String block()
 	{
+		return block(false);
+	}
+
+	/** @param tutor the limits of the tutor (ADR-0091) instead of the general ones; the pauses and the broken file stop both */
+	static String block(boolean tutor)
+	{
+		return block(tutor, false);
+	}
+
+	/** @param agent ADR-0095: a work of the agent is not stopped in the middle by the tutor's limit of an hour - the day's one holds */
+	static String block(boolean tutor, boolean agent)
+	{
 		synchronized (LOCK)
 		{
 			final long now = now();
@@ -136,6 +154,20 @@ final class AiCloudUsage
 				}
 				setBrokenAside();
 			}
+			if (tutor)
+			{
+				if (price(true)[2] + price(false)[2] < 2)
+				{
+					return "цена модели не задана - наставник не может считать деньги";
+				}
+				final double hourUsd = tutorUsd(hour(now), hour(now));
+				if (!agent && (hourUsd >= AiCloudSettings.tutorUsdPerHour()))
+				{
+					return "лимит $ наставника за час: " + String.format(Locale.ROOT, "%.4f из %.2f", hourUsd, AiCloudSettings.tutorUsdPerHour()) + " (до конца часа UTC)";
+				}
+				final double dayUsd = tutorUsd(hour(now) - 23, hour(now));
+				return (AiCloudSettings.tutorUsdPerDay() > 0) && (dayUsd >= AiCloudSettings.tutorUsdPerDay()) ? "лимит $ наставника за сутки: " + String.format(Locale.ROOT, "%.4f из %.2f", dayUsd, AiCloudSettings.tutorUsdPerDay()) : null;
+			}
 			final long hourTokens = tokens(hour(now), hour(now));
 			if ((AiCloudSettings.tokensPerHour() > 0) && (hourTokens >= AiCloudSettings.tokensPerHour()))
 			{
@@ -146,7 +178,7 @@ final class AiCloudUsage
 			{
 				return "лимит токенов за сутки: " + dayTokens + " из " + AiCloudSettings.tokensPerDay();
 			}
-			final double dayUsd = usd(hour(now) - 23, hour(now));
+			final double dayUsd = usd(hour(now) - 23, hour(now)) - tutorUsd(hour(now) - 23, hour(now));
 			if ((AiCloudSettings.usdPerDay() > 0) && (dayUsd >= AiCloudSettings.usdPerDay()))
 			{
 				return "лимит $ за сутки: " + String.format(Locale.ROOT, "%.4f из %.2f", dayUsd, AiCloudSettings.usdPerDay());
@@ -223,12 +255,21 @@ final class AiCloudUsage
 	/** Writes one answer (all its HTTP requests) into the usage and the recent list. */
 	static void account(String model, boolean strong, long in, long out, int requests, String result, long ms)
 	{
+		account("-", "", model, strong, in, in, out, requests, result, ms, false);
+	}
+
+	/**
+	 * @param paidIn the input tokens as they are paid for: written into the prompt cache x 1.25, read from it x 0.1 (ADR-0091)
+	 * @param tutor a request of the tutor
+	 */
+	static void account(String bot, String what, String model, boolean strong, long in, double paidIn, long out, int requests, String result, long ms, boolean tutor)
+	{
 		final double[] price = price(strong);
-		final double cost = ((in * price[0]) + (out * price[1])) / 1_000_000d;
+		final double cost = ((paidIn * price[0]) + (out * price[1])) / 1_000_000d;
 		synchronized (LOCK)
 		{
 			_lastResult = result;
-			RECENT.addFirst(new Recent(now(), model, in, out, ms, result));
+			RECENT.addFirst(new Recent(now(), bot, what, model, in, out, ms, result));
 			while (RECENT.size() > RECENT_MAX)
 			{
 				RECENT.removeLast();
@@ -244,6 +285,12 @@ final class AiCloudUsage
 			u.in += in;
 			u.out += out;
 			u.usd += cost;
+			u.tutorTokens += tutor ? in + out : 0;
+			u.tutorUsd += tutor ? cost : 0;
+			final double[] his = u.bots.computeIfAbsent(bot, b -> new double[3]);
+			his[0] += requests;
+			his[1] += in + out;
+			his[2] += cost;
 			_usage.headMap(hour - 23).clear();
 			write();
 		}
@@ -254,7 +301,7 @@ final class AiCloudUsage
 		long sum = 0;
 		for (Usage u : _usage.subMap(from, true, to, true).values())
 		{
-			sum += u.in + u.out;
+			sum += (u.in + u.out) - u.tutorTokens;
 		}
 		return sum;
 	}
@@ -267,6 +314,48 @@ final class AiCloudUsage
 			sum += u.usd;
 		}
 		return sum;
+	}
+
+	private static double tutorUsd(long from, long to)
+	{
+		double sum = 0;
+		for (Usage u : _usage.subMap(from, true, to, true).values())
+		{
+			sum += u.tutorUsd;
+		}
+		return sum;
+	}
+
+	/** ADR-0091: what the tutor spent in this hour and the ones before it, {@code hours} in all. */
+	static double tutorUsd(int hours)
+	{
+		synchronized (LOCK)
+		{
+			load();
+			final long hour = hour(now());
+			return tutorUsd(hour - (hours - 1), hour);
+		}
+	}
+
+	/** @return the bot -> [tokens this hour, US dollars this hour, tokens a day, US dollars a day, requests a day]; "-" - the page's test */
+	static Map<String, double[]> spentBy()
+	{
+		final Map<String, double[]> out = new TreeMap<>();
+		synchronized (LOCK)
+		{
+			load();
+			final long hour = hour(now());
+			_usage.subMap(hour - 23, true, hour, true).forEach((h, u) -> u.bots.forEach((bot, his) ->
+			{
+				final double[] sum = out.computeIfAbsent(bot, b -> new double[5]);
+				sum[0] += h == hour ? his[1] : 0;
+				sum[1] += h == hour ? his[2] : 0;
+				sum[2] += his[1];
+				sum[3] += his[2];
+				sum[4] += his[0];
+			}));
+		}
+		return out;
 	}
 
 	/** Fills the usage part of the status page: hour, day, usageBroken, pauseUntil, recent (no texts). */
@@ -285,6 +374,8 @@ final class AiCloudUsage
 			{
 				final Map<String, Object> rm = new LinkedHashMap<>();
 				rm.put("time", hms(r.time));
+				rm.put("bot", r.bot);
+				rm.put("what", r.what);
 				rm.put("model", r.model);
 				rm.put("in", r.in);
 				rm.put("out", r.out);
@@ -343,9 +434,21 @@ final class AiCloudUsage
 				u.in = (long) AiData.getDouble(h, "in");
 				u.out = (long) AiData.getDouble(h, "out");
 				u.usd = AiData.getDouble(h, "usd");
+				u.tutorTokens = (long) Math.max(0, AiData.getDouble(h, "tutorTokens"));
+				u.tutorUsd = Math.max(0, AiData.getDouble(h, "tutorUsd"));
 				if ((u.requests < 0) || (u.in < 0) || (u.out < 0) || (u.usd < 0) || !(AiData.get(h, "usd") instanceof Double))
 				{
 					throw new IllegalArgumentException("bad numbers");
+				}
+				if (AiData.get(h, "bots") instanceof Map<?, ?> bots)
+				{
+					bots.forEach((bot, his) ->
+					{
+						if ((his instanceof List<?> l) && (l.size() == 3) && l.stream().allMatch(Number.class::isInstance))
+						{
+							u.bots.put(String.valueOf(bot), l.stream().mapToDouble(n -> ((Number) n).doubleValue()).toArray());
+						}
+					});
 				}
 				_usage.put(LocalDateTime.parse(AiData.getString(h, "hour", "") + ":00").toEpochSecond(ZoneOffset.UTC) / 3600, u);
 			}
@@ -421,6 +524,17 @@ final class AiCloudUsage
 			h.put("in", e.getValue().in);
 			h.put("out", e.getValue().out);
 			h.put("usd", e.getValue().usd);
+			if (e.getValue().tutorTokens > 0)
+			{
+				h.put("tutorTokens", e.getValue().tutorTokens);
+				h.put("tutorUsd", e.getValue().tutorUsd);
+			}
+			if (!e.getValue().bots.isEmpty())
+			{
+				final Map<String, Object> bots = new LinkedHashMap<>();
+				e.getValue().bots.forEach((bot, his) -> bots.put(bot, List.of(his[0], his[1], his[2])));
+				h.put("bots", bots);
+			}
 			hours.add(h);
 		}
 		final Map<String, Object> root = new LinkedHashMap<>();

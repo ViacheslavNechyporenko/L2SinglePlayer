@@ -274,7 +274,9 @@ final class AiBag
 	 * Core 03.12 (user quiz 03.12: "the resources with no room in the warehouse and not needed for its craft - to the merchant, but not the
 	 * parts and recipes of B / A / S"): a STORE item that goes to the merchant once the warehouse has no slot for it - not a dear one
 	 * ({@link #expensive}), not one of the bot's goals ({@code wish}); a part / recipe only below B and not top (AiBrain.cheapGood, Core 16.11),
-	 * a resource (material, ore, crystal, gem) when not top.
+	 * a resource (material, ore, crystal, gem) when not top. ADR-0078 (owner quiz 17.12): a recipe nobody needs is SELL already (AiBrain.use -
+	 * AiMarket.toMerchant); a recipe waiting for its own Market lot never (AiSocial.sortBag passes {@code false} for it); a shot recipe not for a full
+	 * warehouse - only after its time on the Market (AiMarket.toMerchant with the owner, AiSocial.sortBag).
 	 */
 	static boolean npcWhenFull(int itemId, Set<Integer> wish)
 	{
@@ -435,7 +437,8 @@ final class AiBag
 	 * the cheap ones to the merchant, the good ones to the Market; what nobody takes stays"): where an item of the bag goes when the bag is
 	 * unloaded (AiSocial.sortBag, the town trip's SHOP and WAREHOUSE_IN steps):
 	 * <ul>
-	 * <li>SELL - the merchant; one it will not buy - the warehouse while it has a slot for it, else it stays (Core 08.11);</li>
+	 * <li>SELL - the merchant (ADR-0078: a recipe nobody needs too); one it will not buy - the warehouse while it has a slot for it, else it
+	 * stays (Core 08.11);</li>
 	 * <li>STORE - a cheap part / recipe (AiBrain.cheapGood) the merchant once the warehouse is (nearly) full (Core 16.11); the rest the
 	 * warehouse while it has a slot for it, else it stays;</li>
 	 * <li>TRADE - the warehouse while it has a slot, else it stays in the bag for the Market (AiBazaarBot lists the bag's TRADE gear);</li>

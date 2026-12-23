@@ -29,7 +29,7 @@ for %%F in ("voice\whisper\Release\whisper-server.exe" "voice\whisper\ggml-small
 if defined MISSING goto noengines
 if not exist "%JDK%\java.exe" goto nojdk
 if not exist "voice\helper" mkdir "voice\helper"
-"%JDK%\javac.exe" -encoding UTF-8 -nowarn -d "voice\helper" "src\voice\VoiceHelper.java" "src\voice\VoiceNet.java" "src\voice\VoiceSpeech.java" "src\voice\VoiceDiag.java"
+"%JDK%\javac.exe" -encoding UTF-8 -nowarn -d "voice\helper" "src\voice\VoiceHelper.java" "src\voice\VoiceNet.java" "src\voice\VoiceSpeech.java" "src\voice\VoiceDiag.java" "src\voice\VoiceEngine.java"
 if errorlevel 1 goto nocompile
 "%JDK%\java.exe" --enable-native-access=ALL-UNNAMED -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "voice\helper" VoiceHelper "%~dp0."
 set "CODE=%errorlevel%"

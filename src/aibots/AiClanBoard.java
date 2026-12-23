@@ -18,7 +18,7 @@ import org.l2jmobius.gameserver.util.HtmlUtil;
 
 /**
  * Pages (latin labels - the NA client has no Cyrillic; Russian text goes through the transliteration). Players: {@code _bbsclans
- * [pvp|pk|clans|castles]}. GM: {@code admin_aibot panel clans [id | siege id | peace id | dissolve id | raidcancel id | raidother id]}.
+ * [pvp|pk|clans|castles|mine]} ({@code mine}, ADR-0088: the viewer's clan - the dressing queue and the book of needs). GM: {@code admin_aibot panel clans [id | siege id | peace id | dissolve id | raidcancel id | raidother id]}.
  */
 final class AiClanBoard
 {
@@ -133,17 +133,22 @@ final class AiClanBoard
 			{
 				"castles",
 				"Castles"
+			},
+			{
+				"mine",
+				"My clan"
 			}
 		})
 		{
-			sb.append("<td width=110>").append(t[0].equals(tab) ? "<font color=LEVEL>[" + t[1] + "]</font>" : "<button value=\"" + t[1] + "\" action=\"bypass _bbsclans " + t[0] + "\"" + AiPanel.face(t[1]) + ">").append("</td>");
+			sb.append("<td width=100>").append(t[0].equals(tab) ? "<font color=LEVEL>[" + t[1] + "]</font>" : "<button value=\"" + t[1] + "\" action=\"bypass _bbsclans " + t[0] + "\"" + AiPanel.face(t[1]) + ">").append("</td>");
 		}
-		sb.append("<td width=110><button value=\"Market\" action=\"bypass _bbsmarket\"").append(AiPanel.face("Market")).append("></td><td width=").append(Math.max(10, w - 550)).append(">&nbsp;</td></tr></table><br>");
+		sb.append("<td width=100><button value=\"Market\" action=\"bypass _bbsmarket\"").append(AiPanel.face("Market")).append("></td><td width=").append(Math.max(10, w - 600)).append(">&nbsp;</td></tr></table><br>");
 		switch (tab)
 		{
 			case "pk" -> table(sb, w, "PK", _pk);
 			case "clans" -> clans(sb, w, p);
 			case "castles" -> castles(sb, w);
+			case "mine" -> mine(sb, w, p);
 			default -> table(sb, w, "PvP", _pvp);
 		}
 		HtmlUtil.sendCBHtml(p, AiPanel.finish(sb));
@@ -206,6 +211,88 @@ final class AiClanBoard
 				sb.append("<table width=").append(w).append("><tr><td width=20>&nbsp;</td><td width=").append(w - 20).append("><font color=LEVEL>").append(trial).append("</font></td></tr></table>");
 			}
 		}
+	}
+
+	/** Rows of the queue and of the book the page shows (the page is cut whole by AiPanel.finish anyway). */
+	private static final int QUEUE_ROWS = 20;
+	private static final int NEED_ROWS = 15;
+	private static final String[] RANKS =
+	{
+		"Front line",
+		"Damage",
+		"Support"
+	};
+
+	/**
+	 * ADR-0088 (owner quiz 20.12: "the book of needs and the queue are seen on the Clans tab"): the viewer's clan - his place in the
+	 * dressing queue, the piece that waits for him, the queue (who gets which ready piece of the clan warehouse) and the book of needs
+	 * (what the members lack for their craft goals against the clan's stock).
+	 */
+	private static void mine(StringBuilder sb, int w, Player viewer)
+	{
+		final Clan c = viewer.getClan();
+		final AiClan.State s = c == null ? null : AiClan.state(c.getId());
+		if (s == null)
+		{
+			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">You are in no clan of this world's people. Join one - the clan dresses its own: the tanks and the destroyers first, then the healers and the buffers, then the others.</font></td></tr></table>");
+			return;
+		}
+		final AiClanStock.Roll roll = AiClanStock.roll(c);
+		final Map<Integer, String> to = AiClanStock.assign(s, c, roll, System.currentTimeMillis());
+		final Map<String, String> gets = new java.util.HashMap<>();
+		for (org.l2jmobius.gameserver.entity.item.instance.Item it : AiClanCore.clanItems(c))
+		{
+			final String who = to.get(it.getObjectId());
+			if (who != null)
+			{
+				gets.merge(who, it.getName(), (a, b) -> a + ", " + b);
+			}
+		}
+		sb.append("<table width=").append(w).append("><tr><td><font color=LEVEL>").append(c.getName()).append("</font> - treasury ").append(AiClan.fmt(AiClanCore.treasury(c))).append(" adena").append(AiClanFund.dressing(s) ? ", the clan is dressing its people (the shares are doubled)" : "").append("</td></tr></table>");
+		final int seat = AiClanStock.seatOf(roll, viewer.getName());
+		final String mine = gets.get(viewer.getName());
+		sb.append("<table width=").append(w).append("><tr><td>Your place in the dressing queue: <font color=LEVEL>").append(seat < 0 ? "-" : (seat + 1) + " of " + roll.queue.size()).append("</font>").append(mine == null ? "" : ". Waiting for you: <font color=LEVEL>" + mine + "</font> - an officer brings it when you stand in a town").append("</td></tr></table>");
+		sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Order: the tanks and the destroyers, then the healers and the buffers, then the others; inside a group - the higher level first.</font></td></tr></table><br>");
+		sb.append("<table width=").append(w).append("><tr><td width=30>#</td><td width=150>Name</td><td width=90>Group</td><td width=40>Lv</td><td width=").append(w - 310).append(">Gets from the clan warehouse</td></tr></table>");
+		AiPanel.line(sb, w);
+		int i = 0;
+		for (AiClanNeeds.Seat q : roll.queue)
+		{
+			if (i >= QUEUE_ROWS)
+			{
+				break;
+			}
+			final String piece = gets.get(q.name());
+			sb.append("<table width=").append(w).append("><tr><td width=30>").append(++i).append("</td><td width=150>").append(q.name().equalsIgnoreCase(viewer.getName()) ? "<font color=LEVEL>" + q.name() + "</font>" : q.name()).append(roll.live.contains(q.name()) ? " *" : "").append("</td><td width=90>").append(RANKS[Math.max(0, Math.min(2, q.rank()))]).append("</td><td width=40>").append(q.level()).append("</td><td width=").append(w - 310).append('>').append(piece == null ? "-" : piece).append("</td></tr></table>");
+		}
+		if (roll.queue.size() > QUEUE_ROWS)
+		{
+			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">... and ").append(roll.queue.size() - QUEUE_ROWS).append(" more</font></td></tr></table>");
+		}
+		sb.append("<br><table width=").append(w).append("><tr><td width=").append(w - 220).append("><font color=LEVEL>Book of needs</font> (parts, recipes, materials)</td><td width=110>Members lack</td><td width=110>Clan holds</td></tr></table>");
+		AiPanel.line(sb, w);
+		final Map<Integer, Integer> book = AiClanNeeds.book(roll.goals, roll.plans, "");
+		final Map<Integer, Integer> stock = AiClanStock.stock(c);
+		final List<Map.Entry<Integer, Integer>> rows = new ArrayList<>(book.entrySet());
+		rows.sort(Map.Entry.<Integer, Integer> comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));
+		int n = 0;
+		for (Map.Entry<Integer, Integer> e : rows)
+		{
+			if (n++ >= NEED_ROWS)
+			{
+				break;
+			}
+			sb.append("<table width=").append(w).append("><tr><td width=").append(w - 220).append('>').append(AiBazaar.name(e.getKey())).append("</td><td width=110>").append(e.getValue()).append("</td><td width=110>").append(stock.getOrDefault(e.getKey(), 0)).append("</td></tr></table>");
+		}
+		if (rows.isEmpty())
+		{
+			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">Nobody lacks anything for a craft goal now.</font></td></tr></table>");
+		}
+		else if (rows.size() > NEED_ROWS)
+		{
+			sb.append("<table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">... and ").append(rows.size() - NEED_ROWS).append(" more kinds</font></td></tr></table>");
+		}
+		sb.append("<br><table width=").append(w).append("><tr><td><font color=").append(GRAY).append(">* a live player. Put what you do not need into the clan warehouse - the first of the queue who lacks it takes it.</font></td></tr></table>");
 	}
 
 	private static void castles(StringBuilder sb, int w)
@@ -383,6 +470,7 @@ final class AiClanBoard
 		line(sb, w, "Discontent", top(s.discontent));
 		line(sb, w, "Given", topLong(s.given));
 		line(sb, w, "Loans", topLong(s.loans));
+		line(sb, w, "Dress queue", queueText(c)); // ADR-0088: the first of the dressing queue, the book of needs in one line.
 		line(sb, w, "Vote", s.vote == null ? "-" : s.vote.topic + " " + s.vote.votes);
 		sb.append("<br><font color=LEVEL>Log</font><br>");
 		final List<String> log;
@@ -399,6 +487,19 @@ final class AiClanBoard
 		{
 			sb.append("<table width=").append(w).append("><tr><td>").append(AiSocial.transliterate(l)).append("</td></tr></table>");
 		}
+	}
+
+	/** ADR-0088: the head of the dressing queue and the size of the book of needs, for the GM's clan page. */
+	private static String queueText(Clan c)
+	{
+		final AiClanStock.Roll roll = AiClanStock.roll(c);
+		final StringBuilder sb = new StringBuilder();
+		for (int i = 0; (i < roll.queue.size()) && (i < 6); i++)
+		{
+			sb.append(i == 0 ? "" : ", ").append(roll.queue.get(i).name()).append(' ').append(roll.queue.get(i).level());
+		}
+		final Map<Integer, Integer> book = AiClanNeeds.book(roll.goals, roll.plans, "");
+		return (sb.length() == 0 ? "-" : sb.toString()) + (roll.queue.size() > 6 ? " ... (" + roll.queue.size() + ")" : "") + "; needs " + book.size() + " kinds";
 	}
 
 	private static void line(StringBuilder sb, int w, String label, String value)

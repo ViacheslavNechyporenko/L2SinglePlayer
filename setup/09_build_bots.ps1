@@ -16,7 +16,9 @@
 #     own lock - two regions teleporting monsters home into each other deadlocked the world), H17a-b (Core 04.12b/c: the autoplay's new target of a bot - a monster on it, its pet or a
 #     party mate first; a socket of the core the module plugs into, so an older branch's module still builds; the first H17 line is taken
 #     out), H19a-c (Core 10.12: the trade distance 300 instead of 150 - a socket the module plugs into), H20a-c (Core 12.12: the cursed
-#     weapon level told to the clients - no aura of the sword, its effect crashed a client; a socket) - marked // AIBOTS-HOOK Hn, idempotent;
+#     weapon level told to the clients - no aura of the sword, its effect crashed a client; a socket), H21 (17.12: the server window
+#     is shown on the AWT event thread - shown from the timer thread it deadlocked with the console text area), H22a-c (ADR-0091: an idle minion whose leader is
+#     behind a wall asks for no new way for 10 s after a wide path search) - marked // AIBOTS-HOOK Hn, idempotent;
 #  4. configs (repo dist + server): EnableAutoPlay = True, AssistLeader = False (11.12, module fan follow), GlobalChat/TradeChat = GLOBAL; 02.12 (ADR-0011, setup\10_rules_keep.ps1):
 #     a value the user changed on the server is kept (a log line); setup\10_server_rules.bat -ResetRules sets them again at the next build;
 #  5. builds with Ant (portable JDK 27);
@@ -319,6 +321,20 @@ try {
   Apply-Hook $cinf 'H20b' '(\t+)buffer\.writeInt\(_player\.isCursedWeaponEquipped\(\) \? CursedWeaponsManager\.getInstance\(\)\.getLevel\(_player\.getCursedWeaponEquippedId\(\)\) : 0\);' "`${1}final java.util.function.IntUnaryOperator aibotsAura = CursedWeaponsManager.AIBOTS_CURSED_AURA; // AIBOTS-HOOK H20b`r`n`${1}final int aibotsCursedLevel = _player.isCursedWeaponEquipped() ? CursedWeaponsManager.getInstance().getLevel(_player.getCursedWeaponEquippedId()) : 0;`r`n`${1}buffer.writeInt((aibotsAura == null) ? aibotsCursedLevel : aibotsAura.applyAsInt(aibotsCursedLevel));"
   $uinf = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\serverpackets\UserInfo.java'
   Apply-Hook $uinf 'H20c' '(\t+)buffer\.writeInt\(_player\.isCursedWeaponEquipped\(\) \? CursedWeaponsManager\.getInstance\(\)\.getLevel\(_player\.getCursedWeaponEquippedId\(\)\) : 0\);' "`${1}final java.util.function.IntUnaryOperator aibotsAura = CursedWeaponsManager.AIBOTS_CURSED_AURA; // AIBOTS-HOOK H20c`r`n`${1}final int aibotsCursedLevel = _player.isCursedWeaponEquipped() ? CursedWeaponsManager.getInstance().getLevel(_player.getCursedWeaponEquippedId()) : 0;`r`n`${1}buffer.writeInt((aibotsAura == null) ? aibotsCursedLevel : aibotsAura.applyAsInt(aibotsCursedLevel));"
+  # H21 (17.12, owner quiz 17.12; 16.12 23:42 the window did not appear: the timer thread held the AWT tree lock and waited for the console
+  # document, the event thread in JTextArea.append held the document and waited for the tree lock): the splash timer of SplashScreen hands
+  # its body to the AWT event thread (SwingUtilities.invokeLater) - the server window is shown there, as Swing wants. Login and game server
+  # both (commons\ui). Names no module class (CLAUDE.md 4.5), only JDK classes; the module does not call it.
+  $spl = Join-Path $Chron 'java\org\l2jmobius\commons\ui\SplashScreen.java'
+  Apply-Hook $spl 'H21' '(new Timer\(\)\.schedule\(new TimerTask\(\)\r?\n\t+\{\r?\n\t+@Override\r?\n(\t+)public void run\(\)\r?\n\t+\{)' "`$1`r`n`${2}`tif (!javax.swing.SwingUtilities.isEventDispatchThread()) // AIBOTS-HOOK H21 (the server window is shown on the AWT event thread: shown from the timer thread it deadlocked with the console text area, 16.12)`r`n`${2}`t{`r`n`${2}`t`tjavax.swing.SwingUtilities.invokeLater(this);`r`n`${2}`t`treturn;`r`n`${2}`t}`r`n`${2}`t"
+  # H22a-c (ADR-0091, owner quiz 21.12; 13-23 % of the server's CPU in the profiles of 20.12 and 21.12): an idle minion (AI intention
+  # ACTIVE) whose leader stands behind a wall searched up to ten paths to him on every think, each 1-2 s, and never got there. After such
+  # a search (H22c) it asks for no new way for 10 s (H22b) - it stands or walks the way it found. A fight, a chase and the way home have
+  # other intentions and are not touched. Names no module class (CLAUDE.md 4.5); the module does not call it.
+  $cre = Join-Path $Chron 'java\org\l2jmobius\gameserver\entity\actor\Creature.java'
+  Apply-Hook $cre 'H22a' '(\tprivate boolean _cursorKeyMovement = false;)' "`$1`r`n`t/** An idle monster asks for no new way before this time (ms) - its last one needed the wide path search. */`r`n`tprivate long _aibotsNextSearch; // AIBOTS-HOOK H22a"
+  Apply-Hook $cre 'H22b' '(\t+)(// Movement checks\.\r?\n\t+if \(\(GeoEngineConfig\.PATHFINDING > 0\) && !\(this instanceof QuestGuard\)\))' "`${1}if ((_aibotsNextSearch > 0) && isAttackable() && hasAI() && (getAI().getIntention() == Intention.ACTIVE) && (System.currentTimeMillis() < _aibotsNextSearch)) // AIBOTS-HOOK H22b`r`n`${1}{`r`n`${1}`treturn;`r`n`${1}}`r`n`${1}`r`n`${1}`$2"
+  Apply-Hook $cre 'H22c' '(\t+)(if \(!found && isAttackable\(\)\)\r?\n\t+\{)' "`${1}`$2`r`n`${1}`t_aibotsNextSearch = System.currentTimeMillis() + 10_000; // AIBOTS-HOOK H22c"
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

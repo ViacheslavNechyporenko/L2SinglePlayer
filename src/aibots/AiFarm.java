@@ -116,8 +116,9 @@ final class AiFarm
 	 * @param adena the adena the hunt's zone choice counts the ways with (0 while the gatekeepers are off)
 	 * @param excluded the zones the hunt avoids now (bad, banned)
 	 * @param bag item -> count in the bag
+	 * @param blocker first failed farm condition, empty when free
 	 */
-	record Facts(AiBot bot, int level, boolean free, boolean inParty, boolean sweeping, IntSupplier workLevel, IntSupplier mobCap, BooleanSupplier canSpoil, int x, int y, int z, long adena, Supplier<Set<Integer>> excluded, IntUnaryOperator bag, long now)
+	record Facts(AiBot bot, int level, boolean free, boolean inParty, boolean sweeping, IntSupplier workLevel, IntSupplier mobCap, BooleanSupplier canSpoil, int x, int y, int z, long adena, Supplier<Set<Integer>> excluded, IntUnaryOperator bag, long now, String blocker)
 	{
 	}
 
@@ -411,6 +412,18 @@ final class AiFarm
 		return out;
 	}
 
+	/** The missing recipe item of the current D-grade gear goal. */
+	static int goalRecipeD(AiBrain.Wish wish)
+	{
+		if (wish == null)
+		{
+			return 0;
+		}
+		final AiData.Recipe recipe = AiData.getRecipe(wish.recipe());
+		final AiData.Gear gear = AiData.getGear(wish.item());
+		return (recipe != null) && (gear != null) && (gear.grade() == AiData.grade("D")) && (wish.missing().getOrDefault(recipe.recipeItem(), 0) > 0) ? recipe.recipeItem() : 0;
+	}
+
 	// ---------------------------------------------------------------- the session (pure steps on the caller's clock)
 
 	/** Pure (harness): why the running session ends now, or {@code null} - it goes on. */
@@ -542,7 +555,7 @@ final class AiFarm
 					return new Target(s.zone, s.mobs);
 				}
 				close(st, f.now());
-				log(name, "FARM end " + s.name + " (#" + s.item + ") zone #" + s.zone.id() + " " + s.zone.name() + ": " + end + ", got " + Math.max(0, bag - s.bagAtStart) + " of " + s.collect + " in " + ((f.now() - s.start) / 60_000) + " min - the item rests " + (FARM_PAUSE_MS / 60_000) + " min, the plain hunt " + (FARM_BACK_MS / 60_000) + " min");
+				log(name, "FARM end " + s.name + " (#" + s.item + ") zone #" + s.zone.id() + " " + s.zone.name() + ": " + end + ", got " + Math.max(0, bag - s.bagAtStart) + " of " + s.collect + " in " + ((f.now() - s.start) / 60_000) + " min - the item rests " + (FARM_PAUSE_MS / 60_000) + " min, the plain hunt " + (FARM_BACK_MS / 60_000) + " min" + interruptionDetail(end, f, lastTick));
 				return null;
 			}
 			if (!mayLook(st, f.now(), f.free(), f.inParty(), f.sweeping()))
@@ -552,6 +565,20 @@ final class AiFarm
 			st.nextCheck = f.now() + FARM_CHECK_MS;
 			return look(f, st, name);
 		}
+	}
+
+	private static String interruptionDetail(End end, Facts f, long lastTick)
+	{
+		if (end == End.BUSY)
+		{
+			return ", blocker=" + f.blocker();
+		}
+		if ((end == End.AWAY) && AiDebugLog.on(f.bot().getName()))
+		{
+			final String trip = f.bot().getGoals().debugTrip();
+			return ", tickGapMs=" + (f.now() - lastTick) + (trip.isEmpty() ? ", townTripAtCheck=none" : ", townTripAtCheck=active" + trip);
+		}
+		return "";
 	}
 
 	/**
@@ -576,6 +603,7 @@ final class AiFarm
 			return null;
 		}
 		final int level = f.level();
+		final int goalRecipe = goalRecipeD(wish);
 		final boolean canSpoil = f.canSpoil().getAsBoolean();
 		final int mobCap = f.mobCap().getAsInt();
 		final Predicate<AiData.Zone> zoneOk = huntCut(f.workLevel().getAsInt(), f.x(), f.y(), f.z(), f.adena(), f.excluded().get());
@@ -603,6 +631,10 @@ final class AiFarm
 			if (j.verdict() != Verdict.MOBS)
 			{
 				continue;
+			}
+			if (!order && (item == goalRecipe) && f.bot().getBazaar().getDRecipeBeforeFarm(wish, item))
+			{
+				return null; // Recompute the wish before picking the next farm item.
 			}
 			final AiData.FarmMob best = j.fit().get(0);
 			final AiData.Zone zone = AiData.getZone(best.zoneId());

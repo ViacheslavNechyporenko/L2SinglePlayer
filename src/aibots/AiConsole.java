@@ -48,13 +48,22 @@ final class AiConsole
 	static final String CLOUD_MODELS = "/api/ai/cloud/models";
 	static final String CLOUD_USAGE_RESET = "/api/ai/cloud/usage/reset";
 	static final String MODES = "/api/ai/modes";
+	/** ADR-0092: the bots and their models (the search by the name), the model or the full control of one. */
+	static final String BOTS = "/api/ai/bots";
+	static final String BOTS_SET = "/api/ai/bots/set";
 	static final String RELEASE = "/api/ai/companions/release";
 	static final String PUPPETS_RELEASE = "/api/ai/puppets/release";
 	static final String SETTINGS_PATH = "/api/ai/settings";
 	/** T2 (owner 14.12): the goods of the Luxury Shop - the tab "Traders" of settings.html (AiConsoleTraders). */
 	static final String TRADERS_PATH = "/api/ai/traders";
+	/** ADR-0086 (owner quiz 19.12): the button "open the Seven Signs registration" of settings.html, the tab "server" (AiConsoleSigns). */
+	static final String SIGNS_OPEN_PATH = "/api/ai/signs/open";
+	/** ADR-0095 (owner quiz 21.12: "after my approval"): what the cloud agent has found out - {@code {"act": "approve" | "reject" | "again", "kind", "id"}}; {@code {"act": "quest", "id"}} - look into this quest first. */
+	static final String AGENT_PATH = "/api/ai/agent";
+	/** ADR-0101 (owner quiz 23.12): the button "Перечитать" of settings.html, the tab "bots" - data\aibots\crystals.json read again (AiCrystal). */
+	static final String CRYSTALS_RELOAD_PATH = "/api/ai/crystals/reload";
 	/** Every path of the console. */
-	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH);
+	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, BOTS, BOTS_SET, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, AGENT_PATH, CRYSTALS_RELOAD_PATH);
 
 	/** The name of the changer in the logs and the journal of powers. */
 	static final String BY = "browser";
@@ -138,6 +147,9 @@ final class AiConsole
 		m.put("BanterMaxMinutes", Kind.NUMBER);
 		m.put("GoalRoads", Kind.BOOL); // E10: the goal roads on / off (AiGoalRoads.on).
 		m.put("GmShop", Kind.BOOL); // 14.12: the GM shop merchant in the world for everybody (false - removed)
+		// ADR-0086 (owner quiz 19.12): how fast the karma goes - times the core's own a monster kill, percent a death.
+		m.put("KarmaWashRate", Kind.NUMBER);
+		m.put("KarmaDeathLossPercent", Kind.NUMBER);
 		SETTINGS = Collections.unmodifiableMap(m);
 	}
 
@@ -146,7 +158,7 @@ final class AiConsole
 	static
 	{
 		final Map<String, String> t = new LinkedHashMap<>();
-		for (String key : List.of("GmShop", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce"))
+		for (String key : List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce"))
 		{
 			t.put(key, TAB_SERVER);
 		}
@@ -206,10 +218,19 @@ final class AiConsole
 				case CLOUD_MODELS -> AiCloud.models();
 				case CLOUD_USAGE_RESET -> usageReset();
 				case MODES -> modes(body);
+				case BOTS -> json(AiModels.list());
+				case BOTS_SET ->
+				{
+					final String why = body instanceof Map<?, ?> m ? AiModels.change(m) : ERR_NOT_OBJECT;
+					yield result(why == null, why);
+				}
 				case RELEASE -> release(body);
 				case PUPPETS_RELEASE -> releasePuppets(body);
 				case SETTINGS_PATH -> setting(body);
 				case TRADERS_PATH -> AiConsoleTraders.handle(body);
+				case SIGNS_OPEN_PATH -> AiConsoleSigns.open();
+				case AGENT_PATH -> agent(body);
+				case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());
 				default -> null;
 			};
 		}
@@ -223,16 +244,17 @@ final class AiConsole
 
 	// ---------------------------------------------------------------- the state
 
-	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders"}}. */
+	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"}}. */
 	static String state()
 	{
 		final Map<String, Object> m = new LinkedHashMap<>();
 		m.put("cloud", section("cloud", AiConsole::cloud));
+		m.put("tutor", section("tutor", AiTutor::state)); // ADR-0091: the cloud tutor - money, bots under control, the journal.
+		m.put("agent", section("agent", AiAgent::state)); // ADR-0095: the cloud agent - its work now, the guides to approve, the queue, the journal.
 		m.put("modes", section("modes", () ->
 		{
 			final Map<String, Object> modes = new LinkedHashMap<>();
 			modes.put("powers", AiCompanion.powers());
-			modes.put("cloud", AiCompanion.cloud());
 			return modes;
 		}));
 		m.put("companions", section("companions", AiConsole::companions));
@@ -248,6 +270,8 @@ final class AiConsole
 		}));
 		m.put("settings", section("settings", AiConsole::settings));
 		m.put("traders", section("traders", AiTraders::state)); // T2: the goods of the Luxury Shop (settings.html, the tab "Traders")
+		m.put("signs", section("signs", AiConsoleSigns::state)); // ADR-0086: the Seven Signs week (settings.html, the tab "server")
+		m.put("crystals", section("crystals", AiCrystal::state)); // ADR-0101: the crystallization config and tiers (settings.html, the tab "bots")
 		return json(m);
 	}
 
@@ -502,7 +526,7 @@ final class AiConsole
 
 	// ---------------------------------------------------------------- modes and companions
 
-	/** {@code {"powers": bool}} and / or {@code {"cloud": bool}}; every change - a line of the journal of powers. */
+	/** {@code {"powers": bool}}; every change - a line of the journal of powers. */
 	private static String modes(Object body)
 	{
 		if (!(body instanceof Map<?, ?> map))
@@ -510,34 +534,39 @@ final class AiConsole
 			return result(false, ERR_NOT_OBJECT);
 		}
 		final Object powers = map.get("powers");
-		final Object cloud = map.get("cloud");
-		if ((powers == null) && (cloud == null))
+		if (!(powers instanceof Boolean on))
 		{
-			return result(false, "нужно {\"powers\": true|false} и / или {\"cloud\": true|false}");
+			return result(false, "нужно {\"powers\": true|false}");
 		}
-		if (((powers != null) && !(powers instanceof Boolean)) || ((cloud != null) && !(cloud instanceof Boolean)))
-		{
-			return result(false, "режим — true или false");
-		}
-		if (powers instanceof Boolean on)
-		{
-			AiCompanion.setPowers(on, BY);
-			AiPowers.journal(BY, "-", "the mode of powers " + (on ? "ON" : "OFF"), "set from the settings page");
-		}
-		if (cloud instanceof Boolean on)
-		{
-			AiCompanion.setCloud(on, BY);
-			AiPowers.journal(BY, "-", "the cloud for the companions " + (on ? "ON" : "OFF"), "set from the settings page");
-		}
+		AiCompanion.setPowers(on, BY);
+		AiPowers.journal(BY, "-", "the mode of powers " + (on ? "ON" : "OFF"), "set from the settings page");
 		final Map<String, Object> m = new LinkedHashMap<>();
 		m.put("ok", true);
 		m.put("error", null);
 		m.put("powers", AiCompanion.powers());
-		m.put("cloud", AiCompanion.cloud());
 		return json(m);
 	}
 
 	/** {@code {"name": "..."}} - the companion of that name goes back to its own business. */
+	private static String agent(Object body)
+	{
+		if (!(body instanceof Map<?, ?> map) || !(map.get("act") instanceof String act) || !(map.get("id") instanceof Number id))
+		{
+			return result(false, "нужно {\"act\": \"approve | reject | again | quest\", \"kind\": \"quest | raid\", \"id\": номер}");
+		}
+		final String kind = map.get("kind") instanceof String k ? k : "quest";
+		String why = act.equals("quest") ? AiAgentQuests.want(id.intValue()) : AiAgentGuides.decide(kind, id.intValue(), act);
+		if ((why == null) && act.equals("approve") && kind.equals("quest"))
+		{
+			AiAgentQuests.invite(id.intValue(), Integer.MAX_VALUE); // Whoever had given the quest up may take it again.
+		}
+		if (why == null)
+		{
+			LOGGER.info("AiConsole: the agent's " + kind + " " + id.intValue() + " - " + act + " by the " + BY);
+		}
+		return result(why == null, why);
+	}
+
 	private static String release(Object body)
 	{
 		if (!(body instanceof Map<?, ?> map))

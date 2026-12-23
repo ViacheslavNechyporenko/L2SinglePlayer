@@ -223,8 +223,13 @@ public final class AiLlm
 	}
 
 	/** What the model decided for one incoming line. */
-	public record Decision(boolean addressed, String say, List<AiGoals.Step> plan, String feeling, boolean fight, String lesson, String lever)
+	public record Decision(boolean addressed, String say, List<AiGoals.Step> plan, String feeling, boolean fight, String lesson, String lever, String mind)
 	{
+		Decision(boolean addressed, String say, List<AiGoals.Step> plan, String feeling, boolean fight, String lesson, String lever)
+		{
+			this(addressed, say, plan, feeling, fight, lesson, lever, "none");
+		}
+
 		Decision(boolean addressed, String say, List<AiGoals.Step> plan)
 		{
 			this(addressed, say, plan, "спокоен", false, "", "none");
@@ -296,7 +301,9 @@ public final class AiLlm
 				{
 					// Core 18.11 «живые разговоры» (quiz 18.11: «отдельный режим»): talk goes to the conversation prompt; a request to do
 					// something (by the words, or the conversation says request=true) goes to the agent with its tools and actions.
-					if (!looksLikeRequest(text) && !looksLikeRequest(heard) && !AiPowersQuick.forAgent(bot, speaker, text)) // ADR-0039: the owner names a power.
+					// ADR-0094: a bot with the cloud model has one mind - every line of a live player goes to the agent, which can act; only a
+					// question about its own past stays a talk (21.12: "take the control" was judged a chat, where nothing can be done).
+					if (!(cloudLane(name, prio, speaker) && (AiDossier.topic(heard) == null)) && !looksLikeRequest(text) && !looksLikeRequest(heard) && !AiPowersQuick.forAgent(bot, speaker, text) && !(asksBody(heard) && cloudLane(name, prio, speaker))) // ADR-0039: the owner names a power.
 					{
 						decision = converse(bot, persona, state, speaker, speakerIsPlayer, channel, lines, heard, mentioned, prio, turn);
 					}
@@ -344,12 +351,14 @@ public final class AiLlm
 	 * Without the model the outcome itself is said (it is already a first-person sentence).
 	 * @param onDone receives the line to say (never empty)
 	 */
-	void requestReport(AiBot bot, String persona, String state, String requester, String channel, List<String> transcript, String outcome, Consumer<String> onDone)
+	/** @param quiet ADR-0096: the bot has already answered the request and it worked: with nothing new to say the line is "" */
+	void requestReport(AiBot bot, String persona, String state, String requester, String channel, List<String> transcript, String outcome, String plain, boolean quiet, Consumer<String> onDone)
 	{
 		final String name = bot.getName();
+		final String fallback = quiet ? "" : (plain == null) || plain.isBlank() ? outcome : plain; // ADR-0090: the line for the chat, not the fact with the word for the model.
 		if (!enqueue(name, "report: " + outcome))
 		{
-			onDone.accept(outcome);
+			onDone.accept(fallback);
 			return;
 		}
 		final List<String> lines = forModel(transcript, names(name, requester, transcript)); // ADR-0038: the players' translit in Cyrillic.
@@ -360,8 +369,9 @@ public final class AiLlm
 				String say = null;
 				if ((System.currentTimeMillis() >= _llmDownUntil) || cloudLane(name, Prio.PLAYER, requester))
 				{
-					final String system = "/no_think " + world() + RULES_PERSON + persona + "Твой ник: " + name + ".\n" //
-						+ "Сейчас ты говоришь игроку о деле: результат его просьбы или то, что тебе нужно. Это правда из игры, не меняй факты (что, сколько, у кого, куда). Одна короткая реплика в своём характере, на языке, на котором с тобой говорил игрок (по умолчанию по-русски, кириллицей). Не повторяй свои прошлые реплики.\n";
+					final String system = "/no_think " + world() + rules(persona, RULES_PERSON) + persona + "Твой ник: " + name + ".\n" //
+						+ "Сейчас ты говоришь игроку о деле: результат его просьбы или то, что тебе нужно. Это правда из игры, не меняй факты (что, сколько, у кого, куда). Одна короткая реплика в своём характере, на языке, на котором с тобой говорил игрок (по умолчанию по-русски, кириллицей). Не повторяй свои прошлые реплики.\n" //
+						+ (quiet ? "Ты уже ответил ему на эту просьбу, и он сам видит, что сделано: не пересказывай ни просьбу, ни то, что сделал. Скажи только то, чего он ещё не знает (число, цену, место, отказ). Нового нет - say пустая строка.\n" : "");
 					final StringBuilder user = new StringBuilder();
 					user.append("Состояние: ").append(state).append('\n');
 					if (!lines.isEmpty())
@@ -403,7 +413,7 @@ public final class AiLlm
 						say = null; // R4-fix2: 30.10 Oleok thanked for 10 000 adena with his "я не трус" line for the third time.
 					}
 				}
-				onDone.accept((say == null) || say.isBlank() ? outcome : say);
+				onDone.accept((say == null) || say.isBlank() ? fallback : say);
 			}
 			catch (Exception e)
 			{
@@ -737,6 +747,15 @@ public final class AiLlm
 	 */
 	boolean requestDecision(String bot, String what, String system, String user, String schema, double temperature, int maxTokens, Consumer<Object> onDone)
 	{
+		// ADR-0092 (owner quiz 21.12): a bot with the cloud model decides in the cloud; refused (off, a limit) - the local model, as before.
+		if (AiModels.decides(bot, what) && AiTutor.ask(AiTutor.Topic.DECISION, bot, system, user, schema, maxTokens, json ->
+		{
+			AiTutor.journal(bot, AiTutor.Topic.DECISION, what + ": " + (json == null ? "ответа нет" : AiChronicle.cut(toJsonText(json), 300)));
+			onDone.accept(json);
+		}))
+		{
+			return true;
+		}
 		if ((_decisionQueued.get() > 0) || (System.currentTimeMillis() < _llmDownUntil) || !enqueue(bot, what))
 		{
 			return false;
@@ -881,7 +900,7 @@ public final class AiLlm
 			String say = "";
 			try
 			{
-				final String system = "/no_think " + world() + RULES_TALK + "=== ТВОЙ ПЕРСОНАЖ ===\n" + persona + "Твой ник: " + name + ".";
+				final String system = "/no_think " + world() + rules(persona, RULES_TALK) + "=== ТВОЙ ПЕРСОНАЖ ===\n" + persona + "Твой ник: " + name + ".";
 				final StringBuilder user = new StringBuilder();
 				user.append("Сейчас ты: ").append(talkState(state)).append('\n');
 				if (!lines.isEmpty())
@@ -955,6 +974,40 @@ public final class AiLlm
 		+ "Никогда не повторяй чужую реплику и не пересказывай её своими словами — отвечай на неё: согласись или поспорь, спроси, пошути, расскажи своё.\n" //
 		+ "Язык: если пишут по-русски (кириллицей или транслитом латиницей, например 'privet kak dela') — отвечай по-русски КИРИЛЛИЦЕЙ; если по-английски — по-английски.\n";
 
+	/** ADR-0096 (owner 21.12): the rules of speech of Claude on service - her own character instead of the high style of the world. */
+	private static final String RULES_OWN = "Ты — персонаж Lineage 2, живая девчонка, а не бот, не ИИ и не NPC: из роли не выходишь и не признаёшься в этом.\n" //
+		+ "Твои слова читают вслух: 1-2 коротких разговорных предложения, без эмодзи, без описания действий в звёздочках или скобках.\n" //
+		+ "Никогда не повторяй чужую реплику и не пересказывай её своими словами — отвечай на неё. Не выдумывай событий, которых нет в твоём журнале и состоянии.\n" //
+		+ "Язык: пишут по-русски (кириллицей или транслитом) — отвечай по-русски КИРИЛЛИЦЕЙ; по-английски — по-английски.\n";
+	private static final String MIND_OWN = "\nВыпендриться, поворчать и поспорить словами можно (твой характер), но посильное дело всё равно ставь в plan в этом же ответе.";
+
+	void requestReport(AiBot bot, String persona, String state, String requester, String channel, List<String> transcript, String outcome, String plain, Consumer<String> onDone)
+	{
+		requestReport(bot, persona, state, requester, channel, transcript, outcome, plain, false, onDone);
+	}
+
+	/** Her own character stands first in the persona ({@link AiTemper#claudeBlock}) - then the rules of speech are hers too. */
+	static String rules(String persona, String usual)
+	{
+		return own(persona) ? RULES_OWN : usual;
+	}
+
+	private static boolean own(String persona)
+	{
+		return (persona != null) && persona.startsWith(AiTemper.CLAUDE_HEAD);
+	}
+
+	/** ADR-0093: what the owner asked for (21.12) - the model does itself whatever it is asked, there is no script for a request. */
+	private static final String HANDS_RULE = "\nСВОИ РУКИ - действие hands: возьми его, когда для просьбы нет ТОЧНОГО действия из списка: отойти или встать куда-то, повернуться, обойти кругом, что-то изобразить, сделать несколько разных дел подряд, повторить то, что не вышло, или когда игрок упрекает, что ты не сделал просимого. Тогда plan = [hands] и больше ничего, target - просьба коротко; say пустая: ты сделаешь это сам по шагам и потом честно скажешь, что вышло. Не подменяй просьбу похожим действием (stay - не «отойди») и не описывай словами движений, которых не делаешь. «Встань слева», «встань за мной и станцуй», «подойди и поклонись» - это hands; stand - только подняться, если сидишь.";
+
+	/** ADR-0094: how a bot with the cloud model takes the words of a live player. The end is for the words about the model itself. */
+	private static final String MIND_RULE = "\nГЛАВНОЕ ПРАВИЛО (важнее остальных): с тобой говорит живой игрок. Пойми по всему разговору, чего он ХОЧЕТ, а не цепляйся за отдельное слово, и сделай это сейчас. Посильную просьбу не отклоняй «по характеру», не торгуйся и не ставь условий. «Станцуй», «потанцуй», «покажи танец» - жест: emote dance; благословения и торг (sell_buffs) - только когда он сам просит благословение, баф или говорит о его цене, и больше о них не напоминай.\n" //
+		+ "Он поправляет тебя («я не про то», «ты не сделал», «не показала») - он прав: не спорь, не обижайся, не говори, что уже сделал; сделай то, что он имел в виду. Тогда заполни lesson: что значат его слова, для себя на будущее («станцуй» - жест dance, а не благословение).\n" //
+		+ "Поле mind - только о твоей голове и управлении, это настоящие рычаги игры, а не покушение на твой нрав: ";
+	private static final String MIND_STRONG = "strong - он говорит, что ты не понял или сделал не то, второй раз просит о том же, просит подумать лучше, позвать или включить модель (старшую, сильную, облачную) - эту же просьбу тут же решит старшая, plan и say пустые; ";
+	private static final String MIND_REST = "lead - он просит тебя, модель или облако взять управление персонажем, вести его, действовать самому, без приказов; leave - просит отпустить, вернуть управление; local - просит вернуться на локальную модель; во всех прочих случаях none.";
+	private static final String SENIOR = "\nТебя позвали как СТАРШУЮ: младшая не поняла этого игрока или сделала не то. Разбери весь разговор: чего он хотел с самого начала и чего так и не получил? Сделай именно это (plan обязателен, если дело не сделано). say - коротко, без оправданий. lesson - обязательно: что означали его слова и как надо было поступить, одной фразой.";
+
 	/**
 	 * Agent loop: the model may call up to {@link AiWeb#maxLookups()} information tools (kb / guide / shop / status / web), one per
 	 * round, each result coming back as the next message; then it answers with say + plan. Plan entries are checked
@@ -969,6 +1022,7 @@ public final class AiLlm
 		// ADR-0037, lock 1: power_* in the grammar, the cards, the plan; not for an order a power relayed. ADR-0038: the right is checked on
 		// the line as it was said ({@code said}), never on its Cyrillic reading ({@code text}, the prompt's).
 		final boolean powers = speakerIsPlayer && AiCompanion.powersFor(bot, speaker, said);
+		final boolean hands = speakerIsPlayer && cloudLane(name, prio, speaker); // ADR-0093: only a bot with the cloud model.
 		final List<String> own = new ArrayList<>();
 		for (String line : transcript)
 		{
@@ -990,20 +1044,21 @@ public final class AiLlm
 		messages.add(new String[]
 		{
 			"system",
-			systemPrompt(name, persona)
+			systemPrompt(name, persona) + (hands ? HANDS_RULE + MIND_RULE + (AiCloud.isStrong(name) || !AiCloud.strongReady() ? "" : MIND_STRONG) + MIND_REST + (own(persona) ? MIND_OWN : "") : "")
 		});
 		messages.add(new String[]
 		{
 			"user",
-			userPrompt(state, own, transcript, channel, speaker, speakerIsPlayer, text, mentioned, powers)
+			userPrompt(state, own, transcript, channel, speaker, speakerIsPlayer, text, mentioned, powers) + (powers && hands && AiCloud.agentOn() ? AiDirector.RULE : "") // ADR-0097: the director's door.
 		});
+		boolean senior = AiCloud.isStrong(name) || !AiCloud.strongReady();
 		int lookups = AiWeb.maxLookups();
 		int fixes = 1;
 		boolean repeatAsked = false;
 		boolean interimSaid = false;
 		for (int round = 0; round < 8; round++)
 		{
-			final Object json = playerCall(name, messages, schema(lookups > 0, powers), repeatAsked ? 0.9 : 0.6, 380, prio, turn);
+			final Object json = playerCall(name, messages, schema(lookups > 0, powers, hands, !senior), repeatAsked ? 0.9 : 0.6, 380, prio, turn);
 			if (json == PREEMPTED)
 			{
 				throw new Preempted();
@@ -1044,6 +1099,15 @@ public final class AiLlm
 				continue;
 			}
 			final boolean addressed = mentioned || AiData.getBoolean(json, "addressed", false);
+			final String mind = hands && addressed ? AiData.getString(json, "mind", "none") : "none";
+			if ("strong".equals(mind) && !senior)
+			{
+				senior = true;
+				lookups = AiWeb.maxLookups();
+				turn.senior = true;
+				callSenior(name, messages, onInterim, "the player was not understood");
+				continue;
+			}
 			// Plan: commands are accepted only from real players; every entry is checked against the KB.
 			final List<AiGoals.Step> plan = new ArrayList<>();
 			final List<String> errors = new ArrayList<>();
@@ -1087,6 +1151,15 @@ public final class AiLlm
 				lookups = Math.max(lookups, 1);
 				continue;
 			}
+			if (!errors.isEmpty() && hands && !senior)
+			{
+				senior = true;
+				lookups = AiWeb.maxLookups();
+				fixes = 1;
+				turn.senior = true;
+				callSenior(name, messages, onInterim, "the plan has errors: " + errors);
+				continue;
+			}
 			if (!errors.isEmpty())
 			{
 				bot.event("plan", "не понял просьбу " + speaker + ": " + String.join("; ", errors));
@@ -1095,7 +1168,7 @@ public final class AiLlm
 			if (!repeatAsked && (say != null) && !say.isEmpty())
 			{
 				final String repeated = repeats(say, own);
-				final String echoed = repeated == null ? repeats(say, others) : null;
+				final String echoed = (repeated == null) && !turn.used ? repeats(say, others) : null; // ADR-0094: the parrot was the 4B model.
 				if ((repeated != null) || (echoed != null))
 				{
 					repeatAsked = true;
@@ -1118,7 +1191,7 @@ public final class AiLlm
 				}
 			}
 			// Core 18.11: an echo (own or another's line) that survived the second try is never said - no answer is better than a parrot.
-			final boolean parrot = (say != null) && ((repeats(say, own) != null) || (repeats(say, others) != null));
+			final boolean parrot = (say != null) && ((repeats(say, own) != null) || (!turn.used && (repeats(say, others) != null)));
 			if (parrot && AiDebugLog.on(name))
 			{
 				AiDebugLog.log(name, "LLM", "ECHO again after the second try - nothing said: \"" + say + "\"");
@@ -1141,9 +1214,36 @@ public final class AiLlm
 			{
 				AiDebugLog.log(name, "LLM", "parsed: " + raw + " => addressed " + addressed + (mentioned ? " (forced: mentioned)" : "") + ", feeling " + feeling + (fight ? ", FIGHT" : "") + ((lesson != null) && !lesson.isBlank() ? ", LESSON \"" + lesson + "\" lever " + lever : "") + ", plan " + plan + (speakerIsPlayer ? "" : " (commands from bots ignored)") + (errors.isEmpty() ? "" : ", DROPPED " + errors) + ", say \"" + finalSay + "\"");
 			}
-			return new Decision(addressed, finalSay, plan, feeling, fight, lesson == null ? "" : lesson, lever);
+			return new Decision(addressed, finalSay, plan, feeling, fight, lesson == null ? "" : lesson, lever, "strong".equals(mind) ? "none" : mind);
 		}
 		return null;
+	}
+
+	/**
+	 * ADR-0094 (owner quiz 21.12: "by itself, for one request"): the strong model takes this very line over - with the whole talk, without the
+	 * wrong answers of the quick one. It goes off by itself after the answer or its plan ({@code AiCompanion.strongTurnOver / planOver}).
+	 */
+	private static void callSenior(String name, List<String[]> messages, Consumer<String> onInterim, String why)
+	{
+		if (AiModels.seniorTurn(System.currentTimeMillis()))
+		{
+			AiCloud.setStrong(name, true);
+			if (onInterim != null)
+			{
+				onInterim.accept(AiModels.SAY_SENIOR);
+			}
+		}
+		if (AiDebugLog.on(name))
+		{
+			AiDebugLog.log(name, "LLM", "SENIOR called (" + (AiCloud.isStrong(name) ? "the strong model" : "the hour's number is out - the quick one again") + "): " + why);
+		}
+		final String user = messages.get(1)[1];
+		messages.subList(1, messages.size()).clear();
+		messages.add(new String[]
+		{
+			"user",
+			user + SENIOR
+		});
 	}
 
 	// ---------------------------------------------------------------- Core 18.11: the conversation mode
@@ -1153,6 +1253,14 @@ public final class AiLlm
 	 * where / how much) goes straight to the agent; the rest is talk. Cyrillic and the same words in Latin letters.
 	 */
 	private static final Pattern REQUEST = Pattern.compile("(^|[^\\p{L}])(купи|продай|продашь|дай|дашь|отдай|кинь|скинь|принеси|иди|пошли|пойд[её]м|ид[её]м|за мной|ко мне|стой|подожди|жди|баф|бафн|хил|полечи|вылечи|исцели|подлечи|помоги|помочь|атакуй|бей|убей|напади|сядь|встань|телепорт|тп |сходи|сбегай|возьми|надень|сними|научи|запомни|покажи|отведи|веди|пати|в группу|в отряд|инвайт|прими|позови|трейд|обмен|сколько стоит|почём|почем|где купить|где найти|где взять|как пройти|как дойти|как попасть|квест|задани|ресни|воскреси|дуэль|kupi|prodaj|prodai|daj|dai|otdai|kin |skin|idi|poshli|za mnoy|za mnoj|ko mne|stoy|stoj|podozhdi|baf|hil|polechi|pomogi|ataku|beri|sjad|syad|teleport|tp |shodi|voz.mi|nauchi|zapomni|pokazhi|otvedi|vedi|pati|party|invite|inv |trade|treyd|skolko stoit|pochem|gde kupit|gde nayti|gde najti|kak proyti|kak dojti|kvest|duel)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+	/** ADR-0093: words that ask to move or to play something out: at a bot with the cloud model they go straight to the agent (one request less). */
+	private static final Pattern BODY_REQUEST = Pattern.compile("(^|[^\\p{L}])(отойди|отступи|отодвинься|подвинься|сдвинься|пройди|пройдись|шагни|шаг|встань|стань|повернись|развернись|обернись|обойди|обеги|покрутись|кругом|изобрази|сделай|попробуй|станцуй|потанцуй|поклонись|помаши|ляг|прыгни|спрячься|перехвати|управля|левее|правее|otoydi|otojdi|vstan|povernis|obojdi|oboydi|sdelay|sdelaj|stancuy|levee|pravee)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+	static boolean asksBody(String text)
+	{
+		return (text != null) && BODY_REQUEST.matcher(text).find();
+	}
 
 	static boolean looksLikeRequest(String text)
 	{
@@ -1253,10 +1361,11 @@ public final class AiLlm
 			hint.append("Что ты знаешь об этом из преданий Адена (перескажи своими словами, по-своему, не цитируй): ").append(AiChronicle.cut(history.get(0).text(), 750)).append('\n');
 		}
 
-		final String system = "/no_think " + world() + RULES_TALK //
+		final String system = "/no_think " + world() + rules(persona, RULES_TALK) //
 			+ "Ответь JSON:\n" //
 			+ "- addressed: true, если реплика обращена к тебе (по нику, продолжает разговор с тобой, или ко всем рядом и тебе есть что сказать); false, если к другому — тогда say пустая.\n" //
 			+ "- request: true, если тебя просят что-то СДЕЛАТЬ в игре прямо сейчас (идти, купить, продать, отдать, благословить, исцелить, следовать, напасть, помочь с заданием, показать дорогу, вступить в отряд) — тогда say пустая, этим займётся игра; на болтовню и вопросы — false.\n" //
+			+ (speakerIsPlayer && cloudLane(name, prio, speaker) ? HANDS_TALK : "") //
 			+ "- feeling: что ты почувствовал от реплики (" + String.join(", ", FEELINGS) + ").\n" //
 			+ "- say: твоя реплика.\n" //
 			+ "- learned: новый факт, который собеседник сам сказал о СЕБЕ в последней реплике (откуда он, чем занят, что любит, что с ним случилось, его планы) — коротко, от третьего лица; нет такого — пусто.\n" //
@@ -1393,6 +1502,8 @@ public final class AiLlm
 		return null;
 	}
 
+	private static final String HANDS_TALK = "  request: true и тогда, когда просят тебя двигаться, встать как-то, повернуться, что-то показать или изобразить, и когда упрекают, что ты не сделал просимого.\n";
+
 	private static String enumList(String[] values)
 	{
 		final StringBuilder sb = new StringBuilder();
@@ -1445,14 +1556,14 @@ public final class AiLlm
 		{
 			for (AiGoals.Action action : AiGoals.Action.values())
 			{
-				if ((action != AiGoals.Action.NONE) && (action != AiGoals.Action.POWER)) // ADR-0037: powers come only in the user prompt, with the right.
+				if ((action != AiGoals.Action.NONE) && (action != AiGoals.Action.POWER) && (action != AiGoals.Action.HANDS) && (action != AiGoals.Action.BODY)) // ADR-0037: powers come only in the user prompt, with the right.
 				{
 					actions.append("- ").append(action.name().toLowerCase(Locale.ROOT)).append(": ").append(action.getDescription()).append('\n');
 				}
 			}
 		}
 		// Common part first (world, rules, tools, actions - the same for every bot), the bot last: llama.cpp reuses the cached prefix.
-		return "/no_think " + world() + RULES_PERSON //
+		return "/no_think " + world() + rules(persona, RULES_PERSON) //
 			+ "ПРАВДА: говори только то, что видно из «Состояния», «Журнала» и результатов lookup. Не утверждай, что что-то сделал (купил, продал, дошёл, положил), если этого нет в журнале. " //
 			+ "Если спрашивают, сделал ли ты что-то, а в «Сейчас ты» дело ещё идёт — так и скажи (иду, ещё не купил). Не знаешь — так и скажи или узнай через lookup.\n" //
 			+ "Ты сам решаешь, браться ли за просьбу и как её сделать — по характеру и здравому смыслу (мало адены — можно купить меньше или отказать).\n" //
@@ -1523,6 +1634,18 @@ public final class AiLlm
 	/** The grammar of the agent's answer; {@code powers} (the owner's right, ADR-0037) adds {@code power_<verb>} actions - never "power". */
 	static String schema(boolean lookupAllowed, boolean powers)
 	{
+		return schema(lookupAllowed, powers, false);
+	}
+
+	/** ADR-0093: {@code hands} - the bot has the cloud model now: a request may go to its own hands (AiHands). */
+	static String schema(boolean lookupAllowed, boolean powers, boolean hands)
+	{
+		return schema(lookupAllowed, powers, hands, false);
+	}
+
+	/** ADR-0094: {@code strong} - the strong model may be called for this line (field "mind", only with {@code hands}). */
+	static String schema(boolean lookupAllowed, boolean powers, boolean hands, boolean strong)
+	{
 		final StringBuilder tools = new StringBuilder("\"none\"");
 		if (lookupAllowed)
 		{
@@ -1535,7 +1658,7 @@ public final class AiLlm
 		final StringBuilder actionEnum = new StringBuilder();
 		for (AiGoals.Action action : AiGoals.Action.values())
 		{
-			if (action != AiGoals.Action.POWER)
+			if ((action != AiGoals.Action.POWER) && (action != AiGoals.Action.BODY) && (hands || (action != AiGoals.Action.HANDS)))
 			{
 				actionEnum.append(actionEnum.length() > 0 ? "," : "").append('"').append(action.name().toLowerCase(Locale.ROOT)).append('"');
 			}
@@ -1548,13 +1671,14 @@ public final class AiLlm
 			+ "\"think\":{\"type\":\"string\",\"maxLength\":90}," //
 			+ "\"lookup\":{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\",\"enum\":[" + tools + "]},\"query\":{\"type\":\"string\",\"maxLength\":80}},\"required\":[\"tool\",\"query\"]}," //
 			+ "\"addressed\":{\"type\":\"boolean\"}," //
-			+ "\"say\":{\"type\":\"string\",\"maxLength\":200}," //
+			+ "\"say\":{\"type\":\"string\",\"maxLength\":" + (hands ? 320 : 200) + "}," //
+			+ (hands ? "\"mind\":{\"type\":\"string\",\"enum\":[\"none\"," + (strong ? "\"strong\"," : "") + "\"lead\",\"leave\",\"local\"]}," : "") //
 			+ "\"feeling\":{\"type\":\"string\",\"enum\":[\"" + String.join("\",\"", FEELINGS) + "\"]}," //
 			+ "\"fight\":{\"type\":\"boolean\"}," //
 			+ "\"lesson\":{\"type\":\"string\",\"maxLength\":120}," //
 			+ "\"lever\":{\"type\":\"string\",\"enum\":[\"" + String.join("\",\"", LEVERS) + "\"]}," //
 			+ "\"plan\":{\"type\":\"array\",\"maxItems\":" + AiGoals.MAX_STEPS + ",\"items\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[" + actionEnum + "]},\"item\":{\"type\":\"string\",\"maxLength\":60},\"count\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9999999},\"target\":{\"type\":\"string\",\"maxLength\":60}},\"required\":[\"action\",\"item\",\"count\",\"target\"]}}}," //
-			+ "\"required\":[\"think\",\"lookup\",\"addressed\",\"say\",\"feeling\",\"fight\",\"lesson\",\"lever\",\"plan\"]}";
+			+ "\"required\":[\"think\",\"lookup\",\"addressed\",\"say\"," + (hands ? "\"mind\"," : "") + "\"feeling\",\"fight\",\"lesson\",\"lever\",\"plan\"]}";
 	}
 
 	// ---------------------------------------------------------------- ADR-0037, section 6: the cloud lane of a talk with the owner
@@ -1569,6 +1693,8 @@ public final class AiLlm
 		int misses;
 		/** The plan kept errors after the fix round. */
 		boolean planErrors;
+		/** ADR-0094: the strong model was called for this line. */
+		boolean senior;
 
 		CloudTurn(String speaker)
 		{
@@ -1582,10 +1708,10 @@ public final class AiLlm
 		}
 	}
 
-	/** The cloud lane is open for this request: a player's line, the bot serves, the speaker is its owner, cloud mode on, the cloud ready. */
+	/** The cloud lane is open for this request: a player's line, the bot has the cloud model (the list of AiModels - the only switch), the cloud ready. */
 	static boolean cloudLane(String bot, Prio prio, String speaker)
 	{
-		return (prio == Prio.PLAYER) && (speaker != null) && AiCompanion.cloudFor(bot, speaker) && AiCloud.ready();
+		return (prio == Prio.PLAYER) && (speaker != null) && AiModels.cloud(bot) && AiCloud.ready();
 	}
 
 	/**
@@ -1637,7 +1763,11 @@ public final class AiLlm
 	/** After a talk on the cloud: the quick model did not cope - the offer of the strong one instead of the line; the strong one ends. */
 	private static Decision cloudAfter(AiBot bot, String speaker, String text, CloudTurn turn, Decision decision)
 	{
-		if (turn.trouble())
+		if (turn.senior && (decision == null))
+		{
+			AiCloud.setStrong(bot.getName(), false); // It gave nothing - the next line is the quick one's again.
+		}
+		if (turn.trouble() && !turn.senior)
 		{
 			final String offer = AiCompanion.offerStrong(bot, speaker, text);
 			if (offer != null)
@@ -2095,8 +2225,18 @@ public final class AiLlm
 	static String persona(AiBot bot, String speaker, String context)
 	{
 		final org.l2jmobius.gameserver.entity.actor.Player p = bot.getPlayer();
-		final String base = (p == null) ? "Тебя зовут " + bot.getName() + "." : bot.getPersona().chatPersona(String.valueOf(p.getPlayerClass()), p.getLevel(), speaker, bot.getCareer().pathText(p), context);
-		return withTemper(base, AiCompanion.temper(bot));
+		final String temper = AiCompanion.temper(bot);
+		final boolean own = own(temper);
+		final String base = (p == null) ? "Тебя зовут " + bot.getName() + "." : bot.getPersona().chatPersona(String.valueOf(p.getPlayerClass()), p.getLevel(), speaker, bot.getCareer().pathText(p), context, own);
+		return own ? temper + "\n" + base : withTemper(base, temper); // ADR-0096: hers comes first - it is never cut off and stands above the rest.
+	}
+
+	/** The persona for a prompt with little room; the character of Claude goes in whole. */
+	static String brief(AiBot bot, String speaker, int room)
+	{
+		final String persona = persona(bot, speaker);
+		final int own = own(persona) ? AiCompanion.temper(bot).length() : 0;
+		return persona.substring(0, own) + (own > 0 ? "\n" : "") + AiChronicle.cut(persona.substring(own), room);
 	}
 
 	/** The persona with the temper block after it, on its own lines; an empty block - the persona as it is. */

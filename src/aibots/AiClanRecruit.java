@@ -126,6 +126,25 @@ final class AiClanRecruit
 		return ((System.currentTimeMillis() - s.num(LEFT + name, 0)) > 2 * 3_600_000L);
 	}
 
+	/**
+	 * ADR-0087 (19.12: seven clans of the worlds before, without a character, took the join requests - {@link #askToJoin} returned in
+	 * silence): somebody in the clan answers a request - its bot leader, a bot officer, or its live leader who is online. The same
+	 * three as in {@link #askToJoin}.
+	 */
+	static boolean answerable(AiClan.State s, Clan clan)
+	{
+		if ((s == null) || (clan == null) || (clan.getMembersCount() == 0))
+		{
+			return false;
+		}
+		if ((AiClan.bot(AiClanCore.leaderName(clan)) != null) || AiClan.bots(clan).stream().anyMatch(x -> s.isOfficer(x.getName())))
+		{
+			return true;
+		}
+		final Player live = AiClanCore.leader(clan);
+		return (live != null) && live.isOnline();
+	}
+
 	static void askToJoin(AiBot b, AiClan.State s, double score)
 	{
 		final Clan clan = s.clan();

@@ -795,6 +795,7 @@ public class AiBot
 				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
 				_supply.tick(System.currentTimeMillis(), !p.isDead() && (p.isInCombat() || _combat.isFighting())); // Core 06.12: fight hours only.
 				_coach.tick(); // Owner quiz 14.12: a model analysis refused by a busy chat model waits here (retry 15 s, up to 10 min).
+				gearWatch(p, System.currentTimeMillis()); // ADR-0101: gear that came into the bag (a pickup, a trade) is tried on.
 				if ((++_slowTick % SLOW_TICKS) == 0)
 				{
 					// Companion (09.12, owner quiz): on service no supply meter, no shout for help, no paid profession (her level and professions follow the owner).
@@ -824,6 +825,7 @@ public class AiBot
 					_bazaar.tick(p); // Core 15.11e: the market, gated inside (~10 min, out of a fight).
 					_enchant.tick(p); // Core 28.11b: one enchant scroll on a worn piece, gated inside (out of a fight, 6 s).
 					AiSignsTrade.marketTick(this, p); // Core 19.11b: the surplus Ancient Adena on the Market, gated inside (10 min).
+					AiCrystal.tick(this, p); // ADR-0101: a crystallizer's orders of live players and its own Low pieces, gated inside (20 s / 10 min).
 				}
 			}
 			if ((p != null) && waterGuard(p))
@@ -868,6 +870,11 @@ public class AiBot
 			{
 				// Owner report 11.12 (quiz 11.12): a spoiled corpse is swept before anything else leads the bot away (the follow of the leader,
 				// a new spot, a quest walk, a clan duty) - a few seconds; the sweep queue lets go by itself (AiReflex).
+				return;
+			}
+			if ((p != null) && AiAgent.tick(this, p))
+			{
+				_wdSince = 0; // ADR-0095: the cloud agent leads this character by its commands (its own pump) - nothing else does meanwhile.
 				return;
 			}
 			if ((p != null) && AiCompanion.serving(this))
@@ -916,6 +923,11 @@ public class AiBot
 			if ((p != null) && !p.isDead() && AiPkDrop.tick(this, p))
 			{
 				_wdSince = 0; // Core 03.12: walking to things that fell out of it / a friend at a death, or bringing a live player his.
+				return;
+			}
+			if ((p != null) && !p.isDead() && AiClanBring.tick(this, p))
+			{
+				_wdSince = 0; // ADR-0088: a chief brings the clan's piece to the live player whose turn it is in the dressing queue.
 				return;
 			}
 			if ((p != null) && !p.isDead() && _pvp.tick(p))
@@ -979,6 +991,12 @@ public class AiBot
 			if (dbg())
 			{
 				dbg("ZONE", "KARMA CLOCK: red now (karma " + p.getKarma() + ") - reset by force in " + (AiKarma.KARMA_RESET_MS / 60_000) + " min if not washed off");
+			}
+			// ADR-0086 (owner quiz 19.12): the core has just taken a PK-limited (coupon) weapon off - the spare of the bag goes on now,
+			// not at the next equip check (the run of 19.12: up to 10 minutes with bare hands, a weapon lying in the bag).
+			if (p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND) == null)
+			{
+				equipBestNow();
 			}
 			return;
 		}
@@ -1935,7 +1953,9 @@ public class AiBot
 				return m;
 			}
 		}
-		if ((leader.getTarget() instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
+		// ADR-0089 (owner quiz 20.12): the monster a LIVE leader only holds in target is his business until he says «ассист» / «бей»
+		// (AiAssist: the mode); a bot leader's target - as before.
+		if ((AiAssist.monster(player, leader) instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
 		{
 			return target;
 		}
@@ -2492,6 +2512,13 @@ public class AiBot
 		_manualGearUntil = System.currentTimeMillis() + (30 * 60_000L);
 	}
 
+	/** ADR-0095: the quest step that wanted another weapon is over - its own things on again. */
+	void gearAgain()
+	{
+		_manualGearUntil = 0;
+		equipBestNow();
+	}
+
 	/** R5-S: an NPC button / item that teleported the bot (Siff, a scroll) - finish the teleport of a client-less player. */
 	void finishTeleportIfNeeded()
 	{
@@ -2500,6 +2527,38 @@ public class AiBot
 		{
 			finishTeleport(player);
 		}
+	}
+
+	/** ADR-0101: the bag's gear is looked at this often, ms (a pickup or a trade is tried on within it, out of a fight). */
+	private static final long GEAR_WATCH_MS = 30_000L;
+	private long _gearWatchNext;
+	private long _gearSeen;
+
+	/**
+	 * ADR-0101 (owner report 23.12: the bots of 20-39 carry D jewels in the bag and run in No grade): the unequipped gear of the bag changed
+	 * (autoloot, a trade, a purchase) - {@link #equipBestNow} once, out of a fight; before, only the trip check and a few steps put things on.
+	 */
+	private void gearWatch(Player p, long now)
+	{
+		if (now < _gearWatchNext)
+		{
+			return;
+		}
+		_gearWatchNext = now + GEAR_WATCH_MS;
+		long sig = 0;
+		for (Item item : p.getInventory().getItems())
+		{
+			if (!item.isEquipped() && (AiData.getGear(item.getId()) != null))
+			{
+				sig += (item.getObjectId() * 31L) ^ item.getId();
+			}
+		}
+		if ((sig == _gearSeen) || p.isDead() || p.isInCombat() || _combat.isFighting() || isEscaping() || p.isProcessingTransaction() || p.isInStoreMode())
+		{
+			return; // Nothing new, or later (the signature is not taken until the bag is looked at out of a fight).
+		}
+		_gearSeen = sig;
+		equipBestNow();
 	}
 
 	/** Puts on better gear from the bag and refreshes potion / shot auto use. */
@@ -2791,7 +2850,11 @@ public class AiBot
 		final String group = _group.promptLine();
 		final String buffs = _buffs.promptLine();
 		final String pvp = _pvp.promptLine();
-		return _memory.stateForPrompt() + hands + (dialog == null ? "" : "\n" + dialog.forPrompt()) + (busy.isEmpty() ? "" : "\nЗанят: " + busy + " (в город сейчас не пойдёшь).") + party + help + led + (group.isEmpty() ? "" : "\n" + group) + (buffs.isEmpty() ? "" : "\n" + buffs) + (pvp.isEmpty() ? "" : "\n" + pvp);
+		// ADR-0089 (owner report 20.12: "Talara said I could join, nobody sent a party"): the raid it is in and the assist mode - facts
+		// of the state, so that its words match what the code does.
+		final String raid = AiRaid.promptLine(this);
+		final String assist = AiAssist.promptLine(this);
+		return _memory.stateForPrompt() + hands + (dialog == null ? "" : "\n" + dialog.forPrompt()) + (busy.isEmpty() ? "" : "\nЗанят: " + busy + " (в город сейчас не пойдёшь).") + party + help + led + (group.isEmpty() ? "" : "\n" + group) + (buffs.isEmpty() ? "" : "\n" + buffs) + (pvp.isEmpty() ? "" : "\n" + pvp) + raid + assist;
 	}
 	
 	/** R4-fix3: what the bot says instead of a false "иди за мной / я знаю дорогу" while it needs or gets a guide. */

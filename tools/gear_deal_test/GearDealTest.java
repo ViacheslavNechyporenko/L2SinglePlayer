@@ -349,7 +349,7 @@ public class GearDealTest
 		System.out.println("K1 the grade of the goal: D from Lv 20, C from 40, B from 52 as before");
 		check(AiCraft.armorTarget(f25, null) == D && AiCraft.weaponTarget(f25, null) == D, "Lv 25 in No grade: armor D, weapon D");
 		check(AiCraft.armorTarget(m45, null) == C && AiCraft.weaponTarget(m45, null) == C, "Lv 45 in D: armor C, weapon C (" + AiCraft.armorTarget(m45, null) + " / " + AiCraft.weaponTarget(m45, null) + ", worn " + java.util.Arrays.toString(m45.worn()) + ", kit " + kit("NUKER", D, true) + ")");
-		check(AiCraft.armorTarget(snap(f, 15, List.of(), 0), null) == 0 && AiCraft.craftGrade(snap(f, 15, List.of(), 0)) == 0, "Lv 15: no goal (0)");
+		check(AiCraft.armorTarget(snap(f, 9, List.of(), 0), null) == 0 && AiCraft.craftGrade(snap(f, 9, List.of(), 0)) == 0, "Lv 9: no goal (0; ADR-0084: D is planned from Lv 10)");
 		final AiBrain.Snapshot m56 = snapIn(m, 56, kit("NUKER", D, false), 0, D);
 		check(AiCraft.armorTarget(m56, null) == B && AiCraft.craftGrade(m56) == B, "Lv 56 in D: armor B, craft grade B (the floor of 52+ stays B)");
 		check(AiCraft.jewelTarget(snap(m, 45, List.of(), 0), null, -1) == D, "Lv 45, no money: jewels D (the floor of the D / C levels)");
@@ -439,6 +439,282 @@ public class GearDealTest
 		setShop(true);
 	}
 
+	// ---------------------------------------------------------------- 2b. ADR-0084: the goal a grade ahead, no D after 45
+
+	static String levels(java.util.function.IntPredicate rule)
+	{
+		final StringBuilder out = new StringBuilder();
+		int from = -1;
+		for (int level = 1; level <= 81; level++)
+		{
+			final boolean on = (level <= 80) && rule.test(level);
+			if (on && (from < 0))
+			{
+				from = level;
+			}
+			else if (!on && (from >= 0))
+			{
+				out.append(out.length() == 0 ? "" : ",").append(from).append('-').append(level - 1);
+				from = -1;
+			}
+		}
+		return out.toString();
+	}
+
+	/** A Sorcerer (the chain 12 - 11 - 10) with the choice of the owner's table (kb\class_gear.json), in these pieces - as tools\outfit_test\DevotionTest. */
+	static AiBrain.Profile sorcerer(int level, List<Integer> worn)
+	{
+		final AiBrain.Profile base = AiBrain.profile(List.of(12, 11, 10));
+		final Map<String, Integer> on = new HashMap<>();
+		for (int id : worn)
+		{
+			on.put(AiData.getGear(id).slot(), id);
+		}
+		final Map<String, String> career = new HashMap<>();
+		return base.withOutfit(AiOutfitFit.Choice.of(12, false, base.role(), base.armor(), "Devo12", 0.5, level, AiOutfitFit.Have.of(new ArrayList<>(worn), on), career::get, career::put));
+	}
+
+	/** The armor / weapon goals (no jewels) of a snapshot: their grades. */
+	static Set<Integer> goalGrades(AiBrain.Snapshot s)
+	{
+		final Set<Integer> out = new java.util.TreeSet<>();
+		for (AiCraft.Target t : AiCraft.candidates(s, null))
+		{
+			final AiData.Gear g = AiData.getGear(t.item());
+			if (!AiBrain.isJewel(g.slot()))
+			{
+				out.add(g.grade());
+			}
+		}
+		return out;
+	}
+
+	/** The lowest-scored piece of a grade the profile wears, a slot each of the body (chest, legs, head, gloves, feet) - no full armor. */
+	static List<Integer> lowKit(AiBrain.Profile p, int grade, int level)
+	{
+		final List<Integer> out = new ArrayList<>();
+		for (String slot : List.of("chest", "legs", "head", "gloves", "feet"))
+		{
+			AiData.Gear low = null;
+			for (AiData.Gear g : AiData.getAllGear())
+			{
+				final long sc = AiBrain.score(g, p, level);
+				if (g.slot().equals(slot) && (g.grade() == grade) && !g.full() && (sc > 0) && ((low == null) || (sc < AiBrain.score(low, p, level))))
+				{
+					low = g;
+				}
+			}
+			if (low != null)
+			{
+				out.add(low.id());
+			}
+		}
+		return out;
+	}
+
+	/** The trip's purchases below C that go to a slot which holds D or better already. */
+	static List<String> dOverD(AiBrain.Snapshot s)
+	{
+		final List<String> out = new ArrayList<>();
+		for (int id : AiBrain.planTrip(s).gmGear())
+		{
+			final AiData.Gear g = AiData.getGear(id);
+			final int si = g == null ? -1 : AiBrain.worstSlot(g.slot(), s.worn());
+			if ((si >= 0) && (g.grade() < C) && ((s.worn()[si] / 1_000_000_000L) >= D))
+			{
+				out.add(name(id));
+			}
+		}
+		return out;
+	}
+
+	static void ahead() throws Exception
+	{
+		System.out.println("A1 ADR-0084 on numbers: the planned grade, the level of the plan, the floor, \"grows into it\", no D after 45");
+		check(levels(l -> AiCraftGrade.planGrade(l) == 0).equals("1-9"), "no plan below Lv 10 (" + levels(l -> AiCraftGrade.planGrade(l) == 0) + ")");
+		check(levels(l -> AiCraftGrade.planGrade(l) == D).equals("10-29"), "D is planned at Lv 10-29 (" + levels(l -> AiCraftGrade.planGrade(l) == D) + ")");
+		check(levels(l -> AiCraftGrade.planGrade(l) == C).equals("30-51"), "C is planned at Lv 30-51 (" + levels(l -> AiCraftGrade.planGrade(l) == C) + ")");
+		check(levels(l -> AiCraftGrade.planGrade(l) == B).equals("52-60") && levels(l -> AiCraftGrade.planGrade(l) == 4).equals("61-75") && levels(l -> AiCraftGrade.planGrade(l) == 5).equals("76-80"), "B, A and S open at their own level: 52, 61, 76");
+		check(levels(l -> AiCraftGrade.planGrade(l) > AiBrain.gradeForLevel(l)).equals("10-19,30-39"), "ahead of the level only at Lv 10-19 and 30-39");
+		check(levels(l -> AiCraftGrade.planLevel(l) != l).equals("10-19,30-39") && (AiCraftGrade.planLevel(10) == 20) && (AiCraftGrade.planLevel(19) == 29) && (AiCraftGrade.planLevel(30) == 40) && (AiCraftGrade.planLevel(39) == 49), "the level of the plan: +10 at Lv 10-19 and 30-39, the bot's own elsewhere");
+		boolean valued = true;
+		for (int level = 1; level <= 80; level++)
+		{
+			valued &= AiBrain.gradeForLevel(AiCraftGrade.planLevel(level)) == AiCraftGrade.planGrade(level);
+		}
+		check(valued, "at the level of the plan the planned grade is open (Lv 1-80)");
+		check(levels(l -> AiCraftGrade.floorAt(l) == D).equals("1-44") && levels(l -> AiCraftGrade.floorAt(l) == C).equals("45-51") && levels(l -> AiCraftGrade.floorAt(l) == B).equals("52-80"), "the floor: D to Lv 44, C at 45-51, B from 52 (" + levels(l -> AiCraftGrade.floorAt(l) == C) + ")");
+		check(levels(AiCraftGrade::nearNext).equals("10-19,30-39,49-51,58-60,73-75"), "\"grows into it\": D / C 10 levels ahead, B / A / S 3 (" + levels(AiCraftGrade::nearNext) + ")");
+		check(AiCraft.nearNext(15) && !AiCraft.nearNext(25) && (AiCraft.planGrade(15) == D), "the facade: AiCraft.nearNext / planGrade");
+		final long dWorn = (D * 1_000_000_000L) + 500;
+		final long cWorn = (C * 1_000_000_000L) + 500;
+		check(!AiCraftGrade.dStopped(44, D, dWorn) && AiCraftGrade.dStopped(45, D, dWorn) && AiCraftGrade.dStopped(51, D, dWorn), "no D over D: from Lv 45, not at 44");
+		check(!AiCraftGrade.dStopped(45, D, 0) && !AiCraftGrade.dStopped(45, D, 500) && !AiCraftGrade.dStopped(60, D, 1), "an empty or a No grade slot still takes a D piece");
+		check(!AiCraftGrade.dStopped(45, C, dWorn) && !AiCraftGrade.dStopped(45, B, dWorn), "a C / B piece is never stopped");
+		check(AiCraftGrade.dStopped(45, 0, dWorn) && AiCraftGrade.dStopped(50, D, cWorn) && AiCraft.dStopped(45, D, dWorn), "No grade over D and D over C are stopped too; the facade");
+		check(AiCraftGrade.overNoGrade(45, C, 0) && AiCraftGrade.overNoGrade(51, C, 500) && !AiCraftGrade.overNoGrade(44, C, 0) && !AiCraftGrade.overNoGrade(45, C, dWorn) && !AiCraftGrade.overNoGrade(45, D, 0) && !AiCraftGrade.overNoGrade(52, B, 0), "a C goal over a slot below D: from Lv 45 only, not over D, not a D or a B goal");
+
+		System.out.println("A2 ADR-0084 on the real KB: the goals of a fighter (the GM shop closed)");
+		setShop(false);
+		final AiBrain.Profile f = fighter();
+		final AiBrain.Profile m = mage();
+		final List<Integer> ng = kit("WARRIOR", 0, true);
+		final List<Integer> fullD = kit("WARRIOR", D, true);
+		final List<Integer> halfD = new ArrayList<>(ng);
+		halfD.removeIf(id -> List.of("chest", "legs").contains(AiData.getGear(id).slot()));
+		for (int id : fullD)
+		{
+			if (List.of("chest", "legs").contains(AiData.getGear(id).slot()))
+			{
+				halfD.add(id);
+			}
+		}
+		final AiBrain.Snapshot f9 = snap(f, 9, ng, 0);
+		check(AiCraft.candidates(f9, null).isEmpty() && (AiCraft.weaponTarget(f9, null) == 0) && (AiCraft.jewelTarget(f9, null, -1) == 0), "Lv 9 in No grade: no goal at all");
+		final AiBrain.Snapshot f12 = snap(f, 12, ng, 0);
+		final Set<Integer> g12 = goalGrades(f12);
+		System.out.println("     Lv 12 goals: " + AiCraft.candidates(f12, null).stream().map(t -> t.slot() + " " + name(t.item())).toList());
+		check((AiCraft.armorTarget(f12, null) == D) && (AiCraft.weaponTarget(f12, null) == D) && (AiCraft.craftGrade(f12) == D) && (AiCraft.jewelTarget(f12, null, -1) == D), "Lv 12 in No grade: armor, weapon and jewels D");
+		check(g12.equals(Set.of(D)), "Lv 12 in No grade: the goals are D pieces " + g12);
+		check(AiCraft.candidates(f12, null).stream().anyMatch(t -> t.slot().equals("weapon")) && AiCraft.candidates(f12, null).stream().anyMatch(t -> t.slot().equals("chest")), "Lv 12: a D weapon and a D chest among the goals");
+		check(AiGearDeal.craftSlots(f12).isEmpty(), "Lv 12: the D goals close no slot for a purchase (the bot still buys what it wears today) " + AiGearDeal.craftSlots(f12));
+		final AiBrain.Wish w12 = AiBrain.wishlist(f12, null);
+		check((w12 != null) && !w12.missing().isEmpty(), "Lv 12: the wish list holds the parts of a D piece (" + (w12 == null ? 0 : w12.missing().size()) + " items)");
+		final AiBrain.Snapshot f20 = snap(f, 20, ng, 0);
+		check(goalGrades(f20).equals(g12) && !AiGearDeal.craftSlots(f20).isEmpty(), "Lv 20 in No grade: the same D goals, now they close their slots " + AiGearDeal.craftSlots(f20));
+		final AiBrain.Snapshot f32ng = snap(f, 32, ng, 0);
+		check((AiCraft.armorTarget(f32ng, null) == D) && (AiCraft.weaponTarget(f32ng, null) == D), "Lv 32 in No grade: D first (one grade above the worn)");
+		final AiBrain.Snapshot f29d = snapIn(f, 29, fullD, 0, D);
+		check((AiCraft.armorTarget(f29d, null) == D) && goalGrades(f29d).stream().noneMatch(g -> g > D), "Lv 29 in D: no C goal yet " + goalGrades(f29d));
+		// Owner quiz 19.12 ("the D set is gathered - only the slots of the set"): the gloves and boots beside Brigandine hold no C goal up.
+		final AiBrain.Snapshot f32gap = snap(f, 32, fullD, 0);
+		final List<String> named = List.of(AiCraftGrade.setSlots(f32gap, D));
+		final List<String> beside = new ArrayList<>(List.of("chest", "legs", "head", "gloves", "feet"));
+		beside.removeAll(named);
+		System.out.println("     the D set of the fighter names " + named + ", beside it " + beside);
+		check(named.equals(List.of("chest", "legs", "head")) && beside.equals(List.of("gloves", "feet")), "the D set of the fighter's table names the body and the helmet, not the gloves and the boots " + named);
+		check((AiCraftGrade.armorGrade(f32gap) == D) && (AiCraft.armorTarget(f32gap, null) == C) && (AiCraft.weaponTarget(f32gap, null) == C) && (AiCraft.craftGrade(f32gap) == C), "Lv 32 in the D set, the slots beside it empty: the set is gathered - armor C, weapon C (was: the armor stayed D)");
+		check(goalGrades(f32gap).equals(Set.of(C)), "Lv 32 in the D set, the slots beside it empty: the goals are C pieces " + goalGrades(f32gap));
+		final List<Integer> noHelmet = new ArrayList<>(fullD);
+		noHelmet.removeIf(id -> AiData.getGear(id).slot().equals("head"));
+		final AiBrain.Snapshot f32open = snap(f, 32, noHelmet, 0);
+		check((AiCraftGrade.armorGrade(f32open) == 0) && (AiCraft.armorTarget(f32open, null) == D) && goalGrades(f32open).contains(D), "Lv 32 in the D set without its helmet: a slot of the set is open - the armor stays D, a D piece is a goal");
+		final AiBrain.Snapshot f29gap = snap(f, 29, fullD, 0);
+		check((AiCraft.armorTarget(f29gap, null) == D) && goalGrades(f29gap).stream().noneMatch(g -> g > D), "Lv 29 in the D set: no C goal before 30 all the same");
+		final List<Integer> fullC = kit("WARRIOR", C, true);
+		final AiBrain.Snapshot f52gap = snap(f, 52, fullC, 0);
+		System.out.println("     the C set of the fighter names " + List.of(AiCraftGrade.setSlots(f52gap, C)));
+		check((AiCraftGrade.armorGrade(f52gap) == C) && (AiCraft.armorTarget(f52gap, null) == B), "Lv 52 in the C set (a full armor and a helmet), no gloves and boots: the set is gathered - armor B");
+		final List<Integer> chestC = new ArrayList<>(fullD);
+		chestC.removeIf(id -> List.of("chest", "legs").contains(AiData.getGear(id).slot()));
+		fullC.stream().filter(id -> AiData.getGear(id).slot().equals("chest")).forEach(chestC::add);
+		final AiBrain.Snapshot f52half = snap(f, 52, chestC, 0);
+		check(AiCraftGrade.armorGrade(f52half) == D, "a C armor over the D helmet: the D set is gathered, the C one is not (" + AiCraftGrade.armorGrade(f52half) + ")");
+		final AiBrain.Profile tank = new AiBrain.Profile(List.of("SWORD1H", "BLUNT1H"), "HEAVY", true, false, "TANK");
+		final List<Integer> tankD = kit("TANK", D, true);
+		final AiBrain.Snapshot t32 = snap(tank, 32, tankD, 0);
+		check(List.of(AiCraftGrade.setSlots(t32, D)).contains("shield") && (AiCraftGrade.armorGrade(t32) == 0) && (AiCraft.armorTarget(t32, null) == D), "a tank Lv 32 in the D set without a shield: the shield is a slot of its set - the armor stays D");
+		final List<Integer> tankShield = new ArrayList<>(tankD);
+		tankShield.add(AiData.gearPlan("TANK", D).shields().get(0));
+		final AiBrain.Snapshot t32s = snap(tank, 32, tankShield, 0);
+		check((AiCraftGrade.armorGrade(t32s) == D) && (AiCraft.armorTarget(t32s, null) == C), "a tank Lv 32 in the D set with a D shield: armor C");
+		check(!List.of(AiCraftGrade.setSlots(f32gap, D)).contains("shield"), "a fighter's row has no shield - the shield is no slot of its set");
+		final AiBrain.Snapshot noRole = snap(new AiBrain.Profile(List.of("SWORD2H"), "HEAVY", false, false, ""), 32, fullD, 0);
+		check(List.of(AiCraftGrade.setSlots(noRole, D)).equals(List.of("chest", "legs", "head", "gloves", "feet", "shield")), "no row of the table (no role): every armor slot, as before");
+		final AiBrain.Snapshot f32d = snapIn(f, 32, fullD, 0, D);
+		final Set<Integer> g32 = goalGrades(f32d);
+		System.out.println("     Lv 32 in D goals: " + AiCraft.candidates(f32d, null).stream().map(t -> t.slot() + " " + name(t.item())).toList());
+		check((AiCraft.armorTarget(f32d, null) == C) && (AiCraft.weaponTarget(f32d, null) == C), "Lv 32 in D: armor C, weapon C");
+		check(g32.equals(Set.of(C)), "Lv 32 in D: the goals are C pieces " + g32);
+		check(AiGearDeal.craftSlots(f32d).stream().noneMatch(slot -> !AiBrain.isJewel(slot)), "Lv 32 in D: the C goals close no armor / weapon slot " + AiGearDeal.craftSlots(f32d));
+		final AiBrain.Snapshot f38h = snap(f, 38, halfD, 0);
+		final AiBrain.Snapshot f42h = snap(f, 42, halfD, 0);
+		final AiBrain.Snapshot f44h = snap(f, 44, halfD, 0);
+		final AiBrain.Snapshot f45h = snap(f, 45, halfD, 0);
+		check((AiCraft.armorTarget(f38h, null) == D) && (AiCraft.armorTarget(f42h, null) == D) && (AiCraft.armorTarget(f44h, null) == D), "half a D set at Lv 38, 42 and 44: the D set is finished (not dropped at 40)");
+		check(goalGrades(f42h).contains(D), "Lv 42 with half a D set: D pieces among the goals " + goalGrades(f42h));
+		check((AiCraft.armorTarget(f45h, null) == C) && (AiCraft.weaponTarget(f45h, null) == C) && (AiCraft.craftGrade(f45h) == C), "half a D set at Lv 45: armor and weapon C");
+		check(!goalGrades(f45h).contains(D) && !goalGrades(f45h).isEmpty(), "Lv 45 with half a D set: no D goal, C goals " + goalGrades(f45h));
+		final Set<String> closed45 = AiGearDeal.craftSlots(f45h);
+		check(closed45.contains("chest") && !closed45.contains("weapon") && !closed45.contains("head"), "Lv 45 with half a D set: the C goal closes the chest (D worn), not the weapon and the helmet (No grade worn - the D piece in between is still bought) " + closed45);
+		final AiBrain.Snapshot f45ng = snap(f, 45, ng, 0);
+		check(goalGrades(f45ng).equals(Set.of(C)) && AiGearDeal.craftSlots(f45ng).stream().allMatch(AiBrain::isJewel), "Lv 45 in No grade: the goals are C pieces, they close no armor / weapon slot " + AiGearDeal.craftSlots(f45ng));
+		final AiBrain.Snapshot f44ng = snap(f, 44, ng, 0);
+		check(goalGrades(f44ng).equals(Set.of(D)) && AiGearDeal.craftSlots(f44ng).contains("weapon"), "Lv 44 in No grade: the goals are D pieces and close their slots, as before " + AiGearDeal.craftSlots(f44ng));
+		final AiBrain.Snapshot f50c = snapIn(f, 50, kit("WARRIOR", C, true), 0, C);
+		check((AiCraft.armorTarget(f50c, null) == C) && (AiCraft.weaponTarget(f50c, null) == C) && goalGrades(f50c).stream().noneMatch(g -> g >= B), "Lv 50 in C: no B goal before 52 (B, A and S are not planned ahead) " + goalGrades(f50c));
+		final AiBrain.Snapshot f52c = snapIn(f, 52, kit("WARRIOR", C, true), 0, C);
+		check(AiCraft.armorTarget(f52c, null) == B, "Lv 52 in C: armor B (as before)");
+		final AiBrain.Snapshot f60b = snapIn(f, 60, kit("WARRIOR", B, true), 0, B);
+		check((AiCraft.armorTarget(f60b, null) == B) && (AiCraft.weaponTarget(f60b, null) == B), "Lv 60 in B: no A before 61 (as before)");
+
+		System.out.println("A3 ADR-0084 on the real KB: a Sorcerer (ADR-0077: the No grade Devotion set is its D row)");
+		final List<Integer> devotion = List.of(1101, 1104, 44); // Tunic and Stockings of Devotion, Leather Helmet (tools\outfit_test\DevotionTest).
+		final List<String> body = List.of("chest", "legs", "head");
+		final AiBrain.Profile s12 = sorcerer(12, devotion);
+		check((AiBrain.score(AiData.getGear(1101), s12, 12) < 1_000_000_000L) && (AiBrain.score(AiData.getGear(1101), sorcerer(20, devotion), 20) >= 1_000_000_000L), "the Tunic of Devotion: a No grade piece at Lv 12, a D piece from 20 (ADR-0077)");
+		final AiBrain.Snapshot m12 = snap(s12, 12, devotion, 0);
+		final List<AiCraft.Target> m12goals = AiCraft.candidates(m12, null);
+		System.out.println("     Sorcerer Lv 12 in Devotion goals: " + m12goals.stream().map(t -> t.slot() + " " + name(t.item())).toList());
+		check((AiCraft.armorTarget(m12, null) == D) && m12goals.stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 12 in Devotion: the plan is D, no goal for the body and the helmet (the other set is not crafted in its place)");
+		check(m12goals.stream().anyMatch(t -> t.slot().equals("weapon")) && (AiCraft.weaponTarget(m12, null) == D), "Sorcerer Lv 12: a D weapon is a goal");
+		final AiBrain.Snapshot m12bare = snap(sorcerer(12, List.of()), 12, List.of(), 0);
+		check(AiCraft.candidates(m12bare, null).stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 12 without armor: no goal for the body and the helmet either (Devotion is bought, not crafted)");
+		final AiBrain.Profile s25 = sorcerer(25, devotion);
+		check(AiCraft.candidates(snapIn(s25, 25, devotion, 0, D), null).stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 25 in Devotion: no goal for the body and the helmet (as before)");
+		final AiBrain.Profile s32 = sorcerer(32, devotion);
+		final List<Integer> devotionStaff = List.of(1101, 1104, 44, 188); // With a Ghost Staff (D): the weapon goes one grade above the worn one too.
+		final AiBrain.Snapshot m32 = snapIn(s32, 32, devotionStaff, 0, D);
+		final List<AiCraft.Target> m32goals = AiCraft.candidates(m32, null);
+		System.out.println("     Sorcerer Lv 32 in Devotion goals: " + m32goals.stream().map(t -> t.slot() + " " + name(t.item())).toList());
+		check((AiCraft.armorTarget(m32, null) == C) && m32goals.stream().anyMatch(t -> t.item() == 439) && m32goals.stream().anyMatch(t -> t.item() == 471), "Sorcerer Lv 32 in Devotion (it counts as D): the Karmian Tunic and Stockings are goals already");
+		check(goalGrades(m32).equals(Set.of(C)), "Sorcerer Lv 32 in Devotion: every armor / weapon goal is a C piece " + goalGrades(m32));
+		final AiBrain.Snapshot m32gap = snap(s32, 32, devotionStaff, 0);
+		System.out.println("     the D row of the Sorcerer names " + List.of(AiCraftGrade.setSlots(m32gap, D)));
+		check((AiCraftGrade.armorGrade(m32gap) == D) && (AiCraft.armorTarget(m32gap, null) == C), "Sorcerer Lv 32 in Devotion, no gloves and boots (owner quiz 19.12: only the slots of the set): the Karmian goals already");
+		final AiBrain.Snapshot m29 = snapIn(sorcerer(29, devotion), 29, devotion, 0, D);
+		check(AiCraft.candidates(m29, null).stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 29 in Devotion: no Karmian goal yet");
+		check((AiCraft.armorTarget(snapIn(m, 32, kit("NUKER", D, true), 0, D), null) == C) && goalGrades(snapIn(m, 32, kit("NUKER", D, true), 0, D)).equals(Set.of(C)), "a mage of the role's table, Lv 32 in D: the goals are C pieces");
+
+		System.out.println("A4 ADR-0084: one piece a place ahead (AiCraftGrade.aheadHeld)");
+		final AiData.Gear dWeapon = AiData.getGear(f.plan(D).weapons().get(0));
+		final AiData.Gear dWeapon2 = f.plan(D).weapons().stream().map(AiData::getGear).filter(g -> g.id() != dWeapon.id()).findFirst().orElse(dWeapon);
+		final AiData.Gear dRing = f.plan(D).jewels().stream().map(AiData::getGear).filter(g -> g.slot().equals("finger")).findFirst().orElse(null);
+		final AiData.Gear mWeapon = AiData.getGear(m.plan(D).weapons().get(0));
+		check(!AiCraftGrade.aheadHeld(f, Map.of(), Map.of(), dWeapon), "nothing held: not held");
+		check(AiCraftGrade.aheadHeld(f, Map.of(dWeapon2.id(), 1), Map.of(), dWeapon) && AiCraftGrade.aheadHeld(f, Map.of(), Map.of(dWeapon2.id(), 1), dWeapon), "a D weapon of the class in the bag or the warehouse: held (" + name(dWeapon2.id()) + " for " + name(dWeapon.id()) + ")");
+		check(!AiCraftGrade.aheadHeld(f, Map.of(mWeapon.id(), 1), Map.of(), dWeapon) || (AiBrain.score(mWeapon, f, 99) > 0), "a D weapon the class does not wear is not held for it (" + name(mWeapon.id()) + ")");
+		check(!AiCraftGrade.aheadHeld(f, Map.of(f.plan(C).weapons().get(0), 1), Map.of(), dWeapon), "a C weapon is not a D weapon held");
+		check((dRing != null) && !AiCraftGrade.aheadHeld(f, Map.of(dRing.id(), 1), Map.of(), dRing) && AiCraftGrade.aheadHeld(f, Map.of(dRing.id(), 1), Map.of(dRing.id(), 1), dRing) && AiCraftGrade.aheadHeld(f, Map.of(dRing.id(), 2), Map.of(), dRing), "a ring has two places: one held - not yet, two - held");
+		check(AiCraft.aheadHeld(f, Map.of(dWeapon.id(), 1), Map.of(), dWeapon), "the facade: AiCraft.aheadHeld");
+
+		System.out.println("A5 ADR-0084: the trip buys no D into a slot with D from Lv 45 (the GM shop open)");
+		setShop(true);
+		final List<Integer> low = lowKit(f, D, 44);
+		System.out.println("     the low D kit: " + low.stream().map(GearDealTest::name).toList());
+		check(low.size() == 5, "a low D piece for every body slot (" + low.size() + ")");
+		int before = 0;
+		int after = 0;
+		final StringBuilder seen = new StringBuilder();
+		for (int adena : new int[] { 100_000, 300_000, 1_000_000, 3_000_000, 10_000_000, 50_000_000 })
+		{
+			final List<String> at44 = dOverD(snap(f, 44, low, adena));
+			final List<String> at45 = dOverD(snap(f, 45, low, adena));
+			final List<String> at51 = dOverD(snap(f, 51, low, adena));
+			before += at44.size();
+			after += at45.size() + at51.size();
+			seen.append(' ').append(adena).append(": 44 ").append(at44).append(", 45 ").append(at45).append(", 51 ").append(at51).append(';');
+		}
+		System.out.println("    " + seen);
+		check(before > 0, "Lv 44 in low D: the trip still buys a better D piece (" + before + " over six purses)");
+		check(after == 0, "Lv 45 and 51 in low D: no piece below C into a slot with D (" + after + ")");
+		final AiBrain.Snapshot bare45 = snap(f, 45, List.of(), 300_000);
+		final List<Integer> bareBuys = AiBrain.planTrip(bare45).gmGear();
+		System.out.println("     Lv 45 with nothing worn, 300 000: " + bareBuys.stream().map(GearDealTest::name).toList());
+		check(dOverD(bare45).isEmpty(), "Lv 45 with nothing worn: nothing counts as D over D");
+		setShop(true);
+	}
+
 	// ---------------------------------------------------------------- 3. the text of the sources
 
 	static Map<String, String> sources(Path root) throws Exception
@@ -506,10 +782,26 @@ public class GearDealTest
 		final String grade = src.getOrDefault("AiCraftGrade.java", "");
 		final String holds = body(grade, "static boolean holdsB(AiBrain.Snapshot s)");
 		r.put("GRADE_B in holdsB (worn B, the B plan)", holds.contains("== AiCraft.GRADE_B)") && holds.contains("p.plan(AiCraft.GRADE_B)") ? "" : "not so");
-		r.put("GRADE_B in AiClanLife (gifts and loans below B)", src.getOrDefault("AiClanLife.java", "").contains("(g.grade() >= AiCraft.GRADE_B)") ? "" : "not so");
+		// ADR-0088: the clan's gear rule moved from AiClanLife into AiClanStock.gear (the common clan warehouse).
+		r.put("GRADE_B in AiClanStock (gifts and loans below B)", src.getOrDefault("AiClanStock.java", "").contains("(g.grade() >= AiCraft.GRADE_B)") ? "" : "not so");
 		r.put("GRADE_B in AiBazaarBot (the clan's first offer from B)", body(src.getOrDefault("AiBazaarBot.java", ""), "private boolean clanFirst(").contains("(g.grade() < AiCraft.GRADE_B)") ? "" : "not so");
 		r.put("the skip over B by GRADE_B (armorTarget, gradeReason)", body(grade, "static int armorTarget(").contains("(a < AiCraft.GRADE_B) && (levelGrade >= GRADE_A)") && body(grade, "static String gradeReason(").contains("(a < AiCraft.GRADE_B) && (levelGrade >= GRADE_A)") ? "" : "not so");
-		r.put("the goal starts at CRAFT_FROM (craftGrade, armorTarget, weaponTarget, candidatesAt, jewelTarget)", body(grade, "static int craftGrade(").contains("levelGrade < AiCraft.CRAFT_FROM") && body(grade, "static int armorTarget(").contains("levelGrade < AiCraft.CRAFT_FROM") && body(grade, "static int weaponTarget(").contains("levelGrade < AiCraft.CRAFT_FROM") && body(craft, "private static List<Target> candidatesAt(").contains("armor < CRAFT_FROM") && body(craft, "static int jewelTarget(").contains("levelGrade < CRAFT_FROM") ? "" : "not so");
+		// ADR-0084: the gate is the planned grade (D from Lv 10, C from 30), not the grade of the level.
+		r.put("the goal starts at CRAFT_FROM (craftGrade, armorTarget, weaponTarget, candidatesAt, jewelTarget)", body(grade, "static int craftGrade(").contains("plan < AiCraft.CRAFT_FROM") && body(grade, "static int armorTarget(").contains("plan < AiCraft.CRAFT_FROM") && body(grade, "static int weaponTarget(").contains("plan < AiCraft.CRAFT_FROM") && body(craft, "private static List<Target> candidatesAt(").contains("armor < CRAFT_FROM") && body(craft, "static int jewelTarget(").contains("top < CRAFT_FROM") ? "" : "not so");
+		boolean planned = true;
+		for (String sig : List.of("static int craftGrade(", "static int armorTarget(", "static int weaponTarget("))
+		{
+			planned &= body(grade, sig).contains("planGrade(s.level())") && body(grade, sig).contains("floorAt(s.level())");
+		}
+		r.put("ADR-0084: the grade of the goal by planGrade and floorAt (craftGrade, armorTarget, weaponTarget)", planned ? "" : "not so");
+		r.put("ADR-0084: the set is gathered by the slots of the table's set (armorGrade, craftGrade)", body(grade, "static int armorGrade(").contains("wornGrade(s, setSlots(s, g)) < g") && body(grade, "static int craftGrade(").contains("Math.min(weaponGrade(s), armorGrade(s)) + 1") && body(grade, "static String[] setSlots(").contains("slot.equals(\"shield\") ? !plan.shields().isEmpty() : (!setPieces(plan, set, slot).isEmpty() || (slot.equals(\"legs\") && fullChest(plan, set)))") ? "" : "not so");
+		r.put("ADR-0084: a piece planned ahead is valued at planLevel (AiCraft.addSlot, AiGearDeal.craftPieces)", body(craft, "private static void addSlot(").contains("AiBrain.score(gear, p, AiCraftGrade.planLevel(s.level())) <= worn") && body(src.getOrDefault("AiGearDeal.java", ""), "static List<Integer> craftPieces(").contains("AiBrain.score(g, s.profile(), AiCraftGrade.planLevel(s.level())) <= worn") ? "" : "not so");
+		r.put("ADR-0084: a goal ahead of the level closes no slot for the purchase (AiGearDeal.craftSlots)", body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("(g.grade() <= AiBrain.gradeForLevel(s.level()))") ? "" : "not so");
+		r.put("ADR-0084: a C goal over a slot below D closes no slot from Lv 45 (AiGearDeal.craftSlots)", body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("!AiBrain.isJewel(t.slot()) && AiCraftGrade.overNoGrade(s.level(), g.grade(), s.worn()[si])") && body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("&& !overNoGrade &&") ? "" : "not so");
+		r.put("ADR-0084: no D into a slot with D from Lv 45 (AiGearDeal.pickBuys, AiBazaarBot.gearGain)", body(src.getOrDefault("AiGearDeal.java", ""), "static Buys pickBuys(").contains("AiCraftGrade.dStopped(s.level(), g.grade(), planned[slotIndex])") && body(src.getOrDefault("AiBazaarBot.java", ""), "static long gearGain(").contains("AiCraft.dStopped(p.getLevel(), g.grade(), worn[slot])") ? "" : "not so");
+		final String bazaarBot = src.getOrDefault("AiBazaarBot.java", "");
+		r.put("ADR-0084: the Market's \"grows into it\" by AiCraft.nearNext, one piece a place (AiBazaarBot)", (count(bazaarBot, "AiCraft.nearNext(") == 3) && !bazaarBot.contains("+ 3) > grade") && body(bazaarBot, "static long gearGain(").contains("!AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g)") ? "" : "not so");
+		r.put("ADR-0084: ahead of the level a slot with a lower-grade piece of the plan is no goal (AiCraft.candidatesAt)", body(craft, "private static List<Target> candidatesAt(").contains("(armor > AiBrain.gradeForLevel(s.level())) && mine.stream().map(AiData::getGear).anyMatch(g -> (g != null) && (g.grade() < armor))") ? "" : "not so");
 		final String cheap = body(src.getOrDefault("AiBrain.java", ""), "public static boolean cheapGood(int itemId)");
 		r.put("AiBrain.cheapGood: a D / C part / recipe is not cheap (CRAFT_FROM)", cheap.contains("g.grade() >= AiCraft.CRAFT_FROM") ? "" : "not so");
 		for (String file : List.of("AiCraftGrade.java", "AiGearDeal.java"))
@@ -525,12 +817,13 @@ public class GearDealTest
 			r.put(file + ": no GM shop literal, no gmShop() call", Pattern.compile("(?<![0-9])50100(?![0-9])|\\.gmShop\\(\\)").matcher(text).find() ? "found" : "");
 		}
 		final String gear = src.getOrDefault("AiTripGear.java", "");
-		r.put("AiTripGear buys only through AiSocial.buyFromNpc", (count(gear, "AiSocial.buyFromNpc(") == 2) && !Pattern.compile("addItem\\(|reduceAdena\\(|transferItem\\(|destroyItem|giveItem|giveAdena").matcher(gear).find() ? "" : "another way to move items / adena");
+		// ADR-0088: the fourth buyFromNpc is clanStep - the piece of the dressing queue, the clan's treasury pays the whole price at the counter.
+		r.put("AiTripGear buys only through AiSocial.buyFromNpc (ADR-0076: the crystals of the Luxury Shop - also AiTraders.buy and the Market)", (count(gear, "AiSocial.buyFromNpc(") == 4) && (count(gear, "AiSocial.buyFromNpc(me, order.item(), 1, price, merchant, me.getClan(), price)") == 1) && (count(gear, "AiTraders.buy(") == 1) && (count(gear, "AiSupplyShare.buyOnMarket(") == 1) && !Pattern.compile("addItem\\(|reduceAdena\\(|transferItem\\(|destroyItem|giveItem|giveAdena").matcher(gear).find() ? "" : "another way to move items / adena");
 		final String brain = src.getOrDefault("AiBrain.java", "");
-		r.put("AiBrain.planTrip takes the gear of AiGearDeal.pickBuys", body(brain, "public static TripPlan planTrip(Snapshot s, int saveShare, AiSupply.Rates rates)").contains("AiGearDeal.pickBuys(s, counts, planned, gearFund, weaponFund, why)") ? "" : "not so"); // A2 (14.12 evening): + the weapon fund
+		r.put("AiBrain.planTrip takes the gear of AiGearDeal.pickBuys", body(brain, "public static TripPlan planTrip(Snapshot s, int saveShare, AiSupply.Rates rates, boolean weaponUnsold)").contains("AiGearDeal.pickBuys(gearOf, counts, planned, gearFund, weaponFund, (long) budget + saveAdena + bank, why)") ? "" : "not so"); // A2 (14.12 evening): + the weapon fund
 		r.put("AiCraft.candidatesAt filters every list through AiGearDeal.craftPieces", count(body(craft, "private static List<Target> candidatesAt("), "AiGearDeal.craftPieces(") == 4 ? "" : "not 4 calls");
 		final String trip = src.getOrDefault("AiTrip.java", "");
-		r.put("AiTrip: GM_SHOP and GEAR_SHOP by AiTripGear; the plan unpaused twice", trip.contains("_gear.step(me, _tripStep == TripStep.GM_SHOP, _trip.gmGear())") && trip.contains("case GEAR_SHOP -> _gear.left(_trip.gmGear());") && (count(trip, "_gear.unpaused(AiBrain.planTrip(") == 2) ? "" : "not so");
+		r.put("AiTrip: GM_SHOP and GEAR_SHOP by AiTripGear; the plan unpaused twice", trip.contains("_gear.step(me, _tripStep == TripStep.GM_SHOP, _trip.townGear())") && trip.contains("case GEAR_SHOP -> _gear.left(_trip.townGear());") && (count(trip, "_gear.unpaused(AiBrain.planTrip(") == 2) ? "" : "not so");
 		boolean facade = true;
 		for (String sig : List.of("static int craftGrade(AiBrain.Snapshot s)", "static int armorTarget(AiBrain.Snapshot s, String bot)", "static int weaponTarget(AiBrain.Snapshot s, String bot)", "static boolean holdsB(AiBrain.Snapshot s)", "static boolean throughB(String bot)", "static int setGrade(AiBrain.Snapshot s)", "static int chosenSet(AiData.GearPlan plan, AiBrain.Snapshot s, int grade)", "static AiData.Gear sealedOf(int id)"))
 		{
@@ -564,7 +857,7 @@ public class GearDealTest
 			check(e.getValue().isEmpty(), "text: " + e.getKey() + (e.getValue().isEmpty() ? "" : " - " + e.getValue()));
 		}
 		System.out.println("S spoiled copies");
-		spoil(src, "AiClanLife.java", "(g.grade() >= AiCraft.GRADE_B)", "(g.grade() >= AiCraft.MIN_GRADE)", "no MIN_GRADE");
+		spoil(src, "AiClanStock.java", "(g.grade() >= AiCraft.GRADE_B)", "(g.grade() >= AiCraft.MIN_GRADE)", "no MIN_GRADE");
 		spoil(src, "AiCraftGrade.java", "== AiCraft.GRADE_B)", "== AiCraft.CRAFT_FROM)", "GRADE_B in holdsB");
 		spoil(src, "AiBazaarBot.java", "(g.grade() < AiCraft.GRADE_B)", "(g.grade() < AiCraft.CRAFT_FROM)", "GRADE_B in AiBazaarBot");
 		spoil(src, "AiGearDeal.java", "import java.util.ArrayList;", "import java.util.ArrayList;\nimport org.l2jmobius.gameserver.entity.World;", "AiGearDeal.java imports no core");
@@ -573,6 +866,21 @@ public class GearDealTest
 		spoil(src, "AiGearDeal.java", "(npcId == AiGmShop.NPC_ID)", "(npcId == 50100)", "AiGearDeal.java: no GM shop literal");
 		spoil(src, "AiBrain.java", "g.grade() >= AiCraft.CRAFT_FROM", "g.grade() >= AiCraft.GRADE_B", "AiBrain.cheapGood");
 		spoil(src, "AiCraft.java", "addSlot(out, s, p, slot, worn, AiGearDeal.craftPieces(s, bot, worn, plan.shields()));", "addSlot(out, s, p, slot, worn, plan.shields());", "AiCraft.candidatesAt filters");
+		// ADR-0084.
+		spoil(src, "AiCraftGrade.java", "return Math.max(floorAt(s.level()), Math.min(plan, a + 1));", "return Math.max(floorFor(levelGrade), Math.min(plan, a + 1));", "ADR-0084: the grade of the goal by planGrade and floorAt");
+		spoil(src, "AiCraftGrade.java", "final int plan = planGrade(s.level()); // ADR-0084: D / C a few levels before the grade opens; never D from D_STOP_LEVEL.", "final int plan = AiBrain.gradeForLevel(s.level());", "ADR-0084: the grade of the goal by planGrade and floorAt");
+		spoil(src, "AiCraft.java", "AiBrain.score(gear, p, AiCraftGrade.planLevel(s.level())) <= worn", "AiBrain.score(gear, p, s.level()) <= worn", "ADR-0084: a piece planned ahead is valued at planLevel");
+		spoil(src, "AiGearDeal.java", "AiBrain.score(g, s.profile(), AiCraftGrade.planLevel(s.level())) <= worn", "AiBrain.score(g, s.profile(), s.level()) <= worn", "ADR-0084: a piece planned ahead is valued at planLevel");
+		spoil(src, "AiGearDeal.java", " && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard()", " && !t.hard()", "ADR-0084: a goal ahead of the level closes no slot");
+		spoil(src, "AiGearDeal.java", "&& !overNoGrade &&", "&&", "ADR-0084: a C goal over a slot below D");
+		spoil(src, "AiGearDeal.java", "if (AiCraftGrade.dStopped(s.level(), g.grade(), planned[slotIndex]))", "if (false)", "ADR-0084: no D into a slot with D from Lv 45");
+		spoil(src, "AiBazaarBot.java", "AiCraft.dStopped(p.getLevel(), g.grade(), worn[slot])", "AiCraft.dStopped(0, g.grade(), worn[slot])", "ADR-0084: no D into a slot with D from Lv 45");
+		spoil(src, "AiBazaarBot.java", "final boolean nearNext = (me != null) && AiCraft.nearNext(me.getLevel());", "final boolean nearNext = (me != null) && (AiBrain.gradeForLevel(me.getLevel() + 3) > grade);", "ADR-0084: the Market's \"grows into it\"");
+		spoil(src, "AiBazaarBot.java", " && !AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g))\n\t\t{\n\t\t\tgain = 1;", ")\n\t\t{\n\t\t\tgain = 1;", "ADR-0084: the Market's \"grows into it\"");
+		spoil(src, "AiCraft.java", "(armor > AiBrain.gradeForLevel(s.level())) && mine.stream()", "(armor > 9) && mine.stream()", "ADR-0084: ahead of the level a slot with a lower-grade piece");
+		spoil(src, "AiCraftGrade.java", "wornGrade(s, setSlots(s, g)) < g", "wornGrade(s, ARMOR) < g", "ADR-0084: the set is gathered by the slots of the table's set");
+		spoil(src, "AiCraftGrade.java", "Math.min(weaponGrade(s), armorGrade(s)) + 1", "setGrade(s) + 1", "ADR-0084: the set is gathered by the slots of the table's set");
+		spoil(src, "AiCraftGrade.java", "(slot.equals(\"legs\") && fullChest(plan, set))", "false", "ADR-0084: the set is gathered by the slots of the table's set");
 	}
 
 	public static void main(String[] args) throws Exception
@@ -583,6 +891,7 @@ public class GearDealTest
 			final Path root = Path.of(args.length > 0 ? args[0] : "..\\..\\..\\..");
 			numbers();
 			realKb();
+			ahead();
 			text(root);
 			System.out.println(bad == 0 ? "GEAR DEAL TEST ALL OK (" + ok + ")" : "GEAR DEAL TEST FAILED (" + bad + " of " + (ok + bad) + ")");
 			code = bad == 0 ? 0 : 1;

@@ -61,6 +61,7 @@ public class ConsoleTest
 	public static void main(String[] args) throws Exception
 	{
 		final Path src = Path.of(args.length > 0 ? args[0] : "src/aibots");
+		AiConsoleSigns.SOURCE = SIGNS; // ADR-0086: the Seven Signs of the core read the database - the harness has its own week.
 		AiPowers.journalFile = Path.of("log", "aibots", "powers.log");
 		Files.createDirectories(Path.of("data", "aibots"));
 		// T2: the KB copy of the run folder (AiTraders.add asks the item base), then traders.json made in the run folder.
@@ -81,6 +82,7 @@ public class ConsoleTest
 		modes();
 		releaseAndBodies();
 		traders();
+		signs(src);
 
 		if (bad == 0)
 		{
@@ -155,11 +157,12 @@ public class ConsoleTest
 		check(js.contains("'/api/ai/state'"), "ai.js: reads /api/ai/state");
 		for (String path : AiConsole.PATHS)
 		{
-			if (!path.equals(AiConsole.TRADERS_PATH))
+			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH)) // ADR-0101: the reload button is settings.js's
 			{
 				check(js.contains("'" + path + "'"), "ai.js: knows " + path);
 			}
 		}
+		check(!js.contains("'" + AiConsole.SIGNS_OPEN_PATH + "'"), "ai.js: the Seven Signs button is not its own (the tab server of settings.js)");
 		check(!js.contains("'" + AiConsole.TRADERS_PATH + "'"), "ai.js: the goods path is not its own (the tab Traders is settings.js)");
 		traderSources(src, console);
 
@@ -331,7 +334,9 @@ public class ConsoleTest
 		{
 			used.add(apis.group(1));
 		}
-		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + " and " + AiConsole.TRADERS_PATH + " (" + used + ")");
+		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH, AiConsole.SIGNS_OPEN_PATH, AiConsole.CRYSTALS_RELOAD_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + ", " + AiConsole.TRADERS_PATH + ", " + AiConsole.SIGNS_OPEN_PATH + " and " + AiConsole.CRYSTALS_RELOAD_PATH + " (" + used + ")");
+		check(js.contains("post(CRYSTALS_RELOAD_PATH") && !js.contains("fetch(CRYSTALS_RELOAD_PATH"), "settings.js: the crystals reload only through the POST helper (ADR-0101)");
+		check(js.contains("post(SIGNS_OPEN_PATH, ") && !js.contains("fetch(SIGNS_OPEN_PATH"), "settings.js: the Seven Signs registration is opened only through the POST helper");
 		check(js.contains("post(SETTINGS_PATH, ") && !js.contains("fetch(SETTINGS_PATH"), "settings.js: a setting is written only through the POST helper");
 		check(js.contains("post(TRADERS_PATH, ") && !js.contains("fetch(TRADERS_PATH"), "settings.js: a good is changed only through the POST helper");
 		check(js.contains("renderTraders(s.traders)") && js.contains("result(res, false, 'отказ: ' + errText(e))"), "settings.js: the tab Traders draws the block traders, a refusal of the server is shown by its own text");
@@ -446,7 +451,7 @@ public class ConsoleTest
 		check(AiConsole.SETTINGS.get(GM_SHOP) == AiConsole.Kind.BOOL && "server".equals(AiConsole.TABS.get(GM_SHOP)), "tabs: GmShop is a BOOL of the tab server");
 		check("bots".equals(AiConsole.TABS.get("GoalRoads")), "tabs: GoalRoads - bots");
 		check("ai".equals(AiConsole.TABS.get("ChatTranslitToLatin")), "tabs: ChatTranslitToLatin - ai");
-		final List<String> server = List.of("GmShop", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce");
+		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce");
 		final List<String> bots = List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads");
 		boolean layout = true;
 		for (Map.Entry<String, String> e : AiConsole.TABS.entrySet())
@@ -484,7 +489,7 @@ public class ConsoleTest
 			System.out.println("     " + text);
 			return;
 		}
-		for (String part : List.of("cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders"))
+		for (String part : List.of("cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"))
 		{
 			check(s.get(part) != null, "state: part \"" + part + "\" is there");
 		}
@@ -533,7 +538,7 @@ public class ConsoleTest
 		check(AiConsole.temperName(null).isEmpty() && AiConsole.temperName(new AiBot("Claude")).isEmpty() && AiConsole.temperName(new AiBot("Nobody")).isEmpty(), "state: temper of no bot / Claude / a free bot - \"\"");
 		final String rows = AiPuppetTalk.statusJson(List.of(new AiPuppetTalk.Row("Gremlin", 20001, "Hero", "FOLLOW", "MOB", "Ворчун"), new AiPuppetTalk.Row("Wolf", 20120, "Hero", "STAY", "MOB")));
 		check("Ворчун".equals(AiData.getString(AiData.getList(parse("{\"p\":" + rows + "}"), "p").get(0), "temper", null)) && "".equals(AiData.getString(AiData.getList(parse("{\"p\":" + rows + "}"), "p").get(1), "temper", null)), "state: an animated row has \"temper\" (\"\" - none)");
-		check(AiData.get(s.get("modes"), "powers") instanceof Boolean && AiData.get(s.get("modes"), "cloud") instanceof Boolean, "state: modes powers / cloud are booleans");
+		check(AiData.get(s.get("modes"), "powers") instanceof Boolean && (AiData.get(s.get("modes"), "cloud") == null), "state: modes - powers only (21.12: the cloud has one switch, the list)");
 		check(AiData.get(s.get("local"), "chatUrl") instanceof String && AiData.get(s.get("local"), "lifeUrl") instanceof String, "state: local chatUrl / lifeUrl");
 		for (String k : List.of("helperSeenAgoSec", "queue", "lastHeard", "lastHeardAgoSec", "lastTo", "lastSaid"))
 		{
@@ -585,11 +590,17 @@ public class ConsoleTest
 		bodies.put(AiConsole.CLOUD_TEST, obj("strong", false));
 		bodies.put(AiConsole.CLOUD_MODELS, obj());
 		bodies.put(AiConsole.CLOUD_USAGE_RESET, obj());
-		bodies.put(AiConsole.MODES, obj("powers", true, "cloud", true));
+		bodies.put(AiConsole.MODES, obj("powers", true));
 		bodies.put(AiConsole.RELEASE, obj("name", "Claude"));
 		bodies.put(AiConsole.PUPPETS_RELEASE, obj("owner", "Hozyain", "name", ""));
 		bodies.put(AiConsole.SETTINGS_PATH, obj("key", "AmbientTalkMinutes", "value", "9"));
 		bodies.put(AiConsole.TRADERS_PATH, obj("op", "off", "id", (double) AiTraders.DEFAULT_IDS[0]));
+		bodies.put(AiConsole.SIGNS_OPEN_PATH, obj());
+		bodies.put(AiConsole.CRYSTALS_RELOAD_PATH, obj()); // ADR-0101: rereads data\aibots\crystals.json.
+		bodies.put(AiConsole.BOTS, obj());
+		bodies.put(AiConsole.AGENT_PATH, obj("act", "approve", "kind", "quest", "id", 212.0));
+		bodies.put(AiConsole.BOTS_SET, obj("name", "Nobody", "cloud", true));
+		final int opensBefore = SIGNS.opens;
 		check(bodies.keySet().size() == (AiConsole.PATHS.size() - 1), "only POST: every path but the state is tried (" + bodies.size() + ")");
 		final String before = world();
 		for (String path : AiConsole.PATHS)
@@ -602,7 +613,130 @@ public class ConsoleTest
 			check(refused(answer, AiConsole.ERR_ONLY_POST), "only POST: " + path + " without POST -> " + answer);
 		}
 		check(before.equals(world()), "only POST: nothing changed (state, life.ini, journal, companion.json, usage, key folder)");
-		check(!AiCompanion.powers() && !AiCompanion.cloud(), "only POST: the modes stayed off");
+		check(!AiCompanion.powers(), "only POST: the mode stayed off");
+		check(SIGNS.opens == opensBefore, "only POST: the Seven Signs period was not touched by a GET");
+	}
+
+	// ---------------------------------------------------------------- ADR-0086: the Seven Signs block of the tab "server"
+
+	/** The week of the harness in place of the core's (AiConsoleSigns.SOURCE). */
+	static final class FakeSigns implements AiConsoleSigns.Source
+	{
+		int period = 3; // Seal Validation
+		int opens;
+		String by;
+		String refuse;
+		Throwable stateFails;
+		Throwable openFails;
+
+		@Override
+		public Map<String, Object> state()
+		{
+			raise(stateFails);
+			final Map<String, Object> m = new java.util.LinkedHashMap<>();
+			m.put("period", period);
+			m.put("name", period == 1 ? "Competition" : "Seal Validation");
+			m.put("cycle", 12);
+			m.put("minutes", 2885L);
+			m.put("open", period == 1);
+			m.put("steps", AiSigns.stepsToCompetition(period));
+			m.put("line", "the line of the GM page");
+			return m;
+		}
+
+		@Override
+		public String open(String who)
+		{
+			raise(openFails);
+			opens++;
+			by = who;
+			if (refuse != null)
+			{
+				return refuse;
+			}
+			period = 1;
+			return null;
+		}
+
+		private static void raise(Throwable t)
+		{
+			if (t instanceof RuntimeException r)
+			{
+				throw r;
+			}
+			if (t instanceof Error e)
+			{
+				throw e;
+			}
+		}
+	}
+
+	static final FakeSigns SIGNS = new FakeSigns();
+
+	static void signs(Path src) throws Exception
+	{
+		// The pure rule of the body: how many period changes to the competition.
+		check(AiSigns.stepsToCompetition(1) == 0, "signs: the competition - open already, no change");
+		check(AiSigns.stepsToCompetition(0) == 1, "signs: the recruiting - one change");
+		check(AiSigns.stepsToCompetition(3) == 2, "signs: the Seal Validation - two changes (the week ends, then the recruiting)");
+		check(AiSigns.stepsToCompetition(2) == 3, "signs: the results - three changes");
+		check((AiSigns.stepsToCompetition(4) == -1) && (AiSigns.stepsToCompetition(-1) == -1), "signs: not a period of the core - no change at all");
+
+		// The part "signs" of the state.
+		SIGNS.period = 3;
+		Object s = AiData.get(parse(stateText()), "signs");
+		check((s instanceof Map<?, ?>) && Double.valueOf(3).equals(AiData.get(s, "period")) && Boolean.FALSE.equals(AiData.get(s, "open")) && Double.valueOf(2).equals(AiData.get(s, "steps")) && Double.valueOf(2885).equals(AiData.get(s, "minutes")) && Double.valueOf(12).equals(AiData.get(s, "cycle")) && "Seal Validation".equals(AiData.get(s, "name")), "signs: the state has period, name, cycle, minutes, open, steps: " + s);
+		final int opens = SIGNS.opens;
+		stateText();
+		check(SIGNS.opens == opens, "signs: reading the state opens nothing");
+
+		// The button.
+		String answer = post(AiConsole.SIGNS_OPEN_PATH, obj());
+		check(accepted(answer) && (SIGNS.opens == (opens + 1)) && AiConsole.BY.equals(SIGNS.by), "signs: POST opens the registration once, by \"" + AiConsole.BY + "\": " + answer);
+		check(Boolean.TRUE.equals(AiData.get(AiData.get(parse(answer), "signs"), "open")) && Double.valueOf(1).equals(AiData.get(AiData.get(parse(answer), "signs"), "period")), "signs: the answer carries the new week (the competition, open)");
+		check(Boolean.TRUE.equals(AiData.get(AiData.get(parse(stateText()), "signs"), "open")), "signs: the state after it - open");
+		check(accepted(post(AiConsole.SIGNS_OPEN_PATH, null)) && accepted(post(AiConsole.SIGNS_OPEN_PATH, "text")), "signs: the button has no arguments - any body is fine");
+		SIGNS.period = 3;
+		SIGNS.refuse = "The core has no hook H9";
+		answer = post(AiConsole.SIGNS_OPEN_PATH, obj());
+		check(refused(answer, "The core has no hook H9") && !((Map<?, ?>) parse(answer)).containsKey("signs"), "signs: the body's refusal comes by its own words, no week in the answer: " + answer);
+		SIGNS.refuse = null;
+
+		// The core is not there (a harness, a broken start): the part is null, the rest of the state comes; the button says so.
+		SIGNS.stateFails = new IllegalStateException("no world");
+		Object whole = parse(stateText());
+		check((whole instanceof Map<?, ?> m) && m.containsKey("signs") && (m.get("signs") == null) && (m.get("settings") != null), "signs: the state fails with an exception - the part is null, the settings still come");
+		SIGNS.stateFails = new NoClassDefFoundError("SevenSigns");
+		whole = parse(stateText());
+		check((whole instanceof Map<?, ?> m2) && m2.containsKey("signs") && (m2.get("signs") == null) && (m2.get("traders") != null), "signs: the core's class is not loaded - the part is null, the rest still comes");
+		SIGNS.stateFails = null;
+		SIGNS.openFails = new NoClassDefFoundError("SevenSigns");
+		answer = post(AiConsole.SIGNS_OPEN_PATH, obj());
+		check(refused(answer, null) && String.valueOf(AiData.get(parse(answer), "error")).contains("not loaded"), "signs: the core's class is not loaded - the button is refused in words: " + answer);
+		SIGNS.openFails = new IllegalStateException("boom");
+		answer = post(AiConsole.SIGNS_OPEN_PATH, obj());
+		check(refused(answer, null) && !answer.contains("boom"), "signs: an exception of the body - the server's error line, not its text: " + answer);
+		SIGNS.openFails = null;
+		SIGNS.period = 3;
+
+		// The texts: the path, the part, no core in the logic file, the block of the page.
+		final String console = Files.readString(src.resolve("AiConsole.java"), StandardCharsets.UTF_8);
+		check(console.contains("case SIGNS_OPEN_PATH -> AiConsoleSigns.open();") && console.contains("m.put(\"signs\", section(\"signs\", AiConsoleSigns::state));"), "AiConsole.java: the path goes to AiConsoleSigns.open, the state part is AiConsoleSigns.state");
+		check("/api/ai/signs/open".equals(AiConsole.SIGNS_OPEN_PATH) && AiConsole.PATHS.contains(AiConsole.SIGNS_OPEN_PATH), "AiConsole: the path /api/ai/signs/open is one of the console's");
+		final String logic = Files.readString(src.resolve("AiConsoleSigns.java"), StandardCharsets.UTF_8);
+		check(!Pattern.compile("(?m)^\\s*import\\s+(static\\s+)?org\\.l2jmobius").matcher(logic).find() && !logic.contains("SevenSigns.getInstance"), "AiConsoleSigns.java: no import of org.l2jmobius.*, no call of the core");
+		check(logic.contains("return AiSigns.pageState();") && logic.contains("return AiSigns.openRegistration(by);"), "AiConsoleSigns.java: the week and the button are the body's (AiSigns)");
+		final String body = Files.readString(src.resolve("AiSigns.java"), StandardCharsets.UTF_8).replace("\r\n", "\n");
+		final int from = body.indexOf("static String openRegistration(String by)");
+		check((from > 0) && body.substring(from).contains("getMethod(\"aibotsForcePeriodChange\")") && body.substring(from).contains("if (ss.getCurrentPeriod() == was)"), "AiSigns.openRegistration: the changes go through hook H9, a change that did not happen stops the row");
+		final String html = Files.readString(src.resolve("web").resolve("settings.html"), StandardCharsets.UTF_8);
+		final String serverPane = html.substring(html.indexOf("data-pane=\"server\""), html.indexOf("data-pane=\"traders\""));
+		check(serverPane.contains("id=\"signsLine\"") && serverPane.contains("id=\"signsOpenBtn\"") && serverPane.contains("id=\"signsRes\"") && serverPane.contains("Семь Печатей"), "settings.html: the Seven Signs block (line, button, result) is on the tab server");
+		check(Pattern.compile("<button[^>]*id=\"signsOpenBtn\"[^>]*\\bdisabled\\b").matcher(serverPane).find(), "settings.html: the button is off until the state comes");
+		final String js = Files.readString(src.resolve("web").resolve("settings.js"), StandardCharsets.UTF_8);
+		check(js.contains("renderSigns(s.signs)") && js.contains("window.confirm("), "settings.js: the block is drawn from the part signs; the press asks first");
+		final String manager = Files.readString(src.resolve("AiBotManager.java"), StandardCharsets.UTF_8);
+		check(manager.contains("AiSigns.openRegistration(\"GM \" + gm.getName())") && manager.contains("AiSigns.forcePeriodChange(gm)"), "AiBotManager: //aibot ssq open is the same body call, //aibot ssq next is kept");
 	}
 
 	// ---------------------------------------------------------------- the key
@@ -749,11 +883,19 @@ public class ConsoleTest
 	static void modes() throws Exception
 	{
 		final String on = post(AiConsole.MODES, obj("powers", true));
-		check(accepted(on) && AiCompanion.powers() && !AiCompanion.cloud(), "modes: powers on, cloud untouched -> " + on);
+		check(accepted(on) && AiCompanion.powers(), "modes: powers on -> " + on);
 		check(Files.isRegularFile(AiPowers.journalFile) && Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("owner browser") && Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("powers ON"), "modes: a line in the journal of powers");
-		check(accepted(post(AiConsole.MODES, obj("cloud", true))) && AiCompanion.cloud() && AiCompanion.powers(), "modes: cloud on");
-		check(Boolean.TRUE.equals(AiData.get(AiData.get(parse(stateText()), "modes"), "cloud")), "modes: the state shows the cloud on");
-		check(accepted(post(AiConsole.MODES, obj("powers", false, "cloud", false))) && !AiCompanion.powers() && !AiCompanion.cloud(), "modes: both off in one request");
+		check(refused(post(AiConsole.MODES, obj("cloud", true)), null) && AiCompanion.powers(), "modes: the cloud is not a mode any more");
+		check(accepted(post(AiConsole.MODES, obj("powers", false))) && !AiCompanion.powers(), "modes: powers off");
+		// The list of the bots: a marked name without a bot stays visible and can be taken off; "everybody back".
+		AiModels.set("Gone", true);
+		final Object list = parse(post(AiConsole.BOTS, obj()));
+		check((AiData.getInt(list, "clouds") == 1) && (AiData.getList(list, "bots").size() == 1) && "Gone".equals(AiData.getString(AiData.getList(list, "bots").get(0), "name", "")) && Boolean.TRUE.equals(AiData.get(AiData.getList(list, "bots").get(0), "cloud")), "bots: a marked bot that is gone is shown -> " + list);
+		check(accepted(post(AiConsole.BOTS_SET, obj("name", "Gone", "cloud", false))) && !AiModels.cloud("Gone"), "bots: and taken off");
+		AiModels.set("One", true);
+		AiModels.set("Two", true);
+		check(accepted(post(AiConsole.BOTS_SET, obj("all", false))) && !AiModels.cloud("One") && !AiModels.cloud("Two"), "bots: everybody back to the local model");
+		check(refused(post(AiConsole.BOTS_SET, obj("all", true)), null), "bots: \"everybody to the cloud\" - refused");
 		check(Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("powers OFF"), "modes: the journal has the off line");
 		check(refused(post(AiConsole.MODES, obj()), null), "modes: nothing named -> refused");
 		check(refused(post(AiConsole.MODES, obj("powers", "true")), null) && !AiCompanion.powers(), "modes: \"true\" as a string -> refused, nothing changed");

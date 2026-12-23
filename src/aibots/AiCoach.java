@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.l2jmobius.gameserver.entity.actor.Player;
+
 /**
  * "Why did I die?" - like a player, and like a developer reading a bug report (user, 30.10): the cause is found first, the cause is
  * fixed, and only when the bot still fails at the same place it goes to weaker monsters for a while (to level up, to earn money for
@@ -193,6 +195,32 @@ final class AiCoach
 			causes.add(Cause.UNLUCKY);
 		}
 		return causes;
+	}
+
+	/** Owner quiz 21.12: what a bot alone takes into a Seven Signs dungeon at least - shots of its weapon, HP potions. */
+	static final int DUNGEON_SHOTS = 300;
+	static final int DUNGEON_POTIONS = 20;
+
+	/**
+	 * Owner quiz 21.12 (8 of 8 failed outings of the run: alone, a weapon without a grade, no shots): may this bot go into a dungeon alone?
+	 * The weapon is of the grade of the level up to C (B and above come from crafting only - they would close the dungeons for good).
+	 */
+	static boolean dungeonReady(int level, int weaponGrade, int shots, int potions)
+	{
+		return (weaponGrade >= Math.min(2, AiBrain.gradeForLevel(level))) && (shots >= DUNGEON_SHOTS) && (potions >= DUNGEON_POTIONS);
+	}
+
+	static boolean dungeonReady(AiBot bot, Player me)
+	{
+		final int grade = AiSocial.weaponGrade(me);
+		final int shots = (int) me.getInventory().getInventoryItemCount(AiBrain.shotFor(AiSocial.profile(me), grade), -1);
+		final int potions = (int) (me.getInventory().getInventoryItemCount(1060, -1) + me.getInventory().getInventoryItemCount(1061, -1) + me.getInventory().getInventoryItemCount(1539, -1));
+		final boolean ready = dungeonReady(me.getLevel(), grade, shots, potions);
+		if (!ready && AiDebugLog.on(bot.getName()))
+		{
+			AiDebugLog.log(bot.getName(), "SIGNS", "OUTING not alone yet: weapon grade " + grade + " at Lv " + me.getLevel() + ", shots " + shots + " of " + DUNGEON_SHOTS + ", HP potions " + potions + " of " + DUNGEON_POTIONS);
+		}
+		return ready;
 	}
 
 	/** A death or an escape (AiHunt). */
@@ -506,6 +534,11 @@ final class AiCoach
 			+ "Исправления (fix): buy_potions (купить банки), buy_shots (купить заряды), pull_one (брать мобов по одному), weaker_mobs (качаться на мобах послабее), farm_gear (заработать и купить шмот), ask_party (просить пати), nothing. "
 			+ "Поле lesson — урок себе на будущее одной короткой фразой от первого лица, по-русски.";
 		final String user = "Персонаж " + _bot.getName() + ", " + last.level() + " ур., HP " + last.maxHp() + ".\nНеудачи (старые сверху):\n- " + String.join("\n- ", reports) + "\nКод уже сделал: исправил очевидное и отправил качаться на мобах послабее. Что главное?";
+		// ADR-0091 (owner quizzes 21.12): the cloud tutor only for what the code does not see or its fixes did not cure; else the local model.
+		if (AiTutor.death(_bot, user, last.placeId(), !causes(last).contains(Cause.UNLUCKY)))
+		{
+			return true;
+		}
 		final String schema = "{\"type\":\"object\",\"properties\":{\"cause\":{\"type\":\"string\",\"maxLength\":120},\"fix\":{\"type\":\"string\",\"enum\":[\"" + String.join("\",\"", FIXES) + "\"]},\"lesson\":{\"type\":\"string\",\"maxLength\":140}},\"required\":[\"cause\",\"fix\",\"lesson\"]}";
 		return llm.requestJson(_bot.getName(), "DEATH ANALYSIS", system, user, schema, 0.3, 160, json ->
 		{

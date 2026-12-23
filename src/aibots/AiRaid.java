@@ -160,9 +160,12 @@ final class AiRaid
 	private static final int REP_MULT = 5;
 	private static final long RAID_GAP_MS = 150 * 60_000L;
 	private static final long WINDOW_MS = 6 * 3_600_000L;
-	private static final long GATHER_MS = 20 * 60_000L;
+	/** A minor epic of all the clans is raised this long before its hour (ms). The gathering of a clan raid - AiRaidGather.GATHER_MS (ADR-0089). */
+	private static final long EPIC_GATHER_MS = 20 * 60_000L;
 	private static final long BUFF_MS = 150_000;
 	private static final long FIGHT_MS = 25 * 60_000L;
+	/** A bot this close to the boss is in the fight (the same as the status line "at the boss"). */
+	private static final int FIGHT_NEAR = 1500;
 	private static final long LOOT_MS = 60_000;
 	private static final long SHARE_MS = 120_000;
 	private static final long BRAWL_MS = 180_000;
@@ -170,8 +173,8 @@ final class AiRaid
 	private static final long EPIC_GAP_MS = 3 * 3_600_000L;
 	/** Core 03.12 (user quiz 03.12: "a raid boss only with a full party"): a squad is 9 (was 7-9); a live caller is one of his squad's 9. */
 	private static final int MIN_PARTY = 9;
-	private static final int MAX_PARTY = 9;
-	private static final int CURSE_GAP = 8;
+	static final int MAX_PARTY = 9;
+	static final int CURSE_GAP = 8;
 	private static final int SEE_STRIKE = 3000;
 	private static final Random RND = new Random();
 
@@ -221,8 +224,9 @@ final class AiRaid
 
 	static final class Squad
 	{
-		final Map<String, Role> roles = new LinkedHashMap<>();
-		String leader = "";
+		/** ADR-0089: after the raid is called this map is never changed in place - AiRaidGather replaces it whole (other threads read it). */
+		volatile Map<String, Role> roles = new LinkedHashMap<>();
+		volatile String leader = "";
 	}
 
 	record Transfer(String from, String to, int objectId, String item)
@@ -242,11 +246,15 @@ final class AiRaid
 		final boolean playerLed;
 		final int epicId;
 		final List<Squad> squads = new ArrayList<>();
-		/** Every bot in the raid (clan and helpers) -> its role. */
-		final Map<String, Role> roles = new LinkedHashMap<>();
-		final Map<String, Help> help = new LinkedHashMap<>();
-		/** Live helpers who said "иду" (user 18.11 #2). */
-		final Set<String> live = new LinkedHashSet<>();
+		/** Every bot in the raid (clan and helpers) -> its role. ADR-0089: replaced whole by AiRaidGather when a member is out / in, never changed in place. */
+		volatile Map<String, Role> roles = new LinkedHashMap<>();
+		final Map<String, Help> help = new ConcurrentHashMap<>();
+		/** Live helpers who said "иду" (user 18.11 #2) or asked to come along and got a seat (ADR-0089). */
+		final Set<String> live = ConcurrentHashMap.newKeySet();
+		/** ADR-0089: live players who asked to come along when every seat was taken - seated at the start if somebody did not come. */
+		final Set<String> liveWait = ConcurrentHashMap.newKeySet();
+		/** ADR-0089: when the invitation window was sent to a live helper last. */
+		final Map<String, Long> liveInvited = new ConcurrentHashMap<>();
 		final Map<String, Map<Integer, Integer>> before = new HashMap<>();
 		final Set<String> grieved = new LinkedHashSet<>();
 		final Set<Integer> strikeRolled = new LinkedHashSet<>();
@@ -260,7 +268,13 @@ final class AiRaid
 		boolean ccDone;
 		boolean brawl;
 		boolean called;
+		/** ADR-0090: the bots taken at the call - the gathering counts "7 of 9" from it, not from who is left after the drops. */
+		int calledSize;
+		/** ADR-0090: since when fewer than half of the raid is alive at the boss (0 - not so now). */
+		long thinSince;
 		String note = "";
+		/** ADR-0091: the record of the fight - who was hit and who died when (AiRaidReview). */
+		final AiRaidReview.Fight fight = new AiRaidReview.Fight();
 		/** P5 (ADR-0059): when the last RAID status line of this raid was written (debug log only, at most one a minute). */
 		long dbgStatusAt;
 
@@ -382,14 +396,14 @@ final class AiRaid
 	}
 
 	private static final Map<Integer, Raid> RAIDS_OF = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> MEMBER = new ConcurrentHashMap<>();
+	static final Map<String, Integer> MEMBER = new ConcurrentHashMap<>();
 	private static final Map<String, List<Integer>> LOOT = new ConcurrentHashMap<>();
 	private static final Map<String, AiErrand> PREP = new ConcurrentHashMap<>();
 	private static final Map<Integer, Strike> STRIKES = new ConcurrentHashMap<>();
 	private static final Map<String, Integer> STRIKER = new ConcurrentHashMap<>();
 	private static final Map<Integer, Epic> EPICS = new ConcurrentHashMap<>();
 	private static final Map<Integer, Long> EPIC_LAST = new ConcurrentHashMap<>();
-	private static final Map<String, Integer> LIVE_OFFERS = new ConcurrentHashMap<>();
+	static final Map<String, Integer> LIVE_OFFERS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> LIVE_ASKED = new ConcurrentHashMap<>();
 	private static final Map<Integer, BossInfo> INFO = new ConcurrentHashMap<>();
 	private static final Map<String, Long> NURSE_DUTY = new ConcurrentHashMap<>();
@@ -445,7 +459,7 @@ final class AiRaid
 		return (boss != null) && !boss.isDead() && !info(boss).reflect();
 	}
 
-	private static Raid raidOf(AiBot bot)
+	static Raid raidOf(AiBot bot)
 	{
 		final Integer id = MEMBER.get(bot.getName().toLowerCase());
 		return id == null ? null : RAIDS_OF.get(id);
@@ -623,7 +637,7 @@ final class AiRaid
 	}
 
 	/** Candidate bosses for the squad by level (user 18.11: not above the average, the strongest within the raid curse), best first. */
-	private static List<Npc> candidates(List<Player> squad, int clanLevel)
+	private static List<Npc> candidates(List<Player> squad, int clanLevel, int clanId)
 	{
 		int max = 0;
 		double sum = 0;
@@ -636,11 +650,13 @@ final class AiRaid
 		final Map<Npc, Double> scored = new HashMap<>();
 		for (Npc b : bosses(false))
 		{
-			if ((b.getLevel() > (avg + 1)) || (b.getLevel() < (max - CURSE_GAP)) || (b.getLevel() < (avg - 7)) || targeted(b.getId()))
+			// ADR-0090 (owner quiz 20.12, round 2; run 20.12: 0 wins of 9 - squads of level 25 without a grade against bosses of 20-30, whose
+			// guards hit four times as hard as a monster of their level): a boss below 40 is taken only well below the squad.
+			if (!AiRaidGather.bossFits(b.getLevel(), avg) || (b.getLevel() < (max - CURSE_GAP)) || (b.getLevel() < (avg - AiRaidGather.bossBelow(b.getLevel()))) || targeted(b.getId()))
 			{
 				continue;
 			}
-			double score = Math.abs(b.getLevel() - (avg - 3));
+			double score = Math.abs(b.getLevel() - (avg - AiRaidGather.bossBest(b.getLevel())));
 			final int[] q = QUEST_BOSSES.get(b.getId());
 			if ((q != null) && (clanLevel >= q[2]))
 			{
@@ -650,6 +666,8 @@ final class AiRaid
 			{
 				score += 6; // Someone is on it already.
 			}
+			score += AiAgentRaid.penalty(squad, b); // ADR-0095: so much HP that the squad would hit it for half an hour.
+			score += AiRaidReview.penalty(clanId, b.getId(), avg); // ADR-0091: lost to it as too weak - the others first until the squad has grown.
 			scored.put(b, score);
 		}
 		final List<Npc> list = new ArrayList<>(scored.keySet());
@@ -662,7 +680,7 @@ final class AiRaid
 		return RAIDS_OF.values().stream().anyMatch(r -> r.bossId == bossId);
 	}
 
-	private static Role role(Player p)
+	static Role role(Player p)
 	{
 		if (AiGroup.isTank(p))
 		{
@@ -683,21 +701,21 @@ final class AiRaid
 		return Role.DD;
 	}
 
-	private static boolean fits(Player p, Role role, int bossLevel)
+	static boolean fits(Player p, Role role, int bossLevel)
 	{
-		return (p.getLevel() <= (bossLevel + CURSE_GAP)) && (p.getLevel() >= (bossLevel - 10)) && gradeOk(p, role, bossLevel);
+		return (p.getLevel() <= (bossLevel + CURSE_GAP)) && AiRaidGather.memberFits(p.getLevel(), bossLevel, (role != Role.HEALER) && (role != Role.BUFFER), AiSocial.weaponGrade(p)) && gradeOk(p, role, bossLevel);
 	}
 
 	/**
 	 * A full party (user 18.11): a tank, a healer (2 Bishops better), a buffer, damage; every member through the grade gate.
 	 * @param seats the bots of the squad - all of them or none (Core 03.12: 9, 8 beside a live caller)
 	 */
-	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int seats)
+	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int seats, AiRaidReview.Plan lesson)
 	{
 		final Map<String, Role> picked = new LinkedHashMap<>();
 		final Map<Role, Integer> need = new LinkedHashMap<>();
-		need.put(Role.TANK, 1);
-		need.put(Role.HEALER, 2);
+		need.put(Role.TANK, lesson.tanks()); // ADR-0091: the clan's lesson of the last try at this boss; without one - 1 and 2, as before.
+		need.put(Role.HEALER, lesson.healers());
 		need.put(Role.BUFFER, 2);
 		need.put(Role.DESTROYER, 2);
 		need.put(Role.DD, 4);
@@ -740,7 +758,7 @@ final class AiRaid
 		return boss.getLevel() > avg ? 2 : 1;
 	}
 
-	private static boolean free(AiBot b)
+	static boolean free(AiBot b)
 	{
 		final Player p = b.getPlayer();
 		return (p != null) && b.isSpawned() && !p.isDead() && !busy(b) && !AiSiege.busy(b) && !AiClanDuty.busy(b) && !b.getCombat().isFighting() && (p.getKarma() == 0) && !AiClanCore.isAcademy(p) && !AiQuestLab.is(b.getName()) && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she goes to no raid. ADR-0059: nor a quest lab bot.
@@ -909,7 +927,7 @@ final class AiRaid
 		final List<AiBot> rest = new ArrayList<>(willing);
 		while (r.squads.size() < wanted)
 		{
-			final Map<String, Role> sq = compose(rest, boss.getLevel(), seats(r));
+			final Map<String, Role> sq = compose(rest, boss.getLevel(), seats(r), AiRaidReview.plan(r.clanId, r.bossId));
 			if (sq.isEmpty())
 			{
 				break;
@@ -925,7 +943,7 @@ final class AiRaid
 			{
 				final List<AiBot> mixed = new ArrayList<>(rest);
 				mixed.addAll(helpers.keySet());
-				final Map<String, Role> sq = compose(mixed, boss.getLevel(), seats(r));
+				final Map<String, Role> sq = compose(mixed, boss.getLevel(), seats(r), AiRaidReview.plan(r.clanId, r.bossId));
 				dbg(r.caller, tag(r) + "helpers taken: " + helpers.keySet().stream().filter(h -> sq.containsKey(h.getName())).count() + " of " + helpers.size() + ", squad of " + sq.size());
 				if (!sq.isEmpty())
 				{
@@ -982,7 +1000,7 @@ final class AiRaid
 				{
 					squad.add(b.getPlayer());
 				}
-				for (Npc boss : candidates(squad, clan.getLevel()))
+				for (Npc boss : candidates(squad, clan.getLevel(), clan.getId()))
 				{
 					final int[] point = rally(boss);
 					final Raid r = new Raid(clan.getId(), boss, point[0], point[1], point[2], chief == null ? (liveCaller == null ? "" : liveCaller.getName()) : chief.getName(), liveCaller != null, 0);
@@ -1002,7 +1020,7 @@ final class AiRaid
 				{
 					final List<Player> squad = new ArrayList<>();
 					g.forEach(b -> squad.add(b.getPlayer()));
-					any.addAll(candidates(squad, clan.getLevel()));
+					any.addAll(candidates(squad, clan.getLevel(), clan.getId()));
 				}
 				final int need = any.isEmpty() ? 0 : neededGrade(any.get(0).getLevel());
 				AiClanTalk.event(s, clan, chief, "Ты хотел собрать клан на владыку, но ни в одной группе по уровню не хватает людей нужных ролей (танк, целитель, урон) или грейда" + (need > 0 ? " (нужен полный " + gradeName(need) + " с бижутерией)" : "") + ", и помощи не нашлось. Пожалуйся клану.", "Хотел вести вас на владыку, но нет танка, хила или грейда" + (need > 0 ? " (" + gradeName(need) + ")" : "") + ". В другой раз.");
@@ -1057,9 +1075,10 @@ final class AiRaid
 	private static void start(Raid r, AiClan.State s, Clan clan, AiBot chief, Npc boss)
 	{
 		RAIDS_OF.put(clan.getId(), r);
+		r.calledSize = r.roles.size();
 		s.set("raidAt", System.currentTimeMillis());
 		s.set("raidCount", s.num("raidCount", 0) + 1);
-		r.note = tacticNote(boss);
+		r.note = tacticNote(boss) + AiRaidReview.note(r.clanId, r.bossId);
 		for (String n : r.roles.keySet())
 		{
 			MEMBER.put(n.toLowerCase(), clan.getId());
@@ -1400,7 +1419,7 @@ final class AiRaid
 					squad.add(b.getPlayer());
 				}
 				final Map<Integer, Npc> byId = new LinkedHashMap<>();
-				for (Npc b : candidates(squad, clan.getLevel()))
+				for (Npc b : candidates(squad, clan.getLevel(), clan.getId()))
 				{
 					byId.putIfAbsent(b.getId(), b);
 				}
@@ -1457,11 +1476,12 @@ final class AiRaid
 			}
 		}
 		nu.live.addAll(old.live);
+		nu.liveWait.addAll(old.liveWait);
 		for (String n : old.live)
 		{
 			nu.help.put(n, Help.LIVE);
 		}
-		nu.note = tacticNote(boss);
+		nu.note = tacticNote(boss) + AiRaidReview.note(nu.clanId, nu.bossId);
 		nu.phase = Phase.GATHER;
 		nu.phaseAt = System.currentTimeMillis();
 		if (sameSquads(old, nu))
@@ -1624,7 +1644,7 @@ final class AiRaid
 		};
 	}
 
-	private static Map<Integer, Integer> bag(Player p)
+	static Map<Integer, Integer> bag(Player p)
 	{
 		final Map<Integer, Integer> m = new HashMap<>();
 		for (Item i : p.getInventory().getItems())
@@ -1634,7 +1654,13 @@ final class AiRaid
 		return m;
 	}
 
-	private static Npc boss(int bossId)
+	/** ADR-0095: the commander takes the raid away from a lost fight. */
+	static void retreatNow(Raid r, String why)
+	{
+		end(r, false, why);
+	}
+
+	static Npc boss(int bossId)
 	{
 		final GrandBoss g = GrandBossManager.getInstance().getBoss(bossId);
 		if (g != null)
@@ -1644,7 +1670,7 @@ final class AiRaid
 		return RaidBossSpawnManager.getInstance().getBosses().get(bossId);
 	}
 
-	private static AiBot anyBot(String name)
+	static AiBot anyBot(String name)
 	{
 		final AiBot b = AiClan.bot(name);
 		return b != null ? b : AiBotManager.getInstance().getBot(name);
@@ -1653,7 +1679,7 @@ final class AiRaid
 	// ---------------------------------------------------------------- the RAID lines of the debug log (P5, ADR-0059)
 
 	/** One line of the category RAID. {@code who}: the bot the event is about; an event of the whole raid - its caller ("-" when none). */
-	private static void dbg(String who, String message)
+	static void dbg(String who, String message)
 	{
 		if (AiDebugLog.on())
 		{
@@ -1662,7 +1688,7 @@ final class AiRaid
 	}
 
 	/** The raid's mark at the head of its lines: boss, level, clan id. */
-	private static String tag(Raid r)
+	static String tag(Raid r)
 	{
 		return "[" + r.bossName + " " + r.bossLevel + ", clan " + r.clanId + "] ";
 	}
@@ -1814,22 +1840,37 @@ final class AiRaid
 					return;
 				}
 				dbgStatus(r, boss, now);
-				final long here = members.stream().filter(b -> b.getPlayer().calculateDistance2D(new Location(r.x, r.y, r.z)) < 700).count();
+				// ADR-0089 (owner quiz 20.12: "6 minutes, from 7 of 9"; was Core 03.12 "full or not at all", 20 min): who left the raid is out
+				// of the count, a seat freed early is offered again, those at the rally are in their parties from the first look.
+				AiRaidGather.tick(r, clan, now);
+				final List<AiBot> present = AiRaidGather.present(r, members(r));
 				final Epic e = r.epicId > 0 ? EPICS.get(r.epicId) : null;
-				// Core 03.12 (user quiz 03.12): every bot of the squads at the boss - the parties go full or not at all.
 				final int full = r.roles.size();
-				final boolean time = e != null ? now >= e.startAt : ((here >= full) || ((now - r.phaseAt) > GATHER_MS));
-				if (time || ((e != null) && ((now - r.phaseAt) > (GATHER_MS + 600_000))))
+				final int here = present.size();
+				final boolean tank = AiRaidGather.hasRole(r, present, Role.TANK);
+				final boolean healer = AiRaidGather.hasRole(r, present, Role.HEALER);
+				// ADR-0090 (owner quiz 20.12, round 2: "7 of 9 - from the call"): the bar is counted from the bots the call took (a raid of 5 left
+				// after the drops went with 3).
+				final int called = Math.max(full, r.calledSize);
+				switch (AiRaidGather.rule(here, full, called, r.squads.size(), now - r.phaseAt, e != null, (e != null) && (now >= e.startAt), tank, healer))
 				{
-					if (here < full)
+					case FAIL ->
 					{
-						end(r, false, "не собрали полную группу (" + here + " из " + full + ")");
+						end(r, false, AiRaidGather.failWhy(here, called, r.squads.size(), tank, healer));
 						return;
 					}
-					dbg(r.caller, tag(r) + "phase GATHER -> BUFF: " + here + " of " + full + " at the rally after " + ((now - r.phaseAt) / 1000) + " s, buffs and parties start");
-					party(r, members);
-					r.phase = Phase.BUFF;
-					r.phaseAt = now;
+					case GO ->
+					{
+						dbg(r.caller, tag(r) + "phase GATHER -> BUFF: " + here + " of " + full + " at the rally after " + ((now - r.phaseAt) / 1000) + " s" + (here < full ? " - goes without the absent" : "") + ", buffs start");
+						AiRaidGather.go(r, present);
+						r.phase = Phase.BUFF;
+						r.phaseAt = now;
+						AiAgentRaid.begins(r); // ADR-0095: the cloud commander plans the fight while the raid buffs.
+					}
+					default ->
+					{
+						// Still gathering.
+					}
 				}
 			}
 			case BUFF ->
@@ -1841,7 +1882,7 @@ final class AiRaid
 				}
 				commandChannel(r);
 				final Epic e = r.epicId > 0 ? EPICS.get(r.epicId) : null;
-				if (((now - r.phaseAt) > BUFF_MS) && ((e == null) || (e.callerClanId == r.clanId) || e.fighting || !RAIDS_OF.containsKey(e.callerClanId)))
+				if (((now - r.phaseAt) > BUFF_MS) && ((e != null) || !AiRaidReview.waitsForMana(r, members, now - r.phaseAt - BUFF_MS)) && ((e == null) || (e.callerClanId == r.clanId) || e.fighting || !RAIDS_OF.containsKey(e.callerClanId)))
 				{
 					dbg(r.caller, tag(r) + "phase BUFF -> FIGHT after " + ((now - r.phaseAt) / 1000) + " s, buffs done: alive " + members.stream().filter(b -> !b.getPlayer().isDead()).count() + " of " + r.roles.size() + ", average level " + (int) members.stream().mapToInt(b -> b.getPlayer().getLevel()).average().orElse(0) + ", party leader " + r.partyLeader + ", command channel " + ((r.squads.size() < 2) && (e == null) ? "not needed" : r.ccDone ? "settled (see the command channel line)" : "NOT complete"));
 					dbgParties(r);
@@ -1875,6 +1916,15 @@ final class AiRaid
 					end(r, false, dead > 0 ? "отряд разбит (" + dead + " погибли)" : "не одолели за 25 минут");
 					return;
 				}
+				// ADR-0090 (owner quiz 20.12, round 2; run 20.12: a raid "fought" 22 minutes with 1 of 7 at the boss - the fallen had risen in
+				// town and were not dead any more): fewer than half of the raid alive at the boss for THIN_MS - the raid is beaten.
+				final long at = members.stream().filter(b -> !b.getPlayer().isDead() && (b.getPlayer().calculateDistance3D(boss) < FIGHT_NEAR)).count();
+				r.thinSince = AiRaidGather.thinSince(r.thinSince, at, r.roles.size(), r.epicId > 0, now);
+				if (AiRaidGather.beaten(r.thinSince, now))
+				{
+					end(r, false, "у владыки осталось " + at + " из " + r.roles.size() + " - отряд разбит");
+					return;
+				}
 				if (r.epicId == 0)
 				{
 					interference(r, s, boss);
@@ -1903,7 +1953,7 @@ final class AiRaid
 	}
 
 	/** Every bot of the raid (clan and helpers). */
-	private static List<AiBot> members(Raid r)
+	static List<AiBot> members(Raid r)
 	{
 		final List<AiBot> list = new ArrayList<>();
 		for (String n : r.roles.keySet())
@@ -1917,70 +1967,27 @@ final class AiRaid
 		return list;
 	}
 
-	/** One party per squad: the caller (or the tank) heads it, the others join; live helpers into the first squad with room. */
-	private static void party(Raid r, List<AiBot> members)
+	/**
+	 * ADR-0089 (owner quiz 20.12; was "one party per squad" made at the start of BUFF): the parties are made at the rally from the first
+	 * look of the gathering, the count and the start are AiRaidGather's - these are the doors of the other files into it.
+	 * A live player invites a raid bot into his party: declined, and he is taken on a free seat of the raid instead.
+	 * @return {@code true} if the invitation was the raid's business (answered)
+	 */
+	static boolean liveInvite(AiBot bot, Player player)
 	{
-		boolean first = true;
-		for (Squad q : r.squads)
-		{
-			AiBot head = null;
-			if (first && r.playerLed)
-			{
-				q.leader = r.caller; // The live caller invites the bots himself (they accept, AiBotManager.onPartyInvite).
-				dbg(r.caller, tag(r) + "squad 1: the live caller " + r.caller + " invites its " + q.roles.size() + " bots himself");
-				first = false;
-				if (r.partyLeader.isEmpty())
-				{
-					r.partyLeader = r.caller;
-				}
-				continue;
-			}
-			first = false;
-			final AiBot callerBot = anyBot(r.caller);
-			if ((callerBot != null) && q.roles.containsKey(callerBot.getName()))
-			{
-				head = callerBot;
-			}
-			if (head == null)
-			{
-				head = members.stream().filter(b -> q.roles.get(b.getName()) == Role.TANK).findFirst().orElse(members.stream().filter(b -> q.roles.containsKey(b.getName())).findFirst().orElse(null));
-			}
-			if (head == null)
-			{
-				continue;
-			}
-			q.leader = head.getName();
-			if (r.partyLeader.isEmpty())
-			{
-				r.partyLeader = head.getName();
-			}
-			for (AiBot b : members)
-			{
-				if ((b != head) && q.roles.containsKey(b.getName()))
-				{
-					AiSocial.invite(head.getPlayer(), b.getPlayer());
-					dbg(b.getName(), tag(r) + "party invite sent by " + head.getName() + " (squad " + (r.squads.indexOf(q) + 1) + ")");
-				}
-			}
-		}
-		for (String name : r.live)
-		{
-			final Player p = World.getPlayer(name);
-			if (p == null)
-			{
-				continue;
-			}
-			for (Squad q : r.squads)
-			{
-				final AiBot head = anyBot(q.leader);
-				if ((head != null) && (q.roles.size() < MAX_PARTY) && (head.getPlayer().calculateDistance3D(p) < 1500))
-				{
-					AiSocial.invite(head.getPlayer(), p);
-					dbg(name, tag(r) + "party invite sent to the live helper by " + head.getName());
-					break;
-				}
-			}
-		}
+		return AiRaidGather.liveJoin(bot, player, true);
+	}
+
+	/** ADR-0089: «можно с вами», «дайте пати» of a live player near a raid's squad (AiBotManager.heard). @return {@code true} if answered */
+	static boolean liveAsk(List<AiBot> named, List<AiBot> listeners, Player sender, String text)
+	{
+		return AiRaidGather.liveAsk(named, listeners, sender, text);
+	}
+
+	/** ADR-0089: the raid in the bot's state for the model ("" outside a raid). */
+	static String promptLine(AiBot bot)
+	{
+		return AiRaidGather.promptLine(bot);
 	}
 
 	/**
@@ -2390,7 +2397,7 @@ final class AiRaid
 				EPICS.remove(e.bossId);
 				continue;
 			}
-			if (!e.raised && (now >= (e.startAt - GATHER_MS)))
+			if (!e.raised && (now >= (e.startAt - EPIC_GATHER_MS)))
 			{
 				e.raised = true;
 				for (int cid : new ArrayList<>(e.clans))
@@ -2569,11 +2576,12 @@ final class AiRaid
 		{
 			LIVE_OFFERS.remove(n.toLowerCase());
 		}
-		if (cancelled)
+		if (cancelled || !won)
 		{
+			// ADR-0090 (run 20.12): a failed raid leaves its parties too - a bot kept in the raid's party stood with its own business waiting.
 			for (AiBot b : members(r))
 			{
-				disperse(r, b, "рейд на " + r.bossName + " отменён");
+				disperse(r, b, cancelled ? "рейд на " + r.bossName + " отменён" : "рейд на " + r.bossName + " не удался");
 			}
 		}
 		if ((s == null) || (clan == null))
@@ -2598,6 +2606,8 @@ final class AiRaid
 			}
 			return true;
 		}
+		AiAgentRaid.ended(r, won, why); // ADR-0095
+		AiRaidReview.finish(r, s, speaker, won, why); // ADR-0091: what went wrong, the talk about it, the plan for the next try.
 		if (speaker != null)
 		{
 			AiClanTalk.event(s, clan, speaker, won ? "Ваш отряд только что одолел владыку " + r.bossName + "! Порадуйся с кланом, добычу — в склад клана." : "Рейд на владыку " + r.bossName + " не удался: " + why + ". Скажи клану по характеру.", won ? r.bossName + " повержен! Добычу — в склад клана." : "Не вышло с " + r.bossName + ": " + why + ". Отходим.");
@@ -2927,7 +2937,14 @@ final class AiRaid
 		{
 			case GATHER ->
 			{
-				if (prep(bot, me) || AiClanHall.prepare(bot, me, r.x, r.y, r.z))
+				// ADR-0089 (owner quiz 20.12: "they go at once - quick shopping and to the rally"): the purchases get the first minutes of
+				// the gathering only; what is not bought by then is left, the errand dropped.
+				final boolean prepTime = AiRaidGather.prepTime(System.currentTimeMillis() - r.phaseAt);
+				if (!prepTime)
+				{
+					AiRevive.prepStop(bot);
+				}
+				if ((prepTime && prep(bot, me)) || AiClanHall.prepare(bot, me, r.x, r.y, r.z))
 				{
 					return true;
 				}
@@ -2935,7 +2952,7 @@ final class AiRaid
 				if (t < 0)
 				{
 					dbg(bot.getName(), tag(r) + "gave up the road to the rally: no way (" + (int) me.calculateDistance2D(new Location(r.x, r.y, r.z)) + " in a straight line, " + ((System.currentTimeMillis() - r.phaseAt) / 1000) + " s into GATHER) - out of the raid");
-					MEMBER.remove(bot.getName().toLowerCase());
+					AiRaidGather.drop(r, bot.getName(), "нет дороги к месту сбора"); // ADR-0089: out of the count too (it stayed "8 of 9" for 20 min).
 					return false;
 				}
 				return true;
@@ -3058,14 +3075,26 @@ final class AiRaid
 		{
 			return;
 		}
+		if (retreat(r, boss))
+		{
+			return;
+		}
 		final Role role = r.roles.getOrDefault(bot.getName(), Role.DD);
 		if (role == Role.TANK)
 		{
 			tank(bot, me, r, boss);
 		}
+		else if (AiAgentRaid.stepOut(bot, me, r, boss, role))
+		{
+			return; // ADR-0095: out of the boss's stun / cancel around him - the shot or the spell goes on from there.
+		}
 		else if (role == Role.DESTROYER)
 		{
 			destroyer(bot, me, info(boss));
+		}
+		if (((role == Role.DD) || (role == Role.DESTROYER)) && !isBishop(me))
+		{
+			keepTarget(bot, me, r, boss, role); // ADR-0101: the order of the guards and "target held, no hit" while AiCombat fights.
 		}
 	}
 
@@ -3085,11 +3114,19 @@ final class AiRaid
 		{
 			return;
 		}
+		if (retreat(r, boss))
+		{
+			return;
+		}
 		final BossInfo bi = info(boss);
 		// Core 27.11f (user quiz 27.11, round 7): every class drinks a mana potion below 20 % MP at a raid boss (the Bishops earlier, heal()).
 		if (!isBishop(me) && manaLow(me))
 		{
 			drinkMana(me);
+		}
+		if (AiAgentRaid.stepOut(bot, me, r, boss, role))
+		{
+			return; // ADR-0095 (run 21.12: the healer stood in the stun and the cancel of the boss, 200 round him).
 		}
 		// Anyone free: resurrect a dead party member (a Bishop by skill, the others by scroll).
 		if (resurrect(bot, me, r, role))
@@ -3128,7 +3165,7 @@ final class AiRaid
 			}
 		}
 		// Damage after the tank holds it; the boss's healers / nurses first.
-		if ((r.tankEngaged == 0) || ((System.currentTimeMillis() - r.tankEngaged) < 4000))
+		if ((r.tankEngaged == 0) || ((System.currentTimeMillis() - r.tankEngaged) < AiRaidReview.plan(r.clanId, r.bossId).waitMs()))
 		{
 			if (me.calculateDistance3D(boss) > 900)
 			{
@@ -3142,10 +3179,83 @@ final class AiRaid
 			bot.go(boss.getX(), boss.getY(), boss.getZ(), 220, "к Орфен вплотную - издалека она тянет и парализует");
 			return;
 		}
-		final Creature target = firstTarget(bot, me, boss, r, role);
+		final Creature target = raidTarget(bot, me, boss, r, role);
 		if (!bot.getCombat().isFighting() || (me.getTarget() != target))
 		{
 			bot.getCombat().engage(target, "рейд: бьёт " + target.getName());
+		}
+	}
+
+	/**
+	 * ADR-0101: whom this member hits - the commander's named focus (ADR-0095) unless it would petrify him (the raid curse), else the order
+	 * of firstTarget.
+	 */
+	private static Creature raidTarget(AiBot bot, Player me, Npc boss, Raid r, Role role)
+	{
+		final Creature named = AiAgentRaid.focus(r, boss);
+		return (named != null) && !AiRaidGuards.curses(me, named) ? named : firstTarget(bot, me, boss, r, role);
+	}
+
+	/**
+	 * ADR-0101 (owner quiz 23.12; run 22.12: ~1 600 looks "AI IDLE target Pastu's Shadow" - the raid re-chose a target only when AiCombat
+	 * was not fighting): while AiCombat fights the boss or a guard, a damage dealer turns to the target of the order (a guard back alive, a
+	 * guard that would petrify him) and, standing with the right target and no hit, starts the fight afresh. A war enemy, an add - left as is.
+	 */
+	private static void keepTarget(AiBot bot, Player me, Raid r, Npc boss, Role role)
+	{
+		final Creature enemy = bot.getCombat().enemy();
+		if ((enemy == null) || ((enemy != boss) && !((enemy instanceof Monster m) && (m.getLeader() == boss))))
+		{
+			return;
+		}
+		final Creature target = r.epicId == 0 ? raidTarget(bot, me, boss, r, role) : enemy; // An epic keeps its own targets (firstTarget between fights).
+		final long now = System.currentTimeMillis();
+		if (target != enemy)
+		{
+			final boolean cursed = AiRaidGuards.curses(me, enemy);
+			if (AiRaidGuards.turn(bot.getName(), enemy == boss, cursed, now))
+			{
+				dbg(bot.getName(), tag(r) + "turns from " + enemy.getName() + " to " + target.getName() + (cursed ? " (the raid curse: 9+ levels below)" : ""));
+				bot.getCombat().engage(target, "рейд: бьёт " + target.getName());
+			}
+			return;
+		}
+		if (AiRaidGuards.stuck(bot.getName(), me, now))
+		{
+			dbg(bot.getName(), tag(r) + "stood with " + target.getName() + " and no hit for " + (AiRaidGuards.STUCK_MS / 1000) + " s - the fight afresh");
+			bot.getCombat().abandon("рейд: стоит с целью без удара");
+			bot.getCombat().engage(target, "рейд: снова бьёт " + target.getName());
+		}
+	}
+
+	/**
+	 * ADR-0101 (owner quiz 23.12: "when the guards respawn, turn from the boss to them at once"): the respawn pulse of AiRaidGuards saw a
+	 * guard of the boss back alive - every damage dealer hitting the boss itself turns to the order now (not at the end of its fight).
+	 */
+	static void guardsUp(Raid r, Npc boss)
+	{
+		if ((r.phase != Phase.FIGHT) || (r.epicId != 0) || AiRaidReview.plan(r.clanId, r.bossId).bossFirst())
+		{
+			return;
+		}
+		for (Map.Entry<String, Role> e : r.roles.entrySet())
+		{
+			if ((e.getValue() != Role.DD) && (e.getValue() != Role.DESTROYER))
+			{
+				continue;
+			}
+			final AiBot b = anyBot(e.getKey());
+			final Player p = b == null ? null : b.getPlayer();
+			if ((p == null) || p.isDead() || isBishop(p) || (b.getCombat().enemy() != boss))
+			{
+				continue;
+			}
+			final Creature t = raidTarget(b, p, boss, r, e.getValue());
+			if ((t != boss) && AiRaidGuards.turn(b.getName(), true, false, System.currentTimeMillis()))
+			{
+				dbg(b.getName(), tag(r) + "a guard is back: turns from " + r.bossName + " to " + t.getName());
+				b.getCombat().engage(t, "рейд: свита вернулась - бьёт " + t.getName());
+			}
 		}
 	}
 
@@ -3194,6 +3304,27 @@ final class AiRaid
 				return m;
 			}
 		}
+		// ADR-0090 (run 20.12: every squad hit the boss while its guards killed the mages and the healers in 40 seconds): the damage dealers
+		// take the boss's own guards first; the tank holds the boss. Not on an epic (its own rules above).
+		// ADR-0101 (owner quiz 23.12): the guards' healers first, then the most dangerous by damage (a mage or a guard), lower HP among equals;
+		// a guard 9+ levels below this member is not his (the raid curse) - AiRaidGuards. The boss's minion list and the guards round it.
+		if ((r.epicId == 0) && (role != Role.TANK) && (role != Role.HEALER) && (role != Role.BUFFER) && !AiRaidReview.plan(r.clanId, r.bossId).bossFirst())
+		{
+			AiRaidGuards.watch(r, boss);
+			final Set<Monster> guards = new LinkedHashSet<>(AiRaidGuards.minions(boss));
+			for (Monster m : World.getVisibleObjectsInRange(boss, Monster.class, 1500))
+			{
+				if (!m.isDead() && (m != boss) && (m.getLeader() == boss))
+				{
+					guards.add(m);
+				}
+			}
+			final Monster guard = AiRaidGuards.pick(me, guards);
+			if (guard != null)
+			{
+				return guard;
+			}
+		}
 		if (boss.getId() == CORE)
 		{
 			for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, 900))
@@ -3208,9 +3339,73 @@ final class AiRaid
 		return boss;
 	}
 
+	/** ADR-0091: a look at the fight for the review; enough dead - the raid leaves instead of dying to the last. @return the raid has ended */
+	private static boolean retreat(Raid r, Npc boss)
+	{
+		final String why = AiRaidReview.look(r, boss);
+		return (why != null) && end(r, false, why);
+	}
+
+	/**
+	 * ADR-0091 (run 21.12: a tank hit the boss only, two guards killed 8 of 9 in a minute): a guard of the boss on a healer, a buffer or a
+	 * damage dealer - an aggression skill on it. The second tank of a squad does it first, the first one when the boss is on him.
+	 * @return {@code true} if a skill was used
+	 */
+	private static boolean holdGuards(AiBot bot, Player me, Raid r, Npc boss)
+	{
+		if (r.epicId > 0)
+		{
+			return false;
+		}
+		for (Monster m : World.getVisibleObjectsInRange(boss, Monster.class, 1500))
+		{
+			final Creature victim = AiRaidReview.guard(m, boss) ? AiBot.victimOf(m) : null;
+			if ((victim != null) && victim.isPlayer() && (r.roles.get(victim.getName()) != Role.TANK) && (m.calculateDistance3D(me) < 900) && taunt(bot, me, m))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The first aggression skill that is ready, on this target. */
+	private static boolean taunt(AiBot bot, Player me, Creature target)
+	{
+		for (Skill s : me.getAllSkills())
+		{
+			if (s.isActive() && !me.isSkillDisabled(s) && (s.hasEffectType(EffectType.AGGRESSION) || s.hasEffectType(EffectType.HATE)) && (s.getMpConsume() <= me.getCurrentMp()))
+			{
+				bot.getCombat().castBuff(me, target, s);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ADR-0091: another tank of this squad stands before this one - the guards are its duty. */
+	private static boolean secondTank(AiBot bot, Raid r)
+	{
+		for (Map.Entry<String, Role> e : r.roles.entrySet())
+		{
+			if (e.getValue() == Role.TANK)
+			{
+				final AiBot b = anyBot(e.getKey());
+				if ((b != null) && (b.getPlayer() != null) && !b.getPlayer().isDead())
+				{
+					return b != bot;
+				}
+			}
+		}
+		return false;
+	}
+
 	/** The tank pulls and holds; the moment the boss turns to someone else - an aggression skill on it (user 18.11). */
 	private static void tank(AiBot bot, Player me, Raid r, Npc boss)
 	{
+		if ((r.tankEngaged != 0) && secondTank(bot, r) && holdGuards(bot, me, r, boss))
+		{
+			return;
+		}
 		if (r.tankEngaged == 0)
 		{
 			r.tankEngaged = System.currentTimeMillis();
@@ -3225,17 +3420,11 @@ final class AiRaid
 			bot.getCombat().engage(boss, "танкует владыку " + r.bossName);
 		}
 		final Creature bossTarget = boss.getTarget() instanceof Creature c ? c : null;
-		if ((bossTarget != null) && (bossTarget != me) && bossTarget.isPlayer())
+		if ((bossTarget != null) && (bossTarget != me) && bossTarget.isPlayer() && (r.roles.get(bossTarget.getName()) != Role.TANK) && taunt(bot, me, boss))
 		{
-			for (Skill s : me.getAllSkills())
-			{
-				if (s.isActive() && !me.isSkillDisabled(s) && (s.hasEffectType(EffectType.AGGRESSION) || s.hasEffectType(EffectType.HATE)) && (s.getMpConsume() <= me.getCurrentMp()))
-				{
-					bot.getCombat().castBuff(me, boss, s);
-					return;
-				}
-			}
+			return;
 		}
+		holdGuards(bot, me, r, boss);
 	}
 
 	/** Frenzy / Guts / Zealot below the thresholds (user 18.11: the Destroyer works low) - not on a boss that reflects damage. */
@@ -3271,7 +3460,7 @@ final class AiRaid
 		{
 			final AiBot m = anyBot(e.getKey());
 			final Player p = m == null ? null : m.getPlayer();
-			if ((p == null) || p.isDead() || (p.calculateDistance3D(me) > 700))
+			if ((p == null) || p.isDead() || (p.calculateDistance3D(me) > 700) || ((r.phase == Phase.FIGHT) && !AiAgentRaid.mayRebuff(r, boss(r.bossId), e.getValue())))
 			{
 				continue;
 			}
@@ -3321,7 +3510,8 @@ final class AiRaid
 				}
 				final double pct = p.getCurrentHpPercent();
 				final Role pr = r.roles.get(p.getName());
-				final double line = (pr == Role.DESTROYER) && !bi.reflect() ? 25 : (pr == Role.TANK) && bi.burst() ? 85 : 75;
+				// ADR-0095: the tank earlier (he holds the boss off the others), the line of the tactic for the rest.
+				final double line = (pr == Role.DESTROYER) && !bi.reflect() ? 25 : pr == Role.TANK ? 85 : AiAgentRaid.healLine(r, boss, 75);
 				if ((pct < line) && (pct < worstPct))
 				{
 					worstPct = pct;

@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -574,8 +575,8 @@ final class AiChronicle
 	}
 
 	/**
-	 * Appends a chapter written by the LLM and removes the events it was written from.
-	 * @param used the events given to the model (removed from pending)
+	 * Appends a chapter and removes the events used for it.
+	 * @param used the events removed from pending
 	 * @param threads thread id -> development (only known ids are kept)
 	 */
 	static synchronized Chapter addChapter(String title, String text, List<String> heroes, List<Event> used, Map<String, String> threads)
@@ -598,6 +599,25 @@ final class AiChronicle
 		save();
 		LOGGER.info("AiChronicle: chapter " + chapter.number() + " «" + title + "» (" + heroes.size() + " hero(es), " + used.size() + " event(s)).");
 		return chapter;
+	}
+
+	/**
+	 * Saves up to three events from the rejected chapter that are still pending. Highest weight wins, with the newest first
+	 * for equal weights. The chapter tells those events in chronological order and leaves the rest of the queue intact.
+	 */
+	static synchronized Chapter addFallbackChapter(List<Event> chosen)
+	{
+		final List<Event> used = chosen.stream().distinct().filter(PENDING::contains)
+			.sorted(Comparator.comparingInt(Event::weight).thenComparingLong(Event::time).reversed()).limit(3)
+			.sorted(Comparator.comparingLong(Event::time)).toList();
+		if (used.isEmpty())
+		{
+			return null;
+		}
+		final String title = sagaTitle() + ", хроника событий " + (CHAPTERS.size() + 1);
+		final String text = String.join("\n", used.stream().map(e -> e.who() + ": " + e.text()).toList());
+		final List<String> heroes = used.stream().map(Event::who).distinct().toList();
+		return addChapter(title, text, heroes, used, Map.of());
 	}
 
 	static synchronized List<Chapter> lastChapters(int n)

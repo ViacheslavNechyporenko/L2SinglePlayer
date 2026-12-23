@@ -114,9 +114,9 @@
 		}
 		text($('cloudErr'), '');
 		const ready = c.ready === true;
-		text($('cloudReady'), ready ? 'готово' : 'не готово');
+		text($('cloudReady'), ready ? 'готово' : c.enabled === false ? 'выключено' : 'не готово');
 		$('cloudReady').className = 'big ' + (ready ? 'ok' : 'bad');
-		text($('cloudReason'), ready ? '' : (c.reason || ''));
+		text($('cloudReason'), ready || c.enabled === false ? '' : (c.reason || ''));
 		const notes = [];
 		if (c.priceNote) notes.push(c.priceNote);
 		if (c.pauseUntil) notes.push('пауза после ошибок до ' + c.pauseUntil);
@@ -139,6 +139,8 @@
 
 		renderUsage(c);
 		renderRecent(c.recent || []);
+		cloudState = c;
+		renderMode();
 	}
 
 	function bar(label, used, limit, fmt) {
@@ -178,6 +180,81 @@
 		text($('usageNotes'), c.usageBroken ? 'Файл учёта cloud_usage.json испорчен: облако выключено до смены суток UTC или сброса учёта.' : '');
 	}
 
+	function renderTutor(t) {
+		if (!t) {
+			text($('tutorState'), 'нет данных');
+			return;
+		}
+		text($('tutorState'), t.on ? (t.all ? 'разбирает беды всех ботов: рейды, смерти, застрявшие квесты и подземелья' : 'помогает только ботам, отмеченным в списке') : 'не работает: ' + (t.reason || ''));
+		const shape = JSON.stringify(t);
+		const box = $('tutorBars');
+		if (box.dataset.shape === shape) return;
+		box.dataset.shape = shape;
+		box.replaceChildren(
+			bar('Деньги наставника за этот час', Number(t.usdHour || 0), t.limitHour, usd),
+			bar('Деньги наставника за сутки', Number(t.usdDay || 0), t.limitDay, usd)
+		);
+		text($('tutorDrives'), (t.drives || []).length ? 'Ведёт сейчас: ' + t.drives.join('; ') : '');
+		$('tutorRows').replaceChildren(...(t.journal || []).map((row) => make('li', '', row)));
+	}
+
+	async function agentAct(body) {
+		text($('agentOut'), '');
+		try {
+			const j = await post('/api/ai/agent', body);
+			if (!j.ok) throw new Error(j.error || 'не принято');
+			text($('agentOut'), 'принято');
+			refresh();
+		} catch (e) {
+			fail($('agentOut'), e);
+		}
+	}
+
+	const joined = (v) => Array.isArray(v) ? v.join(', ') : '';
+
+	function guideCard(g) {
+		const card = make('div', 'guide', '');
+		card.appendChild(make('div', 'line', (g.kind === 'raid' ? 'Рейд: ' : 'Квест ' + g.id + ': ') + g.name + ' — ' + g.words));
+		const facts = [];
+		if (g.kind === 'raid') facts.push('побед ' + g.passed + ' из ' + g.tries);
+		else {
+			if (joined(g.passed)) facts.push('прошли: ' + joined(g.passed));
+			if (joined(g.failed)) facts.push('не прошли: ' + joined(g.failed));
+			if (g.lastFail) facts.push('последняя неудача: ' + g.lastFail);
+		}
+		if (facts.length) card.appendChild(make('div', 'note', facts.join('; ')));
+		if (g.text) card.appendChild(make('div', 'note', g.text));
+		if ((g.steps || []).length) card.appendChild(make('div', 'note', g.steps.join('\n')));
+		const row = make('div', 'btns', '');
+		const button = (label, act, cls) => {
+			const b = make('button', cls, label);
+			b.type = 'button';
+			b.addEventListener('click', () => agentAct({ act: act, kind: g.kind, id: g.id }));
+			row.appendChild(b);
+		};
+		if (g.state !== 'APPROVED') button('Одобрить', 'approve', '');
+		if (g.state !== 'REJECTED') button('Отклонить', 'reject', 'danger');
+		if (g.state !== 'DRAFT') button('Проверить заново', 'again', '');
+		card.appendChild(row);
+		return card;
+	}
+
+	function renderAgent(a) {
+		if (!a) {
+			text($('agentState'), 'нет данных');
+			return;
+		}
+		text($('agentState'), a.on ? 'работает, до ' + a.steps + ' вопросов на одно дело' : 'не работает: ' + (a.reason || ''));
+		text($('agentNow'), (a.now || []).length ? 'Сейчас: ' + a.now.join('\n') : 'Сейчас ничем не занят');
+		const shape = JSON.stringify([a.guides, a.queue, a.journal]);
+		const box = $('agentGuides');
+		if (box.dataset.shape === shape) return;
+		box.dataset.shape = shape;
+		box.replaceChildren(...((a.guides || []).length ? a.guides.map(guideCard) : [make('div', 'note', 'Пока ничего.')]));
+		$('agentQueue').replaceChildren(...(a.queue || []).map((q) => make('li', '', 'квест ' + q.id + ' ' + q.name + ': взяли ' + q.taken + ', сдали ' + q.done + ', бросили ' + q.dropped)));
+		$('agentRows').replaceChildren(...(a.journal || []).map((row) => make('li', '', row)));
+	}
+
 	function renderRecent(list) {
 		const shape = JSON.stringify(list);
 		if (shape === lastRecent) return;
@@ -186,6 +263,8 @@
 		const rows = list.map((r) => {
 			const tr = document.createElement('tr');
 			tr.appendChild(make('td', 'num', r.time));
+			tr.appendChild(make('td', '', r.bot === '-' ? 'страница' : r.bot));
+			tr.appendChild(make('td', '', r.what));
 			tr.appendChild(make('td', '', r.model));
 			tr.appendChild(make('td', 'num', num(r.in)));
 			tr.appendChild(make('td', 'num', num(r.out)));
@@ -237,6 +316,144 @@
 		} catch (e) {
 			text(out, '');
 			fail($('cloudErr'), e);
+		}
+	}
+
+	// ------------------------------------------------------------ who has the cloud
+
+	let cloudState = null;
+	let bots = null;
+	let botsAsked = 0;
+	let busyMode = false;
+	let listFailed = false;
+
+	const modeInputs = () => Array.from(document.querySelectorAll('#cloudMode input'));
+
+	function cloudMode() {
+		const ini = (cloudState && cloudState.ini) || {};
+		if (!cloudState || cloudState.enabled !== true) return 'off';
+		return String(ini.CloudTutorAll).toLowerCase() === 'true' ? 'all' : 'chosen';
+	}
+
+	// One line that answers "who can spend the tokens now".
+	function renderMode() {
+		if (!cloudState || busyMode) return;
+		const mode = cloudMode();
+		for (const el of modeInputs()) el.checked = el.value === mode;
+		if (!bots) return;
+		const on = bots.filter((b) => b.cloud).map((b) => b.name);
+		const names = on.length > 8 ? on.slice(0, 8).join(', ') + ' и ещё ' + (on.length - 8) : on.join(', ');
+		let line = '';
+		if (mode === 'off') line = 'Облако выключено, запросов нет.' + (on.length ? ' Отмечены и начнут работать, когда включите: ' + names + '.' : '');
+		else if (cloudState.ready !== true) line = 'Сейчас запросов нет: ' + (cloudState.reason || 'облако не готово') + '.';
+		else if (mode === 'chosen') line = on.length ? 'Токены тратят только: ' + names + '.' : 'Никто не отмечен — запросов нет. Отметьте ботов в списке ниже.';
+		else line = 'Токены тратит наставник на проблемных ботов' + (on.length ? ', а ещё отмеченные: ' + names : '') + '.';
+		text($('cloudWho'), line);
+	}
+
+	async function setCloudMode(mode) {
+		busyMode = true;
+		text($('modeErr'), '');
+		for (const el of modeInputs()) el.disabled = true;
+		try {
+			const j = await post('/api/ai/cloud/settings', { CloudTutorAll: String(mode === 'all'), CloudEnabled: String(mode !== 'off') });
+			if (!j.ok) throw new Error(j.error || 'не сохранено');
+		} catch (e) {
+			fail($('modeErr'), e);
+		} finally {
+			for (const el of modeInputs()) el.disabled = false;
+			busyMode = false;
+			refresh();
+		}
+	}
+
+	async function loadBots() {
+		const mine = ++botsAsked;
+		try {
+			const j = await post('/api/ai/bots', {});
+			if (mine !== botsAsked) return;
+			if (!j.ok) throw new Error(j.error || 'список не получен');
+			bots = j.bots;
+			renderOn(j);
+			renderAll();
+			renderMode();
+			if (listFailed) text($('bErr'), '');
+			listFailed = false;
+		} catch (e) {
+			listFailed = true;
+			fail($('bErr'), e);
+		}
+	}
+
+	function modelButton(b) {
+		const btn = make('button', b.cloud ? '' : 'primary', b.cloud ? 'Вернуть на локальную' : 'Дать облачную');
+		btn.type = 'button';
+		btn.setAttribute('aria-label', btn.textContent + ': ' + b.name);
+		btn.addEventListener('click', () => setBot(btn, { name: b.name, cloud: !b.cloud }));
+		return btn;
+	}
+
+	function cells(row) {
+		const tr = document.createElement('tr');
+		for (const [cls, value] of row) {
+			const td = make('td', cls);
+			if (value instanceof Node) td.appendChild(value);
+			else td.textContent = String(value);
+			tr.appendChild(td);
+		}
+		return tr;
+	}
+
+	// Redrawn only when something changed: a button must not vanish under the mouse.
+	function redraw(body, rows, build) {
+		const shape = JSON.stringify(rows);
+		if (body.dataset.shape === shape) return;
+		body.dataset.shape = shape;
+		body.replaceChildren(...rows.map(build));
+	}
+
+	function renderOn(j) {
+		const on = bots.filter((b) => b.cloud);
+		redraw($('onBody'), on, (b) => {
+			const lead = make('button', '', b.led ? 'Отпустить' : 'Взять');
+			lead.type = 'button';
+			lead.addEventListener('click', () => setBot(lead, { name: b.name, lead: !b.led }));
+			return cells([['', b.name], ['num', b.level || ''], ['', b.class], ['num', num(b.hourTokens)], ['num', usd(b.hourUsd)], ['num', num(b.dayTokens)], ['num', usd(b.dayUsd)], ['', modelButton(b)], ['', lead]]);
+		});
+		$('onTable').hidden = !on.length;
+		$('onClear').hidden = !on.length;
+		text($('onEmpty'), on.length ? '' : 'Никого: у всех ботов локальная модель.');
+		const past = bots.filter((b) => !b.cloud && b.dayTokens > 0).sort((a, b) => b.dayTokens - a.dayTokens);
+		const parts = past.slice(0, 10).map((b) => b.name + ' — ' + num(b.dayTokens) + ' (' + usd(b.dayUsd) + ')');
+		if (past.length > 10) parts.push('ещё ' + (past.length - 10));
+		if (j.restTokens > 0) parts.push('проверка связи и удалённые боты — ' + num(j.restTokens) + ' (' + usd(j.restUsd) + ')');
+		text($('onRest'), parts.length ? 'Ещё токены за сутки: ' + parts.join('; ') + '.' : '');
+	}
+
+	function renderAll() {
+		if (!bots) return;
+		const q = $('bQuery').value.trim().toLowerCase();
+		const f = $('bFilter').value;
+		const rows = bots.filter((b) => b.name.toLowerCase().includes(q) && (!f || b.cloud === (f === 'cloud')));
+		text($('bFound'), 'Показано ' + num(rows.length) + ' из ' + num(bots.length));
+		redraw($('bBody'), rows.map((b) => ({ name: b.name, level: b.level, class: b.class, cloud: b.cloud })), (b) => {
+			const tr = cells([['', b.name], ['num', b.level || ''], ['', b.class], ['', b.cloud ? 'облачная' : 'локальная'], ['', modelButton(b)]]);
+			if (b.cloud) tr.className = 'on';
+			return tr;
+		});
+	}
+
+	async function setBot(el, body) {
+		el.disabled = true;
+		text($('bErr'), '');
+		try {
+			const j = await post('/api/ai/bots/set', body);
+			await loadBots();
+			if (!j.ok) text($('bErr'), (body.name ? body.name + ': ' : '') + (j.error || 'не вышло'));
+		} catch (e) {
+			fail($('bErr'), e);
+		} finally {
+			el.disabled = false;
 		}
 	}
 
@@ -336,7 +553,6 @@
 		if (busyModes) return;
 		text($('modesErr'), '');
 		if ($('mPowers').checked !== (m.powers === true)) $('mPowers').checked = m.powers === true;
-		if ($('mCloud').checked !== (m.cloud === true)) $('mCloud').checked = m.cloud === true;
 	}
 
 	async function setMode(name, el) {
@@ -349,7 +565,6 @@
 			const j = await post('/api/ai/modes', body);
 			if (!j.ok) throw new Error(j.error || 'режим не изменён');
 			$('mPowers').checked = j.powers === true;
-			$('mCloud').checked = j.cloud === true;
 		} catch (e) {
 			el.checked = !el.checked;
 			fail($('modesErr'), e);
@@ -666,6 +881,8 @@
 			if (!r.ok) throw new Error('сервер ответил ' + r.status);
 			const s = await r.json();
 			renderCloud(s.cloud);
+			renderTutor(s.tutor);
+			renderAgent(s.agent);
 			renderModes(s.modes);
 			renderCompanions(s.companions);
 			renderPuppets(s.puppets);
@@ -673,6 +890,7 @@
 			renderVoice(s.voice);
 			renderLocal(s.local);
 			renderSettings(s.settings);
+			await loadBots();
 			conn.className = '';
 			text(conn, 'обновлено ' + new Date().toLocaleTimeString('ru-RU'));
 		} catch (e) {
@@ -700,8 +918,12 @@
 		$('cTestFast').addEventListener('click', () => testCloud(false));
 		$('cTestStrong').addEventListener('click', () => testCloud(true));
 		$('cReset').addEventListener('click', resetUsage);
+		$('agentWant').addEventListener('click', () => agentAct({ act: 'quest', id: Number($('agentQuest').value) || 0 }));
 		$('mPowers').addEventListener('change', () => setMode('powers', $('mPowers')));
-		$('mCloud').addEventListener('change', () => setMode('cloud', $('mCloud')));
+		for (const el of modeInputs()) el.addEventListener('change', () => setCloudMode(el.value));
+		$('bQuery').addEventListener('input', renderAll);
+		$('bFilter').addEventListener('change', renderAll);
+		$('onClear').addEventListener('click', () => setBot($('onClear'), { all: false }));
 		refresh();
 	}
 
