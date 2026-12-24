@@ -5,9 +5,10 @@
 # VERSION of <Remote>/<Branch> (fetched) and VERSION of the commit before the push (-Before: a merged branch may carry an older number,
 # or a number that is not a number). The new commit "version: <number>" on top of <Remote>/<Branch> changes only VERSION (one line,
 # LF in the repository); it is made by plumbing commands of git with a temporary index - the working tree, its index and VERSION on
-# disk are never touched. Pushed without force; rejected (dev moved on) - fetched and counted again, up to -Tries times. A push made
-# with GITHUB_TOKEN starts no action, so the bump never runs on its own commit; when dev is already a bump commit above -Pushed (an
-# action of a later push did it) - nothing to do.
+# disk are never touched. Pushed without force; rejected (dev moved on) - fetched and counted again, up to -Tries times. The action
+# pushes with a deploy key (ADR-0102: dev takes only approved pull requests, the key is let through), and a push made with a key
+# starts the action again - so when -Pushed is the tip of dev and a bump commit itself, there is nothing to do; the same when dev is
+# already a bump commit above -Pushed (an action of a later push did it).
 #   -Before <sha>   the tip of dev before the push (github.event.before); empty or 40 zeros - none;
 #   -Pushed <sha>   the pushed tip (github.sha); empty - none;
 #   -Remote origin -Branch dev;  -Push  commit and push (else a dry run: the number is printed, nothing written, nothing pushed);
@@ -126,10 +127,12 @@ try {
     $headSha = Get-BumpCommitId $ref
     if (-not $headSha) { "No $ref (no such branch, or git failed). Nothing pushed."; exit 1 }
 
-    # Already covered: dev is a bump commit above the pushed commit (the action of a later push made it).
+    # Nothing to count: the pushed commit is the tip of dev and a bump commit itself (the push of the action, made with a deploy key,
+    # started the action again), or dev is a bump commit above the pushed commit (the action of a later push made it).
     if ($pushedId -ne '') {
       $pushedSha = ''
       if ($pushedId -match '^[0-9a-fA-F]{4,64}$') { $pushedSha = Get-BumpCommitId $pushedId }
+      if ($pushedSha -and ($pushedSha -eq $headSha) -and (Test-BumpCommit $headSha)) { "Nothing to do: $pushedSha is a bump commit itself"; exit 0 }
       if ($pushedSha -and ($pushedSha -ne $headSha) -and (Test-BumpCommit $headSha)) {
         $under = Invoke-L2VersionGit $Root @('merge-base', '--is-ancestor', $pushedSha, $headSha) 120000
         if ($under.Code -eq 0) { "Nothing to do: $pushedSha is already under the bump $headSha"; exit 0 }

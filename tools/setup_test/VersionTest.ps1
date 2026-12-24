@@ -7,10 +7,12 @@
 #  - Get-L2VersionAt and the bump script - real runs on temporary git repositories under %TEMP% (a bare "origin" with the branch dev and
 #    a server hook pre-receive, a clone with the two scripts): the bump commit (parent, only VERSION, LF, author), the same day .2, the
 #    next day, the number before the push above dev, dev not a number with and without a number before the push, nothing to do under a
-#    bump, a rejected push and its retry, every push rejected, a dry run, -Before 40 zeros / unknown / not fetched yet, a failed fetch;
+#    bump and on the bump commit itself (ADR-0102: the push of the action starts the action again), a rejected push and its retry,
+#    every push rejected, a dry run, -Before 40 zeros / unknown / not fetched yet, a failed fetch;
 #    the working tree, the index and VERSION of the clone never touched; statically - no force, no ways to touch the working tree;
-#  - the action: every requirement of the quiz on the text of .github\workflows\version.yml (only push into dev, contents: write, one
-#    group without cancel, windows-latest, 15 min, checkout of dev with the history, the SHA only through env, -Push);
+#  - the action: every requirement of the quiz on the text of .github\workflows\version.yml (only push into dev, one group without
+#    cancel, windows-latest, 15 min, checkout of dev with the history, the SHA only through env, -Push) and of ADR-0102 (a push that
+#    changes only VERSION starts nothing, GITHUB_TOKEN only reads, the deploy key from the environment version-bump);
 #  - the project: VERSION on disk is a number or there is none (GitHub writes it); with a local origin/dev the branch does not change
 #    VERSION (merge base -> HEAD) and the working VERSION is the one of HEAD (else that one check is NOT EVALUATED, the rest counts).
 # Every key check also runs a spoiled copy (of setup\00_version.ps1 or of the text of the action) - it must be caught.
@@ -417,6 +419,11 @@ try {
   Check "(g) -Pushed under the bump commit of dev: 'Nothing to do', exit 0, dev did not move$(Show-Run $run @())" (($run.Code -eq 0) -and ($run.Out -match "Nothing to do: $p4 is already under the bump $tip") -and ((Get-DevTip) -eq $tip))
   $run = Invoke-Bump $c1 @('-Today', '2026-12-05', '-Before', $b4, '-Pushed', $p4)
   Check "(g) the same as a dry run: 'Nothing to do'" (($run.Code -eq 0) -and ($run.Out -match 'Nothing to do'))
+  # (m) the pushed commit is the bump commit itself: the push of the action, made with a deploy key, starts the action again (ADR-0102).
+  $run = Invoke-Bump $c1 (@('-Today', '2026-12-06', '-Before', $p4, '-Pushed', $tip, '-Push') + $who)
+  Check "(m) -Pushed is the tip of dev and a bump commit itself, the next day: 'Nothing to do', exit 0, dev did not move$(Show-Run $run @())" (($run.Code -eq 0) -and ($run.Out -match "Nothing to do: $tip is a bump commit itself") -and ((Get-DevTip) -eq $tip))
+  $run = Invoke-Bump $c1 @('-Today', '2026-12-06', '-Pushed', $tip)
+  Check "(m) the same as a dry run: 'Nothing to do', no number printed" (($run.Code -eq 0) -and ($run.Out -match 'is a bump commit itself') -and ($run.Out -notmatch 'Next VERSION'))
   # A commit that only looks like a bump (the subject "version: ", but README.txt changed too) is no bump - counted on top of it.
   $p5 = Push-Dev 'version: 2026.12.06' "2026.12.06`r`n"
   $run = Invoke-Bump $c1 (@('-Today', '2026-12-06', '-Before', $tip, '-Pushed', $tip, '-Push') + $who)
@@ -475,11 +482,25 @@ try {
   if ($null -ne $noIndexText) {
     [IO.File]::WriteAllText((Join-Path $c9 'tools\version_bump.ps1'), $noIndexText, $Ascii)
     $c9Start = Get-CloneState $c9
-    $tip = Get-DevTip
+    # A commit of work first: on the tip that is a bump commit the script has nothing to do (m).
+    $tip = Push-Dev 'work of 2026-12-08' $null
     $run = Invoke-Bump $c9 (@('-Today', '2026-12-08', '-Pushed', $tip, '-Push') + $who)
     $caughtIndex = ($run.Code -eq 0) -and ((Get-CloneState $c9) -ne $c9Start)
   }
   Check '  spoil caught (the bump without the temporary index changes the index of the clone)' $caughtIndex
+  # A spoiled bump without the check (m): run on its own bump commit it bumps again - dev moves (on GitHub: a run after every run).
+  $c10 = New-Clone 'c10'
+  $noOwnText = Edit-Spoil $bumpText '($pushedSha -eq $headSha) -and (Test-BumpCommit $headSha)' '$false'
+  $caughtOwn = $false
+  if ($null -ne $noOwnText) {
+    [IO.File]::WriteAllText((Join-Path $c10 'tools\version_bump.ps1'), $noOwnText, $Ascii)
+    $tip = Get-DevTip
+    $real = Invoke-Bump $c1 (@('-Today', '2026-12-09', '-Pushed', $tip, '-Push') + $who)
+    $realHeld = ($real.Code -eq 0) -and ($real.Out -match 'is a bump commit itself') -and ((Get-DevTip) -eq $tip)
+    $run = Invoke-Bump $c10 (@('-Today', '2026-12-09', '-Pushed', $tip, '-Push') + $who)
+    $caughtOwn = $realHeld -and ($run.Code -eq 0) -and ((Get-DevTip) -ne $tip)
+  }
+  Check '  spoil caught (the bump without the check of its own commit bumps it again: dev moves)' $caughtOwn
   $leftAfter = @(Get-ChildItem -LiteralPath $tempDir -Filter 'l2version_bump_*' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Where-Object { $leftBefore -notcontains $_ })
   Check "no temporary index or blob file left in %TEMP%$(if ($leftAfter) { ': ' + ($leftAfter -join ', ') })" ($leftAfter.Count -eq 0)
   # The state first: git status may refresh the index of the clone itself.
@@ -516,10 +537,10 @@ try {
   $actionChecks = @(
     @('on: only the event push', { param($t) (@(Get-YamlBlock $t 'on' | Where-Object { $_ -match '^  \S' } | ForEach-Object { $_.Trim() }) -join '|') -eq 'push:' },
       @(@('a second event', "on:`r`n  push:", "on:`r`n  pull_request:`r`n  push:"), @('workflow_dispatch instead of push', "`r`n  push:`r`n", "`r`n  workflow_dispatch:`r`n"))),
-    @('on push: only the branch dev', { param($t) (@(Get-YamlBlock $t 'on' | Where-Object { $_ -match '^   +\S' } | ForEach-Object { $_.Trim() }) -join '|') -eq 'branches: [dev]' },
-      @(@('dev and main', 'branches: [dev]', 'branches: [dev, main]'), @('every branch', 'branches: [dev]', "branches: ['**']"))),
-    @('permissions: contents: write, nothing else', { param($t) (Get-Trimmed $t 'permissions') -eq 'contents: write' },
-      @(@('contents: read', 'contents: write', 'contents: read'), @('write-all', "permissions:`r`n  contents: write", 'permissions: write-all'))),
+    @('on push: only the branch dev; a push that changes only VERSION starts nothing (paths-ignore: the bump commit, pushed with a key)', { param($t) (@(Get-YamlBlock $t 'on' | Where-Object { $_ -match '^   +\S' } | ForEach-Object { $_.Trim() }) -join '|') -ceq 'branches: [dev]|paths-ignore: [VERSION]' },
+      @(@('dev and main', 'branches: [dev]', 'branches: [dev, main]'), @('every branch', 'branches: [dev]', "branches: ['**']"), @('no paths-ignore', "`r`n    paths-ignore: [VERSION]", ''), @('another file ignored', 'paths-ignore: [VERSION]', 'paths-ignore: [README.md]'), @('paths instead of paths-ignore', '    paths-ignore: [VERSION]', '    paths: [VERSION]'))),
+    @('permissions: contents: read, nothing else (GITHUB_TOKEN pushes nothing)', { param($t) (Get-Trimmed $t 'permissions') -eq 'contents: read' },
+      @(@('contents: write', 'contents: read', 'contents: write'), @('write-all', "permissions:`r`n  contents: read", 'permissions: write-all'))),
     @('concurrency: group version-dev', { param($t) @(Get-YamlBlock $t 'concurrency' | ForEach-Object { $_.Trim() }) -contains 'group: version-dev' },
       @(, @('another group', 'group: version-dev', 'group: version-${{ github.sha }}'))),
     @('concurrency: cancel-in-progress: false (a run waits, none is cancelled)', { param($t) ((Get-Trimmed $t 'concurrency') -split '\|' | Where-Object { $_ -match '^cancel-in-progress:' }) -ceq 'cancel-in-progress: false' },
@@ -530,8 +551,12 @@ try {
       @(, @('ubuntu-latest', 'runs-on: windows-latest', 'runs-on: ubuntu-latest'))),
     @('timeout-minutes: 15', { param($t) (@(Get-YamlBlock $t 'jobs' | Where-Object { $_ -match '^\s+timeout-minutes:' } | ForEach-Object { $_.Trim() }) -join '|') -eq 'timeout-minutes: 15' },
       @(, @('60 minutes', 'timeout-minutes: 15', 'timeout-minutes: 60'))),
+    @('environment: version-bump, once (its secret is open to the branch dev alone)', { param($t) (@(Get-YamlBlock $t 'jobs' | Where-Object { $_ -match '^\s+environment:' } | ForEach-Object { $_.Trim() }) -join '|') -ceq 'environment: version-bump' },
+      @(@('no environment', "`r`n    environment: version-bump", ''), @('another environment', 'environment: version-bump', 'environment: production'))),
     @('actions/checkout@v4 with ref: dev and fetch-depth: 0 (the whole history)', { param($t) $lines = @(Get-YamlBlock $t 'jobs' | ForEach-Object { $_.Trim() }); ($lines -contains '- uses: actions/checkout@v4') -and ($lines -contains 'ref: dev') -and ($lines -contains 'fetch-depth: 0') },
       @(@('fetch-depth: 1', 'fetch-depth: 0', 'fetch-depth: 1'), @('ref: main', 'ref: dev', 'ref: main'))),
+    @('checkout with ssh-key: the secret VERSION_DEPLOY_KEY - the only secret, no token given, the credentials kept for the push', { param($t) $lines = @(Get-YamlBlock $t 'jobs' | ForEach-Object { $_.Trim() }); $secrets = @($lines | Where-Object { $_ -match 'secrets\.' }); ($secrets.Count -eq 1) -and ($secrets[0] -ceq 'ssh-key: ${{ secrets.VERSION_DEPLOY_KEY }}') -and (-not @($lines | Where-Object { $_ -match '^(token|persist-credentials):' })) },
+      @(@('no ssh-key', "`r`n          ssh-key: `${{ secrets.VERSION_DEPLOY_KEY }}", ''), @('another secret', 'secrets.VERSION_DEPLOY_KEY', 'secrets.OTHER_KEY'), @('a token given too', '          fetch-depth: 0', "          fetch-depth: 0`r`n          token: `${{ secrets.VERSION_DEPLOY_KEY }}"), @('the credentials not kept', '          fetch-depth: 0', "          fetch-depth: 0`r`n          persist-credentials: false"))),
     @('shell: powershell', { param($t) (@(Get-YamlBlock $t 'jobs' | Where-Object { $_ -match '^\s+shell:' } | ForEach-Object { $_.Trim() }) -join '|') -eq 'shell: powershell' },
       @(, @('pwsh', 'shell: powershell', 'shell: pwsh'))),
     @('env: BEFORE = github.event.before, PUSHED = github.sha', { param($t) $lines = @(Get-YamlBlock $t 'jobs' | ForEach-Object { $_.Trim() }); ($lines -ccontains 'BEFORE: ${{ github.event.before }}') -and ($lines -ccontains 'PUSHED: ${{ github.sha }}') },
@@ -542,7 +567,7 @@ try {
       @(, @('no -Push (a dry run)', ' -Pushed "$env:PUSHED" -Push', ' -Pushed "$env:PUSHED"'))),
     @('run: no ${{ in it - the SHA only through env', { param($t) -not @(Get-YamlBlock $t 'jobs' | Where-Object { ($_ -match '^\s+(- )?run:') -and ($_.Contains('${{')) }) },
       @(, @('the SHA in the command', '-Before "$env:BEFORE"', '-Before "${{ github.event.before }}"'))),
-    @('the header: ADR-0025, GITHUB_TOKEN starts no action, the date by UTC, VERSION not by hand', { param($t) $head = (@($t -split "`r`n" | Where-Object { $_ -match '^#' }) -join ' '); ($head -match 'ADR-0025') -and ($head -match 'GITHUB_TOKEN starts no action') -and ($head -match 'UTC') -and ($head -match 'VERSION by hand') },
+    @('the header: ADR-0025, ADR-0102 (the push with a deploy key, GITHUB_TOKEN only reads), the date by UTC, VERSION not by hand', { param($t) $head = (@($t -split "`r`n" | Where-Object { $_ -match '^#' }) -join ' '); ($head -match 'ADR-0025') -and ($head -match 'ADR-0102') -and ($head -match 'deploy key') -and ($head -match 'GITHUB_TOKEN only reads') -and ($head -match 'UTC') -and ($head -match 'VERSION by hand') },
       @())
   )
   foreach ($one in $actionChecks) {

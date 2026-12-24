@@ -6,7 +6,8 @@ L2_Bot_Build/
 ├── VERSION                       номер выпуска ГГГГ.ММ.ДД[.N] (04.12, ADR-0025): пишет только GitHub — после каждого push в dev коммит
 │                                 «version: N» (.github\workflows\version.yml); руками не трогать
 ├── .gitattributes                концы строк (04.12, ADR-0024): в репо LF, на диске и в ZIP — CRLF; бинарные — binary
-├── .github/                      CODEOWNERS (автор репо); workflows\version.yml — подъём VERSION на push в dev (windows-latest, tools\version_bump.ps1 -Push)
+├── .github/                      CODEOWNERS (автор репо); workflows\version.yml — подъём VERSION на push в dev (windows-latest, tools\version_bump.ps1 -Push;
+│                                 23.12, ADR-0102: пушит ключом развёртывания из окружения version-bump — dev принимает только одобренные PR)
 ├── start_server.bat              запуск Login + Game (создаётся setup\02)
 ├── docs/
 │   ├── ARCHITECTURE.md           этот файл (меняется редко)
@@ -106,7 +107,8 @@ L2_Bot_Build/
 │                                 server_other_core_<время>\ — server\ чужого ядра, отложенный шагом 01 переименованием (ADR-0060)
 ├── tools/                        переносные JDK 27 и Ant, MinGit шага 28 в tools\git (14.12; не в git, не трогаем руками); харнессы *_test (в git)
 │   ├── version_bump.ps1          подъём VERSION для GitHub (04.12, ADR-0025, CLAUDE.md 8): база — наибольший номер dev до push и сейчас, следующий
-│   │                             номер (дата UTC), коммит «version: N» без рабочего дерева, push без force с повтором; без -Push — сухой прогон
+│   │                             номер (дата UTC), коммит «version: N» без рабочего дерева, push без force с повтором; без -Push — сухой прогон;
+│   │                             на собственном коммите номера — «Nothing to do» (23.12, ADR-0102)
 │   ├── setup_test/LitanyStepTest.ps1  шаг 24 на временных git-репо (ADR-0029): установка, слияние и конфликт, чужой и правленый файл, -Force,
 │   │                               -Propose, откат, git worktree, занятые файлы и обрыв, порча сборки, нет Python, папка без .git
 │   ├── setup_test/CorePinTest.ps1  закрепление ядра (13.12, ADR-0060): шаги 01 и 09 настоящими запусками на временном «Mobius» (bare-репо
