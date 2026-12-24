@@ -1,6 +1,7 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
- * The page "Rating" (/api/rank, /api/rank/history): all the characters with race and role, the clans, the totals of every day.
+ * The page "Rating" (/api/rank, /api/rank/history, /api/rank/items): all the characters with race and role, the clans, the totals of every day,
+ * the things of one character or one clan.
  * Part of the bot body: reads the characters and items tables, the online players and the clans. Writes only its own history file.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -19,7 +20,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -29,10 +32,15 @@ import java.util.logging.Logger;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.data.sql.ClanTable;
 import org.l2jmobius.gameserver.data.xml.AdminData;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.entity.clan.Clan;
+import org.l2jmobius.gameserver.entity.item.ItemTemplate;
+import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.entity.item.type.EtcItemType;
+import org.l2jmobius.gameserver.entity.itemcontainer.ItemContainer;
 
 /**
  * Every character counts, online or not: the tables give all of them, an online one is read live (the tables lag behind until the next
@@ -242,6 +250,152 @@ final class AiMapRank
 			comma = ",";
 		}
 		sb.append(']');
+	}
+
+	// ---------------------------------------------------------------- the things (ADR-0110)
+
+	/** An item of a bag or a warehouse; mana - the minutes left of a Shadow item, -1 - not a Shadow one. */
+	record Thing(int id, int enchant, long count, int mana, boolean worn)
+	{
+	}
+
+	/** {@code /api/rank/items?who=<character>} or {@code ?clan=<clan>}: asked by a click, read at once, nothing is kept. */
+	static String itemsJson(String who, String clanName) throws SQLException
+	{
+		if (clanName != null)
+		{
+			final Clan clan = ClanTable.getInstance().getClanByName(clanName);
+			return (clan == null) || AiCraftLab.isLabClan(clan.getId()) ? notFound() : "{\"clan\":" + thingsJson(things(AiClanCore.warehouse(clan))) + "}";
+		}
+		if ((who == null) || AiCraftLab.labSide(who) || AiQuestLab.is(who))
+		{
+			return notFound();
+		}
+		try (Connection con = DatabaseFactory.getConnection();
+			PreparedStatement ps = con.prepareStatement("SELECT charId, accesslevel FROM characters WHERE char_name = ? AND deletetime = 0"))
+		{
+			ps.setString(1, who);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				if (!rs.next())
+				{
+					return notFound();
+				}
+				final int access = rs.getInt("accesslevel");
+				if ((access > 0) && AdminData.getInstance().getAccessLevel(access).isGm()) // The rating has no GMs either.
+				{
+					return notFound();
+				}
+				final int id = rs.getInt("charId");
+				final Player p = World.getPlayer(id);
+				final List<Thing> bag = p != null ? things(p.getInventory()) : new ArrayList<>();
+				final List<Thing> stored = p != null ? things(p.getWarehouse()) : new ArrayList<>();
+				if (p == null)
+				{
+					stored(con, id, bag, stored);
+				}
+				return "{\"online\":" + (p != null) + ",\"bag\":" + thingsJson(bag) + ",\"wh\":" + thingsJson(stored) + "}";
+			}
+		}
+	}
+
+	private static String notFound()
+	{
+		return "{\"error\":\"не найдено, обновите страницу\"}";
+	}
+
+	private static List<Thing> things(ItemContainer from)
+	{
+		final List<Thing> things = new ArrayList<>();
+		if (from != null)
+		{
+			for (Item item : from.getItems())
+			{
+				things.add(new Thing(item.getId(), item.getEnchantLevel(), item.getCount(), item.isShadowItem() ? item.getMana() : -1, item.isEquipped()));
+			}
+		}
+		return things;
+	}
+
+	/** The things of a character out of the world. */
+	private static void stored(Connection con, int owner, List<Thing> bag, List<Thing> warehouse) throws SQLException
+	{
+		try (PreparedStatement ps = con.prepareStatement("SELECT item_id, count, enchant_level, loc, mana_left FROM items WHERE owner_id = ? AND loc IN ('INVENTORY', 'PAPERDOLL', 'WAREHOUSE')"))
+		{
+			ps.setInt(1, owner);
+			try (ResultSet rs = ps.executeQuery())
+			{
+				while (rs.next())
+				{
+					final String loc = rs.getString("loc");
+					("WAREHOUSE".equals(loc) ? warehouse : bag).add(new Thing(rs.getInt("item_id"), rs.getInt("enchant_level"), rs.getLong("count"), rs.getInt("mana_left"), "PAPERDOLL".equals(loc)));
+				}
+			}
+		}
+	}
+
+	/** The same things lie together: one line with the number. The worn ones stay apart from the spare ones. */
+	static List<Thing> merged(List<Thing> things)
+	{
+		final Map<Thing, Long> counts = new LinkedHashMap<>();
+		for (Thing t : things)
+		{
+			counts.merge(new Thing(t.id(), t.enchant(), 0, Math.max(-1, t.mana()), t.worn()), t.count(), Long::sum);
+		}
+		final List<Thing> lines = new ArrayList<>();
+		counts.forEach((t, count) -> lines.add(new Thing(t.id(), t.enchant(), count, t.mana(), t.worn())));
+		return lines;
+	}
+
+	private static String thingsJson(List<Thing> things)
+	{
+		final List<String> lines = new ArrayList<>();
+		for (Thing t : merged(things))
+		{
+			lines.add(thingJson(t, ItemData.getInstance().getTemplate(t.id())));
+		}
+		return "[" + String.join(",", lines) + "]";
+	}
+
+	private static String thingJson(Thing t, ItemTemplate item)
+	{
+		final StringBuilder sb = new StringBuilder("{\"id\":").append(t.id()).append(",\"n\":").append(t.count()).append(",\"ench\":").append(t.enchant()).append(",\"mana\":").append(t.mana()).append(",\"worn\":").append(t.worn());
+		if (item != null)
+		{
+			sb.append(",\"name\":").append(AiLlm.jsonString(item.getName())).append(",\"icon\":").append(AiLlm.jsonString(icon(item.getIcon()))).append(",\"grade\":\"").append(item.getCrystalType()).append("\",\"kind\":\"").append(kind(item)).append("\",\"part\":\"").append(item.getBodyPart()).append('"');
+		}
+		return sb.append('}').toString();
+	}
+
+	/** The file of the page's folder icons: "icon.Weapon_x_i00" - "weapon_x_i00". */
+	static String icon(String link)
+	{
+		return link == null ? "" : link.substring(link.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+	}
+
+	private static String kind(ItemTemplate item)
+	{
+		if (item.isWeapon() || item.isArmor())
+		{
+			return "gear";
+		}
+		return item.isQuestItem() ? "quest" : kind(item.getItemType() instanceof EtcItemType type ? type : EtcItemType.NONE, String.valueOf(item.getDefaultAction()));
+	}
+
+	/** Shots have no type of their own in the datapack, only the action. */
+	static String kind(EtcItemType type, String action)
+	{
+		if (action.endsWith("SHOT"))
+		{
+			return "supply";
+		}
+		return switch (type)
+		{
+			case ARROW, POTION, ELIXIR, SCROLL, SCRL_ENCHANT_WP, SCRL_ENCHANT_AM, BLESS_SCRL_ENCHANT_WP, BLESS_SCRL_ENCHANT_AM, SHOT -> "supply";
+			case RECIPE -> "recipe";
+			case MATERIAL -> "res";
+			default -> "other";
+		};
 	}
 
 	// ---------------------------------------------------------------- the history
