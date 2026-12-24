@@ -1284,6 +1284,10 @@ final class AiHunt
 			{
 				return null; // Owner 12.12 (quiz 12.12): the drop of a far ranged kill first - no new target while the bot collects it (farLoot).
 			}
+			if ((picked instanceof Monster pm) && AiPull.crewCrowded(_bot, me, pm))
+			{
+				return null; // ADR-0101: the leader of a party under the ground waits rather than take the crowd of a room (findTarget takes 1-2).
+			}
 			return petFirst(me, picked);
 		}
 		final Monster best = pressTarget(me, press, me.getTarget());
@@ -3988,6 +3992,10 @@ final class AiHunt
 		{
 			// R4-fix2b: AiCoach found "several monsters at once" - only monsters with no aggressive neighbour that could join.
 			found.removeIf(m -> !AiBot.onMe(m, player) && (World.getVisibleObjectsInRange(m, Monster.class, PULL_ONE_RANGE, o -> !o.isAlikeDead() && o.isAggressive() && !AiBot.onMe(o, player)).size() > 0));
+		}
+		if (leadsParty && (_dungeonUntil > 0))
+		{
+			found.removeIf(m -> AiPull.crewCrowded(_bot, player, m)); // ADR-0101 (owner 23.12): a party under the ground takes 1-2, never the crowd of a room.
 		}
 		found.sort(Comparator.comparingDouble(m -> player.calculateDistance2D(m) - (AiData.isSpoilable(m.getId()) ? SPOIL_TARGET_BONUS : 0) - (questMobs.contains(m.getId()) ? QUEST_TARGET_BONUS : 0) - (farmMobs.contains(m.getId()) ? FARM_TARGET_BONUS : 0) + (crowd.getOrDefault(m, 0) >= 2 ? CROWD_PENALTY : 0)));
 		// Owner 10.12 (quiz 10.12): the monsters not below the bot's level first (in the same order, the 5 nearest of them checked), a lower

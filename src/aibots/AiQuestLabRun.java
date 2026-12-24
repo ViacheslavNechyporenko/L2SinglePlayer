@@ -319,7 +319,7 @@ final class AiQuestLabRun
 		boolean changed = false;
 		for (Active a : new ArrayList<>(ACTIVE.values()))
 		{
-			if (a.created && ((now - a.since) >= LIMIT_MS))
+			if (a.created && ((now - a.since) >= LIMIT_MS) && !AiAgentQuests.holds(a.quest))
 			{
 				finish(result(a, FAIL, AiQuestLog.CODE_TIMEOUT, now), a);
 				changed = true;
@@ -497,6 +497,17 @@ final class AiQuestLabRun
 			a.y = e.y();
 			a.z = e.z();
 		}
+		if (AiAgentQuests.holds(a.quest) && ((e.ev() == AiQuestLog.Ev.DONE) || (e.ev() == AiQuestLog.Ev.DROPPED) || (e.ev() == AiQuestLog.Ev.REFUSED)))
+		{
+			// ADR-0095: the agent works with this character - a drop is not the end, and after the end it still writes its guide (verdict below).
+			line(a.bot + " #" + a.quest + " " + e.ev() + " (the agent goes on) " + e.why());
+			if (e.ev() == AiQuestLog.Ev.DONE)
+			{
+				a.cond = Math.max(a.cond, e.cond());
+				AiAgentQuests.done(a.quest);
+			}
+			return;
+		}
 		switch (e.ev())
 		{
 			case TAKEN, COND ->
@@ -534,6 +545,26 @@ final class AiQuestLabRun
 				line(a.bot + " #" + a.quest + " " + e.ev() + (e.code().isEmpty() ? "" : " [" + e.code() + "]") + " " + e.why());
 			}
 		}
+	}
+
+	/** ADR-0095: the test character of the quest once it is in the world, else {@code null}. */
+	static synchronized String botOf(int quest)
+	{
+		final Active a = ACTIVE.get(quest);
+		return (a != null) && a.created ? a.bot : null;
+	}
+
+	/** ADR-0095: the agent has ended with the quest - the verdict, the character is deleted. */
+	static synchronized void verdict(int quest, boolean pass, String why)
+	{
+		QUEUE.remove(Integer.valueOf(quest));
+		final Active a = ACTIVE.get(quest);
+		if (a != null)
+		{
+			finish(result(a, pass ? PASS : FAIL, pass ? "" : AiQuestLog.CODE_OTHER, System.currentTimeMillis()), a);
+			line(a.bot + " #" + quest + " the agent: " + why);
+		}
+		save();
 	}
 
 	// ---------------------------------------------------------------- inside

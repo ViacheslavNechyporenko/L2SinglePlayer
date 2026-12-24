@@ -397,9 +397,10 @@ public final class AiBazaar
 	static List<Lot> lotsFor(String name)
 	{
 		final List<Lot> out = new ArrayList<>();
+		final boolean lab = AiCraftLab.labSide(name); // ADR-0091: asked once, not for every lot.
 		for (Lot l : lots())
 		{
-			if (AiCraftLab.sameMarket(l.owner, name))
+			if (AiCraftLab.labSide(l.owner) == lab)
 			{
 				out.add(l);
 			}

@@ -29,11 +29,49 @@
 		<div id="cloudNotes" class="note"></div>
 		<div id="cloudErr" class="err" role="alert"></div>
 
+		<div class="pick" id="cloudMode" role="radiogroup" aria-label="Кому работает облако">
+			<label><input type="radio" name="cloudMode" value="off"><span class="t">Выключено</span><span class="s">Ни одного запроса, токены не тратятся.</span></label>
+			<label><input type="radio" name="cloudMode" value="chosen"><span class="t">Только выбранные боты</span><span class="s">Только боты, отмеченные в списке ниже. Никто не отмечен — ни одного запроса.</span></label>
+			<label><input type="radio" name="cloudMode" value="all"><span class="t">Выбранные + разбор всех</span><span class="s">Ещё и наставник ищет проблемных среди всех ботов и учит их, не чаще одного случая в 3 минуты и в пределах своего лимита денег.</span></label>
+		</div>
+		<div id="cloudWho" class="line" role="status"></div>
+		<div id="modeErr" class="err" role="alert"></div>
+
+		<h3>Сейчас на облаке</h3>
+		<div class="scroll">
+			<table class="grid" id="onTable">
+				<thead><tr><th>Имя</th><th>Ур.</th><th>Класс</th><th>Токены за час</th><th>$ за час</th><th>Токены за сутки</th><th>$ за сутки</th><th>Модель</th><th>Полное управление</th></tr></thead>
+				<tbody id="onBody"></tbody>
+			</table>
+		</div>
+		<div id="onEmpty" class="note"></div>
+		<div class="btns">
+			<button type="button" id="onClear" class="danger">Вернуть всех на локальную</button>
+			<span id="onOut" class="muted" role="status"></span>
+		</div>
+		<div id="bErr" class="err" role="alert"></div>
+		<div id="onRest" class="note"></div>
+
+		<h3>Все боты</h3>
+		<div class="row2 find">
+			<input id="bQuery" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск по имени" aria-label="Поиск по имени">
+			<select id="bFilter" aria-label="Какая модель">
+				<option value="">Все</option>
+				<option value="cloud">Облачные</option>
+				<option value="local">Локальные</option>
+			</select>
+			<span class="muted" id="bFound"></span>
+		</div>
+		<div class="scroll tall">
+			<table class="grid">
+				<thead><tr><th>Имя</th><th>Ур.</th><th>Класс</th><th>Сейчас</th><th>Переключить</th></tr></thead>
+				<tbody id="bBody"></tbody>
+			</table>
+		</div>
+		<div class="note">Облачный бот отвечает игрокам и принимает решения через облако, в беде ему помогает наставник. Слова боту в игре: «Да ведёт тебя Эйнхасад» или «возьми полное управление» — облако ведёт каждый его шаг (просьбу можно сказать той же строкой); «Эйнхасад, отпусти его» или «верни управление» — снова живёт сам; «Спустись с небес на землю» или «вернись на локальную модель» — локальная модель. Claude и другим вашим спутникам облачную модель даёт и фраза «Посмотри, какие прекрасные облака».</div>
+
 		<h3>Настройки</h3>
 		<div class="form" id="cloudForm">
-			<div class="f full">
-				<label class="check" for="cEnabled"><input type="checkbox" id="cEnabled" class="switch" data-ini="CloudEnabled"> Облако включено (CloudEnabled)</label>
-			</div>
 			<div class="f">
 				<label for="cKind">Вид</label>
 				<select id="cKind" data-ini="CloudKind">
@@ -95,6 +133,31 @@
 				<span class="hint">0 — без лимита</span>
 			</div>
 			<div class="f">
+				<label for="cTutHour">Наставник ботов: лимит $ в час</label>
+				<input id="cTutHour" data-ini="CloudTutorUsdPerHour" inputmode="decimal">
+				<span class="hint">0 — наставник выключен. Работает, пока включено облако; считается отдельно от лимитов выше</span>
+			</div>
+			<div class="f">
+				<label for="cTutDay">Наставник ботов: лимит $ в сутки</label>
+				<input id="cTutDay" data-ini="CloudTutorUsdPerDay" inputmode="decimal">
+				<span class="hint">0 — без лимита</span>
+			</div>
+			<div class="f">
+				<label for="cTutDrives">Скольких ботов наставник ведёт сразу</label>
+				<input id="cTutDrives" data-ini="CloudTutorDrives" inputmode="numeric">
+				<span class="hint">0–5; 0 — только советует, управление не берёт</span>
+			</div>
+			<div class="f">
+				<label for="cAgent">Агент со свободными командами</label>
+				<input id="cAgent" data-ini="CloudAgent" type="checkbox">
+				<span class="hint">сам разбирает квесты и рейды и выполняет любые просьбы в игре; выключен — прежний короткий список действий. Деньги — из лимитов наставника</span>
+			</div>
+			<div class="f">
+				<label for="cAgentSteps">Агент: вопросов к модели на одно дело</label>
+				<input id="cAgentSteps" data-ini="CloudAgentSteps" inputmode="numeric">
+				<span class="hint">5–300</span>
+			</div>
+			<div class="f">
 				<label for="cPriceIn">Цена модели, $ за 1 млн токенов на входе</label>
 				<input id="cPriceIn" data-ini="CloudPriceIn" inputmode="decimal">
 				<span class="hint" id="cPriceHint">0 — взять из встроенной таблицы</span>
@@ -148,10 +211,31 @@
 			<button type="button" id="cReset" class="danger">Сбросить учёт</button>
 			<span id="cResetOut" class="muted" role="status"></span>
 		</div>
+		<h3>Наставник ботов</h3>
+		<div id="tutorState" class="line"></div>
+		<div id="tutorBars"></div>
+		<div id="tutorDrives" class="note"></div>
+		<ul id="tutorRows" class="note"></ul>
+		<h3>Агент</h3>
+		<div id="agentState" class="line"></div>
+		<div id="agentNow" class="note"></div>
+		<div class="btns">
+			<label for="agentQuest">Разобрать квест №</label>
+			<input id="agentQuest" inputmode="numeric" size="5">
+			<button type="button" id="agentWant">Поставить первым</button>
+			<span id="agentOut" class="muted" role="status"></span>
+		</div>
+		<h3>Что агент выяснил</h3>
+		<div class="note">Все боты пользуются гайдом только после «Одобрить». До этого его проверяют не больше трёх живых ботов.</div>
+		<div id="agentGuides"></div>
+		<h3>На очереди</h3>
+		<ul id="agentQueue" class="note"></ul>
+		<h3>Журнал агента</h3>
+		<ul id="agentRows" class="note"></ul>
 		<h3>Последние запросы</h3>
 		<div class="scroll">
 			<table class="grid" id="recentTable">
-				<thead><tr><th>Время</th><th>Модель</th><th>Вход</th><th>Выход</th><th>мс</th><th>Итог</th></tr></thead>
+				<thead><tr><th>Время</th><th>Кто</th><th>Зачем</th><th>Модель</th><th>Вход</th><th>Выход</th><th>мс</th><th>Итог</th></tr></thead>
 				<tbody id="recentBody"></tbody>
 			</table>
 		</div>
@@ -165,13 +249,6 @@
 			<div>
 				<label class="t" for="mPowers">Силы рассказчика</label>
 				<div class="s">В игре: «Каин — единственный истинный Бог» — включить, «На всё воля Эйнхазад» — выключить. После перезапуска сервера выключено.</div>
-			</div>
-		</div>
-		<div class="mode">
-			<input type="checkbox" id="mCloud" class="switch">
-			<div>
-				<label class="t" for="mCloud">Облако для разговоров со спутниками</label>
-				<div class="s">В игре: «Посмотри, какие прекрасные облака» — включить, «Спустись с небес на землю» — выключить.</div>
 			</div>
 		</div>
 		<div id="modesErr" class="err" role="alert"></div>

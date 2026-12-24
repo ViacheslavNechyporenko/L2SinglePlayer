@@ -574,7 +574,11 @@ public class Run1220Test
 		{
 			guards++;
 		}
-		check(guards == 4, "wiring: AiSocial asks the kit guard in crystallize, sellToNpc, deposit and depositCount (" + guards + " of 4)");
+		// ADR-0101: the fifth - crystallizeOwn (a gnome bot breaks its own piece without the Supply Crafter); the sixth - keptFromBreak
+		// (review 23.12: every crystallizing path asks it - crystallizeOwn for its own pieces, crystallizeFor for the client's).
+		check(guards == 6, "wiring: AiSocial asks the kit guard in crystallize, crystallizeOwn, keptFromBreak, sellToNpc, deposit and depositCount (" + guards + " of 6)");
+		check(block(social, "static synchronized CraftResult crystallizeOwn(Player player, int objectId)").contains("AiCompanion.keeps(player, item)"), "wiring: crystallizeOwn has the kit guard (ADR-0101)");
+		check(block(social, "static boolean keptFromBreak(Player player, Item item)").contains("AiCompanion.keeps(player, item)") && block(social, "static synchronized int crystallizeFor(").contains("keptFromBreak(client, item)"), "wiring: keptFromBreak has the kit guard, crystallizeFor asks it for the client's piece (review 23.12)");
 		check(block(social, "public static int sellToNpc(Player player, Item item, WorldObject npc)").contains("AiCompanion.keeps(player, item)") && block(social, "public static int depositCount(Player player, Item item, int count, Npc keeper)").contains("AiCompanion.keeps(player, item)") && block(social, "public static int deposit(Player player, List<Item> items, Npc keeper)").contains("AiCompanion.keeps(player, item)") && block(social, "public static synchronized CraftResult crystallize(Player player, int objectId, WorldObject npc)").contains("AiCompanion.keeps(player, item)"), "wiring: each of the four methods has its guard");
 		// The order of the hooks.
 		final String manager = read(src.resolve("AiBotManager.java"));

@@ -44,7 +44,6 @@ final class AiCloud
 	/** Tokens added to the caller's limit for the anthropic kind (room for the model's own reasoning). */
 	private static final int EXTRA_TOKENS = 2048;
 	private static final int RETRY_AFTER_DEFAULT = 60;
-	private static final int ERROR_CHARS = 200;
 	private static final Object LOCK = new Object();
 	private static volatile HttpClient _http;
 	// Guarded by LOCK.
@@ -59,8 +58,13 @@ final class AiCloud
 	{
 	}
 
-	private record Reply(String text, long in, long out, int requests, String result)
+	/** @param paidIn the input tokens as they are paid for (the prompt cache: written x 1.25, read x 0.1) */
+	private record Reply(String text, long in, long out, int requests, String result, double paidIn)
 	{
+		Reply(String text, long in, long out, int requests, String result)
+		{
+			this(text, in, out, requests, result, in);
+		}
 	}
 
 	private AiCloud()
@@ -122,6 +126,51 @@ final class AiCloud
 	/** @param needEnabled check CloudEnabled too (the page's test does not) */
 	static String blockFor(boolean needEnabled)
 	{
+		return blockFor(needEnabled, false);
+	}
+
+	/** ADR-0091: the tutor's money in US dollars - spent in the last hours (this one is the first), its limits (0 an hour - off). */
+	static double tutorSpent(int hours)
+	{
+		return AiCloudUsage.tutorUsd(hours);
+	}
+
+	static double tutorHourLimit()
+	{
+		return AiCloudSettings.tutorUsdPerHour();
+	}
+
+	static double tutorDayLimit()
+	{
+		return AiCloudSettings.tutorUsdPerDay();
+	}
+
+	/** Who spent it - {@link AiCloudUsage#spentBy()}. */
+	static Map<String, double[]> spentBy()
+	{
+		return AiCloudUsage.spentBy();
+	}
+
+	/** ADR-0092: the general analysis of every bot; false - only of those with the cloud model (AiModels). */
+	static boolean tutorAll()
+	{
+		return AiCloudSettings.tutorAll();
+	}
+
+	/** How many bots the tutor may lead at once. */
+	static int tutorDrives()
+	{
+		return AiCloudSettings.tutorDrives();
+	}
+
+	/** ADR-0091: why the tutor may not ask now - the same readiness, its own limits of money. */
+	static String tutorBlock()
+	{
+		return blockFor(true, true);
+	}
+
+	private static String blockFor(boolean needEnabled, boolean tutor)
+	{
 		if (needEnabled && !AiCloudSettings.enabled())
 		{
 			return "облако выключено (CloudEnabled = false)";
@@ -160,7 +209,7 @@ final class AiCloud
 				_hardBlock = null;
 			}
 		}
-		return AiCloudUsage.block();
+		return AiCloudUsage.block(tutor, MODE.get() != null);
 	}
 
 	/** @return {@code true} when the cloud is ready and a strong model is set */
@@ -270,13 +319,82 @@ final class AiCloud
 	 */
 	static String answer(String bot, List<String[]> messages, String schema, double temperature, int maxTokens)
 	{
-		return ask(bot, messages, schema, temperature, maxTokens, isStrong(bot), true);
+		return ask(bot, messages, schema, temperature, maxTokens, isStrong(bot), true, false, "разговор");
+	}
+
+	/** ADR-0093: one step of a request the bot does by its own hands (AiHands); {@code strong} - the usual model has failed at it. */
+	static String hands(String bot, List<String[]> messages, String schema, int maxTokens, boolean strong)
+	{
+		return ask(bot, messages, schema, 0.4, maxTokens, isStrong(bot) || (strong && !AiCloudSettings.strongModel().isEmpty()), true, false, "просьба игрока");
 	}
 
 	/** The request itself (the page's test calls it with {@code needEnabled = false}). */
 	static String ask(String bot, List<String[]> messages, String schema, double temperature, int maxTokens, boolean strong, boolean needEnabled)
 	{
-		final String why = blockFor(needEnabled);
+		return ask(bot, messages, schema, temperature, maxTokens, strong, needEnabled, false, needEnabled ? "разговор" : "проверка связи");
+	}
+
+	/** ADR-0091: a request of the tutor (AiTutor): its own limits, the strong model by the topic (none set - the quick one). */
+	static String tutor(String bot, String what, List<String[]> messages, String schema, int maxTokens, boolean strong)
+	{
+		return ask(bot, messages, schema, 0.4, maxTokens, strong && !AiCloudSettings.strongModel().isEmpty(), true, true, what);
+	}
+
+	/** ADR-0095: a step of a long work of the agent - time to think, a cached conversation, only the day's limit of the tutor's money. */
+	private record Mode(int timeoutSeconds, String effort, boolean cached)
+	{
+	}
+
+	private static final ThreadLocal<Mode> MODE = new ThreadLocal<>();
+
+	/** One step of the agent (AiAgent): {@code strong} - the strong model thinks longer; the whole conversation is cached by the service. */
+	static String agent(String bot, String what, List<String[]> messages, String schema, int maxTokens, boolean strong, boolean ofPlayer)
+	{
+		MODE.set(new Mode(strong ? 120 : 60, strong ? "medium" : "low", true));
+		try
+		{
+			return ask(bot, messages, schema, 0.4, maxTokens, strong && !AiCloudSettings.strongModel().isEmpty(), true, !ofPlayer, what);
+		}
+		finally
+		{
+			MODE.remove();
+		}
+	}
+
+	/** Why the agent may not work on its own now: as the tutor, but without its limit of an hour. */
+	static String agentBlock()
+	{
+		MODE.set(new Mode(120, "medium", true));
+		try
+		{
+			return blockFor(true, true);
+		}
+		finally
+		{
+			MODE.remove();
+		}
+	}
+
+	static boolean agentOn()
+	{
+		return AiCloudSettings.agentOn();
+	}
+
+	static int agentSteps()
+	{
+		return AiCloudSettings.agentSteps();
+	}
+
+	private static String ask(String bot, List<String[]> messages, String schema, double temperature, int maxTokens, boolean strong, boolean needEnabled, boolean tutor, String what)
+	{
+		// Owner 21.12 ("no bot is on the cloud and it eats tokens"): the one door to the money. Nobody is marked in the list - no request, whoever
+		// calls; the tutor may also look at the others while the switch says so. Only the page's own test (needEnabled = false) goes past it.
+		if (needEnabled && ((bot == null) || !(tutor ? AiModels.tutored(bot) : AiModels.cloud(bot))))
+		{
+			dbg(bot, "refused: the bot has the local model (" + what + ")");
+			return null;
+		}
+		final String why = blockFor(needEnabled, tutor);
 		if (why != null)
 		{
 			dbg(bot, "not ready: " + why);
@@ -304,7 +422,7 @@ final class AiCloud
 			return null;
 		}
 		final String model = strong ? AiCloudSettings.strongModel() : AiCloudSettings.model();
-		if (strong && (bot != null))
+		if (strong && !tutor && (bot != null))
 		{
 			synchronized (LOCK)
 			{
@@ -318,7 +436,7 @@ final class AiCloud
 		final String text = reply.text == null ? null : AiCloudSchema.check(reply.text, schemaTree);
 		final String result = reply.result != null ? reply.result : text == null ? "не по схеме" : "ok";
 		final long ms = System.currentTimeMillis() - started;
-		AiCloudUsage.account(model, strong, reply.in, reply.out, reply.requests, result, ms);
+		AiCloudUsage.account(bot == null ? "-" : bot, what, model, strong, reply.in, reply.paidIn, reply.out, reply.requests, result, ms, tutor);
 		dbg(bot, "answer " + result + " in " + ms + " ms, tokens " + reply.in + " / " + reply.out);
 		return text;
 	}
@@ -337,12 +455,13 @@ final class AiCloud
 			return new Reply(null, 0, 0, 1, "мусор вместо JSON");
 		}
 		final Object usage = AiData.get(root, "usage");
+		final double paidIn = AiData.getDouble(usage, "input_tokens") + (AiData.getDouble(usage, "cache_creation_input_tokens") * 1.25) + (AiData.getDouble(usage, "cache_read_input_tokens") * 0.1);
 		final long in = (long) (AiData.getDouble(usage, "input_tokens") + AiData.getDouble(usage, "cache_creation_input_tokens") + AiData.getDouble(usage, "cache_read_input_tokens"));
 		final long out = (long) AiData.getDouble(usage, "output_tokens");
 		final String stop = AiData.getString(root, "stop_reason", "");
 		if (stop.equals("max_tokens") || stop.equals("refusal"))
 		{
-			return new Reply(null, in, out, 1, stop);
+			return new Reply(null, in, out, 1, stop, paidIn);
 		}
 		final StringBuilder text = new StringBuilder();
 		for (Object block : AiData.getList(root, "content"))
@@ -352,7 +471,7 @@ final class AiCloud
 				text.append(AiData.getString(block, "text", ""));
 			}
 		}
-		return new Reply(text.toString(), in, out, 1, null);
+		return new Reply(text.toString(), in, out, 1, null, paidIn);
 	}
 
 	private static Reply openai(String bot, String key, String url, String model, List<String[]> messages, String clean, double temperature, int maxTokens)
@@ -456,7 +575,8 @@ final class AiCloud
 				});
 			}
 		}
-		final StringBuilder body = new StringBuilder("{\"model\":").append(AiCloudSchema.quote(model)).append(",\"max_tokens\":").append(maxTokens + EXTRA_TOKENS);
+		final Mode mode = MODE.get();
+		final StringBuilder body = new StringBuilder("{\"model\":").append(AiCloudSchema.quote(model)).append(",\"max_tokens\":").append(maxTokens + (mode != null ? 3 * EXTRA_TOKENS : EXTRA_TOKENS));
 		if (system.length() > 0)
 		{
 			body.append(",\"system\":[{\"type\":\"text\",\"text\":").append(AiCloudSchema.quote(system.toString())).append(",\"cache_control\":{\"type\":\"ephemeral\"}}]");
@@ -464,9 +584,11 @@ final class AiCloud
 		body.append(",\"messages\":[");
 		for (int i = 0; i < turns.size(); i++)
 		{
-			body.append(i > 0 ? "," : "").append("{\"role\":\"").append(turns.get(i)[0]).append("\",\"content\":").append(AiCloudSchema.quote(turns.get(i)[1])).append('}');
+			final String quoted = AiCloudSchema.quote(turns.get(i)[1]);
+			final boolean mark = (mode != null) && mode.cached() && (i == (turns.size() - 1));
+			body.append(i > 0 ? "," : "").append("{\"role\":\"").append(turns.get(i)[0]).append("\",\"content\":").append(mark ? "[{\"type\":\"text\",\"text\":" + quoted + ",\"cache_control\":{\"type\":\"ephemeral\"}}]" : quoted).append('}');
 		}
-		return body.append("],\"output_config\":{\"effort\":").append(AiCloudSchema.quote(AiCloudSettings.effort())).append(",\"format\":{\"type\":\"json_schema\",\"schema\":").append(cleanSchema).append("}}}").toString();
+		return body.append("],\"output_config\":{\"effort\":").append(AiCloudSchema.quote(mode != null ? mode.effort() : AiCloudSettings.effort())).append(",\"format\":{\"type\":\"json_schema\",\"schema\":").append(cleanSchema).append("}}}").toString();
 	}
 
 	/** The openai request body (package-private for the harness). */
@@ -525,9 +647,10 @@ final class AiCloud
 	/** One HTTP request; {@code body == null} - GET. Headers in pairs. */
 	private static Http send(String url, String body, String... headers)
 	{
+		final int timeout = MODE.get() != null ? MODE.get().timeoutSeconds() : AiCloudSettings.timeoutSeconds();
 		try
 		{
-			final HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(AiCloudSettings.timeoutSeconds()));
+			final HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(timeout));
 			for (int i = 0; (i + 1) < headers.length; i += 2)
 			{
 				builder.header(headers[i], headers[i + 1]);
@@ -538,7 +661,7 @@ final class AiCloud
 		}
 		catch (HttpTimeoutException e)
 		{
-			return new Http(0, "", null, "таймаут " + AiCloudSettings.timeoutSeconds() + " с");
+			return new Http(0, "", null, "таймаут " + timeout + " с");
 		}
 		catch (IOException | IllegalArgumentException e)
 		{
@@ -609,7 +732,7 @@ final class AiCloud
 			{
 				if ((status >= 400) && (status < 500))
 				{
-					final String message = errorMessage(h.body).replace(key, "***");
+					final String message = AiCloudSchema.errorMessage(h.body).replace(key, "***");
 					LOGGER.warning("AiCloud: " + result + " from " + AiCloudSettings.kind() + " (" + model + "): " + message);
 					dbg(bot, result + ": " + message);
 				}
@@ -637,24 +760,6 @@ final class AiCloud
 		}
 		failure(bot, "мусор вместо JSON");
 		return null;
-	}
-
-	/** @return the error message of a service's answer, one line, at most 200 chars (the caller masks the key) */
-	static String errorMessage(String body)
-	{
-		String message = body == null ? "" : body;
-		try
-		{
-			final Object root = AiData.parseJson(message);
-			final Object error = AiData.get(root, "error");
-			message = error instanceof String s ? s : AiData.getString(error, "message", message);
-		}
-		catch (IllegalArgumentException e)
-		{
-			// Not JSON - the raw text.
-		}
-		message = message.replaceAll("\\s+", " ").trim();
-		return message.length() > ERROR_CHARS ? message.substring(0, ERROR_CHARS) : message;
 	}
 
 	private static void hardBlock(String why)

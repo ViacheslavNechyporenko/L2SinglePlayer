@@ -175,35 +175,36 @@ public final class AiCompanion
 		return AiCompanionService.powers();
 	}
 
-	/** The mode of powers on / off; off - every {@link #onPowersOff} listener is called. */
 	static void setPowers(boolean on, String by)
 	{
 		AiCompanionService.setPowers(on, by);
 	}
 
-	/** A listener called at every {@code setPowers(false, ...)} (the animated NPCs go back, ...). */
+	/** A listener called at every {@code setPowers(false, ...)}. */
 	static void onPowersOff(Runnable listener)
 	{
 		AiCompanionService.onPowersOff(listener);
 	}
 
-	/** The talk of the companions with their owners goes to the cloud model (the flag of the state file, it outlives a restart). */
-	static boolean cloud()
+	/** Whom the companions' own flag (state file, before 21.12) gave the cloud: read once, while AiModels - the only switch now - has no list. */
+	static List<String> cloudBefore()
 	{
-		return AiCompanionState.cloud();
+		return AiCompanionState.cloud() ? AiCompanionState.entries().stream().filter(AiCompanionState.Entry::serving).map(AiCompanionState.Entry::name).toList() : List.of();
 	}
 
+	/** The phrases of the cloud: every companion of this player ({@value #NAME}, when he has none) gets the cloud model or the local one. */
 	static void setCloud(boolean on, String by)
 	{
-		AiCompanionState.setCloud(on);
-		LOGGER.info("AiCompanion: the cloud " + (on ? "ON" : "OFF") + " (" + by + ")");
+		final List<String> his = companionsOf(by).isEmpty() ? List.of(NAME) : companionsOf(by);
+		his.forEach(name -> AiModels.set(name, on));
+		LOGGER.info("AiCompanion: the cloud " + (on ? "ON" : "OFF") + " (" + by + "): " + String.join(", ", his));
 	}
 
-	/** The cloud for this line: the flag on, the bot serves (its record) and {@code speaker} is its owner (any case). */
+	/** The cloud for this line: the bot has the cloud model, it serves (its record) and {@code speaker} is its owner (any case). */
 	static boolean cloudFor(String botName, String speaker)
 	{
 		final AiCompanionState.Entry e = AiCompanionState.entry(botName);
-		return cloud() && (e != null) && e.serving() && (speaker != null) && speaker.equalsIgnoreCase(e.owner());
+		return (e != null) && AiModels.cloud(botName) && e.serving() && (speaker != null) && speaker.equalsIgnoreCase(e.owner());
 	}
 
 	/** The cloud's answer for a talk of {@code botName} came ({@code true}) or not. @return the misses in a row (twice - the strong model is offered) */
@@ -282,10 +283,10 @@ public final class AiCompanion
 
 	// ---------------------------------------------------------------- the temper of a serving bot (ADR-0038: memory only, not Claude)
 
-	/** AiLlm.persona: the temper block of a serving bot other than {@value #NAME} (chosen on the first call), else "". */
+	/** AiLlm.persona: the temper block of a serving bot (chosen on the first call; {@value #NAME} - her own, ADR-0096), else "". */
 	static String temper(AiBot bot)
 	{
-		return (bot == null) || is(bot.getName()) || !serving(bot) ? "" : AiTemper.block(AiTemper.pick(bot.getName(), owner(bot), "bot"));
+		return (bot == null) || !serving(bot) ? "" : is(bot.getName()) ? AiTemper.claudeBlock() : AiTemper.block(AiTemper.pick(bot.getName(), owner(bot), "bot"));
 	}
 
 	/** The world facts of a power for the check of the plan (the owner = {@code speaker} in the game, or none). */
@@ -609,7 +610,7 @@ public final class AiCompanion
 			return true; // ADR-0039: «кого именно», the quick order of a power, «бей» - by code, no model.
 		}
 		final Phrase ph = phrase(text, bot.getName());
-		if (((ph == Phrase.STRONG_ON) || (ph == Phrase.STRONG_OFF)) && speaker.getName().equalsIgnoreCase(owner(bot)))
+		if ((((ph == Phrase.STRONG_ON) && !AiHands.can(bot)) || (ph == Phrase.STRONG_OFF)) && speaker.getName().equalsIgnoreCase(owner(bot)))
 		{
 			AiSocial.whisper(me, speaker, AiCompanionService.strongWords(bot, speaker.getName(), ph == Phrase.STRONG_ON));
 			return true;

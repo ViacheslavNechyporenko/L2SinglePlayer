@@ -108,11 +108,11 @@ public class ClanNeedsTest
 		check(AiClanNeeds.rank(true, false) == AiClanNeeds.RANK_FRONT, "a tank / a destroyer is the front");
 		check(AiClanNeeds.rank(true, true) == AiClanNeeds.RANK_FRONT, "the front wins over the support (a Paladin heals - still a tank)");
 		check(AiClanNeeds.rank(false, true) == AiClanNeeds.RANK_SUPPORT, "a healer / a buffer is the support");
-		check(AiClanNeeds.rank(false, false) == AiClanNeeds.RANK_REST, "anybody else is the rest");
-		check((AiClanNeeds.RANK_FRONT < AiClanNeeds.RANK_SUPPORT) && (AiClanNeeds.RANK_SUPPORT < AiClanNeeds.RANK_REST), "the front, then the support, then the rest");
+		check(AiClanNeeds.rank(false, false) == AiClanNeeds.RANK_DAMAGE, "a damage dealer / a battle mage is the damage");
+		check((AiClanNeeds.RANK_FRONT < AiClanNeeds.RANK_DAMAGE) && (AiClanNeeds.RANK_DAMAGE < AiClanNeeds.RANK_SUPPORT), "ADR-0091 (owner quiz 21.12): the front, then the damage, then the support");
 		check(AiClanNeeds.DESTROYERS.equals(Set.of(45, 46, 113)), "the destroyers: Orc Raider 45, Destroyer 46, Titan 113");
-		final List<AiClanNeeds.Seat> q = AiClanNeeds.queue(List.of(seat("Mage40", 2, 40), seat("Heal20", 1, 20), seat("Tank22", 0, 22), seat("Dest25", 0, 25), seat("Buff31", 1, 31), seat("Arch60", 2, 60)));
-		check(names(q).equals(List.of("Dest25", "Tank22", "Buff31", "Heal20", "Arch60", "Mage40")), "the order: front 25, 22; support 31, 20; rest 60, 40 - " + names(q));
+		final List<AiClanNeeds.Seat> q = AiClanNeeds.queue(List.of(seat("Mage40", 1, 40), seat("Heal20", 2, 20), seat("Tank22", 0, 22), seat("Dest25", 0, 25), seat("Buff31", 2, 31), seat("Arch60", 1, 60)));
+		check(names(q).equals(List.of("Dest25", "Tank22", "Arch60", "Mage40", "Buff31", "Heal20")), "the order: front 25, 22; damage 60, 40; support 31, 20 - " + names(q));
 		check(names(AiClanNeeds.queue(List.of(seat("Bb", 0, 30), seat("Aa", 0, 30)))).equals(List.of("Aa", "Bb")), "the same role and level: by the name (a stable order)");
 		check(names(AiClanNeeds.queue(List.of(seat("Rest80", 2, 80), seat("Tank20", 0, 20)))).equals(List.of("Tank20", "Rest80")), "a tank of 20 stands before anybody of 80: the role first");
 		check(AiClanNeeds.queue(List.of()).isEmpty(), "an empty clan - an empty queue");

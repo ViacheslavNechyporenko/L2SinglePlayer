@@ -360,7 +360,7 @@ final class AiCompanionOrders
 		{
 			if (say != null)
 			{
-				AiSocial.whisper(me, owner, AiCompanionState.capital(say));
+				AiSocial.whisper(me, owner, spoken(bot, say));
 			}
 		});
 	}
@@ -483,5 +483,12 @@ final class AiCompanionOrders
 			return AiCompanionWords.BUSY_FESTIVAL;
 		}
 		return AiSignsDungeon.busy(bot) ? AiCompanionWords.BUSY_DUNGEON : null;
+	}
+
+	/** ADR-0096: the outcome of a power done without the model, for the chat: a wonder he sees himself is not reported by Claude, she just says something. */
+	static String spoken(AiBot bot, String say)
+	{
+		final String ack = AiCompanion.gifted(bot) && !AiHands.bad(say) && !say.contains("?") ? AiTemper.claudeAck(java.util.concurrent.ThreadLocalRandom.current().nextInt()) : "";
+		return ack.isEmpty() ? AiCompanionState.capital(say) : ack;
 	}
 }

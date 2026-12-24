@@ -107,6 +107,7 @@ final class AiMarket
 		{
 			luxuryKept(p).forEach((id, n) -> out.computeIfPresent(id, (k, v) -> v > n ? v - n : null));
 		}
+		AiCrystal.owedBy(p.getName()).forEach((id, n) -> out.computeIfPresent(id, (k, v) -> v > n ? v - n : null)); // Review 23.12: a live player's crystals.
 		return out;
 	}
 

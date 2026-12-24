@@ -19,8 +19,9 @@ import org.l2jmobius.gameserver.entity.actor.Player;
 /**
  * The clan dresses its own (owner 19.12: "the guild makes, the clans dress, the Market takes the rest").
  * <ul>
- * <li><b>The queue</b> (T1; owner quiz 20.12, round 6: "by the level"): the front of a raid first - the tanks and the Destroyer line,
- * then the healers and the buffers, then everybody else; inside one role - the higher level first (the merits do not move a
+ * <li><b>The queue</b> (T1; owner quiz 20.12, round 6: "by the level"; ADR-0091, owner quiz 21.12: "the classes a raid needs first, the
+ * battle mages too - the weapon and the set of the grade"): the front of a raid first - the tanks and the Destroyer line, then the damage
+ * dealers with the battle mages, then the healers and the buffers (a raid asks no weapon of the grade of them - AiRaidGather.memberFits); inside one role - the higher level first (the merits do not move a
  * member), the name breaks a tie.</li>
  * <li><b>The book of needs</b> (T8): what every member lacks - for the craft goal of now ({@code Wish.missing}) and for the other pieces
  * of its plan (the set, the weapon, the jewels: AiCraft.Bill.planLacks); the clan's book is the sum over the members.</li>
@@ -36,9 +37,10 @@ final class AiClanNeeds
 {
 	/** The front of a raid: the knights (AiGroup.isTank) and the Destroyer line. */
 	static final int RANK_FRONT = 0;
+	/** The damage dealers and the battle mages - everybody who is neither the front nor the support (ADR-0091: before the support). */
+	static final int RANK_DAMAGE = 1;
 	/** The healers and the buffers (AiGroup.isSupport). */
-	static final int RANK_SUPPORT = 1;
-	static final int RANK_REST = 2;
+	static final int RANK_SUPPORT = 2;
 	/** Orc Raider, Destroyer, Titan (PlayerClass ORC_RAIDER 45, DESTROYER 46, TITAN 113) - "the destroyers" of the owner's words. */
 	static final Set<Integer> DESTROYERS = Set.of(45, 46, 113);
 	/** Adena is no item of a need: the clan's money is the treasury. */
@@ -56,7 +58,7 @@ final class AiClanNeeds
 	{
 	}
 
-	/** The front first, then the support, then the rest; the higher level first; the name breaks a tie. */
+	/** The front first, then the damage, then the support; the higher level first; the name breaks a tie. */
 	static final Comparator<Seat> ORDER = Comparator.comparingInt(Seat::rank).thenComparing(Comparator.comparingInt(Seat::level).reversed()).thenComparing(Seat::name);
 
 	private AiClanNeeds()
@@ -65,7 +67,7 @@ final class AiClanNeeds
 
 	static int rank(boolean front, boolean support)
 	{
-		return front ? RANK_FRONT : support ? RANK_SUPPORT : RANK_REST;
+		return front ? RANK_FRONT : support ? RANK_SUPPORT : RANK_DAMAGE;
 	}
 
 	/** The rank of a character (a bot or a live player) by its class. */

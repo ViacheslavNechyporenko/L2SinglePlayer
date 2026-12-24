@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Кристаллизация — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<style>
+/* ADR-0103: the page of the owner's crystal list - grade tabs, three categories, tiles with the client's icons. */
+.bar { position: sticky; top: 41px; z-index: 9; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar .grades { display: flex; gap: 4px; }
+.bar .grades button { min-width: 78px; padding: 4px 10px; text-align: center; line-height: 1.25; }
+.bar .grades button b { display: block; font-size: 15px; }
+.bar .grades button span { font-size: 11px; color: var(--muted); }
+.bar .grades button.on { background: #0e7490; border-color: #0e7490; }
+.bar .grades button.on span { color: var(--text); }
+.bar input[type=search] { width: 220px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; font: inherit; }
+.bar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.warn { color: var(--warn); font-weight: 600; }
+.intro { padding: 12px 16px 0; max-width: 1600px; }
+.intro .sw { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+#list { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 24px; max-width: 1600px; }
+.cathead { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.cathead h2 { margin: 0; }
+.grouphead { display: flex; gap: 8px; align-items: center; margin: 12px 0 6px; }
+.grouphead h3 { margin: 0; }
+button.small { padding: 1px 8px; font-size: 12px; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+.tile { display: flex; gap: 8px; align-items: center; text-align: left; padding: 5px 8px; min-height: 44px; border-radius: 6px; }
+.tile .ico { flex: none; width: 32px; height: 32px; border-radius: 4px; image-rendering: auto; }
+.tile .ico.none { background: var(--panel); border: 1px dashed var(--line); }
+.tile .nm { min-width: 0; overflow-wrap: anywhere; }
+.tile::after { content: ""; flex: none; margin-left: auto; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.tile.on { background: #123a2a; border-color: var(--ok); }
+.tile.on::after { content: "✓"; color: #0b1a12; background: var(--ok); border-color: var(--ok); font-size: 12px; line-height: 15px; text-align: center; font-weight: 700; }
+</style>
+</head>
+<body>
+<header class="top">
+	<a class="back" href="settings.html#bots">← Настройки</a>
+	<h1>Кристаллизация: что боты бьют сами</h1>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+
+<div class="intro">
+	<p class="note">Отметьте вещи, которые ботам можно бить на кристаллы самим, когда такая вещь им не нужна. Всё, что не отмечено, боты сами не бьют никогда — только по заказу живого игрока у гнома-кристаллизатора. Оружие с SA идёт за своей базой: отмечена база — бьётся и она, и её варианты с любой SA. Заточенное бот сам тоже бьёт, если вещь в списке; аугментированное, теневое и геройское игра не разбивает.</p>
+	<div class="sw">
+		<input type="checkbox" class="switch" id="enabled" aria-labelledby="enabledWord">
+		<span id="enabledWord"></span>
+	</div>
+	<div id="stateLine" class="line muted" role="status"></div>
+	<div id="fileErr" class="err" role="alert"></div>
+</div>
+
+<div class="bar">
+	<div class="grades" role="tablist" aria-label="Грейд">
+		<button type="button" id="tabD"><b>D</b><span id="tabCountD">—</span></button>
+		<button type="button" id="tabC"><b>C</b><span id="tabCountC">—</span></button>
+		<button type="button" id="tabB"><b>B</b><span id="tabCountB">—</span></button>
+		<button type="button" id="tabA"><b>A</b><span id="tabCountA">—</span></button>
+		<button type="button" id="tabS"><b>S</b><span id="tabCountS">—</span></button>
+	</div>
+	<input type="search" id="search" placeholder="Поиск по названию или id" aria-label="Поиск по названию или id">
+	<div class="right">
+		<span id="dirty" class="muted" role="status"></span>
+		<span id="saveRes" class="res" role="status"></span>
+		<button type="button" id="undoBtn" disabled>Отменить</button>
+		<button type="button" id="defBtn" disabled title="Поставить отметки как в списке по умолчанию (kb\crystals_default.json); на сервер уйдёт после «Сохранить»">По умолчанию</button>
+		<button type="button" id="reloadBtn" title="Прочитать файл crystals.json заново">Перечитать файл</button>
+		<button type="button" id="saveBtn" class="primary" disabled>Сохранить</button>
+	</div>
+</div>
+
+<main id="list"></main>
+
+<script src="crystals.js"></script>
+</body>
+</html>

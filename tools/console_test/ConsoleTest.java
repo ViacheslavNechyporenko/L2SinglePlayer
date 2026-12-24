@@ -157,7 +157,7 @@ public class ConsoleTest
 		check(js.contains("'/api/ai/state'"), "ai.js: reads /api/ai/state");
 		for (String path : AiConsole.PATHS)
 		{
-			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH))
+			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH) && !path.equals(AiConsole.CRYSTALS_LIST_PATH) && !path.equals(AiConsole.CRYSTALS_SAVE_PATH)) // ADR-0101: the reload button is settings.js's; ADR-0103: the list and the save are crystals.js's
 			{
 				check(js.contains("'" + path + "'"), "ai.js: knows " + path);
 			}
@@ -334,7 +334,8 @@ public class ConsoleTest
 		{
 			used.add(apis.group(1));
 		}
-		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH, AiConsole.SIGNS_OPEN_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + ", " + AiConsole.TRADERS_PATH + " and " + AiConsole.SIGNS_OPEN_PATH + " (" + used + ")");
+		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH, AiConsole.SIGNS_OPEN_PATH, AiConsole.CRYSTALS_RELOAD_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + ", " + AiConsole.TRADERS_PATH + ", " + AiConsole.SIGNS_OPEN_PATH + " and " + AiConsole.CRYSTALS_RELOAD_PATH + " (" + used + ")");
+		check(js.contains("post(CRYSTALS_RELOAD_PATH") && !js.contains("fetch(CRYSTALS_RELOAD_PATH"), "settings.js: the crystals reload only through the POST helper (ADR-0101)");
 		check(js.contains("post(SIGNS_OPEN_PATH, ") && !js.contains("fetch(SIGNS_OPEN_PATH"), "settings.js: the Seven Signs registration is opened only through the POST helper");
 		check(js.contains("post(SETTINGS_PATH, ") && !js.contains("fetch(SETTINGS_PATH"), "settings.js: a setting is written only through the POST helper");
 		check(js.contains("post(TRADERS_PATH, ") && !js.contains("fetch(TRADERS_PATH"), "settings.js: a good is changed only through the POST helper");
@@ -537,7 +538,7 @@ public class ConsoleTest
 		check(AiConsole.temperName(null).isEmpty() && AiConsole.temperName(new AiBot("Claude")).isEmpty() && AiConsole.temperName(new AiBot("Nobody")).isEmpty(), "state: temper of no bot / Claude / a free bot - \"\"");
 		final String rows = AiPuppetTalk.statusJson(List.of(new AiPuppetTalk.Row("Gremlin", 20001, "Hero", "FOLLOW", "MOB", "Ворчун"), new AiPuppetTalk.Row("Wolf", 20120, "Hero", "STAY", "MOB")));
 		check("Ворчун".equals(AiData.getString(AiData.getList(parse("{\"p\":" + rows + "}"), "p").get(0), "temper", null)) && "".equals(AiData.getString(AiData.getList(parse("{\"p\":" + rows + "}"), "p").get(1), "temper", null)), "state: an animated row has \"temper\" (\"\" - none)");
-		check(AiData.get(s.get("modes"), "powers") instanceof Boolean && AiData.get(s.get("modes"), "cloud") instanceof Boolean, "state: modes powers / cloud are booleans");
+		check(AiData.get(s.get("modes"), "powers") instanceof Boolean && (AiData.get(s.get("modes"), "cloud") == null), "state: modes - powers only (21.12: the cloud has one switch, the list)");
 		check(AiData.get(s.get("local"), "chatUrl") instanceof String && AiData.get(s.get("local"), "lifeUrl") instanceof String, "state: local chatUrl / lifeUrl");
 		for (String k : List.of("helperSeenAgoSec", "queue", "lastHeard", "lastHeardAgoSec", "lastTo", "lastSaid"))
 		{
@@ -589,12 +590,18 @@ public class ConsoleTest
 		bodies.put(AiConsole.CLOUD_TEST, obj("strong", false));
 		bodies.put(AiConsole.CLOUD_MODELS, obj());
 		bodies.put(AiConsole.CLOUD_USAGE_RESET, obj());
-		bodies.put(AiConsole.MODES, obj("powers", true, "cloud", true));
+		bodies.put(AiConsole.MODES, obj("powers", true));
 		bodies.put(AiConsole.RELEASE, obj("name", "Claude"));
 		bodies.put(AiConsole.PUPPETS_RELEASE, obj("owner", "Hozyain", "name", ""));
 		bodies.put(AiConsole.SETTINGS_PATH, obj("key", "AmbientTalkMinutes", "value", "9"));
 		bodies.put(AiConsole.TRADERS_PATH, obj("op", "off", "id", (double) AiTraders.DEFAULT_IDS[0]));
 		bodies.put(AiConsole.SIGNS_OPEN_PATH, obj());
+		bodies.put(AiConsole.CRYSTALS_RELOAD_PATH, obj()); // ADR-0101: rereads data\aibots\crystals.json.
+		bodies.put(AiConsole.CRYSTALS_LIST_PATH, obj()); // ADR-0103: the rows of the page crystals.html.
+		bodies.put(AiConsole.CRYSTALS_SAVE_PATH, obj()); // ADR-0103: a body without a list changes nothing.
+		bodies.put(AiConsole.BOTS, obj());
+		bodies.put(AiConsole.AGENT_PATH, obj("act", "approve", "kind", "quest", "id", 212.0));
+		bodies.put(AiConsole.BOTS_SET, obj("name", "Nobody", "cloud", true));
 		final int opensBefore = SIGNS.opens;
 		check(bodies.keySet().size() == (AiConsole.PATHS.size() - 1), "only POST: every path but the state is tried (" + bodies.size() + ")");
 		final String before = world();
@@ -608,7 +615,7 @@ public class ConsoleTest
 			check(refused(answer, AiConsole.ERR_ONLY_POST), "only POST: " + path + " without POST -> " + answer);
 		}
 		check(before.equals(world()), "only POST: nothing changed (state, life.ini, journal, companion.json, usage, key folder)");
-		check(!AiCompanion.powers() && !AiCompanion.cloud(), "only POST: the modes stayed off");
+		check(!AiCompanion.powers(), "only POST: the mode stayed off");
 		check(SIGNS.opens == opensBefore, "only POST: the Seven Signs period was not touched by a GET");
 	}
 
@@ -878,11 +885,19 @@ public class ConsoleTest
 	static void modes() throws Exception
 	{
 		final String on = post(AiConsole.MODES, obj("powers", true));
-		check(accepted(on) && AiCompanion.powers() && !AiCompanion.cloud(), "modes: powers on, cloud untouched -> " + on);
+		check(accepted(on) && AiCompanion.powers(), "modes: powers on -> " + on);
 		check(Files.isRegularFile(AiPowers.journalFile) && Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("owner browser") && Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("powers ON"), "modes: a line in the journal of powers");
-		check(accepted(post(AiConsole.MODES, obj("cloud", true))) && AiCompanion.cloud() && AiCompanion.powers(), "modes: cloud on");
-		check(Boolean.TRUE.equals(AiData.get(AiData.get(parse(stateText()), "modes"), "cloud")), "modes: the state shows the cloud on");
-		check(accepted(post(AiConsole.MODES, obj("powers", false, "cloud", false))) && !AiCompanion.powers() && !AiCompanion.cloud(), "modes: both off in one request");
+		check(refused(post(AiConsole.MODES, obj("cloud", true)), null) && AiCompanion.powers(), "modes: the cloud is not a mode any more");
+		check(accepted(post(AiConsole.MODES, obj("powers", false))) && !AiCompanion.powers(), "modes: powers off");
+		// The list of the bots: a marked name without a bot stays visible and can be taken off; "everybody back".
+		AiModels.set("Gone", true);
+		final Object list = parse(post(AiConsole.BOTS, obj()));
+		check((AiData.getInt(list, "clouds") == 1) && (AiData.getList(list, "bots").size() == 1) && "Gone".equals(AiData.getString(AiData.getList(list, "bots").get(0), "name", "")) && Boolean.TRUE.equals(AiData.get(AiData.getList(list, "bots").get(0), "cloud")), "bots: a marked bot that is gone is shown -> " + list);
+		check(accepted(post(AiConsole.BOTS_SET, obj("name", "Gone", "cloud", false))) && !AiModels.cloud("Gone"), "bots: and taken off");
+		AiModels.set("One", true);
+		AiModels.set("Two", true);
+		check(accepted(post(AiConsole.BOTS_SET, obj("all", false))) && !AiModels.cloud("One") && !AiModels.cloud("Two"), "bots: everybody back to the local model");
+		check(refused(post(AiConsole.BOTS_SET, obj("all", true)), null), "bots: \"everybody to the cloud\" - refused");
 		check(Files.readString(AiPowers.journalFile, StandardCharsets.UTF_8).contains("powers OFF"), "modes: the journal has the off line");
 		check(refused(post(AiConsole.MODES, obj()), null), "modes: nothing named -> refused");
 		check(refused(post(AiConsole.MODES, obj("powers", "true")), null) && !AiCompanion.powers(), "modes: \"true\" as a string -> refused, nothing changed");

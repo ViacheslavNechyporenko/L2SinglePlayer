@@ -180,8 +180,24 @@ public class CloudTest
 		}
 	}
 
+	/** Owner 21.12: nobody is marked - no request, whoever calls; the switch "chosen + all" opens the others to the tutor only. */
+	private static void oneDoor() throws Exception
+	{
+		AiModels.wipe();
+		final int before = hits().size();
+		ok((AiCloud.answer("Claude", MESSAGES, SCHEMA, 0.7, 300) == null) && (AiCloud.tutor("Orard", "смерти", MESSAGES, SCHEMA, 300, false) == null), "nobody is marked: a talk and the tutor are refused");
+		ok(hits().size() == before, "nobody is marked: nothing went out");
+		set("CloudTutorAll", "true");
+		ok(AiCloud.answer("Orard", MESSAGES, SCHEMA, 0.7, 300) == null, "the analysis of all: a talk of an unmarked bot is still local");
+		ok(hits().size() == before, "the analysis of all: that talk did not go out");
+		AiCloud.tutor("Orard", "смерти", MESSAGES, SCHEMA, 300, false);
+		ok(hits().size() <= (before + 1), "the analysis of all: the tutor may ask");
+		set("CloudTutorAll", "false");
+	}
+
 	private static String ask()
 	{
+		AiModels.set("Claude", true);
 		return AiCloud.answer("Claude", MESSAGES, SCHEMA, 0.7, 300);
 	}
 
@@ -415,7 +431,7 @@ public class CloudTest
 		ok(!sentSchema.contains("maxLength") && !sentSchema.contains("minimum") && Boolean.FALSE.equals(at(body, "output_config", "format", "schema", "additionalProperties")), "cleaned schema sent");
 		final Object st = status();
 		ok(AiData.getInt(at(st, "hour"), "in") == 180, "cache tokens counted as input (100 + 50 + 30): " + at(st, "hour"));
-		ok(Math.abs(AiData.getDouble(at(st, "hour"), "usd") - 0.000028) < 1e-9, "dollars by the table (haiku 0.10 / 0.50)");
+		ok(Math.abs(AiData.getDouble(at(st, "hour"), "usd") - 0.00002655) < 1e-9, "dollars by the table (haiku 0.10 / 0.50; the cache: written x 1.25, read x 0.1)");
 		fake("{\"mode\":\"stop\",\"stop\":\"max_tokens\",\"text\":" + AiCloudSchema.json(VALID) + "}");
 		ok(ask() == null, "stop_reason max_tokens -> null");
 		fake("{\"mode\":\"stop\",\"stop\":\"refusal\",\"text\":" + AiCloudSchema.json(VALID) + "}");
@@ -687,7 +703,9 @@ public class CloudTest
 		ok("задан".equals(at(st, "key")) && !AiCloud.statusJson().contains("WXYZ"), "key in the status - only \"set\"");
 		final List<?> recent = AiData.getList(st, "recent");
 		ok(recent.size() == 20, "last 20 requests: " + recent.size());
-		ok(recent.stream().allMatch(r -> (r instanceof Map<?, ?> m) && m.keySet().equals(java.util.Set.of("time", "model", "in", "out", "ms", "result"))), "recent entries without texts");
+		ok(recent.stream().allMatch(r -> (r instanceof Map<?, ?> m) && m.keySet().equals(java.util.Set.of("time", "bot", "what", "model", "in", "out", "ms", "result"))), "recent entries without texts");
+		ok(recent.stream().allMatch(r -> "Claude".equals(((Map<?, ?>) r).get("bot")) || "-".equals(((Map<?, ?>) r).get("bot"))), "recent entries say whose request it was");
+		oneDoor();
 		ok(!AiCloud.statusJson().contains(KEY) && !AiCloud.statusJson().contains("привет"), "no key and no answer text in the status");
 		clearHits();
 		final Object models = AiData.parseJson(AiCloud.models());
@@ -746,7 +764,7 @@ public class CloudTest
 				template.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
 			}
 		}
-		ok(template.size() == 15, "15 Cloud* keys in DEFAULT_CONFIG: " + template.size());
+		ok(template.size() == 21, "21 Cloud* keys in DEFAULT_CONFIG: " + template.size());
 		// Every key away from its default, then the file without the Cloud* lines: AiLife appends them again with the defaults.
 		final Map<String, String> other = new LinkedHashMap<>();
 		other.put("CloudEnabled", "true");
@@ -759,6 +777,12 @@ public class CloudTest
 		other.put("CloudTokensPerHour", "7");
 		other.put("CloudTokensPerDay", "8");
 		other.put("CloudUsdPerDay", "9");
+		other.put("CloudTutorUsdPerHour", "0.3");
+		other.put("CloudTutorUsdPerDay", "4");
+		other.put("CloudTutorAll", "true");
+		other.put("CloudTutorDrives", "2");
+		other.put("CloudAgent", "false");
+		other.put("CloudAgentSteps", "40");
 		other.put("CloudPriceIn", "1");
 		other.put("CloudPriceOut", "2");
 		other.put("CloudStrongPriceIn", "3");
@@ -794,6 +818,12 @@ public class CloudTest
 		m.put("CloudTokensPerHour", String.valueOf(AiCloudSettings.tokensPerHour()));
 		m.put("CloudTokensPerDay", String.valueOf(AiCloudSettings.tokensPerDay()));
 		m.put("CloudUsdPerDay", String.valueOf(AiCloudSettings.usdPerDay()));
+		m.put("CloudTutorUsdPerHour", String.valueOf(AiCloudSettings.tutorUsdPerHour()));
+		m.put("CloudTutorUsdPerDay", String.valueOf(AiCloudSettings.tutorUsdPerDay()));
+		m.put("CloudTutorAll", String.valueOf(AiCloudSettings.tutorAll()));
+		m.put("CloudTutorDrives", String.valueOf(AiCloudSettings.tutorDrives()));
+		m.put("CloudAgent", String.valueOf(AiCloudSettings.agentOn()));
+		m.put("CloudAgentSteps", String.valueOf(AiCloudSettings.agentSteps()));
 		m.put("CloudPriceIn", String.valueOf(AiCloudSettings.priceIn()));
 		m.put("CloudPriceOut", String.valueOf(AiCloudSettings.priceOut()));
 		m.put("CloudStrongPriceIn", String.valueOf(AiCloudSettings.strongPriceIn()));

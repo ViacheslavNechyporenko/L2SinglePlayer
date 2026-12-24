@@ -586,6 +586,13 @@ final class AiTrip
 				// ADR-0087 (owner quiz 19.12, round 5): the GM shop closed - the item of the clan level is at the Luxury trader of Giran.
 				plan = plan.toGiran("за предметом на уровень клана - к торговцу Luxury");
 			}
+			// ADR-0101 (owner quiz 23.12): the pieces of the owner's list (ADR-0103) become crystals - a crystallizer breaks its own here, the others (and what
+			// is above its skill) go through the Supply Crafter of Giran.
+			final int lowLeft = AiCrystal.breakOwn(_bot, me, wish.items());
+			if ((lowLeft > 0) && !plan.giran())
+			{
+				plan = plan.toGiran("разбить на кристаллы вещи из списка: " + lowLeft);
+			}
 			_forced = false;
 			_escapeTried = false;
 			_escapeReads = 0;
@@ -847,12 +854,17 @@ final class AiTrip
 				{
 					if (crafter != null)
 					{
-						for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items()))
+						// ADR-0101 (owner quiz 23.12): only the pieces of the owner's list (AiCrystal, ADR-0103); a crystallizer bot standing here takes them for a
+						// tenth of the crystals first, the Supply Crafter breaks the rest for its fee.
+						AiCrystal.orderNear(_bot, me, AiCrystal.candidates(me, _wish.items()), _wish.items(), false);
+						for (Item item : AiCrystal.candidates(me, _wish.items()))
 						{
-							if (AiSocial.canCrystallize(item))
-							{
-								AiSocial.crystallize(me, item.getObjectId(), crafter);
-							}
+							AiSocial.crystallize(me, item.getObjectId(), crafter);
+						}
+						final int unbroken = AiCrystal.notBroken(me, _wish.items()); // Review 23.12: no new trip through Giran for them (no loop).
+						if (dbg() && (unbroken > 0))
+						{
+							dbg("SHOP", "CRYSTALLIZE: " + unbroken + " piece(s) of the list not broken (fee / bag) - sold as junk later, not a reason for Giran");
 						}
 						final AiData.Recipe shots = AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me)));
 						int made = 0;
@@ -1541,6 +1553,8 @@ final class AiTrip
 		if (target instanceof Merchant)
 		{
 			final int before = AiBag.stacks(me);
+			// ADR-0101 (owner quiz 23.12): going to Giran, only the pieces of the owner's list become crystals at the Supply Crafter (AiCrystal); the rest of the junk is sold.
+			final Set<Integer> forCrystals = _trip.giran() ? AiCrystal.candidateIds(me, _wish.items()) : Set.of();
 			final Set<Integer> needs = AiMarket.needs(_wish);
 			for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items())) // ADR-0078: a recipe of the goal is no junk.
 			{
@@ -1548,7 +1562,7 @@ final class AiTrip
 				{
 					continue; // ADR-0078: a recipe of the bot's own plan or stock (AiMarket.needs) is not sold either.
 				}
-				if (!_trip.giran() || !AiSocial.canCrystallize(item)) // Going to Giran: D/C junk becomes crystals for shots.
+				if (!forCrystals.contains(item.getObjectId())) // Going to Giran: the pieces of the owner's list become crystals (ADR-0101, ADR-0103).
 				{
 					sold += AiSocial.sellToNpc(me, item, target);
 				}

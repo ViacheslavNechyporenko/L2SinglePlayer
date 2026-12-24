@@ -273,7 +273,7 @@ public final class AiRoutes
 	 * ADR-0054: the walking costs changed (the graph, a trap, the danger of the roads) - a new stamp first, then the cached fields
 	 * are dropped. Call it AFTER the change is in place.
 	 */
-	private static void costsChanged()
+	static void costsChanged()
 	{
 		COSTS_STAMP.incrementAndGet();
 		NODE_FIELDS.clear();
@@ -1739,6 +1739,36 @@ public final class AiRoutes
 		{
 			return TRAVEL_RESERVE;
 		}
+		// ADR-0091 (profiles 20.12 and 21.12: 5-10 % of the server's CPU): a pure function of the town, the level, the adena and the walking
+		// costs. Above RESERVE_RICH no chain of gatekeepers is out of the budget - one answer for every such bot of the level.
+		final int stamp = COSTS_STAMP.get();
+		final ReserveKey key = new ReserveKey(t, level, Math.min(adena, RESERVE_RICH));
+		final Reserve known = RESERVES.get(key);
+		if ((known != null) && (known.stamp() == stamp))
+		{
+			return known.adena();
+		}
+		final int reserve = countReserve(t, level, key.adena());
+		RESERVES.put(key, new Reserve(stamp, reserve));
+		return reserve;
+	}
+
+	/** ADR-0091: every fee of a gatekeeper is at most a few thousands (kb\teleports.json), a journey has a handful of them. */
+	static final long RESERVE_RICH = 200_000;
+	private static final int RESERVE_CACHE = 4096;
+
+	private record ReserveKey(int town, int level, long adena)
+	{
+	}
+
+	private record Reserve(int stamp, int adena)
+	{
+	}
+
+	private static final Map<ReserveKey, Reserve> RESERVES = Collections.synchronizedMap(lru(RESERVE_CACHE));
+
+	static int countReserve(int t, int level, long adena)
+	{
 		final AiData.Town town = AiData.getTowns().get(t);
 		final Zone zone = chooseZone(level, town.x(), town.y(), town.z(), Set.of(), Set.of(), adena);
 		if (zone == null)

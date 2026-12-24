@@ -1,16 +1,21 @@
-# The number of the release VERSION is raised by GitHub itself (ADR-0025; owner's quiz 04.12): after every push into dev - a direct
-# push or a pull request merged with the button - this action commits the next number on top of dev with tools\version_bump.ps1
-# (the next after the higher of VERSION of dev and VERSION of the commit before the push; the date is today by UTC).
-# The action pushes with GITHUB_TOKEN, and a push made with GITHUB_TOKEN starts no action - it never runs again on its own commit.
+# The number of the release VERSION is raised by GitHub itself (ADR-0025; owner's quiz 04.12): after every push into dev - a pull
+# request merged with the button or a direct push of the owner - this action commits the next number on top of dev with
+# tools\version_bump.ps1 (the next after the higher of VERSION of dev and VERSION of the commit before the push; the date is today by UTC).
+# dev takes changes only through approved pull requests (ADR-0102), so the action pushes its commit with a deploy key, which the rule
+# of the branch lets through; GITHUB_TOKEN only reads. The key is the secret VERSION_DEPLOY_KEY of the environment "version-bump",
+# and that environment is open to the branch dev alone - a workflow of any other branch cannot take the key.
+# A push made with a key starts actions again: a push that changes only VERSION is not looked at (paths-ignore), and the script does
+# nothing when the pushed commit is a bump commit itself.
 # Do not touch VERSION by hand and do not run the bump on a PC: GitHub writes it.
 name: version
 
 on:
   push:
     branches: [dev]
+    paths-ignore: [VERSION]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: version-dev
@@ -20,11 +25,13 @@ jobs:
   bump:
     runs-on: windows-latest
     timeout-minutes: 15
+    environment: version-bump
     steps:
       - uses: actions/checkout@v4
         with:
           ref: dev
           fetch-depth: 0
+          ssh-key: ${{ secrets.VERSION_DEPLOY_KEY }}
       - name: Bump VERSION
         shell: powershell
         env:

@@ -1,7 +1,8 @@
 // 14.12 (owner): the page "server settings" - the tabs "server", "traders", "bots" and "phantoms"; the tab "AI" is ai.html (the same tab
 // strip of plain links). Reads GET /api/ai/state every 5 s (the part "settings": every life.ini key with its tab; the part "traders": the
 // goods of the Luxury Shop); every change is a POST with the header X-AiMap - /api/ai/settings for a life.ini key, /api/ai/traders for a
-// good (T2), /api/ai/signs/open for the button "open the Seven Signs registration" (ADR-0086; the part "signs" of the state).
+// good (T2), /api/ai/signs/open for the button "open the Seven Signs registration" (ADR-0086; the part "signs" of the state),
+// /api/ai/crystals/reload for the button "read crystals.json again" (ADR-0101; the part "crystals" of the state).
 // A switch is saved at once by its click, a number / text by its button or Enter.
 // Server values go into the page as text only (textContent / value), never as markup. The pure part runs under Node
 // (tools\map_page_test\settings_check.js); the page part starts only in a browser.
@@ -13,6 +14,7 @@ const SettingsPage = (function () {
 	const STATE_PATH = '/api/ai/state';
 	const TRADERS_PATH = '/api/ai/traders';
 	const SIGNS_OPEN_PATH = '/api/ai/signs/open';
+	const CRYSTALS_RELOAD_PATH = '/api/ai/crystals/reload';
 	const DASH = '—';
 
 	// Russian words for the keys that have them (the rest show the key and the comment of life.ini - its unit is there).
@@ -159,7 +161,19 @@ const SettingsPage = (function () {
 		return { label: 'Открыть запись', disabled: false };
 	}
 
-	const api = { PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, SIGNS_PERIODS, spanOf, signsLine, signsButton, LABELS, forTab, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
+	// ------------------------------------------------------------ the crystallization (ADR-0101, ADR-0103): pure part
+
+	/** The owner's list of data\aibots\crystals.json (ADR-0103) in one Russian line; no part "crystals" in the state - "not known". */
+	function crystalsLine(c) {
+		if (!c || typeof c !== 'object') return 'Настройки кристаллизации неизвестны: сервер их не отдал.';
+		const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : DASH);
+		let line = (c.enabled === true ? 'Включена' : 'Выключена') + '. Вещей в списке владельца: ' + num(c.listed) + '. Заказов игроков в работе: ' + num(c.orders) + '.';
+		if (c.read) line += ' Файл прочитан ' + String(c.read) + '.';
+		if (c.error) line += ' Ошибка файла: ' + String(c.error) + '.';
+		return line;
+	}
+
+	const api = { PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, CRYSTALS_RELOAD_PATH, SIGNS_PERIODS, spanOf, signsLine, signsButton, crystalsLine, LABELS, forTab, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
 
 	// ------------------------------------------------------------ the page (browser only)
 
@@ -580,6 +594,37 @@ const SettingsPage = (function () {
 			});
 		}
 
+		// ---------------------------------------------------- the crystallization (ADR-0101)
+
+		function renderCrystals(c) {
+			const btn = $('crystalsReloadBtn');
+			text($('crystalsLine'), crystalsLine(c));
+			if (btn && btn.dataset.busy !== '1') btn.disabled = !c || typeof c !== 'object';
+		}
+
+		function startCrystals() {
+			const btn = $('crystalsReloadBtn');
+			const res = $('crystalsRes');
+			if (!btn) return;
+			btn.addEventListener('click', async () => {
+				btn.disabled = true;
+				btn.dataset.busy = '1';
+				result(res, null, 'читаю файл…');
+				try {
+					const j = await post(CRYSTALS_RELOAD_PATH, {});
+					if (!j.ok) throw new Error(j.error || 'не прочитано');
+					result(res, !j.error, j.error ? 'прочитан с ошибкой: ' + j.error : 'перечитано');
+					delete btn.dataset.busy;
+					renderCrystals(j.crystals);
+				} catch (e) {
+					result(res, false, 'ошибка: ' + errText(e));
+				} finally {
+					if (btn.dataset.busy === '1') delete btn.dataset.busy;
+					btn.disabled = false;
+				}
+			});
+		}
+
 		async function refresh() {
 			clearTimeout(timer);
 			const conn = $('conn');
@@ -591,6 +636,7 @@ const SettingsPage = (function () {
 				renderTab('bots', s.settings);
 				renderTraders(s.traders);
 				renderSigns(s.signs);
+				renderCrystals(s.crystals);
 				conn.className = '';
 				text(conn, 'обновлено ' + new Date().toLocaleTimeString('ru-RU'));
 			} catch (e) {
@@ -606,6 +652,7 @@ const SettingsPage = (function () {
 		showPane(paneOf(location.hash));
 		startAdd();
 		startSigns();
+		startCrystals();
 		refresh();
 	}
 

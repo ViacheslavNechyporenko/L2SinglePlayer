@@ -110,6 +110,8 @@ final class AiPuppet
 		volatile AiPuppetTalk.Order order = AiPuppetTalk.Order.FOLLOW;
 		volatile Creature target;
 		volatile Location stay;
+		/** ADR-0097: the target the owner's director named for a scene (AiPuppetScene) - hit whoever it is, but a real epic boss; a new order drops it. */
+		volatile Creature scene;
 		/** Who hit it (answered before the order goes on). */
 		volatile Creature foe;
 		volatile boolean fighting;
@@ -141,6 +143,7 @@ final class AiPuppet
 		void set(AiPuppetTalk.Order newOrder, Creature newTarget, Location spot)
 		{
 			foe = null;
+			scene = null;
 			castOrderAt = 0; // A new order drops "hit with a skill" (the skill order sets it after this).
 			target = newTarget;
 			stay = spot;
@@ -515,6 +518,18 @@ final class AiPuppet
 	 * AiBotManager chat of live players (before the companions' phrases): see {@link AiPuppetChat#onChat}.
 	 * @return {@code true} = handled
 	 */
+	/** ADR-0097: an actor of the director's scene ({@link AiPuppetScene#actor}). */
+	static String actor(AiBot bot, AiAgentRun.Right right, String asker, String said, Player me, String name, String what, String arg)
+	{
+		return AiPuppetScene.actor(bot, right, asker, said, me, name, what, arg);
+	}
+
+	/** How many puppets one owner holds at once. */
+	static int maxPerOwner()
+	{
+		return AiPuppetTalk.MAX_PER_OWNER;
+	}
+
 	static boolean onChat(Player sender, ChatType type, Player target, String text)
 	{
 		return AiPuppetChat.onChat(sender, type, target, text);
@@ -619,6 +634,12 @@ final class AiPuppet
 			rows.add(new AiPuppetTalk.Row(p.npc.getName(), p.npc.getId(), p.owner, p.order.name(), p.kind.name(), (p.temper == null) ? "" : p.temper.name()));
 		}
 		return AiPuppetTalk.statusJson(rows);
+	}
+
+	/** For the other files: a real epic boss - never a target (AiPuppetBrain#realEpic). */
+	static boolean realEpic(Creature c)
+	{
+		return AiPuppetBrain.realEpic(c);
 	}
 
 	/** The owner of the puppet with this NPC object id, or {@code null} (AiPuppetBrain: "his other puppets"). */

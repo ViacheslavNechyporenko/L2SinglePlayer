@@ -48,7 +48,7 @@ public final class FitTest
 		check("plain: a finished line as it is, nothing left - empty", AiEcho.plain("Я иду к тебе!").equals("Я иду к тебе!") && AiEcho.plain("Скажи ему спасибо.").isEmpty() && AiEcho.plain(null).isEmpty());
 		final String echoDir = args.length > 1 ? args[1] : "src/aibots";
 		final String mgr = src(echoDir, "AiBotManager.java");
-		check("wiring: the gift is thanked for in the bot's own words", mgr.contains("\"Спасибо за подарок: \" + gift + \".\"") && mgr.contains("report(bot, requester, channel, channelName, room, privateTo, outcome, AiEcho.plain(outcome));"));
+		check("wiring: the gift is thanked for in the bot's own words", mgr.contains("\"Спасибо за подарок: \" + gift + \".\"") && mgr.contains("report(bot, requester, channel, channelName, room, privateTo, outcome, AiEcho.plain(outcome), false);"));
 		check("wiring: the report falls back to the plain line", src(echoDir, "AiLlm.java").contains("onDone.accept((say == null) || say.isBlank() ? fallback : say);") && !src(echoDir, "AiLlm.java").contains("? outcome : say"));
 		check("wiring: notes pass the echo guard on the way in and when read", src(echoDir, "AiPersona.java").contains("AiEcho.fresh(cut, r.notes)") && src(echoDir, "AiPersona.java").contains("AiEcho.distinct(notes)"));
 		check("wiring: a memory that was not kept is not remembered", src(echoDir, "AiLife.java").contains("final boolean kept = p.adjust(other, aff, trust, mem);") && src(echoDir, "AiLife.java").contains("Прежние записи не повторяй"));

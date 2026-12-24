@@ -453,6 +453,7 @@ public final class AiData
 		loadMarketPrices();
 		AiTactics.load(); // Core 19.11: kb\class_combat.json - the combat profiles of the classes.
 		AiSignsTrade.load(); // Core 19.11b: the Mammon / priest multisells (data/multisell).
+		AiCrystal.load(); // ADR-0101, ADR-0103: the owner's list data\aibots\crystals.json (what the bots break by themselves).
 		LOGGER.info("AiData: KB loaded - " + AiRoutes.describe() + ", " + _goods.size() + " trade goods, " + _zones.size() + " hunting zones, " + _recipes.size() + " recipes / " + _crafters.size() + " crafters, " + _gear.size() + " gear items, " + _towns.size() + " gatekeepers, " + _supplies.size() + " supplies.");
 	}
 	

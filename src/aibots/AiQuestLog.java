@@ -548,6 +548,43 @@ final class AiQuestLog
 		return out;
 	}
 
+	/** ADR-0095: quest -> [taken, done, dropped] of the live bots. */
+	static synchronized Map<Integer, long[]> counts()
+	{
+		ensureLoaded();
+		final Map<Integer, long[]> out = new TreeMap<>();
+		QUESTS.forEach((id, c) -> out.put(id, new long[]
+		{
+			c.taken,
+			c.done,
+			c.dropped
+		}));
+		return out;
+	}
+
+	/** ADR-0095: the last troubles of the live bots with the quest, one line each, for the agent. */
+	static synchronized String failures(int quest, int most)
+	{
+		ensureLoaded();
+		final StringBuilder sb = new StringBuilder();
+		final Counts c = QUESTS.get(quest);
+		if (c != null)
+		{
+			sb.append("взяли ").append(c.taken).append(", сдали ").append(c.done).append(", бросили ").append(c.dropped).append(", NPC отказал ").append(c.refused).append('\n');
+		}
+		int n = 0;
+		for (java.util.Iterator<Event> it = EVENTS.descendingIterator(); it.hasNext() && (n < most);)
+		{
+			final Event e = it.next();
+			if ((e.quest() == quest) && (e.ev() != Ev.TAKEN) && (e.ev() != Ev.COND) && (e.ev() != Ev.DONE))
+			{
+				n++;
+				sb.append("- шаг ").append(e.cond()).append(' ').append(e.ev()).append(' ').append(e.code()).append(": ").append(e.why()).append(" (").append(e.x()).append(',').append(e.y()).append(',').append(e.z()).append(")\n");
+			}
+		}
+		return sb.length() == 0 ? "записей нет" : sb.toString();
+	}
+
 	private static int number(String text, int otherwise)
 	{
 		if ((text == null) || text.isBlank())

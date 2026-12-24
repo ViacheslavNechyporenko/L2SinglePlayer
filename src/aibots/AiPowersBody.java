@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.actor.Summon;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.entity.actor.holders.player.ClassInfoHolder;
 import org.l2jmobius.gameserver.entity.item.ItemTemplate;
@@ -630,6 +631,22 @@ final class AiPowersBody
 			return null;
 		}
 		final String n = AiKb.norm(name);
+		if (kind.equals("creature"))
+		{
+			// ADR-0097 (22.12 run: «бафни Kat the Cat» - not found): a pet or a servitor is a playable, not an Npc - the owner's own first.
+			Summon pet = null;
+			for (Summon s : World.getVisibleObjectsInRange(owner, Summon.class, NPC_SEARCH))
+			{
+				if ((s.getName() != null) && !s.isDead() && (s.getName().equalsIgnoreCase(name) || AiKb.norm(s.getName()).equals(n)) && ((pet == null) || (s.getOwner() == owner)))
+				{
+					pet = s;
+				}
+			}
+			if (pet != null)
+			{
+				return pet;
+			}
+		}
 		Npc best = null;
 		for (Npc npc : World.getVisibleObjectsInRange(owner, Npc.class, NPC_SEARCH))
 		{

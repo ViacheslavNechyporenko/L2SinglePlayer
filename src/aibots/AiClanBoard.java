@@ -219,8 +219,8 @@ final class AiClanBoard
 	private static final String[] RANKS =
 	{
 		"Front line",
-		"Support",
-		"Others"
+		"Damage",
+		"Support"
 	};
 
 	/**

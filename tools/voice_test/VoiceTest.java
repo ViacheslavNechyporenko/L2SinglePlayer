@@ -108,6 +108,11 @@ public final class VoiceTest
 		System.out.println("== recognition filter");
 		check("clean: whitespace runs to one space", VoiceNet.clean("  привет \n\t мир ").equals("привет мир"));
 		check("clean(null) is empty", VoiceNet.clean(null).isEmpty());
+		// ADR-0096: the hint given back is not speech; a phrase with names of the hint is.
+		final String hint = "Claude, Клод, Гиран, Аден, Дион, Руна, Шутгарт, Хейн, Охотничья деревня, адена";
+		check("echo: a run of the hint's words", VoiceNet.echo("Руна, Шутгарт, Хейн, Охотничья деревня…", hint) && VoiceNet.echo(" гиран аден дион руна", hint));
+		check("echo: speech is not", !VoiceNet.echo("Клод, Гиран", hint) && !VoiceNet.echo("Клод, иди в Гиран, потом в Аден", hint) && !VoiceNet.echo("", hint) && !VoiceNet.echo(null, null));
+		check("audio_ctx: 512 for a short phrase, the length for a long one, 1500 at most", (VoiceNet.Whisper.audioCtx(44 + 32000) == 512) && (VoiceNet.Whisper.audioCtx(44 + (32000 * 10)) == 628) && (VoiceNet.Whisper.audioCtx(44 + (32000 * 30)) == 1500) && (VoiceNet.Whisper.audioCtx(0) == 512));
 		for (String junk : new String[]
 		{
 			"",
@@ -144,15 +149,21 @@ public final class VoiceTest
 		System.out.println("== voice.ini");
 		final String fresh = VoiceHelper.ensureIni("");
 		final Map<String, String> values = VoiceHelper.parseIni(fresh);
-		check("a new file has all 11 settings", values.size() == 11);
+		check("a new file has all 12 settings", values.size() == 12);
 		check("defaults: Server, Key, GameProcess, WhisperPort", values.get("Server").equals("http://127.0.0.1:8787") && values.get("Key").equals("MouseMiddle") && values.get("GameProcess").equals("l2") && values.get("WhisperPort").equals("8791"));
 		check("defaults: WhisperKey NumpadAdd (numpad +, the whisper key)", values.get("WhisperKey").equals("NumpadAdd"));
-		check("defaults: WhisperThreads 4, Language ru, MinMs 400, SettleMs 1500, Speak / Listen true", values.get("WhisperThreads").equals("4") && values.get("Language").equals("ru") && values.get("MinMs").equals("400") && values.get("SettleMs").equals("1500") && values.get("Speak").equals("true") && values.get("Listen").equals("true"));
+		check("defaults: WhisperThreads 6, Language ru, MinMs 400, SettleMs 100, Speak / Listen true", values.get("WhisperThreads").equals("6") && values.get("Language").equals("ru") && values.get("MinMs").equals("400") && values.get("SettleMs").equals("100") && values.get("Speak").equals("true") && values.get("Listen").equals("true"));
 		check("every setting has a comment line above it", fresh.split("\r\n#").length >= 12);
 		check("the new file is idempotent", VoiceHelper.ensureIni(fresh).equals(fresh));
 		final String partial = "# mine\r\nserver = http://10.0.0.5:9000/\r\nKey = F5";
 		final String filled = VoiceHelper.ensureIni(partial);
-		check("missing keys appended, the user's text kept at the start", filled.startsWith(partial + "\r\n") && (VoiceHelper.parseIni(filled).size() == 11));
+		check("missing keys appended, the user's text kept at the start", filled.startsWith(partial + "\r\n") && (VoiceHelper.parseIni(filled).size() == 12));
+		// ADR-0096: the old default pause and threads become the new ones once; the player's own values stay.
+		final String slow = "WhisperThreads = 4\r\n# SettleMs = 1500\r\nSettleMs = 1500\r\nMinMs = 1500\r\n";
+		final String quick = VoiceHelper.ensureIni(slow);
+		check("an ini of the first kind: SettleMs 1500 -> 100, WhisperThreads 4 -> 6, a comment and MinMs untouched, Format 2", quick.startsWith("WhisperThreads = 6\r\n# SettleMs = 1500\r\nSettleMs = 100\r\nMinMs = 1500\r\n") && VoiceHelper.parseIni(quick).get("Format").equals("2"));
+		check("the player's own SettleMs 800 and WhisperThreads 8 stay", VoiceHelper.ensureIni("SettleMs = 800\nWhisperThreads = 8\n").startsWith("SettleMs = 800\nWhisperThreads = 8\n"));
+		check("with Format 2 the player's 1500 stays", VoiceHelper.ensureIni("Format = 2\r\nSettleMs = 1500\r\n").contains("SettleMs = 1500\r\n"));
 		check("user values kept (case-insensitive keys)", VoiceHelper.parseIni(filled).get("Server").equals("http://10.0.0.5:9000/") && VoiceHelper.parseIni(filled).get("key").equals("F5"));
 		check("filled once - nothing more to append", VoiceHelper.ensureIni(filled).equals(filled));
 		final VoiceHelper.Config user = VoiceHelper.config(VoiceHelper.parseIni(filled));
@@ -520,6 +531,16 @@ public final class VoiceTest
 		check(String.format(Locale.ROOT, "piper (raw stdout) gave %.2f s of speech", seconds), (seconds > 0.8) && (seconds < 8));
 		final byte[] male = speech.synth("Иду за тобой.", "ruslan", 1.05);
 		check("piper with the male voice and length_scale 1.05", male.length > rate);
+		// ADR-0096: the loaded voice stays: the next line starts at once and comes whole.
+		final long asked = System.currentTimeMillis();
+		final byte[] again = speech.synth("Привет, Клод, иди за мной.", "irina", 1.0);
+		final long took = System.currentTimeMillis() - asked;
+		check("the same voice again: " + took + " ms, whole (" + again.length + " bytes, before " + pcm.length + ")", (took < 1500) && (Math.abs(again.length - pcm.length) < (pcm.length / 4)));
+		final byte[] two = speech.synth("Привет, Клод, иди за мной. Привет, Клод, иди за мной.", "irina", 1.0);
+		check("two sentences - both came (" + two.length + " bytes)", two.length > (pcm.length * 1.6));
+		speech.stop();
+		check("after a stop the voice loads again", speech.synth("Иду.", "irina", 1.0).length > 4000);
+		speech.stop();
 		final short[] at16 = VoiceSpeech.resample(VoiceSpeech.samples(pcm), rate, 16000);
 		final byte[] wav = VoiceSpeech.wav(VoiceSpeech.bytes(at16), 16000);
 		final int port = freePort();
@@ -534,7 +555,20 @@ public final class VoiceTest
 				Thread.sleep(250);
 			}
 			check("whisper-server is up on port " + port + " (log: " + log + ")", whisper.ready());
+			// ADR-0096: only an orphan is a leftover; a copy of an exe started through a shell that has ended is one.
+			check("a recogniser with a living parent is not a leftover", (VoiceEngine.clearLeftovers(whisper.process().info().command().map(Path::of).orElseThrow()) == 0) && whisper.process().isAlive());
+			final Path own = Files.createTempDirectory("l2voice").resolve("ping.exe");
+			Files.copy(Path.of(System.getenv("SystemRoot"), "System32", "PING.EXE"), own);
+			new ProcessBuilder("cmd", "/c", "start", "/b", "\"\"", own.toString(), "-n", "30", "127.0.0.1").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(10, TimeUnit.SECONDS);
+			Thread.sleep(500);
+			final int left = VoiceEngine.clearLeftovers(own);
+			Thread.sleep(300);
+			check("an orphan of this exe is stopped (" + left + ")", (left == 1) && (VoiceEngine.clearLeftovers(own) == 0));
+			Files.deleteIfExists(own);
+			Files.deleteIfExists(own.getParent());
+			final long heardAt = System.currentTimeMillis();
 			final String text = whisper.transcribe(wav, "ru", VoiceHelper.BUILTIN_HINT);
+			System.out.println("     recognized in " + (System.currentTimeMillis() - heardAt) + " ms");
 			// Lower case, and ё as е (whisper writes "Привёт" now and then).
 			final String lower = text.toLowerCase(Locale.ROOT).replace('ё', 'е');
 			System.out.println("     recognized: " + VoiceNet.clean(text));
@@ -652,7 +686,7 @@ public final class VoiceTest
 		check("heard asked with after=0, 5, 7, 1, 2 in that order", String.join(",", heardAfter).matches("0,5,(7,)+1,(2,?)*"));
 		check("the server stub never seen as down", output.stream().noneMatch(r -> r.startsWith("сервер не отвечает")));
 		final Map<String, String> written = VoiceHelper.parseIni(Files.readString(ini, StandardCharsets.UTF_8));
-		check("voice.ini completed on disk: 11 settings (WhisperKey NumpadAdd), the user's Server and SettleMs kept", (written.size() == 11) && written.get("SettleMs").equals("500") && written.get("Server").endsWith(":" + port + "/") && written.get("WhisperKey").equals("NumpadAdd"));
+		check("voice.ini completed on disk: 12 settings (WhisperKey NumpadAdd), the user's Server and SettleMs kept", (written.size() == 12) && written.get("SettleMs").equals("500") && written.get("Server").endsWith(":" + port + "/") && written.get("WhisperKey").equals("NumpadAdd"));
 		final String rights = VoiceDiag.rightsLines(VoiceDiag.isAdmin()).get(0);
 		check("the rights printed at start: '" + rights + "' (no elevation needed in test mode)", output.contains(rights));
 		final String log = Files.exists(journal) ? Files.readString(journal, StandardCharsets.UTF_8) : "";

@@ -34,6 +34,15 @@ final class AiCloudSettings
 	private static volatile long _tokensPerHour;
 	private static volatile long _tokensPerDay;
 	private static volatile double _usdPerDay;
+	/** ADR-0091: the tutor's own money, US dollars an hour (0 - the tutor is off) and a day (0 - no limit); bots it controls at once. */
+	private static volatile double _tutorUsdPerHour;
+	private static volatile double _tutorUsdPerDay;
+	private static volatile int _tutorDrives;
+	/** ADR-0092: the tutor looks at every bot (general analysis); false - only at the bots that have the cloud model. */
+	private static volatile boolean _tutorAll;
+	/** ADR-0095: the agent with open commands (false - the hands and the tutor of before), questions to the model one work may take. */
+	private static volatile boolean _agentOn;
+	private static volatile int _agentSteps;
 	private static volatile double _priceIn;
 	private static volatile double _priceOut;
 	private static volatile double _strongPriceIn;
@@ -63,6 +72,12 @@ final class AiCloudSettings
 		_tokensPerHour = 200_000;
 		_tokensPerDay = 1_500_000;
 		_usdPerDay = 0.5;
+		_tutorUsdPerHour = 1;
+		_tutorUsdPerDay = 10;
+		_tutorDrives = 1;
+		_tutorAll = false;
+		_agentOn = true;
+		_agentSteps = 100;
 		_priceIn = 0;
 		_priceOut = 0;
 		_strongPriceIn = 0;
@@ -94,6 +109,12 @@ final class AiCloudSettings
 			case "cloudtokensperhour" -> _tokensPerHour = (long) Math.max(0, num(value, 200_000));
 			case "cloudtokensperday" -> _tokensPerDay = (long) Math.max(0, num(value, 1_500_000));
 			case "cloudusdperday" -> _usdPerDay = Math.max(0, num(value, 0.5));
+			case "cloudtutorusdperhour" -> _tutorUsdPerHour = Math.max(0, num(value, 1));
+			case "cloudtutorusdperday" -> _tutorUsdPerDay = Math.max(0, num(value, 10));
+			case "cloudtutorall" -> _tutorAll = value.equalsIgnoreCase("true");
+			case "cloudtutordrives" -> _tutorDrives = Math.max(0, Math.min(5, (int) num(value, 1)));
+			case "cloudagent" -> _agentOn = !value.equalsIgnoreCase("false");
+			case "cloudagentsteps" -> _agentSteps = Math.max(5, Math.min(300, (int) num(value, 100)));
 			case "cloudpricein" -> _priceIn = Math.max(0, num(value, 0));
 			case "cloudpriceout" -> _priceOut = Math.max(0, num(value, 0));
 			case "cloudstrongpricein" -> _strongPriceIn = Math.max(0, num(value, 0));
@@ -180,6 +201,36 @@ final class AiCloudSettings
 	}
 
 	/** @return CloudPriceIn, US dollars per 1 million input tokens of CloudModel (0 = the built-in table) */
+	static double tutorUsdPerHour()
+	{
+		return _tutorUsdPerHour;
+	}
+
+	static double tutorUsdPerDay()
+	{
+		return _tutorUsdPerDay;
+	}
+
+	static boolean tutorAll()
+	{
+		return _tutorAll;
+	}
+
+	static boolean agentOn()
+	{
+		return _agentOn;
+	}
+
+	static int agentSteps()
+	{
+		return _agentSteps;
+	}
+
+	static int tutorDrives()
+	{
+		return _tutorDrives;
+	}
+
 	static double priceIn()
 	{
 		return _priceIn;
@@ -260,6 +311,8 @@ final class AiCloudSettings
 		switch (k)
 		{
 			case "cloudenabled":
+			case "cloudtutorall":
+			case "cloudagent":
 				return value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false") ? null : "нужно true или false";
 			case "cloudkind":
 				return KINDS.contains(value.toLowerCase(Locale.ROOT)) ? null : "нужно anthropic или openai";
@@ -274,6 +327,10 @@ final class AiCloudSettings
 			case "cloudtokensperhour":
 			case "cloudtokensperday":
 			case "cloudusdperday":
+			case "cloudtutorusdperhour":
+			case "cloudtutorusdperday":
+			case "cloudtutordrives":
+			case "cloudagentsteps":
 			case "cloudpricein":
 			case "cloudpriceout":
 			case "cloudstrongpricein":
@@ -299,7 +356,15 @@ final class AiCloudSettings
 				{
 					return "от 1 до 1440 минут";
 				}
-				return k.startsWith("cloudtokens") && (n != Math.rint(n)) ? "нужно целое число" : null;
+				if (k.equals("cloudtutordrives") && (n > 5))
+				{
+					return "от 0 до 5 ботов";
+				}
+				if (k.equals("cloudagentsteps") && ((n < 5) || (n > 300)))
+				{
+					return "от 5 до 300 вопросов";
+				}
+				return (k.startsWith("cloudtokens") || k.equals("cloudtutordrives") || k.equals("cloudagentsteps")) && (n != Math.rint(n)) ? "нужно целое число" : null;
 			default:
 				return "неизвестная настройка (только Cloud*)";
 		}
@@ -453,7 +518,7 @@ final class AiCloudSettings
 		}
 		if (h.status() != 200)
 		{
-			return result(false, "HTTP " + h.status() + ": " + AiCloud.errorMessage(h.body()));
+			return result(false, "HTTP " + h.status() + ": " + AiCloudSchema.errorMessage(h.body()));
 		}
 		final List<Object> ids = new ArrayList<>();
 		try

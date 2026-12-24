@@ -1010,7 +1010,7 @@ public class PuppetTest
 
 	static final int FILE_LIMIT = 800;
 	static final Pattern INNER = Pattern.compile("\\b(AiPuppetBrain|AiPuppetTalk|AiPuppetActs|AiPuppetSkills|AiPuppetChat|AiPuppetEpic)\\.");
-	static final List<String> FAMILY = List.of("AiPuppet.java", "AiPuppetBrain.java", "AiPuppetTalk.java", "AiPuppetActs.java", "AiPuppetSkills.java", "AiPuppetChat.java", "AiPuppetEpic.java");
+	static final List<String> FAMILY = List.of("AiPuppet.java", "AiPuppetBrain.java", "AiPuppetTalk.java", "AiPuppetActs.java", "AiPuppetSkills.java", "AiPuppetChat.java", "AiPuppetEpic.java", "AiPuppetScene.java");
 
 	/** The files of the module outside the family that name an inner file of the family ("File.java:line"). */
 	static List<String> leaks(List<Path> files) throws Exception

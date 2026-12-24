@@ -795,6 +795,7 @@ public class AiBot
 				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
 				_supply.tick(System.currentTimeMillis(), !p.isDead() && (p.isInCombat() || _combat.isFighting())); // Core 06.12: fight hours only.
 				_coach.tick(); // Owner quiz 14.12: a model analysis refused by a busy chat model waits here (retry 15 s, up to 10 min).
+				gearWatch(p, System.currentTimeMillis()); // ADR-0101: gear that came into the bag (a pickup, a trade) is tried on.
 				if ((++_slowTick % SLOW_TICKS) == 0)
 				{
 					// Companion (09.12, owner quiz): on service no supply meter, no shout for help, no paid profession (her level and professions follow the owner).
@@ -824,6 +825,7 @@ public class AiBot
 					_bazaar.tick(p); // Core 15.11e: the market, gated inside (~10 min, out of a fight).
 					_enchant.tick(p); // Core 28.11b: one enchant scroll on a worn piece, gated inside (out of a fight, 6 s).
 					AiSignsTrade.marketTick(this, p); // Core 19.11b: the surplus Ancient Adena on the Market, gated inside (10 min).
+					AiCrystal.tick(this, p); // ADR-0101: a crystallizer's orders of live players and its own Low pieces, gated inside (20 s / 10 min).
 				}
 			}
 			if ((p != null) && waterGuard(p))
@@ -868,6 +870,11 @@ public class AiBot
 			{
 				// Owner report 11.12 (quiz 11.12): a spoiled corpse is swept before anything else leads the bot away (the follow of the leader,
 				// a new spot, a quest walk, a clan duty) - a few seconds; the sweep queue lets go by itself (AiReflex).
+				return;
+			}
+			if ((p != null) && AiAgent.tick(this, p))
+			{
+				_wdSince = 0; // ADR-0095: the cloud agent leads this character by its commands (its own pump) - nothing else does meanwhile.
 				return;
 			}
 			if ((p != null) && AiCompanion.serving(this))
@@ -2505,6 +2512,13 @@ public class AiBot
 		_manualGearUntil = System.currentTimeMillis() + (30 * 60_000L);
 	}
 
+	/** ADR-0095: the quest step that wanted another weapon is over - its own things on again. */
+	void gearAgain()
+	{
+		_manualGearUntil = 0;
+		equipBestNow();
+	}
+
 	/** R5-S: an NPC button / item that teleported the bot (Siff, a scroll) - finish the teleport of a client-less player. */
 	void finishTeleportIfNeeded()
 	{
@@ -2513,6 +2527,38 @@ public class AiBot
 		{
 			finishTeleport(player);
 		}
+	}
+
+	/** ADR-0101: the bag's gear is looked at this often, ms (a pickup or a trade is tried on within it, out of a fight). */
+	private static final long GEAR_WATCH_MS = 30_000L;
+	private long _gearWatchNext;
+	private long _gearSeen;
+
+	/**
+	 * ADR-0101 (owner report 23.12: the bots of 20-39 carry D jewels in the bag and run in No grade): the unequipped gear of the bag changed
+	 * (autoloot, a trade, a purchase) - {@link #equipBestNow} once, out of a fight; before, only the trip check and a few steps put things on.
+	 */
+	private void gearWatch(Player p, long now)
+	{
+		if (now < _gearWatchNext)
+		{
+			return;
+		}
+		_gearWatchNext = now + GEAR_WATCH_MS;
+		long sig = 0;
+		for (Item item : p.getInventory().getItems())
+		{
+			if (!item.isEquipped() && (AiData.getGear(item.getId()) != null))
+			{
+				sig += (item.getObjectId() * 31L) ^ item.getId();
+			}
+		}
+		if ((sig == _gearSeen) || p.isDead() || p.isInCombat() || _combat.isFighting() || isEscaping() || p.isProcessingTransaction() || p.isInStoreMode())
+		{
+			return; // Nothing new, or later (the signature is not taken until the bag is looked at out of a fight).
+		}
+		_gearSeen = sig;
+		equipBestNow();
 	}
 
 	/** Puts on better gear from the bag and refreshes potion / shot auto use. */

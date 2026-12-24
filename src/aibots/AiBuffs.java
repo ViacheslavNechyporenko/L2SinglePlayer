@@ -2856,7 +2856,7 @@ final class AiBuffs
 	{
 		// Marker: buffs for the player's money (startPlayerDeal -> startDebtDeal).
 	};
-	private static final Pattern BUFF_TALK = Pattern.compile("(баф|buff|baf|денс|данс|dens|dans|dance|сонг|song|песн|танц|чант|chant|благослов|напев)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+	private static final Pattern BUFF_TALK = Pattern.compile("(баф|buff|baf|денс|данс|dens|dans|(?<!social)dance|сонг|song|песн|танц(?!у|ев)|чант|chant|благослов|напев)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 	private static final Pattern PLAYER_SELLS = Pattern.compile("(прода[мю](?!\\p{L})|бафну|забафаю|бафаю за|бафф? за|prodam(?!\\p{L})|prodayu|bafnu|zabafayu|bafayu za|baf za|wts|selling buff|sell buff)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 	private static final Pattern MONEY = Pattern.compile("(\\d{1,9})\\s*(кк|kk|к|k)?(?![\\p{L}\\d])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 	/** Core 16.11e: a thousands separator inside a number ("40 000", "1.250.000") - removed before {@link #MONEY}. */
@@ -3121,6 +3121,15 @@ final class AiBuffs
 	 * ("ок", a price, a town).
 	 * @return the deal step to run now, or {@code null} (the line goes to the model)
 	 */
+	/**
+	 * ADR-0094: at a bot with the cloud model the model decides what a line is about; the code only hears the short answers to a price already
+	 * named ("ок", "20к") - never a new deal out of a word ("станцуй", "мне не надо баф").
+	 */
+	AiGoals.Step playerBuffLine(String player, String text, boolean mind)
+	{
+		return mind && (buffRequest(text) != null) ? null : playerBuffLine(player, text);
+	}
+
 	AiGoals.Step playerBuffLine(String player, String text)
 	{
 		final int[] ask = buffRequest(text);

@@ -912,6 +912,16 @@ final class AiGroup
 		{
 			return;
 		}
+		final String crew = AiSignsCrew.wish(_bot, p); // ADR-0101: signed up for a Seven Signs crew - the crew post only, no roll of character.
+		if (crew != null)
+		{
+			crewTick(p, now, crew);
+			return;
+		}
+		if ((own != null) && AiSignsCrew.WHY.equals(own.why()))
+		{
+			BOARD.remove(key(_bot.getName())); // Its crew is over: the crew post goes with it.
+		}
 		if (now >= _nextUrgeRoll)
 		{
 			_nextUrgeRoll = now + RANDOM_URGE_GAP_MS + Rnd.get(0, 600_000);
@@ -971,6 +981,37 @@ final class AiGroup
 		}
 	}
 
+	/**
+	 * ADR-0101 (owner 23.12: the bots gather a pack for a Seven Signs dungeon themselves): a solo bot signed up for a crew (AiSignsCrew)
+	 * joins a crew post that takes it ({@link #fit}, {@code AiSignsCrew.mayJoin}) - no roll of character, it signed up already; none -
+	 * its own crew post. The party is made here, as every party of the bots ({@link #join}).
+	 */
+	private void crewTick(Player p, long now, String why)
+	{
+		for (Post post : BOARD.values())
+		{
+			if (!why.equals(post.why()) || post.owner().equalsIgnoreCase(_bot.getName()))
+			{
+				continue;
+			}
+			final AiBot owner = AiBotManager.getInstance().getBot(post.owner());
+			final Player op = owner == null ? null : owner.getPlayer();
+			if ((op == null) || !owner.isSpawned() || op.isDead() || (op.isInParty() && !owner.getGroup().isManaged()))
+			{
+				continue;
+			}
+			final List<Player> members = membersOf(op);
+			if ((fit(p, members) == null) && AiSignsCrew.mayJoin(p, members) && join(p, owner, now))
+			{
+				return;
+			}
+		}
+		if (!BOARD.containsKey(key(_bot.getName())))
+		{
+			post(p, now, why);
+		}
+	}
+
 	private static synchronized boolean shoutSlot()
 	{
 		final long now = System.currentTimeMillis();
@@ -1018,9 +1059,9 @@ final class AiGroup
 		double bestD = Double.MAX_VALUE;
 		for (Post post : BOARD.values())
 		{
-			if (post.owner().equalsIgnoreCase(_bot.getName()))
+			if (post.owner().equalsIgnoreCase(_bot.getName()) || AiSignsCrew.WHY.equals(post.why()))
 			{
-				continue;
+				continue; // ADR-0101: a crew post is for the bots signed up for it (crewTick).
 			}
 			final Long until = _declined.get(key(post.owner()));
 			if ((until != null) && (until > now))
@@ -1652,6 +1693,14 @@ final class AiGroup
 	/** The leader of a small party posts for one more (a support when the party has none) - not every time. */
 	private void wantMore(Player p, long now, int deaths)
 	{
+		if (AiSignsCrew.gathering(_bot.getName()))
+		{
+			if (leadsHunt() && !BOARD.containsKey(key(_bot.getName())))
+			{
+				post(p, now, AiSignsCrew.WHY); // ADR-0101: the crew post stays up while the crew gathers (AiSignsCrew.readiness).
+			}
+			return;
+		}
 		if (!leadsHunt() || ((now - _postedAt) < POST_GAP_MS) || BOARD.containsKey(key(_bot.getName())))
 		{
 			return;

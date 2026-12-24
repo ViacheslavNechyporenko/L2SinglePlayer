@@ -710,8 +710,10 @@ public class RecipeFateTest
 		check(social.contains("final boolean inLot = lotHeld || ((AiMarket.recipeFate(item.getId()) != null) && AiMarket.inOwnLot(player.getObjectId(), item.getId()));"), "AiSocial.sortBag: a recipe of a live own lot that stays STORE is held from the merchant too (review 17.12)");
 		check(block(social, "public static int withdraw(Player player, int itemId, int count, Npc keeper, boolean spendNow)", "\n\t}\n").contains("AiBag.roomToTake(player, itemId, n, spendNow)"), "AiSocial.withdraw takes only what the bag has room for");
 		// AiTrip: the junk of the trip with the wish.
-		eq(count(trip, "AiSocial.junk("), 2, "AiTrip: two junk calls (CRYSTALLIZE, SHOP)");
-		eq(count(trip, "AiSocial.junk(me, AiSocial.profile(me), _wish.items())"), 2, "AiTrip: both with the trip's wish");
+		// ADR-0101: CRYSTALLIZE breaks only AiCrystal.candidates - the same sortBag with the trip's wish; SHOP keeps the junk call.
+		eq(count(trip, "AiSocial.junk("), 1, "AiTrip: one junk call (SHOP)");
+		eq(count(trip, "AiSocial.junk(me, AiSocial.profile(me), _wish.items())"), 1, "AiTrip: SHOP's junk with the trip's wish");
+		eq(count(trip, "AiCrystal.candidates(me, _wish.items())"), 2, "AiTrip: CRYSTALLIZE takes AiCrystal.candidates with the trip's wish (ADR-0101)");
 		check(trip.contains("AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots), _wish.items())"), "AiTrip: the crystals of the junk with the same wish");
 		// AiTrip: no new step. ADR-0087: CLAN_LUXURY and CLAN_GIRAN (the clan level item and the clan level in Giran) visit no warehouse.
 		// ADR-0088: CLAN_GEAR (the piece the clan's treasury pays for, at a merchant) visits no warehouse either.

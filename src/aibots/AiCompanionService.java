@@ -276,7 +276,7 @@ final class AiCompanionService
 			return out;
 		}
 		final AiPowers.Call call = checked.call();
-		if (AiPowers.needsYes(call))
+		if (AiPowers.needsYes(call) && !AiDirector.approved(bot.getName())) // ADR-0097: the scene's one "yes" covers it.
 		{
 			final Run run = run(bot);
 			run.powerYes.ask(call, System.currentTimeMillis());
@@ -388,7 +388,7 @@ final class AiCompanionService
 			AiSocial.whisper(me, owner, String.format(AiCompanionWords.SAY_POWER_CANNOT, checked.error()));
 			return;
 		}
-		execute(bot, owner, checked.call(), say -> AiSocial.whisper(me, owner, AiCompanionState.capital(say)));
+		execute(bot, owner, checked.call(), say -> AiSocial.whisper(me, owner, AiCompanionOrders.spoken(bot, say)));
 	}
 
 	/** "Да" to "позвать старшую?": the strong model on, the kept line again as the owner's whisper to this bot. */

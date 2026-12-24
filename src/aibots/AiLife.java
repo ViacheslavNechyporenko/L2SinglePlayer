@@ -136,6 +136,18 @@ final class AiLife
 		"CloudTokensPerHour = 200000", //
 		"CloudTokensPerDay = 1500000", //
 		"CloudUsdPerDay = 0.50", //
+		"# The cloud tutor (ADR-0091; works while CloudEnabled = true): it reads lost raids, repeated deaths, stuck quests and failed dungeon outings, changes the bot by a closed list and may lead one step by step.", //
+		"# Its own money, apart from the limits above: US dollars an hour (0 - the tutor is off) and a day (0 - no limit); bots it leads at once (0..5).", //
+		"CloudTutorUsdPerHour = 1", //
+		"CloudTutorUsdPerDay = 10", //
+		"CloudTutorDrives = 1", //
+		"# Whose troubles the tutor takes: true - every bot (the general analysis), false - only the bots with the cloud model (chosen on the settings page).", //
+		"CloudTutorAll = false", //
+		"# The cloud agent (ADR-0095): writes open commands for its characters - requests of players, quests nobody passes, raids. false - the closed list of actions of before.", //
+		"# Its money is the tutor's day limit above; CloudTutorDrives = 0 or CloudTutorAll = false - it takes no work of its own, only requests.", //
+		"CloudAgent = true", //
+		"# Questions to the model one work may take (5..300).", //
+		"CloudAgentSteps = 100", //
 		"# Prices, US dollars per 1 million tokens in / out, of the model and of the strong model (0 = the built-in table by model id;", //
 		"# a model not in the table - price 0, marked \"price not set\" in the status, the dollar limit does not see it).", //
 		"CloudPriceIn = 0", //

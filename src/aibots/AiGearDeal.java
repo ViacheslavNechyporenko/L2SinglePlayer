@@ -591,6 +591,19 @@ final class AiGearDeal
 		return best;
 	}
 
+	/** A line of the lot is this item. */
+	private static boolean sells(AiBazaar.Lot lot, int itemId)
+	{
+		for (AiBazaar.Line l : lot.lines)
+		{
+			if (l.itemId == itemId)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * The cheapest adena lot of the Market for the piece that AiBazaarBot.buyGear would take: a SELL lot of another owner the bot sees, no
 	 * barter, one line (or per unit), at most the buyer's limit of a piece below B (the GM shop cap of its reference price, AiBazaar.gmCapped).
@@ -599,9 +612,11 @@ final class AiGearDeal
 	static long marketPrice(AiData.Gear g, String bot)
 	{
 		long best = NO_PRICE;
-		for (AiBazaar.Lot lot : AiBazaar.lotsFor(bot))
+		// ADR-0091 (profile 21.12: 5 % of the server's CPU - every lot was asked "whose Market" twice for every piece of a plan): the lots of
+		// this item only, the owner's side by Lot.visibleTo.
+		for (AiBazaar.Lot lot : AiBazaar.lots())
 		{
-			if ((lot.kind != AiBazaar.Kind.SELL) || ((bot != null) && lot.owner.equalsIgnoreCase(bot)) || !lot.visibleTo(bot) || !lot.items.isEmpty() || (!lot.perUnit && (lot.lines.size() != 1)))
+			if ((lot.kind != AiBazaar.Kind.SELL) || !lot.items.isEmpty() || (!lot.perUnit && (lot.lines.size() != 1)) || !sells(lot, g.id()) || ((bot != null) && lot.owner.equalsIgnoreCase(bot)) || !lot.visibleTo(bot))
 			{
 				continue;
 			}

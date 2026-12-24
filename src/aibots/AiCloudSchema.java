@@ -307,4 +307,22 @@ final class AiCloudSchema
 		}
 		return sb.append('"').toString();
 	}
+
+	/** @return the error message of a service's answer, one line, at most 200 chars (the caller masks the key) */
+	static String errorMessage(String body)
+	{
+		String message = body == null ? "" : body;
+		try
+		{
+			final Object root = AiData.parseJson(message);
+			final Object error = AiData.get(root, "error");
+			message = error instanceof String s ? s : AiData.getString(error, "message", message);
+		}
+		catch (IllegalArgumentException e)
+		{
+			// Not JSON - the raw text.
+		}
+		message = message.replaceAll("\\s+", " ").trim();
+		return message.length() > 200 ? message.substring(0, 200) : message;
+	}
 }

@@ -646,6 +646,7 @@ final class AiQuest
 			{
 				_bot.event("quest", "квест «" + plan.name() + "»: шаг " + cond);
 				passed(plan.id(), _cond, now);
+				AiAgentGuides.passed(_bot.getName(), plan.id(), _cond); // ADR-0095: a corrected step that worked is proven by this bot.
 				journal(plan, AiQuestLog.Ev.COND, cond, "", "cond " + _cond + " -> " + cond);
 			}
 			_cond = cond;
@@ -653,6 +654,7 @@ final class AiQuest
 			_asked.clear();
 			_probe.reset();
 			_reasks = 0;
+			scriptOver();
 		}
 		progress(player, plan, now);
 		if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, QUEST_TIMEOUT_MS))
@@ -661,7 +663,23 @@ final class AiQuest
 			rescueOrDrop(AiRescue.Kind.CONFUSED, "слишком долго не выходит шаг " + cond, "timeout at cond " + cond, AiQuestLog.CODE_TIMEOUT);
 			return false;
 		}
-		AiQuestPlan.Step step = plan.step(cond);
+		final AiAgentGuides.Fix fix = AiAgentGuides.fix(_bot.getName(), plan.id(), cond); // ADR-0095: what the agent has found out about this step.
+		if ((fix != null) && !fix.run().isEmpty() && script(plan, fix))
+		{
+			_activity = "по квесту «" + plan.name() + "» делаешь по гайду: " + (fix.text().isEmpty() ? "шаг " + cond : fix.text());
+			return true;
+		}
+		if ((fix != null) && (fix.equip() > 0) && !_questGear && (player.getInventory().getInventoryItemCount(fix.equip(), -1) > 0))
+		{
+			_questGear = true;
+			final AiKb.Item weapon = AiKb.getItem(fix.equip());
+			final String worn = weapon == null ? "no such item" : AiAct.equip(_bot, weapon.name());
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": the guide's weapon " + fix.equip() + " - " + worn);
+			}
+		}
+		AiQuestPlan.Step step = AiAgentGuides.step(_bot.getName(), plan, cond);
 		if (step == null)
 		{
 			step = new AiQuestPlan.Step(cond, "ask", 0, null, List.of(), Set.of(), new int[0][], "", 0);
@@ -711,6 +729,81 @@ final class AiQuest
 				return ask(player, plan);
 			}
 		}
+	}
+
+	// ---------------------------------------------------------------- ADR-0095: the steps of the agent's guide the plan has no words for
+
+	private static final long SCRIPT_AGAIN_MS = 60_000;
+	private static final int SCRIPT_TRIES = 3;
+	private AiAgentRun _script;
+	private int _scriptTries;
+	private long _scriptEnded;
+	private boolean _scriptBusy;
+	private boolean _questGear;
+
+	/** The commands of the guide one after another. @return {@code true} while they lead the bot */
+	private boolean script(AiQuestPlan.Plan plan, AiAgentGuides.Fix fix)
+	{
+		if (_scriptBusy)
+		{
+			return true; // A command of the script runs the goals, and the goals come here again.
+		}
+		if (_script == null)
+		{
+			if ((_scriptTries >= SCRIPT_TRIES) || ((System.currentTimeMillis() - _scriptEnded) < SCRIPT_AGAIN_MS))
+			{
+				return false; // Done, the step has not changed yet: the usual ways of the step meanwhile.
+			}
+			_scriptTries++;
+			_bot.getHunt().setQuestTarget(null, null, false);
+			_bot.getHunt().setHunting(false);
+			_script = new AiAgentRun(_bot, "", "", plan.id(), AiAgentRun.Right.HONEST);
+			_script.order(fix.run());
+		}
+		_scriptBusy = true;
+		try
+		{
+			_script.pump();
+		}
+		finally
+		{
+			_scriptBusy = false;
+		}
+		if (!_script.idle())
+		{
+			return true;
+		}
+		if (dbg())
+		{
+			dbg("QUEST #" + plan.id() + " " + plan.name() + ": the guide's commands are over: " + AiChronicle.cut(String.join("; ", _script.take()), 600));
+		}
+		_script = null;
+		_scriptEnded = System.currentTimeMillis();
+		return false;
+	}
+
+	/** The step is over (or the quest): the script is forgotten, the bot wears its own things again. */
+	private void scriptOver()
+	{
+		_script = null;
+		_scriptTries = 0;
+		_scriptEnded = 0;
+		if (_questGear)
+		{
+			_questGear = false;
+			_bot.gearAgain();
+		}
+	}
+
+	/** The agent's guide has changed: a quest this bot had given up may be taken again. @return it had been given up */
+	boolean allow(int questId)
+	{
+		if (_banned.remove(questId) == null)
+		{
+			return false;
+		}
+		_nextChoose = 0;
+		return true;
 	}
 
 	// ---------------------------------------------------------------- ADR-0056: progress, passes, the probe of the script's monsters
@@ -1328,6 +1421,7 @@ final class AiQuest
 				LOGGER.info("AiBot: " + _bot.getName() + " accepted quest " + plan.id() + " " + plan.name() + ".");
 				_bot.event("quest", "взял квест «" + plan.name() + "» у " + npc.getName());
 				journal(plan, AiQuestLog.Ev.TAKEN, after.getCond(), "", "taken at " + npc.getName());
+				AiAgentGuides.passed(_bot.getName(), plan.id(), 0);
 			}
 			else if (npc.getId() == plan.startNpc())
 			{
@@ -1846,6 +1940,28 @@ final class AiQuest
 	 */
 	private String craftLink(Player player, String html, AiQuestPlan.Plan plan, Set<String> seen)
 	{
+		final AiAgentGuides.Fix fix = AiAgentGuides.fix(_bot.getName(), plan.id(), Math.max(0, _cond));
+		if ((fix != null) && !fix.buttons().isEmpty())
+		{
+			final List<String[]> links = new ArrayList<>();
+			final Matcher m = LINK.matcher(html);
+			while (m.find())
+			{
+				if (m.group(1).equals(plan.script()))
+				{
+					links.add(new String[]
+					{
+						m.group(2).trim(),
+						m.group(3).replaceAll("<[^>]*>", "")
+					});
+				}
+			}
+			final String named = AiAgentGuides.button(fix, links, seen);
+			if (named != null)
+			{
+				return named; // ADR-0095: the button the agent's guide names.
+			}
+		}
 		final AiData.CraftQuest q = AiData.getCraftQuest(plan.id());
 		if (q == null)
 		{
@@ -2033,6 +2149,7 @@ final class AiQuest
 		if (_cond > 0)
 		{
 			passed(plan.id(), _cond, System.currentTimeMillis());
+			AiAgentGuides.passed(_bot.getName(), plan.id(), _cond);
 		}
 		_bot.event("quest", "сдал квест «" + plan.name() + "»");
 		journal(plan, AiQuestLog.Ev.DONE, _cond, "", "done in " + ((System.currentTimeMillis() - _activeSince) / 60_000) + " min");
@@ -2203,10 +2320,15 @@ final class AiQuest
 	private void rescueOrDrop(AiRescue.Kind kind, String say, String why, String code)
 	{
 		final AiQuestPlan.Plan plan = _active;
+		if (plan != null)
+		{
+			AiAgentGuides.failed(_bot.getName(), plan.id(), Math.max(0, _cond), why);
+		}
 		// ADR-0058 (owner quiz 13.12; run 12.12: 53 bots dropped 8 quests shut to all bots): a stuck step is counted for the
 		// developer's TROUBLE log line only (a pass of the step silences it); the bot itself always goes on to the rescue ladder.
 		if ((plan != null) && (kind == AiRescue.Kind.CONFUSED))
 		{
+			AiTutor.quest(_bot, plan.id(), plan.name(), _cond, _activity == null ? "" : _activity, why); // ADR-0091: the cloud tutor looks at this bot's step, off this thread.
 			noteStuck(plan, _cond);
 		}
 		if ((plan != null) && _bot.getRescue().onProblem(plan, kind, say, _helpTarget, _helpTargetName, kind == AiRescue.Kind.NO_MONEY ? _helpFee : 0))
@@ -2465,6 +2587,7 @@ final class AiQuest
 
 	private void end()
 	{
+		scriptOver();
 		if (_active != null)
 		{
 			AiQuestWork.leftHunting(_active.id(), _bot.getName());

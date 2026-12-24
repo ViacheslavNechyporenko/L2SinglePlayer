@@ -64,6 +64,13 @@
 		<p class="note">Жизнь и хозяйство ботов. Переключатель сохраняется сразу по щелчку; число и текст — кнопкой «Сохранить» или Enter. Часть параметров применяется после <code>//aibot reload</code> или перезапуска сервера.</p>
 		<div id="botsErr" class="err" role="alert"></div>
 		<div id="botsList" class="opts"></div>
+		<h3 id="crystalsTitle">Кристаллизация</h3>
+		<div id="crystalsLine" class="line" role="status"></div>
+		<div class="btns">
+			<button type="button" id="crystalsReloadBtn" class="primary" disabled>Перечитать</button>
+			<span id="crystalsRes" class="res" role="status"></span>
+		</div>
+		<p class="note">Боты сами бьют на кристаллы только вещи из вашего списка — он составляется на странице <a href="crystals.html">«Кристаллизация: что боты бьют сами»</a> (по грейдам, с иконками). Всё, что не в списке, бьётся только по заказу живого игрока. Список лежит в файле <code>server\game\data\aibots\crystals.json</code>; кнопка «Перечитать» нужна, только если файл правили руками.</p>
 	</section>
 
 	<section class="card wide tabpane" id="pane-phantoms" data-pane="phantoms" aria-labelledby="phantomsTitle" hidden>

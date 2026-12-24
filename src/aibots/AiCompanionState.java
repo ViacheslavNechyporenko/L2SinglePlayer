@@ -463,6 +463,7 @@ final class AiCompanionState
 		update(d -> new Data(d.cloud(), List.of(stamped(claudeDefault()))));
 	}
 
+	/** The harness only (the old flag of the files before 21.12, read by AiCompanion.cloudBefore). */
 	static void setCloud(boolean on)
 	{
 		update(d -> new Data(on, d.companions()));

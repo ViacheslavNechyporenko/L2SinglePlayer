@@ -5,7 +5,10 @@
  * Merchant of Mammon; 3) the priest's goods (the winners of the week: Greater Healing Potions); 4) the weapon at the Blacksmith of Mammon
  * (a special ability of the A weapon, an upgrade to a better weapon of its kind). The seal stones it keeps are exchanged for Ancient Adena
  * at its priest when a purchase needs it. The rest goes to the Market: x3 of the Black Marketeer's rate (1 AA = 1 adena), not sold for a
- * day - x1.5; the Black Marketeer itself only when the adena is urgently short. Mammon stands in Giran for good (SevenSignsGuides).
+ * day - x1.5. Mammon stands in Giran for good (SevenSignsGuides).
+ * ADR-0101 (owner quiz 23.12): the Merchant of Mammon's whole range for the bot's plan and the Black Marketeer when it pays (the idle AA the
+ * Market does not take, a useless special ability taken off for a fitting one) - the rules are AiSignsMammon (logic), this file gives it the
+ * facts and makes the purchases; every purchase of the merchant writes "MAMMON buy ... because ...".
  * Body file (CLAUDE.md 2.3): core calls allowed - NPC dialogs, multisell (AiMultisell), the Market (AiBazaar).
  */
 package org.l2jmobius.gameserver.aibots;
@@ -59,10 +62,6 @@ final class AiSignsTrade
 	private static final int MIN_LOT_AA = 10_000;
 	private static final long LOT_CHEAPER_MS = 24 * 60 * 60_000L;
 	private static final int MAX_AA_LOTS = 2;
-	/** Kept on the bot besides the planned purchases. */
-	private static final int AA_RESERVE = 20_000;
-	/** The adena is "urgently short" below this - the Black Marketeer of Mammon (1 AA = 1 adena). */
-	private static final int URGENT_ADENA = 20_000;
 	private static final int GHP_KEEP = 40;
 
 	/** One line of a datapack multisell: the ingredients and the products (id -> count). */
@@ -79,9 +78,21 @@ final class AiSignsTrade
 		}
 	}
 
-	/** A purchase of the plan: the line, at which NPC, an "exc" list (the bot's own item goes in), what it is for. */
-	record Buy(Line line, int npcId, boolean exc, String what)
+	/**
+	 * A purchase of the plan: the line, at which NPC, an "exc" list (the bot's own item goes in), what it is for; ADR-0101 - how many times
+	 * (the line is chosen that often while it can pay) and why (the log line "MAMMON buy ... because ...", empty - not logged so).
+	 */
+	record Buy(Line line, int npcId, boolean exc, String what, int times, String because)
 	{
+		Buy(Line line, int npcId, boolean exc, String what)
+		{
+			this(line, npcId, exc, what, 1, "");
+		}
+
+		long aa()
+		{
+			return (long) line.aa() * times;
+		}
 	}
 
 	private static volatile Map<Integer, List<Line>> _lists = Map.of();
@@ -89,6 +100,11 @@ final class AiSignsTrade
 	private static final Pattern ING = Pattern.compile("<(ingredient|production)\\s+count=\"(\\d+)\"\\s+id=\"(-?\\d+)\"");
 	private static final Map<String, Long> NEXT_GIRAN = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final Map<String, Long> NEXT_MARKET = new java.util.concurrent.ConcurrentHashMap<>();
+	/**
+	 * Review 23.12: bot -> since when its idle AA stand on the Market unsold (memory). A lot lives 48 h (AiBazaar.LOT_HOURS) and marketTick
+	 * posts a new one - the age of a lot never reached the rule's 48 h; this time goes on over the new lots until the idle AA go.
+	 */
+	private static final Map<String, Long> AA_IDLE_SINCE = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final long MARKET_GAP_MS = 10 * 60_000L;
 
 	private AiSignsTrade()
@@ -156,7 +172,8 @@ final class AiSignsTrade
 			LIST_MERCHANT,
 			LIST_PRIEST,
 			LIST_SA_A,
-			LIST_UPGRADE
+			LIST_UPGRADE,
+			AiSignsMammon.LIST_BLACK_SA
 		})
 		{
 			try
@@ -257,17 +274,11 @@ final class AiSignsTrade
 				out.add(new Buy(l, AiSignsRules.MAMMON_BLACKSMITH, true, "распечатать " + AiMultisell.name(l.product())));
 			}
 		}
-		// 2. Enchant scrolls of its grade (Blank Scrolls in the bag), the crystals / gemstones its craft goal collects.
-		final int grade = Math.max(1, Math.min(4, AiBrain.gradeForLevel(me.getLevel())));
-		final Set<Integer> wish = bot.getGoals().getWish().items();
-		for (Line l : list(LIST_MERCHANT))
+		// 2. ADR-0101: the Merchant of Mammon for the bot's plan - enchant scrolls of the worn grades, the crystals / gemstones of the craft goal
+		// and of the crafted shots, a resurrection scroll (AiSignsMammon.merchant; the old name test "(D-Grade)" never matched "(Grade D)").
+		for (AiSignsMammon.Pick p : AiSignsMammon.merchant(mammonFacts(bot, me, profile), list(LIST_MERCHANT), AiSignsMammon::adenaPrice))
 		{
-			final String name = AiMultisell.name(l.product());
-			final boolean scroll = name.startsWith("Scroll: Enchant") && name.contains("(" + AiData.GRADES.get(grade) + "-Grade)");
-			if ((scroll || wish.contains(l.product())) && hasAll(me, l))
-			{
-				out.add(new Buy(l, AiSignsRules.MAMMON_MERCHANT, false, "купить " + name));
-			}
+			out.add(new Buy(p.line(), AiSignsRules.MAMMON_MERCHANT, false, p.what(), p.times(), p.because()));
 		}
 		// 3. The priest's goods - the winners of the week.
 		final SevenSigns ss = SevenSigns.getInstance();
@@ -303,6 +314,12 @@ final class AiSignsTrade
 					}
 				}
 			}
+			// ADR-0101: a useless special ability off at the Black Marketeer when a fitting one is ready (put in on the next visit, above).
+			final Line off = g == null ? null : AiSignsMammon.saSwapLine(list(AiSignsMammon.LIST_BLACK_SA), weapon.getId(), profile.mage(), g.kind(), id -> count(me, id));
+			if (off != null)
+			{
+				out.add(new Buy(off, AiSignsRules.MAMMON_MARKETEER, true, "снять бесполезную SA с " + weapon.getName(), 1, "the special ability of " + weapon.getName() + " is useless for the bot and a fitting one of the Blacksmith of Mammon is ready in the bag"));
+			}
 			if (g != null)
 			{
 				Line best = null;
@@ -325,6 +342,28 @@ final class AiSignsTrade
 		return out;
 	}
 
+	/** ADR-0101: the facts of the bot AiSignsMammon decides on - the worn grades, the bag for the merchant's lines, the goal, the shots. */
+	private static AiSignsMammon.Bot mammonFacts(AiBot bot, Player me, AiBrain.Profile profile)
+	{
+		final Item weapon = me.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final Item chest = me.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+		final AiData.Gear wg = weapon == null ? null : AiData.getGear(weapon.getId());
+		final AiData.Gear cg = chest == null ? null : AiData.getGear(chest.getId());
+		final int weaponGrade = wg == null ? 0 : wg.grade();
+		final Map<Integer, Integer> bag = new HashMap<>();
+		for (Line l : list(LIST_MERCHANT))
+		{
+			for (int id : l.ingredients().keySet())
+			{
+				bag.put(id, count(me, id));
+			}
+			bag.put(l.product(), count(me, l.product()));
+		}
+		final int[] shot = AiSignsMammon.shotCrystal(profile, weaponGrade);
+		final AiBrain.Wish wish = bot.getGoals().getWish();
+		return new AiSignsMammon.Bot(me.getLevel(), weaponGrade, cg == null ? 0 : cg.grade(), bag, wish == null ? Map.of() : wish.missing(), shot[0], shot[1], count(me, AiRevive.RES_SCROLL) + count(me, AiRevive.BLESSED_RES_SCROLL));
+	}
+
 	/** The Ancient Adena the stones the bot may exchange are worth (the festival fee of its level stays). */
 	static int spareStoneValue(Player me)
 	{
@@ -343,20 +382,33 @@ final class AiSignsTrade
 		int need = 0;
 		for (Buy b : plan)
 		{
-			if ((need + b.line().aa()) <= (aa + spare))
+			// ADR-0101: a line of many pieces takes as many as the AA left pays for (at least one).
+			final int times = AiSignsMammon.fitTimes(b.line().aa(), b.times(), (long) aa + spare - need);
+			if (times > 0)
 			{
-				affordable.add(b);
-				need += b.line().aa();
+				final Buy fit = times == b.times() ? b : new Buy(b.line(), b.npcId(), b.exc(), b.what(), times, b.because());
+				affordable.add(fit);
+				need += (int) Math.min(Integer.MAX_VALUE, fit.aa());
 			}
 		}
-		final boolean urgent = (me.getAdena() < URGENT_ADENA) && (aa >= 1000);
-		if (affordable.isEmpty() && !urgent)
+		// ADR-0101: the Black Marketeer when it pays - the adena urgently short, or the idle AA the Market does not take.
+		int listed = 0;
+		final long now = System.currentTimeMillis();
+		for (AiBazaar.Lot lot : AiBazaar.lotsOf(me.getObjectId()))
+		{
+			if ((lot.kind == AiBazaar.Kind.SELL) && (lot.lines.size() == 1) && (lot.lines.get(0).itemId == AA))
+			{
+				listed += lot.lines.get(0).count;
+			}
+		}
+		final long oldest = aaIdleAge(bot.getName(), listed > 0, (long) aa - need - AiSignsMammon.AA_RESERVE, now); // Review 23.12: not the age of one lot.
+		final int sellAa = AiSignsMammon.blackMarket(me.getAdena(), aa, need, listed, oldest);
+		if (affordable.isEmpty() && (sellAa <= 0))
 		{
 			return null;
 		}
-		final boolean mammonNeeded = urgent || affordable.stream().anyMatch(b -> b.npcId() > 0);
+		final boolean mammonNeeded = (sellAa > 0) || affordable.stream().anyMatch(b -> b.npcId() > 0);
 		final boolean inGiran = AiSocial.findNpc(me, AiSigns.TOWN_RANGE, n -> n.getId() == AiSignsRules.MAMMON_BLACKSMITH) != null;
-		final long now = System.currentTimeMillis();
 		final AiSigns.Job job = new AiSigns.Job("потратить Ancient Adena");
 		if (mammonNeeded && !inGiran)
 		{
@@ -407,9 +459,11 @@ final class AiSignsTrade
 				job.stops.add(new AiSigns.Stop("жрец своей стороны", n -> priests.contains(n.getId()), (p, npc) -> buyAll(bot, p, npc, buys)));
 			}
 		}
-		if (urgent)
+		if (sellAa > 0)
 		{
-			job.stops.add(new AiSigns.Stop("Black Marketeer of Mammon", n -> n.getId() == AiSignsRules.MAMMON_MARKETEER, (p, npc) -> blackMarket(p, npc)));
+			final int lotAa = listed;
+			final long lotAge = oldest;
+			job.stops.add(new AiSigns.Stop("Black Marketeer of Mammon", n -> n.getId() == AiSignsRules.MAMMON_MARKETEER, (p, npc) -> blackMarket(bot, p, npc, sellAa, lotAa, lotAge)));
 		}
 		return job.stops.isEmpty() ? null : job;
 	}
@@ -467,7 +521,7 @@ final class AiSignsTrade
 				}
 				continue;
 			}
-			int times = 1;
+			int times = Math.max(1, b.times()); // ADR-0101: the merchant's crystals / gemstones as many as planned.
 			if (b.line().listId() == LIST_PRIEST)
 			{
 				times = Math.max(1, GHP_KEEP - count(me, b.line().product())); // The potions up to the stock.
@@ -495,7 +549,7 @@ final class AiSignsTrade
 			if (made > 0)
 			{
 				done.add(b.what() + (made > 1 ? " x" + made : "") + " (" + (b.line().aa() * made) + " AA)");
-				LOGGER.info("AiSignsTrade: " + bot.getName() + " - " + b.what() + (made > 1 ? " x" + made : "") + " at " + npc.getName() + ", AA left " + me.getAncientAdena());
+				LOGGER.info("AiSignsTrade: " + bot.getName() + (b.because().isEmpty() ? " - " + b.what() + (made > 1 ? " x" + made : "") : " MAMMON buy " + AiSupply.name(b.line().product()) + " x" + made + " because " + b.because()) + " at " + npc.getName() + ", AA left " + me.getAncientAdena());
 			}
 		}
 		return done.isEmpty() ? null : String.join(", ", done);
@@ -513,21 +567,45 @@ final class AiSignsTrade
 		return true;
 	}
 
-	/** The Black Marketeer's own button ("SevenSigns 7 <amount>"): the Ancient Adena for adena 1:1, up to 50 000 adena in the bag. */
-	private static String blackMarket(Player me, Npc npc)
+	/**
+	 * The Black Marketeer's own button ("SevenSigns 7 <amount>"): the Ancient Adena for adena 1:1 - ADR-0101: the amount of the plan
+	 * (AiSignsMammon.blackMarket) and not more than the rule gives now, after the purchases of the visit.
+	 */
+	private static String blackMarket(AiBot bot, Player me, Npc npc, int planned, int listed, long oldestLot)
 	{
-		final int amount = Math.min(me.getAncientAdena(), Math.max(0, 50_000 - me.getAdena()));
+		final int adena = me.getAdena();
+		final int amount = Math.min(planned, AiSignsMammon.blackMarket(adena, me.getAncientAdena(), 0, listed, oldestLot));
 		if (amount <= 0)
 		{
 			return null;
 		}
-		final int before = me.getAdena();
 		npc.onBypassFeedback(me, "SevenSigns 7 " + amount);
-		final int got = me.getAdena() - before;
-		return got > 0 ? "срочно нужна была адена - обменял у Black Marketeer of Mammon " + got + " Ancient Adena на адену" : null;
+		final int got = me.getAdena() - adena;
+		if (got <= 0)
+		{
+			return null;
+		}
+		LOGGER.info("AiSignsTrade: " + bot.getName() + " MAMMON black market " + got + " AA -> adena because " + AiSignsMammon.blackMarketWhy(adena, got));
+		return (adena < AiSignsMammon.URGENT_ADENA ? "срочно нужна была адена - обменял у Black Marketeer of Mammon " : "Ancient Adena лежали без дела, Рынок их не брал - обменял у Black Marketeer of Mammon ") + got + " Ancient Adena на адену";
 	}
 
 	// ---------------------------------------------------------------- the Market (AiBot slow tick)
+
+	/**
+	 * Review 23.12: how long the bot's idle AA ({@code idle} = AA over the plan and the reserve, the lots included) have stood on the Market
+	 * unsold (ms), -1 - not counted: the clock starts with an AA lot up and stops when the idle AA fall under AiSignsMammon.MIN_IDLE_AA.
+	 */
+	static long aaIdleAge(String bot, boolean lotUp, long idle, long now)
+	{
+		final String k = bot.toLowerCase(Locale.ROOT);
+		if (idle < AiSignsMammon.MIN_IDLE_AA)
+		{
+			AA_IDLE_SINCE.remove(k);
+			return -1;
+		}
+		final Long since = lotUp ? AA_IDLE_SINCE.computeIfAbsent(k, x -> now) : AA_IDLE_SINCE.get(k);
+		return since == null ? -1 : now - since;
+	}
 
 	/** User 19.11: the surplus Ancient Adena on the Market - x3 of 1 AA = 1 adena, a day unsold - x1.5. */
 	static void marketTick(AiBot bot, Player me)
@@ -561,12 +639,13 @@ final class AiSignsTrade
 				}
 			}
 		}
-		int reserve = AA_RESERVE;
+		long reserve = AiSignsMammon.AA_RESERVE;
 		for (Buy b : plan(bot, me))
 		{
-			reserve += b.line().aa();
+			reserve += b.aa();
 		}
-		final int surplus = me.getAncientAdena() - listed - reserve;
+		aaIdleAge(bot.getName(), listed > 0, me.getAncientAdena() - reserve, now); // Review 23.12: the clock of the idle AA, on every look.
+		final int surplus = (int) Math.max(Integer.MIN_VALUE, me.getAncientAdena() - listed - reserve);
 		if ((surplus < MIN_LOT_AA) || (AiBazaar.lotsOf(me.getObjectId()).stream().filter(l -> (l.lines.size() == 1) && (l.lines.get(0).itemId == AA)).count() >= MAX_AA_LOTS))
 		{
 			return;

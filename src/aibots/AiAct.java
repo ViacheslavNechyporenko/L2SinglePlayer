@@ -101,7 +101,7 @@ final class AiAct
 		{"waiting|razmin|zhdu|skuch", 9},
 		{"laugh|smeh|smeys|rzhu|lol|haha", 10},
 		{"applause|aplod|hlop", 11},
-		{"dance|tanc|tancuy|plyash", 12},
+		{"dance|tanc|tanec|tants|tanets|stanc|stants|potanc|potants|plyas|plyash", 12},
 		{"sad|plach|grust|sorrow|slez", 13}
 	};
 
@@ -701,6 +701,27 @@ final class AiAct
 		return "поднял " + item.getName();
 	}
 
+	/** Pure: the social action of a word, 0 - none. The longest match wins (ADR-0094: "dance" begins with "da" - she nodded instead). */
+	static int emoteId(String what)
+	{
+		final String q = AiKb.norm(what);
+		int id = 0;
+		int best = 0;
+		for (Object[] e : EMOTES)
+		{
+			final Matcher m = Pattern.compile("\\b(" + e[0] + ")").matcher(q);
+			while (m.find())
+			{
+				if ((m.end() - m.start()) > best)
+				{
+					best = m.end() - m.start();
+					id = (Integer) e[1];
+				}
+			}
+		}
+		return id;
+	}
+
 	static String emote(AiBot bot, String what)
 	{
 		final Player me = bot.getPlayer();
@@ -708,16 +729,7 @@ final class AiAct
 		{
 			return "не в игре";
 		}
-		final String q = AiKb.norm(what);
-		int id = 0;
-		for (Object[] e : EMOTES)
-		{
-			if (Pattern.compile("\\b(" + e[0] + ")").matcher(q).find())
-			{
-				id = (Integer) e[1];
-				break;
-			}
-		}
+		final int id = emoteId(what);
 		if (id == 0)
 		{
 			return "не понял, какую эмоцию показать («" + what + "»): hello, bow, yes, no, laugh, dance, victory, charge, applause, sad, unaware, waiting";

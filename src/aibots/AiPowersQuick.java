@@ -55,6 +55,8 @@ final class AiPowersQuick
 	 * @param said the line as the owner said it (not translated)
 	 * @param botName the companion's name (left out with the address)
 	 */
+	private static final List<String> BUFF_WORD = List.of("баф", "buff", "baf");
+
 	static Order parse(String said, String botName)
 	{
 		final List<String> raw = words(said);
@@ -92,6 +94,17 @@ final class AiPowersQuick
 		if (verb == null)
 		{
 			return null;
+		}
+		if (verb.equals("create") && (AiPowers.power("buff") != null) && low.subList(at + parts, low.size()).stream().anyMatch(w -> BUFF_WORD.stream().anyMatch(w::startsWith)))
+		{
+			// ADR-0097 (22.12 run: «наколдуй мне Эмпауэр и остальные магические бафы» was looked up as an item): a buff is asked - the whole set, for the one named by a pronoun.
+			String whom = "";
+			for (int i = at + parts; (i < low.size()) && whom.isEmpty(); i++)
+			{
+				final String special = special(low.get(i));
+				whom = special == null ? "" : special;
+			}
+			return new Order("buff", "", AiPowers.NO_COUNT, whom);
 		}
 		final AiPowers.Power power = AiPowers.power(verb);
 		int count = AiPowers.NO_COUNT;

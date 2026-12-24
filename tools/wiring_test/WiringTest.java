@@ -304,6 +304,7 @@ public class WiringTest
 		Files.writeString(dir.resolve(AiCompanionState.FILE_NAME), AiCompanionState.toJson(new AiCompanionState.Data(cloud, List.of(new AiCompanionState.Entry("Claude", true, "Hero", false, 0, 0, 0, 1)))), StandardCharsets.UTF_8);
 		AiCompanionState.dir = dir;
 		AiCompanion.forgetLoaded();
+		AiModels.set("Claude", cloud); // 21.12: the list of the bots is the only switch.
 	}
 
 	static void cloud() throws Exception
@@ -326,7 +327,7 @@ public class WiringTest
 		check(AiCloud.ready(), "the cloud is ready: " + AiCloud.block());
 		check(AiLlm.cloudLane("Claude", AiLlm.Prio.PLAYER, "hero"), "the lane: her owner's line (any case)");
 		check(!AiLlm.cloudLane("Claude", AiLlm.Prio.BOT, "Hero") && !AiLlm.cloudLane("Claude", AiLlm.Prio.LIFE, "Hero"), "the lane: a bot's line / background - closed");
-		check(!AiLlm.cloudLane("Claude", AiLlm.Prio.PLAYER, "Other") && !AiLlm.cloudLane("Orard", AiLlm.Prio.PLAYER, "Hero"), "the lane: another speaker / a bot that serves nobody - closed");
+		check(AiLlm.cloudLane("Claude", AiLlm.Prio.PLAYER, "Other") && !AiLlm.cloudLane("Orard", AiLlm.Prio.PLAYER, "Hero"), "the lane: a marked bot - any live player; an unmarked one - closed");
 
 		final AtomicInteger local = new AtomicInteger();
 		final AtomicInteger asked = new AtomicInteger();
@@ -375,12 +376,12 @@ public class WiringTest
 			return LOCAL;
 		});
 		check((asked.get() == 0) && (local.get() == 1) && (hits() == 0), "a bot's line: the cloud not asked, the local model answers");
-		AiLlm.talkVia("Claude", AiLlm.Prio.PLAYER, new AiLlm.CloudTurn("Other"), counting(asked), () -> LOCAL);
-		check(asked.get() == 0, "another speaker: the cloud not asked");
+		AiLlm.talkVia("Orard", AiLlm.Prio.PLAYER, new AiLlm.CloudTurn("Hero"), counting(asked), () -> LOCAL);
+		check(asked.get() == 0, "an unmarked bot: the cloud not asked");
 		check(AiLlm.cloudAnswer("Claude", AiLlm.Prio.PLAYER, null, counting(asked)) == null && (asked.get() == 0), "no turn: the cloud not asked");
 		state(false);
 		AiLlm.talkVia("Claude", AiLlm.Prio.PLAYER, new AiLlm.CloudTurn("Hero"), counting(asked), () -> LOCAL);
-		check(asked.get() == 0, "the cloud mode off: the cloud not asked");
+		check(asked.get() == 0, "her mark is off: the cloud not asked");
 		state(true);
 		set("CloudEnabled", "false");
 		check(!AiLlm.cloudLane("Claude", AiLlm.Prio.PLAYER, "Hero"), "CloudEnabled = false: the lane closed");
@@ -579,7 +580,7 @@ public class WiringTest
 		}
 		check(body(llm, "static List<String> forModel(List<String> transcript,").contains("AiTranslit.read") || body(llm, "static String forModel(String text,").contains("AiTranslit.read("), "AiLlm.forModel: AiTranslit.read");
 		final String persona = body(llm, "static String persona(AiBot bot, String speaker, String context)");
-		check(persona.contains("withTemper(base, AiCompanion.temper(bot))"), "AiLlm.persona: the temper block after the persona (AiCompanion.temper)");
+		check(persona.contains("temper = AiCompanion.temper(bot)") && persona.contains("own ? temper + \"\\n\" + base : withTemper(base, temper)"), "AiLlm.persona: the temper block after the persona; Claude's own character before it (ADR-0096)");
 		// The pure helpers: the name before the colon kept, the text read; names are never translated.
 		final java.util.function.Predicate<String> names = AiLlm.names("Orard", "Vasya", List.of("Petya: hi", "Orard: привет"));
 		check(names.test("orard") && names.test("VASYA") && names.test("Petya") && !names.test("privet") && !names.test(null) && !names.test(""), "names: the bot, the speaker, the transcript's names (any case); other words are not names");

@@ -71,8 +71,13 @@ final class AiTemper
 		}
 	}
 
-	/** The loaded library: the tempers in file order and the epic temper ({@code null} when the file has none). */
-	private record Library(List<Temper> tempers, Temper epic)
+	/** ADR-0096: the constant character of Claude ("claude" of the file): the prompt, the words about swearing, short lines after a wonder. */
+	private record Own(String prompt, String mat, List<String> ack)
+	{
+	}
+
+	/** The loaded library: the tempers in file order, the epic temper and the character of Claude ({@code null} when the file has none). */
+	private record Library(List<Temper> tempers, Temper epic, Own claude)
 	{
 	}
 
@@ -81,7 +86,9 @@ final class AiTemper
 	{
 	}
 
-	private static final Library EMPTY = new Library(List.of(), null);
+	private static final Library EMPTY = new Library(List.of(), null, null);
+	/** The first words of {@link #claudeBlock} (AiLlm knows by them whose rules of speech to give). */
+	static final String CLAUDE_HEAD = "ТВОЙ ХАРАКТЕР (он главнее всего, что дальше сказано о народе и прошлом):";
 	private static final Map<Key, Temper> CHOSEN = new ConcurrentHashMap<>();
 	private static volatile Library _library;
 	private static volatile boolean _swearing = true;
@@ -148,6 +155,7 @@ final class AiTemper
 	{
 		final List<Temper> list = new ArrayList<>();
 		Temper epic = null;
+		Own claude = null;
 		if (problem != null)
 		{
 			LOGGER.warning("AiTemper: " + from + " " + problem + " - no tempers.");
@@ -191,6 +199,18 @@ final class AiTemper
 					epic = null;
 				}
 			}
+			final Object c = AiData.get(root, "claude");
+			if (c != null)
+			{
+				final List<String> why = new ArrayList<>();
+				final String prompt = AiData.getString(c, "prompt", "").trim();
+				claude = new Own(prompt, AiData.getString(c, "mat", "").trim(), lines(c, "ack", why));
+				if (prompt.isEmpty())
+				{
+					LOGGER.warning("AiTemper: the character of Claude skipped - no prompt");
+					claude = null;
+				}
+			}
 			final String summary = "AiTemper: " + list.size() + " tempers" + ((skipped > 0) ? ", " + skipped + " skipped" : "") + ((epic == null) ? ", no epic temper." : ", epic temper.");
 			if (list.isEmpty())
 			{
@@ -201,7 +221,7 @@ final class AiTemper
 				LOGGER.info(summary);
 			}
 		}
-		final Library lib = (list.isEmpty() && (epic == null)) ? EMPTY : new Library(List.copyOf(list), epic);
+		final Library lib = (list.isEmpty() && (epic == null) && (claude == null)) ? EMPTY : new Library(List.copyOf(list), epic, claude);
 		_library = lib;
 		// The chosen tempers follow the new text by id; a temper gone from the file is forgotten (the next pick chooses anew).
 		final Map<String, Temper> byId = new HashMap<>();
@@ -310,6 +330,26 @@ final class AiTemper
 	static Temper epic()
 	{
 		return library().epic();
+	}
+
+	/** ADR-0096 (owner 21.12): the character of Claude on service, always the same; life.ini {@code CompanionSwearing} off - without swearing; "" - none. */
+	static String claudeBlock()
+	{
+		final Own own = library().claude();
+		return own == null ? "" : CLAUDE_HEAD + "\n" + own.prompt() + "\n" + (_swearing && !own.mat().isEmpty() ? own.mat() : "Без мата.");
+	}
+
+	/** ADR-0096: Claude on service speaks as her owner's mate - nothing of the language of the world is put into her lines (AiSocial). */
+	static boolean plain(String name)
+	{
+		return AiCompanion.is(name) && AiCompanion.serving(name);
+	}
+
+	/** Her line after a power she has done without the model: not a report; "" - none. */
+	static String claudeAck(int roll)
+	{
+		final Own own = library().claude();
+		return own == null ? "" : line(own.ack(), roll);
 	}
 
 	/** life.ini {@code CompanionSwearing}: off - the tempers with {@code swear} are not given (a swearing choice made before is replaced on the next pick). */

@@ -64,6 +64,21 @@ final class VoiceNet
 	}
 
 	/** True for a text not worth sending: empty, shorter than 2 characters, no letter or digit, [..] / (..) or a typical silence text. */
+	/**
+	 * ADR-0096: noise or an unclear phrase gives back the hint itself («Диана, Руна, Шутгарт, Хейн») - four words or more that stand in the
+	 * hint one after another. It is not speech.
+	 */
+	static boolean echo(String text, String hint)
+	{
+		final String said = words(text);
+		return (said.split(" ").length >= 4) && (" " + words(hint) + " ").contains(" " + said + " ");
+	}
+
+	private static String words(String text)
+	{
+		return (text == null) ? "" : text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{Nd}]+", " ").trim();
+	}
+
 	static boolean junk(String text)
 	{
 		final String line = clean(text);
@@ -475,6 +490,12 @@ final class VoiceNet
 			{
 				if (portBusy())
 				{
+					if (VoiceEngine.clearLeftovers(_exe) > 0)
+					{
+						_log.accept("остановлен whisper-server, оставшийся от прошлого запуска помощника");
+						VoiceHelper.sleep(500);
+						continue;
+					}
 					// Something listens on the port already (a whisper-server left by an earlier run, for example).
 					_ready = answers();
 					if (_ready && !_external)
@@ -549,6 +570,7 @@ final class VoiceNet
 			builder.redirectErrorStream(true);
 			final Process process = builder.start();
 			_process = process;
+			VoiceEngine.raise(process); // ADR-0096: beside the game and the server a phrase took 8 s at the normal priority, 1.7 s so.
 			// Its output stays in memory (the last lines, for the reason of a stop); nothing goes to disk.
 			VoiceHelper.daemon(() ->
 			{
@@ -608,6 +630,17 @@ final class VoiceNet
 		}
 
 		/** The text of one phrase (WAV in memory); IOException when the server fails. */
+		/**
+		 * ADR-0096: how much of whisper's 30-second window is read (50 units a second). The whole window was read for a phrase of any
+		 * length: 2.7 s of work for two words; with the length of the phrase - 1.0 s and no more mistakes (measured on 8 short phrases;
+		 * at 384 one of them was lost).
+		 */
+		static int audioCtx(int wavBytes)
+		{
+			final double seconds = Math.max(0, wavBytes - 44) / (2.0 * VoiceHelper.SAMPLE_RATE);
+			return Math.min(1500, Math.max(512, (int) Math.ceil(seconds * 50) + 128));
+		}
+
 		String transcribe(byte[] wav, String language, String prompt) throws IOException
 		{
 			final String boundary = "----l2voice" + Long.toHexString(System.nanoTime());
@@ -615,6 +648,8 @@ final class VoiceNet
 			field(body, boundary, "response_format", "json");
 			field(body, boundary, "language", language);
 			field(body, boundary, "temperature", "0");
+			field(body, boundary, "temperature_inc", "0.4"); // ADR-0096: an unclear phrase is tried 3 times at most, not 6.
+			field(body, boundary, "audio_ctx", String.valueOf(audioCtx(wav.length)));
 			if ((prompt != null) && !prompt.isEmpty())
 			{
 				field(body, boundary, "prompt", prompt);

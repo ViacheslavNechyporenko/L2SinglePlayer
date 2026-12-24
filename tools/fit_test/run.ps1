@@ -46,8 +46,9 @@ $classPath = "$classDir;$libs"
 $lines = @(cmd /c "cd /d `"$workDir`" && `"$javaExe`" -Xmx1g -Dstdout.encoding=UTF-8 -cp `"$classPath`" org.l2jmobius.gameserver.aibots.FitTest `"$projectDir`" `"$srcDir`" `"$itemsDir`" 2>&1")
 $runCode = $LASTEXITCODE
 $lines | Where-Object { ($_ -like '  FAIL *') -or ($_ -like 'FIT TEST*') -or ($_ -match 'Exception|Error|^\s+at ') } | ForEach-Object { Write-Output $_ }
-$okCount = @($lines | Where-Object { $_ -like '  ok   *' }).Count
 $last = @($lines | Where-Object { $_ -like 'FIT TEST*' }) | Select-Object -Last 1
+# The number of checks stands in the verdict line (FitTest prints only the failures); none checked = a failure.
+$okCount = if ($last -match 'ALL OK \((\d+)\)') { [int]$Matches[1] } else { 0 }
 if (($runCode -eq 0) -and ($last -like 'FIT TEST ALL OK*') -and ($okCount -gt 0)) { exit 0 }
 if (-not $last) { Write-Output ('FIT TEST FAILED: no verdict line, code ' + $runCode) }
 exit 1
