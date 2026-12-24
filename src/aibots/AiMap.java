@@ -100,6 +100,7 @@ final class AiMap
 			_server = server;
 			_pool = pool;
 			_port = port;
+			AiMapRank.startHistory();
 			LOGGER.info("AiMap: the route map editor is at http://127.0.0.1:" + port + "/ (this computer only).");
 		}
 		catch (IOException e)
@@ -224,6 +225,8 @@ final class AiMap
 				case "/api/zones" -> zones();
 				case "/api/npcs" -> npcs(q.getOrDefault("q", ""));
 				case "/api/bots" -> bots();
+				case "/api/rank" -> AiMapRank.json(); // The page "Rating": all the characters and the clans.
+				case "/api/rank/history" -> AiMapRank.historyJson(); // The totals of every day.
 				case "/api/siege" -> AiSiegeWar.json("1".equals(q.get("all"))); // Core 26.11: castles, gates, flags, squads.
 				case "/api/siege/posts" -> AiSiegePosts.json(); // Core 27.11c: the siege posts set by hand.
 				case "/api/siege/layers" -> AiSiegePosts.layers(Integer.parseInt(q.getOrDefault("castle", "0")), Integer.parseInt(q.getOrDefault("x", "0")), Integer.parseInt(q.getOrDefault("y", "0")));

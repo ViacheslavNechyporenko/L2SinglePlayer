@@ -14,7 +14,7 @@
 		<header class="brand">
 			<b>Карта дорог ботов</b>
 			<span id="graphInfo" class="muted"></span>
-			<span class="links"><a href="settings.html" style="color:var(--accent);text-decoration:none">Настройки сервера →</a> <a href="ai.html" style="color:var(--accent);text-decoration:none">ИИ и спутники →</a><a href="quests.html" style="color:var(--accent);text-decoration:none">Квесты →</a></span>
+			<span class="links"><a href="rank.html" style="color:var(--accent);text-decoration:none">Рейтинг →</a> <a href="settings.html" style="color:var(--accent);text-decoration:none">Настройки сервера →</a> <a href="ai.html" style="color:var(--accent);text-decoration:none">ИИ и спутники →</a><a href="quests.html" style="color:var(--accent);text-decoration:none">Квесты →</a></span>
 		</header>
 		<nav class="tabs">
 			<button data-tab="layers" class="on">Слои</button>
@@ -90,6 +90,7 @@
 				<div><i style="background:#4ade80"></i>по выученному пути</div>
 				<div><i style="background:#ef4444"></i>красные точки — где недавно застревал</div>
 			</div>
+			<label class="row">Порядок списка <select id="botSort"><option value="level">по уровню (топ сверху)</option><option value="name">по имени</option></select></label>
 			<div id="botList" class="list"></div>
 		</section>
 

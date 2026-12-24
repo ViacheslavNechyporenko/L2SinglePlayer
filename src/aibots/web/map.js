@@ -2144,7 +2144,8 @@
 		box.innerHTML = '';
 		if (!S.bots.length) box.append(h('div', { class: 'muted' }, 'Ботов в мире нет.'));
 		const selName = S.sel && S.sel.kind === 'bot' ? S.sel.name : null;
-		for (const b of [...S.bots].sort((x, y) => x.name.localeCompare(y.name))) {
+		const byLevel = $('#botSort').value !== 'name'; // the top levels first, the same level by name.
+		for (const b of [...S.bots].sort((x, y) => (byLevel ? y.lvl - x.lvl : 0) || x.name.localeCompare(y.name))) {
 			box.append(h('div', { class: 'item clickable' + (b.name === selName ? ' sel' : ''), onclick: () => {
 				selectBot(b, true);
 				map.setView(ll(b.x, b.y), Math.max(map.getZoom(), -2));
@@ -2153,6 +2154,18 @@
 			h('div', { class: 's' }, b.cls + ' · ' + b.mode + (b.why ? ' · ' + b.why : ''))));
 		}
 		box.scrollTop = top;
+	}
+
+	// ?who=<name> of the address: the page "Rating" (rank.html) leads to a character on the map.
+	function showWho() {
+		const name = new URLSearchParams(location.search).get('who');
+		if (!name) return;
+		const bot = S.bots.find((b) => b.name === name);
+		const at = bot || S.players.find((p) => p.name === name);
+		if (!at) return toast(name + ' сейчас не в игре');
+		if (bot) selectBot(bot, true);
+		else selectPlayer(at);
+		map.setView(ll(at.x, at.y), Math.max(map.getZoom(), -2));
 	}
 
 	async function refreshMeta() {
@@ -2311,6 +2324,12 @@
 				toast('Сначала выберите бота', true);
 			}
 		});
+		$('#botSort').value = store.get('botSort', 'level') === 'name' ? 'name' : 'level';
+		$('#botSort').addEventListener('change', () => {
+			store.set('botSort', $('#botSort').value);
+			renderBotList();
+			$('#botList').scrollTop = 0;
+		});
 		$('#gmSel').addEventListener('change', () => store.set('gm', $('#gmSel').value));
 		document.addEventListener('keydown', (ev) => {
 			const typing = ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'SELECT' || ev.target.tagName === 'TEXTAREA');
@@ -2343,6 +2362,7 @@
 		await loadLabels(); // after the zones: their names are labels too
 		restack();
 		await refreshBots();
+		showWho();
 		if (T.reloadAll) T.reloadAll(); // ADR-0059: the report layers that are on (each catches its own error)
 		status('готово · правок ' + S.edits.length + ' · выученных путей ' + S.learned.routes.length + ' · тупиков ' + S.problems.length);
 	}

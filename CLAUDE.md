@@ -41,6 +41,9 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    `AiRouteDebug.java` (U4a: отладчик маршрутов — фейковые SpawnItem/DeleteObject и HTML-панель только для ГМа).
    `AiMap.java` (U4: редактор карты — веб-сервер только на 127.0.0.1, читает мир: ботов, игроков, NPC, двери, геодату; телепорт ГМа), `AiMapTiles.java` (U4: тайлы из геодаты) и
    `AiMapZones.java` (11.12, ADR-0048: данные слоёв карты — `kb\zone_names.json` строкой и полигоны мирных зон из ZoneManager, кэш навсегда) — тело, ядро разрешено.
+   `AiMapRank.java` (24.12, ADR-0105, ARCHITECTURE 18zzzq: страница «Рейтинг» `rank.html` — персонажи из базы и мира, кланы, история по дням
+   `rank_history.jsonl`) — тело, ядро разрешено, только чтение: мир, базу и ботов не меняет; роль по классу — только `AiMapRank.role`. Проверка без
+   игры — `tools\rank_test\run.ps1` (24.12: RANK TEST ALL OK (408)).
    `AiJourney.java` (R5-W, граф мира) и `AiSkills.java` (R5-S, навыки файлами) ядро не вызывают — только данные и методы AiBot/AiMove.
    `AiLearned.java` (R4-fix) ядро не вызывает — только данные (координаты даёт `AiMove`). `AiCoach.java` (R4-fix2b, разбор смертей) —
    тоже без ядра: факты даёт `AiHunt`, исправления идут через методы `AiHunt`/`AiQuest`/`AiGoals`.

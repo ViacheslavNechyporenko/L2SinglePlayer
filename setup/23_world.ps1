@@ -29,7 +29,8 @@
 #            Luxury Shop set on the settings page, ADR-0063; crystals.json - 23.12, ADR-0101: the owner's rules of crystallization,
 #            edited by hand) and the derived data (kb\,
 #            map\, map_cache\, web_cache.txt, archive\, route_disputed.json.bad - 10.12: a broken file the server set aside, copied as
-#            evidence, never put back; reports\ - 14.12, owner's quiz: the reports of the offline harnesses for the map editor (the
+#            evidence, never put back; rank_history.jsonl - 24.12, ADR-0105: the totals of every day for the page "Rating", copied,
+#            never put back - an old copy would drop the days recorded since; reports\ - 14.12, owner's quiz: the reports of the offline harnesses for the map editor (the
 #            page takes one of up to 32 MB) - not copied, like kb\ and map\: a harness makes them again).
 # A file the copy has not stays as it is; nothing is deleted. The database is never touched.
 # backup\world_<time>\world.txt (key=value): format=1, op=world, time, from (the copy, relative to the project folder), ledger=yes|no,
@@ -46,7 +47,7 @@ function Get-L2WorldParts {
     Roads = @('learned_routes.json', 'route_problems.json', 'route_edits.json', 'siege_posts.json', 'learned_skills.json', 'route_disputed.json', 'hotspots.json', 'goal_roads_found.json', 'agent_guides.json')
     Ledger = @('active.txt', 'retired.txt', 'companion.json', 'debts.json', 'clans.json', 'market.json', 'gear_gift.json', 'mana_gift.json', 'siege_smiths.json', 'craftlab.json', 'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json')
     Settings = @('life.ini', 'debug.ini', 'agent.ini', 'synonyms.txt', 'door_packet.txt', 'crest_format.json', 'keep_items.json', 'cloud_usage.json', 'traders.json', 'crystals.json')
-    Derived = @('kb', 'map', 'map_cache', 'web_cache.txt', 'archive', 'route_disputed.json.bad', 'reports')
+    Derived = @('kb', 'map', 'map_cache', 'web_cache.txt', 'archive', 'route_disputed.json.bad', 'rank_history.jsonl', 'reports')
     NotCopied = @('kb', 'map', 'map_cache', 'agent.ini', 'reports')
   }
 }

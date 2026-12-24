@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Рейтинг — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="rank.css">
+</head>
+<body>
+<header class="top">
+	<a class="back" href="index.html">← Карта</a>
+	<h1>Рейтинг</h1>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+<nav class="pagetabs" id="tabs" aria-label="Рейтинги"></nav>
+
+<main class="cards rankpage">
+	<div class="card wide filters" id="filters">
+		<span class="seg" id="who" role="group" aria-label="Кого показывать"></span>
+		<label class="pf">Раса <select id="fRace"></select></label>
+		<label class="pf">Роль <select id="fRole"></select></label>
+		<label class="pf">Класс <select id="fCls"></select></label>
+		<button type="button" class="pf" id="reset">Сбросить</button>
+		<span class="note" id="found"></span>
+	</div>
+
+	<section class="card wide" id="topPane" aria-labelledby="title">
+		<h2 id="title"></h2>
+		<p class="note" id="hint"></p>
+		<table class="grid rank"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+	</section>
+
+	<section class="card st" aria-labelledby="hRace">
+		<h2 id="hRace">Расы</h2>
+		<p class="note">Нажмите на расу, роль или класс, чтобы открыть топ только по ним.</p>
+		<table class="grid stat" id="tRace"></table>
+	</section>
+	<section class="card st" aria-labelledby="hLvl">
+		<h2 id="hLvl">По уровням</h2>
+		<p class="note">Сколько персонажей каждой расы на этих уровнях. Чем ярче клетка, тем больше доля внутри расы.</p>
+		<table class="grid stat" id="tLvl"></table>
+	</section>
+	<section class="card wide st" aria-labelledby="hRole">
+		<h2 id="hRole">Роли</h2>
+		<p class="note">Справа — какая часть каждой расы играет эту роль. Разбойники ещё не выбрали между кинжалами и луком. «Без профессии» — те, кто не взял первую профессию.</p>
+		<table class="grid stat" id="tRole"></table>
+	</section>
+	<section class="card st" aria-labelledby="hCls">
+		<h2 id="hCls">Классы</h2>
+		<div class="scroll tall"><table class="grid stat" id="tCls"></table></div>
+	</section>
+	<section class="card st" aria-labelledby="hCmp">
+		<h2 id="hCmp">Сравнение</h2>
+		<div class="btns"><span class="seg" id="cmp" role="group" aria-label="Что сравнивать"></span><span class="note">Среднее на одного персонажа. Нажмите на заголовок, чтобы отсортировать.</span></div>
+		<div class="scroll tall"><table class="grid stat" id="tCmp"></table></div>
+	</section>
+	<section class="card wide st" aria-labelledby="hHist">
+		<h2 id="hHist">История</h2>
+		<p class="note" id="histNote"></p>
+		<div class="charts" id="charts"></div>
+		<h3>Доля ролей, %</h3>
+		<div class="charts small" id="roleCharts"></div>
+		<details><summary>Таблица по дням</summary><div class="scroll tall"><table class="grid stat" id="tHist"></table></div></details>
+	</section>
+</main>
+<div id="tip" hidden></div>
+<script src="rank.js"></script>
+<script src="rank_stat.js"></script>
+</body>
+</html>
