@@ -220,7 +220,7 @@ final class AiGearDeal
 	/** Core 08.11: Shadow weapons of the grade the GM shop could sell cover the weapon slot for hours - the armor comes first. */
 	private static boolean shadowCovered(AiBrain.Snapshot s)
 	{
-		return AiBrain.shadowHours(s.bag(), Math.min(AiBrain.gradeForLevel(s.level()), 2)) >= AiBrain.SHADOW_COVER_HOURS;
+		return AiBrain.shadowHours(s.bag(), Math.min(AiBrain.gradeForLevel(s.level()), 2)) >= AiBrain.shadowCoverHours();
 	}
 
 	/** ADR-0076: the Luxury Shop's price of a piece for the bot; while its crystals are for the weapon (bought or saved for there), no other piece has one. */
@@ -240,13 +240,13 @@ final class AiGearDeal
 
 	/**
 	 * ADR-0074: the grade of the weapon the bot fights with - the lasting one (Snapshot.worn), the one in its hand (a Shadow weapon too) or, with
-	 * Shadow weapons for {@value AiBrain#SHADOW_COVER_HOURS} h in the bag, their grade (Core 08.11: the armor first then).
+	 * Shadow weapons for {@link AiBrain#shadowCoverHours} hours in the bag, their grade (Core 08.11: the armor first then).
 	 */
 	static int handGrade(AiBrain.Snapshot s)
 	{
 		final int hand = Math.max(AiCraftGrade.weaponGrade(s), s.weaponGrade());
 		final int shop = Math.min(AiBrain.gradeForLevel(s.level()), AiCraft.GRADE_B - 1);
-		return (hand < shop) && (AiBrain.shadowHours(s.bag(), shop) >= AiBrain.SHADOW_COVER_HOURS) ? shop : hand;
+		return (hand < shop) && (AiBrain.shadowHours(s.bag(), shop) >= AiBrain.shadowCoverHours()) ? shop : hand;
 	}
 
 	/**

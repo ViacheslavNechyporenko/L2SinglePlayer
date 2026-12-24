@@ -345,7 +345,7 @@ final class AiSignsTrade
 	/** ADR-0101: the facts of the bot AiSignsMammon decides on - the worn grades, the bag for the merchant's lines, the goal, the shots. */
 	private static AiSignsMammon.Bot mammonFacts(AiBot bot, Player me, AiBrain.Profile profile)
 	{
-		final Item weapon = me.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final Item weapon = AiSocial.fightWeapon(me); // ADR-0107: its shots, not those of the old weapon the hand holds in town.
 		final Item chest = me.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
 		final AiData.Gear wg = weapon == null ? null : AiData.getGear(weapon.getId());
 		final AiData.Gear cg = chest == null ? null : AiData.getGear(chest.getId());

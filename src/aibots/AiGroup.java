@@ -1307,6 +1307,13 @@ final class AiGroup
 				return "кончаются " + AiSupply.name(low.itemId()) + " - сбегаю в город и вернусь";
 			}
 		}
+		// ADR-0107 (owner of this copy 24.12): the last Shadow weapon below 20 minutes - to town for the coupon, by the rules of a supply run.
+		final String weapon = p.isInParty() && (humanIn(p.getParty()) == null) && !AiSupplyShare.partyInDanger(_bot, p) ? _bot.getGoals().weaponRunsOut(p) : null;
+		if (weapon != null)
+		{
+			_supplyRun = true;
+			return "оружие кончается - сбегаю в город за новым и вернусь";
+		}
 		if (p.getCurrentLoad() > (p.getMaxLoad() * 0.85))
 		{
 			return "перегруз - надо в город";

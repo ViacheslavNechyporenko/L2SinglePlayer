@@ -8,6 +8,29 @@
 
 ---
 
+## 2026-12-24 — Боты больше не теряют бесплатное оружие по купонам (ADR-0107)
+
+- **Источник:** вопрос пользователя участника 24.12 — почему на x25 боты медленно качаются; его правила теневого оружия.
+- **Было → стало:**
+  - Купоны за смену класса уходили на склад и назад не брались (483 бота получили, 44 обменяли) → нужный купон остаётся в сумке, сданные
+    раньше бот забирает все разом в ближайшем походе.
+  - Купон сам в город не звал → в городе бот всегда берёт целое запасное, тратит начатое; вне города идёт за новым, только когда в последнем
+    меньше 20 минут, и тогда берёт сразу два. Нет обменщика — летит туда, где он есть.
+  - «Сначала броня» — при теневом оружии и купонах на 3 часа → на 6 часов при рейте опыта от x10, 12 — от x5, 24 — ниже x5.
+  - Мана теневого оружия тратилась и в городе → через 20 секунд в мирной зоне бот его снимает, на выходе или при нападении надевает.
+  - Теневое истекло в поле, и бот мог остаться с пустыми руками → сразу надевает следующее оружие из сумки.
+- **Файлы:** `src/aibots/AiBrain.java`, `AiBag.java`, `AiSocial.java`, `AiTrip.java`, `AiBot.java`, `AiRaid.java`, `AiSignsTrade.java`, `AiAct.java`, `AiGroup.java`,
+  `AiGoals.java`, `AiGearDeal.java`, `AiBotManager.java`, `tools/money_order_test/`,
+  `tools/coupon_test/` (новый), документы.
+- **Проверки (24.12):** ГОТОВО — COUPON TEST ALL OK (155), GEAR FIX 211, GEAR DEAL 187, RECIPE FATE 229, HUNT FIXES 296, KARMA BUFFS 66,
+  LUXURY 185, CLAN NEEDS 171, сумка 78, заточка 58, деньги 187; также GROUP CLAN 101, RAID ORDERS 567, SHOT KIT 604,
+  MAMMON 109, WIRING и COMPANION — ALL OK. QUEST WORK TEST — правила зелёные, порог лавки НЕ ОЦЕНЕНО: нет
+  геодаты в рабочей копии. Запуск: НЕ ПРОВЕРЕНО — шаг 09 не запускался, проверка в игре за пользователем.
+- **Проверить второму участнику:** в debug.log — `SHADOW off in town`, `SHADOW on`, поход «оружие по купону»; нет ли ботов, которые ходят
+  за купоном каждый час без толку.
+
+---
+
 ## 2026-12-24 — Страница «Рейтинг»: топы, статистика рас и классов, история (ADR-0105)
 
 - **Источник:** просьбы пользователя участника 24.12 (уровни «топовые сверху», рейтинги, доли рас и классов).
@@ -1841,7 +1864,8 @@ rate x10 of this server (ADR-0083): drop chance x3.3333 amount x3, spoil chance 
   `AiHunt.java` (`mayStart`, `townReplan`, мана держателя), `AiTrip.java` (`readAgain`, `ESCAPE_READS`, выход пешком),
   `AiErrand.java`, `AiRival.java` (`PLACE_MIN_LEVEL`, `dividesPlace`, `quarrelHere`), `AiFeud.java`, `AiCombat.java`
   (`peaceBars`, рука держателя), `AiTacticsFight.java`, `AiMana.java` (`hand` с признаком меча, `manaMatters`,
-  `mysticOnMana`), `AiSocial.java` (`handsLocked`, `handPiece`, `mayChange`, `equipBest`, `dressSet`), `AiAct.java`,
+  `mysticOnMana`), `AiSocial.java` (`handsLocked`, `handPiece`, `mayChange`, `equipBest`, `dressSet`), `AiAct.java`, `AiGroup.java`,
+  `AiGoals.java`, `AiGearDeal.java`, `AiBotManager.java`, `tools/money_order_test/`,
   `AiEnchant.java`, `AiGearGift.java`, `AiSignsTrade.java`, `AiPkDrop.java`, `AiClanRecruit.java` (`onWord`, `consent`,
   `reaches`), `AiClanCore.java` (`invite`), `AiClanTrial.java`, `AiClanTrialWords.java`, `AiBotManager.java` (`heard`);
   харнессы: новый `tools/hunt_fixes_test/` (`HuntFixesTest.java`, `run.ps1`), одна строка в

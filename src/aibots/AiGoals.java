@@ -313,6 +313,12 @@ public final class AiGoals
 		_trip.force();
 	}
 
+	/** ADR-0107: the last Shadow weapon runs out in the field and a coupon waits ({@link AiTrip#weaponRunsOut}). */
+	String weaponRunsOut(org.l2jmobius.gameserver.entity.actor.Player me)
+	{
+		return _trip.weaponRunsOut(me);
+	}
+
 	/** Core 27.11e: drops a running town trip (a siege duty). */
 	void dropTrip(String why)
 	{

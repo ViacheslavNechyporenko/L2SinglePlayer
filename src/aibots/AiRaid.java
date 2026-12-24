@@ -534,7 +534,7 @@ final class AiRaid
 			{
 				continue;
 			}
-			final Item i = p.getInventory().getPaperdollItem(slot);
+			final Item i = slot == Inventory.PAPERDOLL_RHAND ? AiSocial.fightWeapon(p) : p.getInventory().getPaperdollItem(slot); // ADR-0107: the Shadow weapon rests in town.
 			if (i == null)
 			{
 				return -1;

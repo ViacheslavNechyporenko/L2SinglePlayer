@@ -122,6 +122,7 @@ public class AiBotManager
 		AiBazaar.init(); // Core 15.11e: the Market (lots, history, login messages).
 		AiTraders.load(adenaRate()); // T1 (owner 14.12): the Luxury Shop goods (traders.json) and the adena rate their auto prices follow.
 		farmLevelGap(); // F1 (owner 14.12): the level gap rule of drop and spoil for the targeted farm.
+		AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107: how many hours of Shadow weapons cover the weapon slot.
 		AiLearned.load(); // R4-fix: learned routes and dead-end reports.
 		AiDisputed.load(); // Core 07.12 (user quiz 07.12): traps and dead ends noted in a sick world (route_disputed.json).
 		AiWorldHealth.start(() -> (int) _bots.values().stream().filter(AiBot::isSpawned).count(), AiBotManager::coreStopping); // Core 07.12: deadlock / frozen bots / shutdown detector (own daemon thread).
@@ -3314,6 +3315,7 @@ public class AiBotManager
 					AiGmShop.sync(); // G1a: life.ini GmShop - the GM shop NPCs out of / back into the world, the open windows closed.
 					AiTraders.load(adenaRate()); // T1: traders.json edited by hand, the adena rate of Rates.ini.
 					farmLevelGap(); // F1: the level gap rule of Rates.ini.
+					AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107
 					AiKb.loadAsync();
 					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones, tempers, epic doubles, powers; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
 					return true;

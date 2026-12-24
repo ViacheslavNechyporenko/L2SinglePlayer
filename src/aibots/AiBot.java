@@ -795,6 +795,7 @@ public class AiBot
 				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
 				_supply.tick(System.currentTimeMillis(), !p.isDead() && (p.isInCombat() || _combat.isFighting())); // Core 06.12: fight hours only.
 				_coach.tick(); // Owner quiz 14.12: a model analysis refused by a busy chat model waits here (retry 15 s, up to 10 min).
+				shadowWatch(p, System.currentTimeMillis()); // ADR-0107: the Shadow weapon off in town, on outside.
 				gearWatch(p, System.currentTimeMillis()); // ADR-0101: gear that came into the bag (a pickup, a trade) is tried on.
 				if ((++_slowTick % SLOW_TICKS) == 0)
 				{
@@ -2561,6 +2562,96 @@ public class AiBot
 		equipBestNow();
 	}
 
+	/** ADR-0107: since when the bot is in a peace zone (0 - it is not), a Shadow weapon waits to go on, the tries left to put it on. */
+	private long _peaceSince;
+	private boolean _shadowDue;
+	private int _shadowTries;
+	/** ADR-0107: the Shadow weapon worn at the last tick; the one the watch took off in town and what the hand (object id, 0 - empty) held since. */
+	private Item _shadowWorn;
+	private int _shadowRested;
+	private int _restedHand;
+
+	/**
+	 * ADR-0107: spares the mana of the Shadow weapon - off after {@link AiBrain#SHADOW_REST_MS} in a peace zone (the lasting weapon goes on
+	 * meanwhile), on again at once outside or when a fight starts in the town. Gear a player told the bot to wear is not touched; when his word
+	 * was about another thing (a ring) the weapon taken off here goes back all the same. A worn out one (the core destroys it) is replaced at
+	 * once, in a fight too - the lasting weapon of the bag or the spare: nobody is left with bare hands.
+	 */
+	private void shadowWatch(Player p, long now)
+	{
+		final boolean peace = p.isInsideZone(ZoneId.PEACE);
+		_peaceSince = !peace ? 0 : _peaceSince == 0 ? now : _peaceSince;
+		final boolean fighting = p.isInCombat();
+		if (peace && !fighting)
+		{
+			_shadowDue = true;
+			_shadowTries = 0;
+		}
+		final Item worn = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final Item before = _shadowWorn;
+		_shadowWorn = AiSocial.shadowWeapon(worn) ? worn : (worn == null) && (before != null) && (before.getMana() <= 0) ? before : null;
+		final int step = AiBrain.shadowStep(AiSocial.shadowWeapon(worn), peace, peace ? now - _peaceSince : 0, fighting);
+		if (p.isDead() || p.isTeleporting() || isEscaping() || p.isProcessingTransaction() || p.isInStoreMode())
+		{
+			return;
+		}
+		if ((worn == null) && (_shadowWorn != null))
+		{
+			_shadowWorn = null; // Once: worn out in the hand.
+			if (dbg())
+			{
+				dbg("EQUIP", "SHADOW worn out: " + before.getTemplate().getName() + "(" + before.getId() + ") - the next weapon of the bag");
+			}
+			gearAgain();
+			return;
+		}
+		if (step == 0)
+		{
+			return;
+		}
+		if (now < _manualGearUntil)
+		{
+			final Item rested = (step > 0) && (_shadowRested != 0) && ((worn == null ? 0 : worn.getObjectId()) == _restedHand) ? p.getInventory().getItemByObjectId(_shadowRested) : null;
+			if ((rested != null) && !rested.isEquipped() && AiSocial.mayChange(p, rested))
+			{
+				_shadowRested = 0; // One try: the word of the player was not about the weapon.
+				p.useEquippableItem(rested, true);
+				refreshSupplies(p);
+			}
+			return;
+		}
+		if (step < 0)
+		{
+			if (AiSocial.restShadow(p))
+			{
+				if (dbg())
+				{
+					dbg("EQUIP", "SHADOW off in town: " + worn.getTemplate().getName() + "(" + worn.getId() + "), " + worn.getMana() + " min left");
+				}
+				equipBestNow();
+				final Item hand = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+				_shadowRested = worn.getObjectId();
+				_restedHand = hand == null ? 0 : hand.getObjectId();
+			}
+			return;
+		}
+		if (!_shadowDue)
+		{
+			return; // Looked at once per leaving of a town / start of a fight, not on every tick.
+		}
+		final Item shadow = AiSocial.shadowReady(p);
+		if ((shadow == null) || (++_shadowTries > 5))
+		{
+			_shadowDue = false;
+			return;
+		}
+		equipBestNow();
+		if (dbg())
+		{
+			dbg("EQUIP", "SHADOW on (" + (peace ? "a fight in town" : "out of town") + "): " + shadow.getTemplate().getName() + "(" + shadow.getId() + "), " + shadow.getMana() + " min left" + (shadow.isEquipped() ? "" : " - NOT put on"));
+		}
+	}
+
 	/** Puts on better gear from the bag and refreshes potion / shot auto use. */
 	void equipBestNow()
 	{
@@ -2607,7 +2698,7 @@ public class AiBot
 		final int potion = player.getInventory().getItemByItemId(1539) != null ? 1539 : player.getInventory().getItemByItemId(1061) != null ? 1061 : player.getInventory().getItemByItemId(1060) != null ? 1060 : 0;
 		player.getAutoUseSettings().setAutoPotionItem(potion);
 		final AiBrain.Profile profile = AiSocial.profile(player);
-		final int grade = AiSocial.weaponGrade(player);
+		final int grade = AiSocial.handGrade(player); // ADR-0107: the shots of the weapon in the hand.
 		// Core 06.11: the beginner shots from the newbie quests first (a No grade weapon), the shop ones when they are gone.
 		final int beginner = AiBrain.beginnerShotFor(profile);
 		int shot = (grade == 0) && (player.getInventory().getItemByItemId(beginner) != null) ? beginner : AiBrain.shotFor(profile, grade);
@@ -2922,7 +3013,7 @@ public class AiBot
 		{
 			needs.add("нет банок и денег на них: у меня " + p.getAdena() + " адены, 20 банок стоят " + (potion.price() * 20));
 		}
-		if (p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND) == null)
+		if (AiSocial.fightWeapon(p) == null)
 		{
 			needs.add("нет оружия");
 		}

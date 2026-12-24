@@ -605,6 +605,13 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    POST `/api/ai/crystals/list` и `/save`. Проверка без игры: `tools\crystal_test\run.ps1` (24.12: CRYSTAL TEST ALL OK (215); под Node —
    `tools\map_page_test\crystals_check.js`, CRYSTALS CHECK ALL OK (43)); гонять после правок `AiCrystal*`, `AiConsole` (пути
    кристаллов), `crystals.html / crystals.js`, блока «Кристаллизация» в `settings.*`, `kb\gear.json`, папки `icons`.
+   Купоны на оружие (24.12, ADR-0107, ARCHITECTURE 18n; новых файлов нет). **«Нужен ли купон»** — только `AiBrain.couponProduct` (для бота —
+   `AiSocial.couponProduct`): новый путь, который уносит на склад, продаёт или меняет купон, спрашивает его. **Теневое оружие** (`Item#isShadowItem`) в
+   мирной зоне снято: надевает и снимает его только `AiBot.shadowWatch` и `AiSocial.equipBest`; новое место, которому нужно «оружие бота» (заряды,
+   грейд, «оружие отстаёт»), берёт `AiSocial.fightWeapon / weaponGrade`, а не вещь в руке; вещь в руке — `handGrade` (автозаряды). Не точить,
+   не аугментировать и не ломать его (слово пользователя участника 24.12). В городе
+   у бота всегда целое запасное, тратится начатое (`shadowFirst`); вне города за запасным не ходят — только когда в последнем меньше
+   `SHADOW_FRESH_MIN` минут (`couponDue`). Часы «сначала броня» — `AiBrain.shadowCoverHours()` по рейту опыта (6 / 12 / 24), константы не вводить.
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
 5. Не выдумывать содержимое файла, который не открывался в этой сессии.
 
@@ -1265,6 +1272,12 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   состояния гайда и одобрение, тактика, правила боя, выбор квестов, чтение только своих папок, запреты ГМа, врезки по тексту; облако не зовёт. Гонять после правок `AiAgent*`,
   `AiQuest` (шаг, кнопка, конец), `AiRaid` (бой), `AiConsole`, `ai.html / ai.js`; вместе с ним — `hands_test`, `quest_lab_test`, `raid_orders_test`, `console_test`.
 - Файл с именем `con`, `nul`, `aux`, `prn` (и с любым расширением) в Windows — устройство: `con.txt` вешает Python на чтении (21.12).
+- Проверка купонов на оружие без игры (24.12, ADR-0107): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\coupon_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — нужен ли купон (роли, уровни, PK, постоянное оружие, все классы), когда идти за оружием,
+  когда снять и надеть теневое, врезки по тексту с порчами; 24.12: COUPON TEST ALL OK (155). Гонять после правок `AiBrain.couponProduct /
+  shadowStep`, `AiBag.refine`, `AiSocial` (`takeUseful`, `equipBest`, `fightWeapon`), шага `COUPON` и причин похода в `AiTrip`,
+  `AiBot.shadowWatch`, `kb\class_gear.json`; вместе с ним — `gear_fix_test`, `gear_deal_test`, `hunt_fixes_test`. Обмен, перелёт и снятие в
+  городе — только в игре.
 - **Шаг 09 при работающем Java-харнессе падает на выкладке** (20.12): харнесс держит `server\libs\GameServer.jar` открытым
   (`server\libs\*` в его classpath) — `SETUP 09 FAILED: … GameServer.jar … is being used by another process`. Сборку запускать,
   когда ни один харнесс не идёт (и фоновый тоже).
