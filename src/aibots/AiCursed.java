@@ -147,6 +147,10 @@ final class AiCursed
 
 	/** Lower-case bot name -> its hunt. */
 	private static final Map<String, Order> ORDERS = new ConcurrentHashMap<>();
+	/** ADR-0111: lower-case bot name -> when its hunt ended (memory only, {@value #HUNT_AFTER_MS} ms). */
+	private static final Map<String, Long> HUNT_ENDED = new ConcurrentHashMap<>();
+	/** ADR-0111: the crowd goes on hitting each other for a while after the holder fell - a death within this time is still one of the hunt. */
+	static final long HUNT_AFTER_MS = 3 * 60_000L;
 	/** Weapon item id -> the last wave (time). */
 	private static final Map<Integer, Long> LAST_WAVE = new ConcurrentHashMap<>();
 	/** Weapon item id -> the holder of the last wave (a new holder - a new wave sooner). */
@@ -350,7 +354,7 @@ final class AiCursed
 		}
 		if (me.isCursedWeaponEquipped())
 		{
-			ORDERS.remove(key(bot.getName()));
+			endHunt(key(bot.getName()));
 			return holderTick(bot, me);
 		}
 		if (fetchTick(bot, me, now) || pickupTick(bot, me))
@@ -370,6 +374,166 @@ final class AiCursed
 		}
 		final Fetch f = FETCHES.get(key(bot.getName()));
 		return (f != null) && (f.until() > System.currentTimeMillis()); // ADR-0056: on the way to a sword on the ground.
+	}
+
+	// ---------------------------------------------------------------- the hunters gather (ADR-0111)
+
+	/** The hunters wait this far from the holder - he attacks within {@value #HOLDER_RANGE}. */
+	static final int WAIT_RANGE = 3800;
+	/** A hunter this close to the holder is at the gathering (or in the fight). */
+	static final int GATHER_RANGE = 4500;
+	/** This many attack together (24.12: with 15+ on him the holder fell in seconds, with 1-14 he killed 25-59 in a row) ... */
+	static final int GATHER_MIN = 15;
+	/** ... a small wave - this share of its living hunters. */
+	static final double GATHER_SHARE = 0.6;
+	/** The first ones wait for the others this long at most. */
+	static final long GATHER_MS = 90_000L;
+
+	/** The gathering against the holder of one weapon (memory only). */
+	private static final class Gathering
+	{
+		String holder = "";
+		long since;
+		long checked;
+		boolean charging;
+	}
+
+	/** Weapon item id -> the gathering of its hunters. */
+	private static final Map<Integer, Gathering> GATHERINGS = new ConcurrentHashMap<>();
+
+	/** Pure: how many of {@code living} hunters attack together. */
+	static int gatherNeed(int living)
+	{
+		return Math.max(1, Math.min(GATHER_MIN, (int) Math.ceil(living * GATHER_SHARE)));
+	}
+
+	/**
+	 * Pure: do the hunters attack now. Waiting - when enough of them are there, the first ones waited long enough or the holder is on one of
+	 * them already; attacking - until fewer than a third of the needed number is left (the others gather again).
+	 */
+	static boolean charge(boolean charging, int near, int need, long waitedMs, boolean attacked)
+	{
+		if (near <= 0)
+		{
+			return false;
+		}
+		return charging ? (near * 3) >= need : attacked || (near >= need) || (waitedMs >= GATHER_MS);
+	}
+
+	/** {@code true} when the hunters of the weapon go for the holder together; looked at once a second. */
+	private static boolean charging(int weaponId, Player holder, long now)
+	{
+		final Gathering g = GATHERINGS.computeIfAbsent(weaponId, w -> new Gathering());
+		synchronized (g)
+		{
+			if (g.holder.equals(holder.getName()) && ((now - g.checked) < 1000))
+			{
+				return g.charging;
+			}
+			if (!g.holder.equals(holder.getName()))
+			{
+				g.holder = holder.getName(); // The weapon changed hands: the crowd is there already - it goes on at once.
+				g.since = 0;
+				g.charging = false;
+			}
+			g.checked = now;
+			int living = 0;
+			int near = 0;
+			AiBot one = null;
+			for (Map.Entry<String, Order> e : ORDERS.entrySet())
+			{
+				final AiBot b = e.getValue().weaponId() == weaponId ? AiBotManager.getInstance().getBot(e.getKey()) : null;
+				final Player p = b == null ? null : b.getPlayer();
+				if ((p == null) || p.isDead() || (p == holder))
+				{
+					continue;
+				}
+				living++;
+				if (p.calculateDistance2D(holder) <= GATHER_RANGE)
+				{
+					near++;
+					one = b;
+				}
+			}
+			g.since = near == 0 ? 0 : g.since == 0 ? now : g.since;
+			final boolean attacked = (holder.getTarget() instanceof Player prey) && !prey.isDead() && (prey != holder) && ORDERS.containsKey(key(prey.getName())) && (prey.calculateDistance2D(holder) <= HOLDER_RANGE);
+			final int need = gatherNeed(living);
+			final boolean was = g.charging;
+			g.charging = charge(was, near, need, g.since == 0 ? 0 : now - g.since, attacked);
+			if (was != g.charging)
+			{
+				if (one != null)
+				{
+					dbg(one, "CURSED HUNT: " + (g.charging ? "attack " + holder.getName() + " together" : "too few left against " + holder.getName() + " - gather again") + ": " + near + " there of " + living + " alive, need " + need + (attacked ? ", he attacks" : ""));
+				}
+				g.since = g.charging || (near == 0) ? 0 : now;
+			}
+			return g.charging;
+		}
+	}
+
+	/** The hunt of a bot is over (lower-case name): its order goes, the time stays for {@link #atHunt}. */
+	private static void endHunt(String name)
+	{
+		if (ORDERS.remove(name) != null)
+		{
+			HUNT_ENDED.put(name, System.currentTimeMillis());
+		}
+	}
+
+	/** ADR-0111, pure: the bot is on a hunt till {@code until} (0 - none), or its last one ended at {@code ended} (0 - never) not long ago. */
+	static boolean atHunt(long until, long ended, long now)
+	{
+		return ((until > 0) && (now < (until + HUNT_AFTER_MS))) || ((ended > 0) && (now < (ended + HUNT_AFTER_MS)));
+	}
+
+	private static boolean atHunt(Player player, long now)
+	{
+		final String k = key(player.getName());
+		final Order o = ORDERS.get(k);
+		return atHunt(o == null ? 0 : o.until(), HUNT_ENDED.getOrDefault(k, 0L), now);
+	}
+
+	/**
+	 * ADR-0111 (25.12: "solve it, but not by fewer hunters"): the hunters of a cursed weapon keep a truce - one does not hit another, whatever
+	 * called the fight (a hit of the crowd, a help call, the leader's target, an old feud). Whoever holds the weapon is out of it: everybody
+	 * hits him and he hits everybody. A mutual clan war goes on. AiCombat asks it for every fight with a player.
+	 */
+	static boolean truce(Player me, Player foe)
+	{
+		if ((me == null) || (foe == null) || (me == foe) || me.isCursedWeaponEquipped() || foe.isCursedWeaponEquipped() || (ORDERS.isEmpty() && HUNT_ENDED.isEmpty()))
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		return atHunt(me, now) && atHunt(foe, now) && !AiClanCore.warFoes(me, foe);
+	}
+
+	/** ADR-0111: a bot that holds the weapon fights the hunters alone - its clan and friends stay out (a live player's side decides as before). */
+	static boolean holderAlone(Player friend, Player enemy)
+	{
+		return (friend != null) && (enemy != null) && friend.isCursedWeaponEquipped() && AiBotManager.getInstance().isBot(friend) && atHunt(enemy, System.currentTimeMillis());
+	}
+
+	/**
+	 * ADR-0111 (24.12: 275 of 378 deaths in half an hour around one sword, many by the other hunters): a hunter killed by another hunter in
+	 * the crowd around the holder - nobody's hunting place and no offence: no feud, no revenge of the clan, nobody gives way. A clan war's death
+	 * stays one. AiBotManager asks it before those rules.
+	 */
+	static boolean huntDeath(AiBot victim, Player killer)
+	{
+		final Player me = victim == null ? null : victim.getPlayer();
+		if ((me == null) || (killer == null) || (killer == me) || AiClanCore.warFoes(me, killer))
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		if (!atHunt(me, now) || !atHunt(killer, now))
+		{
+			return false;
+		}
+		dbg(victim, "CURSED HUNT: killed by the other hunter " + killer.getName() + " - no feud, no revenge");
+		return true;
 	}
 
 	// ---------------------------------------------------------------- the holder
@@ -447,7 +611,7 @@ final class AiCursed
 			me.doPickupItem(item);
 			if (me.isCursedWeaponEquipped())
 			{
-				ORDERS.remove(key(bot.getName()));
+				endHunt(key(bot.getName()));
 				bot.event("cursed", "поднял" + bot.getPersona().g("", "а") + " " + cw.getName() + " - теперь все вокруг враги");
 				LOGGER.info("AiCursed: " + bot.getName() + " (Lv " + me.getLevel() + ") picked up " + cw.getName() + " at " + AiBot.pos(me) + ".");
 			}
@@ -681,7 +845,14 @@ final class AiCursed
 	private static synchronized void dispatch(long now)
 	{
 		auraSync(); // Core 12.12: life.ini CursedAura changed on the settings page - told within DISPATCH_MS.
-		ORDERS.values().removeIf(o -> o.until() < now);
+		ORDERS.forEach((name, o) ->
+		{
+			if (o.until() < now)
+			{
+				endHunt(name);
+			}
+		});
+		HUNT_ENDED.values().removeIf(t -> (now - t) >= HUNT_AFTER_MS);
 		WALKS.keySet().removeIf(k -> !ORDERS.containsKey(k));
 		sendFetchers(now); // ADR-0056: a sword on the ground - the three nearest go for it.
 		for (CursedWeapon cw : CursedWeaponsManager.getInstance().getCursedWeapons())
@@ -798,7 +969,7 @@ final class AiCursed
 		final Player holder = (cw == null) || !cw.isActivated() ? null : cw.getPlayer();
 		if ((now > o.until()) || (holder == null) || !holder.isOnline() || holder.isDead() || (holder == me) || AiCombat.own(holder, me))
 		{
-			ORDERS.remove(key(bot.getName()));
+			endHunt(key(bot.getName()));
 			WALKS.remove(key(bot.getName()));
 			final String why = now > o.until() ? "время вышло" : (holder == null) || holder.isDead() ? "держатель меча повержен или меч пропал" : "охота окончена";
 			bot.event("cursed", "охота на держателя проклятого меча окончена (" + why + ") - возвращаюсь к своим делам");
@@ -827,6 +998,20 @@ final class AiCursed
 			return true;
 		}
 		bot.setHunting(false);
+		if (!inPeace && (d <= 6000) && !charging(o.weaponId(), holder, now))
+		{
+			// ADR-0111: out of his reach until the others are there - one by one they only fall.
+			if (d > WAIT_RANGE)
+			{
+				bot.go(holder.getX(), holder.getY(), holder.getZ(), WAIT_RANGE, "идёт к сбору охотников на держателя проклятого меча " + holder.getName());
+			}
+			else if (me.isMoving())
+			{
+				bot.getMove().reset();
+				me.stopMove(null);
+			}
+			return true;
+		}
 		if (d <= 6000)
 		{
 			bot.go(holder.getX(), holder.getY(), holder.getZ(), 600, "идёт к держателю проклятого меча " + holder.getName());
@@ -839,7 +1024,7 @@ final class AiCursed
 			final AiMove.Result r = bot.go(holder.getX(), holder.getY(), holder.getZ(), 600, "идёт к держателю проклятого меча " + holder.getName());
 			if ((r == AiMove.Result.BLOCKED) && !plan.exists())
 			{
-				ORDERS.remove(key(bot.getName()));
+				endHunt(key(bot.getName()));
 				dbg(bot, "CURSED HUNT over: no way to " + holder.getName() + " at " + AiBot.pos(holder));
 				return false;
 			}
@@ -847,7 +1032,7 @@ final class AiCursed
 		}
 		if (AiJourney.advance(bot, me, plan, "к держателю проклятого меча " + holder.getName()) == AiJourney.Step.FAILED)
 		{
-			ORDERS.remove(key(bot.getName()));
+			endHunt(key(bot.getName()));
 			dbg(bot, "CURSED HUNT over: the way to " + holder.getName() + " failed: " + AiJourney.lastFailure(bot));
 			return false;
 		}
@@ -869,7 +1054,7 @@ final class AiCursed
 		{
 			AiSocial.sayNear(me, line(FAREWELLS, pickLine(FAREWELLS.length, -1, Rnd.nextDouble()), holder.getName()));
 			COWARD.put(o.weaponId(), holder.getName());
-			ORDERS.remove(k);
+			endHunt(k);
 			WALKS.remove(k);
 			bot.event("cursed", "держатель проклятого меча " + holder.getName() + " прячется в мирной зоне - назвал" + bot.getPersona().g("", "а") + " его трусом и " + bot.getPersona().g("ушёл", "ушла"));
 			dbg(bot, "CURSED HUNT over: coward in peace zone (" + holder.getName() + " sat there " + ((now - since) / 1000) + " s)");

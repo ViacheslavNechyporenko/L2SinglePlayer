@@ -314,6 +314,10 @@ final class AiCombat
 		{
 			return; // Core 26.11c (user quiz 26.11): the drain under the limits it asked for - no attack, no grudge, no help call.
 		}
+		if (AiCursed.truce(me, enemy))
+		{
+			return; // ADR-0111: a stray hit of another hunter of the cursed weapon - no answer, no grudge, no help call.
+		}
 		final boolean enemyIsBot = AiBotManager.getInstance().isBot(enemy);
 		final boolean fresh = _bot.getPersona().onAttackedBy(enemy.getName(), enemyIsBot);
 		if (fresh)
@@ -352,9 +356,9 @@ final class AiCombat
 		{
 			return;
 		}
-		if (AiLimits.expected(me, enemy) || own(me, enemy))
+		if (AiLimits.expected(me, enemy) || own(me, enemy) || AiCursed.truce(me, enemy))
 		{
-			return; // Its own side / a drainer on request: no fight over the pet.
+			return; // Its own side / a drainer on request / another hunter of the cursed weapon (ADR-0111): no fight over the pet.
 		}
 		final boolean enemyIsBot = AiBotManager.getInstance().isBot(enemy);
 		if (_bot.getPersona().onAttackedBy(enemy.getName(), enemyIsBot))
@@ -710,6 +714,10 @@ final class AiCombat
 		{
 			return;
 		}
+		if (AiCursed.truce(me, enemy) || AiCursed.holderAlone(friend, enemy))
+		{
+			return; // ADR-0111: the hunters of a cursed weapon keep a truce; the holder fights them alone.
+		}
 		// Core 03.12 (user quiz 03.12): out of a siege / raid only the party and the clan help - a friend of another clan stays out.
 		final boolean squad = AiSiege.busy(_bot) || AiRaid.busy(_bot);
 		if (!squad && !mate && !helpSide(me, friend))
@@ -880,6 +888,14 @@ final class AiCombat
 			}
 			return;
 		}
+		if ((foe != null) && AiCursed.truce(me, foe))
+		{
+			if (dbg())
+			{
+				dbg("ENGAGE REFUSED " + foe.getName() + " - both hunt the holder of the cursed weapon (" + reason + ")"); // ADR-0111
+			}
+			return;
+		}
 		if (_bot.isEscaping())
 		{
 			if (_bot.escapeFirm())
@@ -989,6 +1005,11 @@ final class AiCombat
 			if (enemy.isPlayable() && (own(me, enemy.asPlayer()) || AiLimits.isDrainer(enemy.asPlayer())))
 			{
 				endFight("own side now (party / clan / alliance) or a drainer under the limits", false); // Core 26.11c
+				return;
+			}
+			if (enemy.isPlayable() && !_duel && AiCursed.truce(me, enemy.asPlayer()))
+			{
+				endFight("both hunt the holder of the cursed weapon - a truce", false); // ADR-0111: a fight begun before the hunt, the holder who lost the weapon.
 				return;
 			}
 			if (enemy.isPlayer() && !_duel && !_pk && whiteStop(me, enemy.asPlayer()))
@@ -1132,9 +1153,9 @@ final class AiCombat
 					}
 					case SWITCH ->
 					{
-						if ((step.target() != null) && step.target().isPlayable() && (own(me, step.target().asPlayer()) || AiLimits.isDrainer(step.target().asPlayer())))
+						if ((step.target() != null) && step.target().isPlayable() && (own(me, step.target().asPlayer()) || AiLimits.isDrainer(step.target().asPlayer()) || AiCursed.truce(me, step.target().asPlayer())))
 						{
-							return; // Core 26.11c (user quiz 26.11 "свои"): never switches to its own side.
+							return; // Core 26.11c (user quiz 26.11 "свои"): never switches to its own side; ADR-0111: nor to another hunter.
 						}
 						if (dbg())
 						{
