@@ -43,7 +43,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    `AiMapZones.java` (11.12, ADR-0048: данные слоёв карты — `kb\zone_names.json` строкой и полигоны мирных зон из ZoneManager, кэш навсегда) — тело, ядро разрешено.
    `AiMapRank.java` (24.12, ADR-0105, ARCHITECTURE 18zzzq: страница «Рейтинг» `rank.html` — персонажи из базы и мира, кланы, история по дням
    `rank_history.jsonl`) — тело, ядро разрешено, только чтение: мир, базу и ботов не меняет; роль по классу — только `AiMapRank.role`. Проверка без
-   игры — `tools\rank_test\run.ps1` (24.12: RANK TEST ALL OK (408)).
+   игры — `tools\rank_test\run.ps1` (24.12: RANK TEST ALL OK (413)). Вещи персонажа и склад клана — `/api/rank/items` (ADR-0110), тоже только чтение.
    `AiJourney.java` (R5-W, граф мира) и `AiSkills.java` (R5-S, навыки файлами) ядро не вызывают — только данные и методы AiBot/AiMove.
    `AiLearned.java` (R4-fix) ядро не вызывает — только данные (координаты даёт `AiMove`). `AiCoach.java` (R4-fix2b, разбор смертей) —
    тоже без ядра: факты даёт `AiHunt`, исправления идут через методы `AiHunt`/`AiQuest`/`AiGoals`.
@@ -826,7 +826,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
 - План шмота по классу `kb\class_gear.json` (Core 07.11, ARCHITECTURE 18l): `python kb\tools\kb_class_gear.py --kb kb --out kb --datapack kb\source\datapack.zip` (07.11d: купоны и их вещи, 18n) — после `gen_economy.py` (переписывает gear.json:
   убирает вещи петов/мобов, добавляет статы). Таблица ролей и сетов — в самом скрипте (правит Claude). Цены проф — `life.ini` `ProfessionFee1/2/3` (игроки) и `BotProfessionFee1/2/3` (боты), без пересборки, `//aibot reload`.
   Иконки вещей для страниц (24.12, ADR-0103, ARCHITECTURE 18zzzp): `python kb\tools\gen_item_icons.py --kb kb --datapack
-  kb\source\datapack.zip --client client --out src\aibots\web\icons` → 820 PNG и `index.json` (id вещи → имя файла); нужен клиент
+  kb\source\datapack.zip --client client --out src\aibots\web\icons` → 1 961 PNG (все предметы, ADR-0110) и `index.json` (вещь D–S → имя файла); нужен клиент
   (`client\systextures\Icon.utx`), запускать только при смене клиента или новых вещах в `kb\gear.json`. Уровней вещей
   `kb\gear_tier.json` (ADR-0101) больше нет.
 - Кузнец и ресурсные квесты (Core 14.11, ARCHITECTURE 18r): `python kb\tools\gen_sa.py <datapack> kb` → `kb\special_abilities.json` (SA мультиселлов 1005 / Маммона, распечатка 1002,

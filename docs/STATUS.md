@@ -3552,6 +3552,16 @@ ADR-0086 (20.12). Новых файлов модуля, крючков и фай
 - Проверка без игры: `powershell -NoProfile -ExecutionPolicy Bypass -File tools\rank_test\run.ps1` (24.12: RANK TEST ALL OK (408)).
 - Замечено: `tools\map_api_test\run.ps1` берёт JDK только из `tools\jdk-27+35`; при другой сборке JDK 27 (`jdk-27.0.1.1+4`) не запускается.
 
+## Рейтинг: инвентарь и склад клана (24.12, ADR-0110, ARCHITECTURE 18zzzq, ветка `feature/rating-inventory`)
+
+- [x] Последняя колонка рейтинга открывает окно: надетое, сумка, склад; у клана — склад во вкладках «Шмот» и «Остальное». 25.12
+  проверено на живом сервере: 772 персонажа в игре, 71 склад клана, ошибок нет (RANK TEST ALL OK (413)).
+- [~] Вещи персонажа не в игре (чтение из базы) — на живом сервере не видели: все боты были в мире.
+- Проверенные API: `ItemContainer#getItems()` — entity/itemcontainer/ItemContainer.java; `Item#getEnchantLevel() / getCount() / isShadowItem() /
+  getMana() / isEquipped()` — entity/item/instance/Item.java; `ItemTemplate#getName() / getIcon() / getCrystalType() / getBodyPart() / getItemType() /
+  getDefaultAction() / isQuestItem()` — entity/item/ItemTemplate.java; `ItemData#getTemplate(int)`; `ClanTable#getClanByName(String)`;
+  `World.getPlayer(int)`.
+
 ## Следующая сессия
 000000000000000. [~] **Список кристаллизации страницей (ADR-0103, ARCHITECTURE 18zzzp) — шаг 09, затем страница и игра.** Ветка
    `feature/crystal-list-page` от `dev` `2726e2d`, не закоммичено (чужое в дереве: `L2FileEditor\`, `hotfix\`, `setup\litany\proposals\` — в

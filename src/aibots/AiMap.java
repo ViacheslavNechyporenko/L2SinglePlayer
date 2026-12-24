@@ -227,6 +227,7 @@ final class AiMap
 				case "/api/bots" -> bots();
 				case "/api/rank" -> AiMapRank.json(); // The page "Rating": all the characters and the clans.
 				case "/api/rank/history" -> AiMapRank.historyJson(); // The totals of every day.
+				case "/api/rank/items" -> AiMapRank.itemsJson(q.get("who"), q.get("clan")); // ADR-0110: the things of one character or one clan.
 				case "/api/siege" -> AiSiegeWar.json("1".equals(q.get("all"))); // Core 26.11: castles, gates, flags, squads.
 				case "/api/siege/posts" -> AiSiegePosts.json(); // Core 27.11c: the siege posts set by hand.
 				case "/api/siege/layers" -> AiSiegePosts.layers(Integer.parseInt(q.getOrDefault("castle", "0")), Integer.parseInt(q.getOrDefault("x", "0")), Integer.parseInt(q.getOrDefault("y", "0")));
