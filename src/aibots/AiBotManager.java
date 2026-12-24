@@ -262,10 +262,17 @@ public class AiBotManager
 				}
 				if (isBot(victim))
 				{
-					AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					final boolean swordHunt = AiCursed.huntDeath(_bots.get(victim.getName().toLowerCase()), killer); // ADR-0111: two hunters of a cursed weapon.
+					if (!swordHunt)
+					{
+						AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					}
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
-					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
-					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					if (!swordHunt)
+					{
+						AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
+						AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					}
 				}
 				AiClanWar.onWarKill(killer, victim); // Core 18.11c: the war count, boasts.
 				AiClanTrial.onKill(killer, victim); // Core 10.12 (owner quiz 10.12): a live player's kill of a war enemy of a bot clan - his trial for it.

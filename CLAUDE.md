@@ -84,6 +84,10 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    `CursedWeapon` — геттеры, `World`, `Item`, `Player#doPickupItem`); `AiFeud.java` (бой за место раундами: начало по смерти в поле, раунды, ничья, конец, кто уходит) и
    `AiFeudMuster.java` (павший собирает пати и сокланов, бафы, путь назад) — логика, ядро не вызывают: геттеры, `World.getPlayer`, методы ботов (`AiClanDuty.travel`,
    `AiBuffs.shopForFight`, `AiRival.fightWhenFree`, `AiConflict.giveWay / truce`). ARCHITECTURE 18zz.
+   Смерть между двумя охотниками за проклятым мечом (25.12, ADR-0111) — не вражда: новое последствие смерти бота от игрока ставится в `AiBotManager` за
+   `AiCursed.huntDeath`; приказ охотника снимает только `AiCursed.endHunt`. Между охотниками перемирие: новый путь к удару
+   по игроку спрашивает `AiCursed.truce`; к держателю идут вместе — только за `AiCursed.charging`. Число охотников не уменьшать (слово пользователя участника 25.12). Проверка — `tools\cursed_hunt_test\run.ps1` (25.12: ALL OK, 49); с ним — `feud_test`,
+   `conflict_test`.
    Core 04.12b: крючки H16 (`CursedWeapon#activate`: вспышка левел-апа `SocialAction.LEVEL_UP` вместо 17 — эффект подъёма меча ронял клиент без него) и H17a–b
    (`AutoPlayTaskManager`, новая цель автоплея; Core 04.12c — «розетка»: поле ядра `AIBOTS_TARGET`, модуль вставляет `AiBotManager.autoPlayTarget` рефлексией в
    `AiBotManager.init` → `AiHunt.autoPlayTarget` — у бота сначала мобы, бьющие его, его пета и пати). Выбор цели ботом — `AiHunt.pressing / pressTarget` (тело);
