@@ -754,6 +754,11 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    Ключи `life.ini` `SignsDungeons` и `Festival` (оба `true`; страница настроек): новый путь в катакомбы или на Фестиваль спрашивает
    `AiSignsDungeon.on()` / `AiFestival.on()`. Проверка без игры: `tools\deadly_road_test`, `tools\pk_drop_test`, `tools\after_death_test`
    (`run.ps1`; числа — `docs\CHANGELOG.md`, 25.12); вместе с ними — `frail_test`, `supply_test`, `first_set_test`, `signs_test`, `walk_test`.
+   Квесты при входе и зал Cruma Tower (25.12, ADR-0127, ARCHITECTURE 18zzzy; новых файлов модуля нет). **Квесты бота** ядро само не загружает
+   (`Quest.playerEnter` — только в пакете клиента): после каждого `Player.load` бота их грузит `AiBot.spawn`, до `spawnMe`. **Телепорт в зал, до
+   которого ближе дойти** (`AiJourney.sameHall`), планировщик считает ходьбой: новую цепочку «выйти и войти снова» не вводить. Проверка без игры —
+   `tools\quest_login_test\run.ps1` (25.12: QUEST LOGIN TEST ALL OK (50)); гонять после правок `AiBot.spawn`, `AiJourney.reach`, `kb\teleports.json`,
+   `kb\routes.json`.
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
 5. Не выдумывать содержимое файла, который не открывался в этой сессии.
 

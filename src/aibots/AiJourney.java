@@ -662,6 +662,49 @@ public final class AiJourney
 		return (Math.hypot(toX - fromX, toY - fromY) <= ROUND_TRIP) && (Math.abs(toZ - fromZ) <= ROUND_TRIP_HEIGHT) && (AiRoutes.closedFloor(fromX, fromY, fromZ) == AiRoutes.closedFloor(toX, toY, toZ)); // ADR-0120: a lift of the Ivory Tower is a way.
 	}
 
+	/** ADR-0127: a teleporter and a landing this close in height stand in one hall. */
+	private static final int HALL_HEIGHT = 300;
+
+	/** ADR-0127: the teleporters (their numbers in {@code of}) of the hall a teleport lands in; another list of teleporters begins it anew. */
+	private record Halls(List<Teleporter> of, Map<Dest, int[]> at)
+	{
+	}
+
+	private static volatile Halls _halls = new Halls(List.of(), Map.of());
+
+	/** ADR-0127: the teleport lands in the hall of this gatekeeper. */
+	static boolean sameHall(Teleporter t, Dest d)
+	{
+		return (Math.abs(t.z() - d.z()) <= HALL_HEIGHT) && roundTrip(t.x(), t.y(), t.z(), d.x(), d.y(), d.z());
+	}
+
+	/**
+	 * ADR-0127 (run 25.12, the 1st floor of the Cruma Tower: no road node in the hall, the ones around at the edge of ENTRY_RADIUS - from
+	 * the landing the walk to Penelope was 11 952, 700 further on 35 603; "out by Ponti and in again by Mozella" was cheaper, the bots went to
+	 * and fro between the two and nobody reached the 2nd floor): a gatekeeper the bot walks to stands where the teleport lands - the way
+	 * through that hall is walked.
+	 * @param walks the walks from the start to the teleporters
+	 * @return the walking cost from the start to the landing, {@link Double#MAX_VALUE} - no such gatekeeper
+	 */
+	private static double onFoot(List<Teleporter> tps, double[] walks, Dest d)
+	{
+		Halls halls = _halls;
+		if (halls.of() != tps)
+		{
+			halls = new Halls(tps, new ConcurrentHashMap<>());
+			_halls = halls;
+		}
+		double best = Double.MAX_VALUE;
+		for (int i : halls.at().computeIfAbsent(d, k -> java.util.stream.IntStream.range(0, tps.size()).filter(n -> sameHall(tps.get(n), k)).toArray()))
+		{
+			if (walks[i] < Double.MAX_VALUE)
+			{
+				best = Math.min(best, walks[i] + Math.hypot(d.x() - tps.get(i).x(), d.y() - tps.get(i).y()));
+			}
+		}
+		return best;
+	}
+
 	public static Reach reach(AiRoutes.Field start, long budget, int[] soe)
 	{
 		final List<Arrival> arrivals = new ArrayList<>();
@@ -684,6 +727,7 @@ public final class AiJourney
 			legs[i] = List.of();
 			firstWalk[i] = best[i];
 		}
+		final double[] walks = best.clone(); // ADR-0127: on foot from the start.
 		if (soe != null)
 		{
 			final AiRoutes.Field sf = start.shut == null ? AiRoutes.bandField(soe[0], soe[1], soe[2], start.band) : AiRoutes.personalField(soe[0], soe[1], soe[2], start.band, start.shut);
@@ -730,11 +774,16 @@ public final class AiJourney
 				{
 					continue;
 				}
-				if (roundTrip(start.x, start.y, start.z, d.x(), d.y(), d.z()))
+				final boolean here = roundTrip(start.x, start.y, start.z, d.x(), d.y(), d.z());
+				if (here && !start.straightTo(d.x(), d.y(), d.z()))
 				{
 					continue;
 				}
-				final double c = best[u] + HOP_COST + (d.fee() * FEE_WEIGHT);
+				// ADR-0127: back to the place the bot is at, or to a hall it is quicker to walk to - the walk, not the teleport.
+				final double foot = here ? Math.hypot(d.x() - start.x, d.y() - start.y) * AiRoutes.OFFROAD : onFoot(tps, walks, d);
+				final double chain = best[u] + HOP_COST + (d.fee() * FEE_WEIGHT);
+				final boolean walked = here || (foot < chain);
+				final double c = walked ? foot : chain;
 				final Arrival old = byDest.get(d);
 				if ((old != null) && (old.cost() <= c))
 				{
@@ -742,7 +791,7 @@ public final class AiJourney
 				}
 				final List<Leg> l = new ArrayList<>(legs[u]);
 				l.add(new Leg(Kind.TELEPORT, tp, d));
-				final Arrival arr = new Arrival(arrivalField(d, start.band), c, fee[u] + d.fee(), Collections.unmodifiableList(l), firstWalk[u]);
+				final Arrival arr = walked ? new Arrival(arrivalField(d, start.band), c, 0, List.of(), c) : new Arrival(arrivalField(d, start.band), c, fee[u] + d.fee(), Collections.unmodifiableList(l), firstWalk[u]);
 				byDest.put(d, arr);
 				for (int k = 0; k < n; k++)
 				{
@@ -756,7 +805,7 @@ public final class AiJourney
 						best[k] = c + w;
 						fee[k] = arr.fee();
 						legs[k] = arr.legs();
-						firstWalk[k] = arr.firstWalk();
+						firstWalk[k] = walked ? c + w : arr.firstWalk();
 					}
 				}
 			}
@@ -900,7 +949,7 @@ public final class AiJourney
 			}
 			if ((w < Double.MAX_VALUE) && ((a.cost() + w) < best.cost()))
 			{
-				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? w : a.firstWalk(), w);
+				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? a.cost() + w : a.firstWalk(), a.legs().isEmpty() ? a.cost() + w : w);
 			}
 		}
 		return best;
@@ -958,7 +1007,7 @@ public final class AiJourney
 			final double w = walk.applyAsDouble(a.field());
 			if ((w < Double.MAX_VALUE) && ((a.cost() + w) < best.cost()))
 			{
-				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? w : a.firstWalk(), w);
+				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? a.cost() + w : a.firstWalk(), a.legs().isEmpty() ? a.cost() + w : w);
 			}
 		}
 		// 11.12 (owner quiz 11.12c): an entrance only for a zone inside its place, the last walk measured as above (from the spot inside).
@@ -1015,7 +1064,7 @@ public final class AiJourney
 			final double w = walkTo(a.field(), danger, road, blind, x, y, z);
 			if ((w < Double.MAX_VALUE) && ((a.cost() + w) < best.cost()))
 			{
-				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? w : a.firstWalk(), w);
+				best = new Plan(a.cost() + w, a.legs(), a.fee(), a.legs().isEmpty() ? a.cost() + w : a.firstWalk(), a.legs().isEmpty() ? a.cost() + w : w);
 			}
 		}
 		return best;

@@ -48,6 +48,7 @@ import org.l2jmobius.gameserver.entity.zone.type.WaterZone;
 import org.l2jmobius.gameserver.handler.IItemHandler;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.managers.ZoneManager;
+import org.l2jmobius.gameserver.mechanics.script.Quest;
 import org.l2jmobius.gameserver.mechanics.skill.Skill;
 import org.l2jmobius.gameserver.mechanics.skill.holders.SkillLearn;
 import org.l2jmobius.gameserver.network.Disconnection;
@@ -554,6 +555,9 @@ public class AiBot
 		try
 		{
 			player.setOnlineStatus(true, false);
+			// ADR-0127: the core loads the quests only in the packet of an entering client (EnterWorld) - a bot came in without them after
+			// every relog and restart, "finished" its profession quest at once and began it again from the first step.
+			Quest.playerEnter(player);
 			player.spawnMe(player.getX(), player.getY(), player.getZ());
 			player.setOfflinePlay(true); // Makes AutoPlayTaskManager accept a player without a client.
 			player.setOnlineStatus(true, true);
