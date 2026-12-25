@@ -104,7 +104,7 @@ public class FrailTest
 	{
 		check(AiFrail.STOPS.equals(List.of("root", "paralyze", "stun", "fear")), "root first, no sleep: " + AiFrail.STOPS);
 		check(AiFrail.quick(2500) && AiFrail.quick(3000) && !AiFrail.quick(3001) && !AiFrail.quick(10_000), "Dryad Root (2.5 s) stops, a 10 s cast does not");
-		check((AiFrail.STOP_LAND == 50) && (AiFrail.AWAY == 900) && (AiFrail.CALM_MS == 15_000) && (AiFrail.RELOG_AFTER_MS == 90_000), "the numbers of the task");
+		check((AiFrail.STOP_LAND == 15) && (AiFrail.STOP_TRIES == 5) && (AiFrail.AWAY == 900) && (AiFrail.CALM_MS == 15_000) && (AiFrail.RELOG_AFTER_MS == 90_000), "the numbers of the task");
 
 		// decide(casting, free, far, calm, ms)
 		check(AiFrail.decide(true, 2, false, false, 0) == AiFrail.Move.ROOT, "a cast goes on");
@@ -148,8 +148,16 @@ public class FrailTest
 		check(poison.hurt(490, 12_000) == 2000, "a potion is no damage");
 
 		// refusal(chance, mana, cooldown, on, near, sees)
-		check(AiFrail.refusal(50, true, false, false, true, true) == null, "50 % - cast");
-		check("chance 49%".equals(AiFrail.refusal(49.9, true, false, false, true, true)), "49 % - the chance is told");
+		check(AiFrail.refusal(25, true, false, false, true, true) == null, "25 %, the server's cap - cast");
+		check(AiFrail.refusal(15, true, false, false, true, true) == null, "15 % - cast");
+		check("chance 14%".equals(AiFrail.refusal(14.9, true, false, false, true, true)), "14 % - the chance is told");
+		final AiFrail.Flight casts = new AiFrail.Flight(-1, false);
+		for (int i = 1; i <= AiFrail.STOP_TRIES; i++)
+		{
+			check(!casts.spent(7) && (casts.tried(7, 1) == i), "try " + i);
+		}
+		check(casts.spent(7) && !casts.spent(8), "five casts at one monster - only runs from it, the other one is still tried");
+		check((casts.tried(7, -1) == 4) && !casts.spent(7), "a cast that never began is no try");
 		check("mana".equals(AiFrail.refusal(80, false, false, false, true, true)), "no mana");
 		check("cooldown".equals(AiFrail.refusal(80, true, true, false, true, true)), "on reuse");
 		check("on it already".equals(AiFrail.refusal(80, true, false, true, true, true)), "its effect is on the monster");

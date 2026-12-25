@@ -33,7 +33,8 @@ import org.l2jmobius.gameserver.mechanics.skill.Skill;
  * <ul>
  * <li><b>Alone, losing</b> ({@link #losing}: below half of its HP, below 70 % with two monsters on it) or wanting to read a scroll with
  * monsters on it - {@link #step}, one tick of the leaving ({@link Flight}): a monster on it that is not held - a stopping skill that
- * lands with {@value #STOP_LAND} %+ (root first; never sleep), again as soon as it is ready; no such skill now - it runs
+ * lands with {@value #STOP_LAND} %+ (root first; never sleep), again as soon as it is ready, up to {@value #STOP_TRIES} casts at one
+ * monster; no such skill now - it runs
  * ({@link #runPoint}); all of them held - it goes {@value #AWAY} away from them; there it stands until the core ends its combat stance
  * and nothing hurt it for {@value #CALM_MS} ms; then it leaves the game (AiBot.relog). {@value #RELOG_AFTER_MS} ms since the start - it
  * leaves the game at once.</li>
@@ -51,8 +52,13 @@ final class AiFrail
 	static final double PANIC_HP = 0.5;
 	static final double PANIC_HP_PACK = 0.7;
 	static final int PACK = 2;
-	/** "A skill that lands with a high chance on a monster of this level": the expected chance in % (AiTacticsOdds.landChance). */
-	static final double STOP_LAND = 50;
+	/**
+	 * The least expected chance in % a stopping skill is cast with (AiTacticsOdds.landChance). The server caps every debuff at 25 % (Player.ini
+	 * MaxAbnormalStateSuccessRate, the Interlude default of Mobius): with the former 50 no root was ever cast (run of 25.12: 150 refusals, 0 casts).
+	 */
+	static final double STOP_LAND = 15;
+	/** User 25.12 ("the cap stays 25 %, let it try the root several times"): casts at one monster in one leaving, it runs between them. */
+	static final int STOP_TRIES = 5;
 	/** User 25.12 ("they put the sleep on for 10 s"): a skill cast longer than this (ms, before the casting speed) stops nobody. */
 	static final int STOP_CAST_MS = 3000;
 	/** A stopping skill that did not begin (the core refused the cast) is not tried on that monster for this long. */
@@ -168,8 +174,8 @@ final class AiFrail
 	}
 
 	/**
-	 * Pure: why a stopping skill the bot knows is not cast at a monster now, {@code null} - it is. The number of tries is not here on
-	 * purpose (AiTacticsOdds counts 1-3 a fight): a bot that leaves casts again as soon as the skill is ready, until the monster is held.
+	 * Pure: why a stopping skill the bot knows is not cast at a monster now, {@code null} - it is. The tries are counted by the leaving
+	 * ({@link Flight#spent}), not by AiTacticsOdds (1-3 a fight).
 	 */
 	static String refusal(double chance, boolean mana, boolean cooldown, boolean on, boolean near, boolean sees)
 	{
@@ -201,6 +207,8 @@ final class AiFrail
 		private int _castSkill;
 		/** Monster id - no stopping skill at it before. */
 		private final Map<Integer, Long> _notBefore = new HashMap<>();
+		/** Monster id - the stopping casts at it. */
+		private final Map<Integer, Integer> _tries = new HashMap<>();
 
 		Flight(double goal, boolean again)
 		{
@@ -217,6 +225,18 @@ final class AiFrail
 			}
 			_hp = hp;
 			return now - _hurtAt;
+		}
+
+		/** Pure: a stopping cast at the monster ({@code 1}), or the one ordered never began ({@code -1}). @return the casts at it */
+		int tried(int mob, int by)
+		{
+			return _tries.merge(mob, by, Integer::sum);
+		}
+
+		/** Pure: {@value #STOP_TRIES} casts at this monster - the bot only runs from it. */
+		boolean spent(int mob)
+		{
+			return _tries.getOrDefault(mob, 0) >= STOP_TRIES;
 		}
 
 		/** @return {@code true} if the step is another one than in the tick before */
@@ -272,6 +292,7 @@ final class AiFrail
 			f._castSkill = 0;
 			if ((s != null) && !me.isSkillDisabled(s))
 			{
+				f.tried(f._castAt, -1);
 				f._notBefore.put(f._castAt, now + RETRY_MS); // No reuse: the cast ordered in the tick before never began - runs meanwhile.
 			}
 		}
@@ -321,7 +342,7 @@ final class AiFrail
 		for (Free x : free)
 		{
 			final Monster m = x.mob();
-			final Stop stop = f._notBefore.getOrDefault(m.getObjectId(), 0L) > now ? new Stop(null, 0, "the cast did not begin") : stop(bot, me, m, x.distance());
+			final Stop stop = f.spent(m.getObjectId()) ? new Stop(null, 0, STOP_TRIES + " tries spent") : f._notBefore.getOrDefault(m.getObjectId(), 0L) > now ? new Stop(null, 0, "the cast did not begin") : stop(bot, me, m, x.distance());
 			if (stop.skill() == null)
 			{
 				why = why == null ? stop.why() : why; // The nearest one's.
@@ -337,7 +358,7 @@ final class AiFrail
 			}
 			f._castAt = m.getObjectId();
 			f._castSkill = s.getId();
-			log(bot, "FRAIL root " + s.getName() + " on " + m.getName() + " (" + (int) stop.chance() + "%), " + free.size() + " of " + on + " monster(s) free");
+			log(bot, "FRAIL root " + s.getName() + " on " + m.getName() + " (" + (int) stop.chance() + "%, try " + f.tried(m.getObjectId(), 1) + " of " + STOP_TRIES + "), " + free.size() + " of " + on + " monster(s) free");
 			return true;
 		}
 		if ((why != null) && f.tells(why, now))
