@@ -620,7 +620,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    у бота всегда целое запасное, тратится начатое (`shadowFirst`); вне города за запасным не ходят — только когда в последнем меньше
    `SHADOW_FRESH_MIN` минут (`couponDue`). Часы «сначала броня» — `AiBrain.shadowCoverHours()` по рейту опыта (6 / 12 / 24), константы не вводить.
    Популярные места охоты (24.12, ADR-0109, ARCHITECTURE 18zzzr): `AiPopular.java` — логика, ядро не вызывает: места `kb\popular_places.json`
-   (рукописный: зоны, `from` 25, `to` 30), сдвиг уровней для `AiRoutes.chooseZone`. **«Только пешком» — `AiJourney.NO_TELEPORT`**, не адена 0
+   (рукописный: зоны, `from` 25, `to` 30 на `bots` 770 ботов; читать только `AiPopular.from / to` — числа следуют за числом ботов), сдвиг уровней для `AiRoutes.chooseZone`. **«Только пешком» — `AiJourney.NO_TELEPORT`**, не адена 0
    (телепорты между городами бесплатны): дорогу охоты считать с `AiHunt.travelAdena`. **Общий запрет зоны** — только после неудачной ходьбы
    (`blockedZone(…, tried)`); «отсюда дороги нет» — личный запрет. Точка дороги пройдена только по `AiMove.passes`.
    **Места с жирными мобами** (25.12; HP ×2, `kb\fat_zones.json`, пишет `kb\tools\kb_fat_zones.py`) зовут физа-одиночку и группу, где физов больше
@@ -1301,7 +1301,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   городе — только в игре.
 - Проверка популярных мест без игры (24.12, ADR-0109): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\popular_places_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — файл мест, заполнение мест на настоящей базе, жирные зоны, состав групп, «только пешком», общий запрет зоны, горная
-  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (171). Гонять после правок `AiPopular`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
+  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (235). Гонять после правок `AiPopular`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
   `AiHunt.blockedZone / chooseZone`, `AiMove.roadStep / passes`, `kb\popular_places.json`, `kb\hunting_zones.json`; вместе с ним — `hunt_zone_test`,
   `walk_test`, `move_stuck_test`, `goal_roads_plan_test`, `group_clan_test`, `signs_crew_test`. Сколько ботов в местах на живом сервере — только в игре;
   замер по логам (боты, опыт пришедших, смерти) — `python tools\spot_watch\watch.py collect / compare`, логи только читает.
