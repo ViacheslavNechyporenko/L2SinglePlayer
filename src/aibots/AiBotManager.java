@@ -1002,6 +1002,12 @@ public class AiBotManager
 		return false;
 	}
 
+	/** ADR-0114: the server's experience rate (AiPartyStats: hours of different rates are not compared). */
+	static double xpRate()
+	{
+		return org.l2jmobius.gameserver.config.RatesConfig.RATE_XP;
+	}
+
 	/**
 	 * T1 (owner 14.12): the adena rate of the server for the Luxury Shop auto prices (AiTraders) - the multiplier of item 57 in Rates.ini
 	 * DropAmountMultiplierByItemId (core RatesConfig.RATE_DROP_AMOUNT_BY_ID, Map of Integer to Float); no record of 57 - the common

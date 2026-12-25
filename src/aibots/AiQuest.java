@@ -498,6 +498,14 @@ final class AiQuest
 			// travel-only quest place): the party hunts a real zone; the quest place comes back when the bot is on its own.
 			_bot.getHunt().setQuestTarget(null, null, false);
 		}
+		if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player))
+		{
+			// ADR-0114: a Shillien Elder without a party goes alone only for her profession - the other quests wait, their timers too.
+			_activeSince += dt;
+			_condSince += dt;
+			_bot.getHunt().setQuestTarget(null, null, false);
+			return false;
+		}
 		if ((player == null) || player.isDead() || player.isTeleporting() || (player.isInParty() && !_partyQuest) || AiQuestPlan.all().isEmpty() || (player.getKarma() > 0))
 		{
 			return false; // Core 16.11: no quest (no profession run, no new quest) with a red name.

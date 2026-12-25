@@ -235,6 +235,8 @@ public final class AiData
 			final java.util.Set<Integer> spoilable = new java.util.HashSet<>();
 			final Map<Integer, Double> zoneAdena = new HashMap<>();
 			final Map<Integer, Integer> zoneAggro = new HashMap<>();
+			final Map<Integer, Integer> zoneMobs = new HashMap<>(); // ADR-0109: for AiPopular, as the next one.
+			final Map<Integer, Double> zoneAggroShare = new HashMap<>();
 			final Map<Integer, String> dungeons = new HashMap<>();
 			for (Object z : getList(root, "zones"))
 			{
@@ -245,6 +247,8 @@ public final class AiData
 				}
 				// Server rates C5: adena x8; drop x~5 sold to NPC at half price ~ x1.5 of the KB value.
 				zoneAdena.put(getInt(z, "id"), (getDouble(z, "adena_per_kill") * 8) + (getDouble(z, "drop_value_per_kill") * 1.5));
+				zoneMobs.put(getInt(z, "id"), getInt(z, "mob_total"));
+				zoneAggroShare.put(getInt(z, "id"), getDouble(z, "aggro_share"));
 				for (Object src : getList(z, "src"))
 				{
 					// Core 19.11b: a zone inside a necropolis / catacomb of the Seven Signs (entered through the guides, AiSigns).
@@ -291,6 +295,8 @@ public final class AiData
 			_spoilable = Collections.unmodifiableSet(spoilable);
 			_zoneAdena = Collections.unmodifiableMap(zoneAdena);
 			_zoneDungeon = Collections.unmodifiableMap(dungeons);
+			AiPopular.loadFat(readKb("fat_zones.json"), zoneAggroShare); // ADR-0109.
+			AiPopular.load(readKb("popular_places.json"), zoneMobs);
 		}
 		AiQuestPlan.loadPlan(readKb("quest_plan.json")); // R3
 		root = readKb("crafting.json");

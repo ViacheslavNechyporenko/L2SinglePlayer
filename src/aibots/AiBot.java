@@ -1229,7 +1229,7 @@ public class AiBot
 		final long now = System.currentTimeMillis();
 		// Core 07.11: a party of bots and an assist of a bot are watched too (not a real player's party / command).
 		final boolean botLed = botsOnly(p);
-		final boolean watched = !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
+		final boolean watched = !_group.waitsForParty(p) && !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
 		final long exp = p.getExp();
 		final double away = Math.hypot(p.getX() - _wdX, p.getY() - _wdY);
 		// Core 08.11 (08.11 06:52: Kaleth joined Seran and left the same millisecond - "stands 6 min without exp", the window of his
@@ -1383,7 +1383,7 @@ public class AiBot
 		{
 			final AiData.Zone zone = _hunt.currentZone();
 			final Location home = _home;
-			dbg("STATE", "at " + pos(p) + " Lv" + p.getLevel() + " " + p.getPlayerClass() + " HP " + (int) p.getCurrentHp() + "/" + p.getMaxHp() + " MP " + (int) p.getCurrentMp() + "/" + p.getMaxMp() + " adena " + p.getAdena() + " load " + ((100 * p.getCurrentLoad()) / Math.max(1, p.getMaxLoad())) + "%" //
+			dbg("STATE", "at " + pos(p) + " Lv" + p.getLevel() + " " + p.getPlayerClass() + " HP " + (int) p.getCurrentHp() + "/" + p.getMaxHp() + " MP " + (int) p.getCurrentMp() + "/" + p.getMaxMp() + " adena " + p.getAdena() + " exp " + p.getExp() + " load " + ((100 * p.getCurrentLoad()) / Math.max(1, p.getMaxLoad())) + "%" //
 				+ " | mode " + _goals.describe() + _goals.debugTrip() + _intent.describe() + (isEscaping() ? " | " + escapeText() : "") + (AiPull.active(this) ? " | " + AiPull.text(this) : "") //
 				+ " | zone " + (zone == null ? "none" : "#" + zone.id() + " " + zone.name() + " spot d=" + (int) zone.spotDistance(p.getX(), p.getY()) + "/" + zone.spots().length + " spots") + (home == null ? "" : " home d=" + (int) p.calculateDistance2D(home)) + (_move.roadText().isEmpty() ? "" : " | " + _move.roadText()) //
 				+ " | AI " + intention + " target " + describeObject(p, target) //

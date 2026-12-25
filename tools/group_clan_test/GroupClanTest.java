@@ -276,7 +276,7 @@ public class GroupClanTest
 		check(count(group, "wish(struggle(p), p.getLevel())") == 2, "AiGroup: the panel shows the same wish");
 		check(group.contains("if (p.isInParty() || (p.getLevel() < MIN_LEVEL) || !available(p))"), "AiGroup.slowTick: below MIN_LEVEL nobody looks for a party");
 		check(group.contains("if (members.size() >= capOf(young, maxMembers))") && group.contains("if (!young && (m[0] == cls))"), "AiGroup.fitFacts: the room and the professions of a young party");
-		check(group.contains("op.getParty().getMemberCount() >= roomOf(op.getParty().getMembers())"), "AiGroup.join: the post goes when the party is full by its own room");
+		check(group.contains("== null : joined.size() >= roomOf(joined)"), "AiGroup.join: the post goes when the party is full by its own room");
 		final String more = block(group, "private void wantMore(", "\n\t}\n");
 		check(more.contains("final int room = roomOf(members);") && more.contains("youngParty ? null :") && more.contains("party.size() >= room"), "AiGroup.wantMore: a young party asks for nobody's role and stops at five");
 		check(block(group, "String struggle(Player p)", "\n\t}\n").contains("return null;") && !block(group, "String struggle(Player p)", "\n\t}\n").contains("TOGETHER"), "AiGroup.struggle: the real trouble only (the contract and the answers read it)");
