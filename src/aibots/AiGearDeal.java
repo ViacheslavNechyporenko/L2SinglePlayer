@@ -786,6 +786,12 @@ final class AiGearDeal
 	{
 		final AiBrain.Profile p = s.profile();
 		final Set<String> crafted = craftSlots(s);
+		// ADR-0112: a mage without the Devotion set - its slots wait for no craft goal and take nothing else.
+		final List<Integer> firstSet = AiFirstSet.due(s);
+		if (!firstSet.isEmpty())
+		{
+			crafted.removeAll(AiFirstSet.slots(p));
+		}
 		final int levelGrade = AiBrain.gradeForLevel(s.level());
 		final boolean firstWeapon = weaponFund > gearFund;
 		final boolean weaponToBuy = weaponToBuy(s); // ADR-0074.
@@ -797,7 +803,7 @@ final class AiGearDeal
 		for (AiData.Gear g : AiData.getAllGear())
 		{
 			final boolean townWeapon = weaponToBuy && g.slot().equals("weapon") && (g.grade() == townGrade); // ADR-0074: saved for beside a craft goal too.
-			if ((g.grade() >= AiCraft.GRADE_B) || (crafted.contains(g.slot()) && !townWeapon) || (townWeapon && !suits(p, g)) || (AiBrain.score(g, p, s.level()) <= 0) || (counts.getOrDefault(g.id(), 0) != 0) || !AiBrain.slotOpen(p, g))
+			if ((g.grade() >= AiCraft.GRADE_B) || (crafted.contains(g.slot()) && !townWeapon) || (townWeapon && !suits(p, g)) || (AiBrain.score(g, p, s.level()) <= 0) || (counts.getOrDefault(g.id(), 0) != 0) || !AiBrain.slotOpen(p, g) || AiFirstSet.waits(p, firstSet, g))
 			{
 				continue;
 			}
@@ -812,6 +818,27 @@ final class AiGearDeal
 		AiBrain.Snapshot left = s; // ADR-0076: without the Luxury Shop once the crystals are spent.
 		int luxury = 0; // ADR-0076: the piece of the Luxury Shop of this trip.
 		int gearCost = 0;
+		// ADR-0112: the whole first set at once, before the other gear and before the saving for a weapon the money does not reach yet (a weapon
+		// it pays for now keeps its price, the profession its fee; the reserve of the trip does not hold it back); a loose D piece in a slot does not matter - the whole set goes on over it (AiOutfitFit.target).
+		long firstCost = 0;
+		for (int id : firstSet)
+		{
+			firstCost += townPrice(AiData.getGear(id));
+		}
+		if (!firstSet.isEmpty() && (firstCost <= (cash - s.professionFund() - hold)))
+		{
+			for (int id : firstSet)
+			{
+				final AiData.Gear g = AiData.getGear(id);
+				final int slotIndex = AiBrain.worstSlot(g.slot(), planned);
+				gm.add(id);
+				boughtSlots.add(g.slot());
+				planned[slotIndex] = Math.max(planned[slotIndex], AiBrain.score(g, p, s.level()));
+				why.append(" buy ").append(g.name());
+			}
+			gearCost += (int) firstCost;
+			why.append(" (the first set of a mage)");
+		}
 		// Core 06.11 (user: "for a mage the weapon always comes before armor"): the weapon may take the whole fund; a mage whose next
 		// weapon is not affordable yet saves for it - no armor for slots already covered, only cheap things (< 1/20 of the weapon).
 		int savingFor = 0;

@@ -231,11 +231,11 @@ public class DevotionTest
 	static void choices() throws Exception
 	{
 		final List<Integer> sorc = MAGES.get(12);
-		// No grade pick - Cotton, D - Devotion.
-		final String cotton = AiOutfit.gradePlan(12, 0, false).allowed().stream().filter(v -> v.parts().contains(1100)).findFirst().orElseThrow().key();
+		// ADR-0112: No grade has Devotion only - a kept pick of Cotton is made again.
+		final String cotton = AiOutfit.gradePlan(12, 0, false).armor().stream().filter(v -> v.parts().contains(1100)).findFirst().orElseThrow().key();
 		final Map<String, String> career = new HashMap<>(Map.of(AiOutfit.careerKey(0), "a=" + cotton + ";w=100;sa=;by=code;asked=0"));
 		final AiBrain.Profile p = bot(sorc, false, 25, DEVOTION, List.of(1100, 1103), career);
-		check(cotton.equals(p.outfit().pick(0).armor()) && (p.outfit().target().setId() == DEVOTION_SET) && (score(TUNIC, p, 25) > score(1100, p, 25)), "4: the No grade pick Cotton - Devotion worn from 20 on");
+		check(Integer.toString(DEVOTION_SET).equals(p.outfit().pick(0).armor()) && (p.outfit().target().setId() == DEVOTION_SET) && (score(TUNIC, p, 25) > score(1100, p, 25)), "4: the kept No grade pick Cotton becomes Devotion, worn from 20 on");
 		// The kept choice Knowledge of an older version.
 		final Map<String, String> old = new HashMap<>(Map.of(AiOutfit.careerKey(1), "a=" + setOf(KNOWLEDGE) + ";w=" + GHOST_STAFF + ";sa=;by=code;asked=0"));
 		final AiBrain.Profile q = bot(sorc, false, 30, List.of(), List.of(), old);
@@ -257,10 +257,10 @@ public class DevotionTest
 		final List<Integer> more = buys(snap(dressed, 30, DEVOTION, 5_000_000), 5_000_000);
 		check(slotsOf(more).stream().noneMatch(List.of("chest", "legs", "head")::contains), "5: in Devotion at 30 - no other body armor, no helmet: " + more);
 		check(more.stream().filter(id -> AiData.getGear(id).grade() == 1).map(id -> AiData.getGear(id).slot()).collect(java.util.stream.Collectors.toSet()).containsAll(Set.of("weapon", "gloves", "feet")), "5: ... but the D weapon, gloves and boots");
-		// The set of the D row takes all the money left, also when No grade is another pick (the level decides which row it is).
-		final String leather = AiOutfit.gradePlan(12, 0, false).allowed().stream().filter(v -> v.parts().contains(429)).findFirst().orElseThrow().key();
+		// The set takes all the money left; the kept No grade pick Leather is Devotion too (ADR-0112).
+		final String leather = AiOutfit.gradePlan(12, 0, false).armor().stream().filter(v -> v.parts().contains(429)).findFirst().orElseThrow().key();
 		final AiBrain.Profile p = bot(sorc, false, 20, List.of(), List.of(), new HashMap<>(Map.of(AiOutfit.careerKey(0), "a=" + leather + ";w=100;sa=;by=code;asked=0")));
-		check((AiBrain.planSet(p, AiData.getGear(TUNIC)) == 2) && (AiBrain.planSet(p, AiData.getGear(TUNIC), 19) == 2) && (AiBrain.planSet(p, AiData.getGear(TUNIC), 20) == 1), "5: the tunic - set 2 of No grade, set 1 of D from 20 on");
+		check((AiBrain.planSet(p, AiData.getGear(TUNIC)) == 1) && (AiBrain.planSet(p, AiData.getGear(TUNIC), 19) == 1) && (AiBrain.planSet(p, AiData.getGear(TUNIC), 20) == 1), "5: the tunic - set 1 of No grade, set 1 of D from 20 on");
 		final int fund = (int) (AiGearDeal.townPrice(AiData.getGear(TUNIC)) * 2);
 		final List<Integer> poor = buys(snap(p, 20, List.of(GHOST_STAFF), fund), fund);
 		check(poor.contains(TUNIC), "5: " + fund + " adena - the tunic of the set with half of it: " + poor);
