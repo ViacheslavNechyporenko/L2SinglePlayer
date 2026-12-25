@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.groups.Party;
 import org.l2jmobius.gameserver.entity.zone.ZoneId;
+import org.l2jmobius.gameserver.network.enums.ChatType;
 
 /**
  * ADR-0122 (user 25.12: "let it fight its way through, gather a party, ask a clanmate or a passing stranger; somebody who does the same
@@ -26,6 +27,11 @@ import org.l2jmobius.gameserver.entity.zone.ZoneId;
  * nobody within {@value #SEEK_MS} ms - alone again;</li>
  * <li>the pack gathers at the caller, goes together, at the place everyone hits his own monsters: the item goes to the one who kills
  * ({@link #handsOff}); it parts when everybody has passed the step.</li>
+ * <li>user 25.12 (run 25.12: Clerics and Shillien Oracles of 35-37 alone on Trial of the Pilgrim - 154 deaths; "the healers are to gather
+ * their clan, to explain that two or three damage dealers are needed under their heal"): a vulnerable support ({@link AiFrail}) does not go
+ * to a hunt of such a quest alone at all ({@link #needsPack}): it goes to town ({@link #townBound}), tells its clan what it needs and waits;
+ * fighters of the clan first, the same step next, strangers last; nobody within {@value #SEEK_MS} ms - it hunts its own monsters for
+ * {@value #ASK_AGAIN_MS} ms and calls again. The quest is neither closed nor dropped.</li>
  * </ul>
  */
 final class AiQuestMates
@@ -46,6 +52,8 @@ final class AiQuestMates
 	static final long PACK_MAX_MS = 60 * 60_000L;
 	static final int PACK_SIZE = 4;
 	static final int HELPERS_MAX = 2;
+	/** User 25.12 ("two or three damage dealers under a heal"): a pack of a vulnerable support goes with so many fighters, takes up to {@link #PACK_SIZE} - 1. */
+	static final int FIGHTERS_MIN = 2;
 	/** A helper is at most this many levels below the caller. */
 	static final int HELPER_BELOW = 3;
 	/** Somebody asked for help answers once in this time, ms. */
@@ -92,6 +100,17 @@ final class AiQuestMates
 		int deaths;
 		int limit;
 		long seekSince;
+		/** User 25.12, a vulnerable support: nobody came - it calls again after this time, ms. */
+		long pausedUntil;
+	}
+
+	/** What a gathering pack does now. */
+	enum Gather
+	{
+		WAIT,
+		GO,
+		/** The support has not got its fighters: the pack parts. */
+		PART
 	}
 
 	private static final class Pack
@@ -140,6 +159,44 @@ final class AiQuestMates
 			case CLAN -> seekingMs >= CLAN_AFTER_MS;
 			case STRANGER -> seekingMs >= STRANGER_AFTER_MS;
 		};
+	}
+
+	/** User 25.12: the turns of the call - a vulnerable support asks the fighters of its clan first, then those of the same step. */
+	static List<Circle> circles(boolean support)
+	{
+		return support ? List.of(Circle.CLAN, Circle.SAME_STEP, Circle.STRANGER) : List.of(Circle.values());
+	}
+
+	/** The turn of the circle has come: for a support the clan at once and the same step in the clan's place. */
+	static boolean asks(Circle circle, long seekingMs, boolean support)
+	{
+		return asks(!support || (circle == Circle.STRANGER) ? circle : circle == Circle.CLAN ? Circle.SAME_STEP : Circle.CLAN, seekingMs);
+	}
+
+	/** Deals the damage: a fighter, a knight or a nuker, not a support. */
+	static boolean fights(AiPartyMix.Kind kind)
+	{
+		return (kind == AiPartyMix.Kind.FIGHTER) || (kind == AiPartyMix.Kind.TANK) || (kind == AiPartyMix.Kind.NUKER);
+	}
+
+	/** The pack of a support has a place: one who does not fight must leave room for {@value #FIGHTERS_MIN} fighters. */
+	static boolean room(int size, int fighters, boolean fights)
+	{
+		return (size < PACK_SIZE) && (fights || ((size + Math.max(0, FIGHTERS_MIN - fighters)) < PACK_SIZE));
+	}
+
+	/**
+	 * @param ms how long the pack has been gathering
+	 * @param near everybody is at the caller
+	 * @param support the caller is a vulnerable support: it does not go without {@value #FIGHTERS_MIN} fighters, waits for them as long as for the call
+	 */
+	static Gather gather(long ms, boolean near, boolean support, int fighters)
+	{
+		if (support && (fighters < FIGHTERS_MIN))
+		{
+			return ms > SEEK_MS ? Gather.PART : Gather.WAIT;
+		}
+		return (ms > GATHER_MS) || ((ms > CLAN_AFTER_MS) && near) ? Gather.GO : Gather.WAIT;
 	}
 
 	static boolean strongEnough(int helperLevel, int callerLevel)
@@ -199,7 +256,7 @@ final class AiQuestMates
 		{
 			return false;
 		}
-		if (!escaped && !inPack(bot.getPlayer())) // In a pack it is not alone: those deaths do not count.
+		if (!escaped && !inPack(bot.getPlayer()) && !needsPack(bot, bot.getPlayer())) // In a pack it is not alone: those deaths do not count; a support does not try alone.
 		{
 			final Tries t = TRIES.computeIfAbsent(bot.getName(), k -> new Tries());
 			synchronized (t)
@@ -224,9 +281,114 @@ final class AiQuestMates
 
 	// ---------------------------------------------------------------- the call
 
-	/** AiQuest.tick: after its deaths the bot stands in town and calls for companions. @return {@code true} - the quest waits */
+	/** User 25.12: a vulnerable support at a hunt of a quest of the 2nd profession, on its own: it does not go there without fighters. */
+	static boolean needsPack(AiBot bot, Player p)
+	{
+		if ((p == null) || p.isInParty() || !AiFrail.is(p) || AiCompanion.is(bot.getName()) || AiCraftLab.isLab(bot.getName()) || AiQuestLab.is(bot.getName()))
+		{
+			return false;
+		}
+		final AiQuest.StepNow step = bot.getQuest().stepNow();
+		return (step != null) && covers(step.plan()) && step.hunt() && !step.collected();
+	}
+
+	/** AiGroup.waitsForParty: the support ({@link #needsPack}) is out of town and it is time to call - to town (AiHunt), the quest waits (AiQuest). */
+	static boolean townBound(AiBot bot, Player p)
+	{
+		if (!needsPack(bot, p) || p.isInsideZone(ZoneId.PEACE))
+		{
+			return false;
+		}
+		final Tries t = TRIES.get(bot.getName());
+		if (t == null)
+		{
+			return true;
+		}
+		synchronized (t)
+		{
+			return System.currentTimeMillis() >= t.pausedUntil;
+		}
+	}
+
+	/** {@link #holds} of a vulnerable support: calls at once, without a death; nobody came - a pause of the quest and the call again. */
+	private static boolean holdsSupport(AiBot bot, Player p)
+	{
+		final AiQuest.StepNow step = bot.getQuest().stepNow();
+		if (step == null)
+		{
+			return false;
+		}
+		final Tries t = TRIES.computeIfAbsent(bot.getName(), k -> new Tries());
+		synchronized (t)
+		{
+			final long now = System.currentTimeMillis();
+			if ((t.quest != step.plan().id()) || (t.cond != step.cond()))
+			{
+				t.quest = step.plan().id();
+				t.cond = step.cond();
+				t.seekSince = 0;
+				t.pausedUntil = 0;
+			}
+			t.deaths = 0;
+			t.limit = 0;
+			if (now < t.pausedUntil)
+			{
+				bot.getQuest().pause(t.pausedUntil, p.getLevel() + 1); // A new level ended the pause of the quest: the support still does not go alone.
+				return true;
+			}
+			if (!p.isInsideZone(ZoneId.PEACE))
+			{
+				return false; // On its way to town (townBound).
+			}
+			if (t.seekSince == 0)
+			{
+				t.seekSince = now;
+				final String where = where(step);
+				bot.getQuest().callMates("нужны 2-3 бойца под мой хил на квест «" + step.plan().name() + "» (" + step.title() + ")" + where + " - одному лекарю там не пройти");
+				bot.event("quest", "зову бойцов на квест «" + step.plan().name() + "»: лекарем одному не пройти");
+				if (p.getClan() != null)
+				{
+					final int town = AiRoutes.nearestTownAnyDistance(p.getX(), p.getY());
+					AiSocial.say(p, ChatType.CLAN, "Соклане, делаю квест на профессию «" + step.plan().name() + "»: " + step.title() + where + ". Лекарем там одному не пройти - нужны 2-3 бойца под мой хил. Жду в городе" + (town < 0 ? "" : " (" + AiKb.townName(town) + ")") + ", кто со мной?");
+				}
+				log(bot, "CALLS for fighters, a support does not go alone: quest #" + t.quest + " cond " + t.cond + where);
+			}
+			if ((now - t.seekSince) > SEEK_MS)
+			{
+				bot.getQuest().callMates(null);
+				pause(bot, p, t, now);
+			}
+			return true;
+		}
+	}
+
+	/** Nobody came to a support: its own monsters for {@value #ASK_AGAIN_MS} ms (the quest and its timers wait), then the call again. */
+	private static void pause(AiBot bot, Player p, Tries t, long now)
+	{
+		t.seekSince = 0;
+		t.pausedUntil = now + ASK_AGAIN_MS;
+		bot.getQuest().pause(t.pausedUntil, p.getLevel() + 1);
+		log(bot, "no fighters came - hunts its own monsters, calls again in " + (ASK_AGAIN_MS / 60_000) + " min");
+	}
+
+	/** ", <the place of the hunt>", or "" - the plan does not tell it. */
+	private static String where(AiQuest.StepNow step)
+	{
+		final AiQuestPlan.Step s = step.plan().step(step.cond());
+		final String place = (s == null) || (s.spots() == null) || (s.spots().length == 0) ? "" : AiRoutes.areaName(s.spots()[0][0], s.spots()[0][1]);
+		return place.isEmpty() ? "" : ", " + place;
+	}
+
+	/**
+	 * AiQuest.tick: after its deaths - a vulnerable support without them ({@link #needsPack}) - the bot stands in town and calls for
+	 * companions. @return {@code true} - the quest waits
+	 */
 	static boolean holds(AiBot bot, Player p)
 	{
+		if (needsPack(bot, p))
+		{
+			return holdsSupport(bot, p);
+		}
 		final Tries t = TRIES.get(bot.getName());
 		if ((t == null) || p.isInParty())
 		{
@@ -238,6 +400,12 @@ final class AiQuestMates
 			if ((step == null) || (step.plan().id() != t.quest) || (step.cond() != t.cond))
 			{
 				TRIES.remove(bot.getName());
+				return false;
+			}
+			if (t.deaths <= 0)
+			{
+				TRIES.remove(bot.getName()); // A support that called without a death has got its items meanwhile: the call is over.
+				bot.getQuest().callMates(null);
 				return false;
 			}
 			if ((t.deaths < t.limit) || !p.isInsideZone(ZoneId.PEACE))
@@ -293,6 +461,10 @@ final class AiQuestMates
 		{
 			return false;
 		}
+		if (bot.getGroup().stocksUp(p, now))
+		{
+			return true; // User 25.12: the consumables for an hour while it calls.
+		}
 		recruit(bot, p, step.plan().id(), step.cond(), ms, now);
 		return true;
 	}
@@ -301,6 +473,9 @@ final class AiQuestMates
 	private static void recruit(AiBot bot, Player p, int quest, int cond, long ms, long now)
 	{
 		ASKED.values().removeIf(at -> (now - at) >= ASK_AGAIN_MS);
+		final boolean support = AiFrail.is(p); // User 25.12: the caller heals, the fighters are what it needs.
+		final List<Player> pack = p.isInParty() ? new ArrayList<>(p.getParty().getMembers()) : List.of(p);
+		final int fighters = fighters(pack);
 		int helpers = 0;
 		if (p.isInParty())
 		{
@@ -310,9 +485,9 @@ final class AiQuestMates
 				helpers += (b != null) && !needs(b, quest, cond) ? 1 : 0;
 			}
 		}
-		for (Circle circle : Circle.values())
+		for (Circle circle : circles(support))
 		{
-			if (!asks(circle, ms) || ((circle != Circle.SAME_STEP) && (helpers >= HELPERS_MAX)))
+			if (!asks(circle, ms, support) || (!support && (circle != Circle.SAME_STEP) && (helpers >= HELPERS_MAX)))
 			{
 				continue;
 			}
@@ -320,7 +495,7 @@ final class AiQuestMates
 			for (AiBot b : AiBotManager.getInstance().getBots())
 			{
 				final Player o = b.getPlayer();
-				if ((o != null) && (b != bot) && !ASKED.containsKey(pair(bot, b)) && fits(circle, p, b, o, quest, cond))
+				if ((o != null) && (b != bot) && !ASKED.containsKey(pair(bot, b)) && fits(circle, p, b, o, quest, cond) && (!support || (room(pack.size(), fighters, fights(o)) && ((circle == Circle.SAME_STEP) || fights(o)))))
 				{
 					found.add(o);
 				}
@@ -345,12 +520,28 @@ final class AiQuestMates
 					log(b, "does not help " + bot.getName() + " with quest #" + quest);
 					continue;
 				}
+				if (!b.getGroup().packReady(o, now))
+				{
+					ASKED.put(pair(bot, b), (now - ASK_AGAIN_MS) + FAR_AGAIN_MS); // User 25.12: an hour of consumables first, then it is asked again.
+					log(b, "stocks up before it goes with " + bot.getName());
+					continue;
+				}
 				if (b.getGroup().joinQuestPack(o, bot, p, now, circle))
 				{
 					return;
 				}
 			}
 		}
+	}
+
+	private static boolean fights(Player p)
+	{
+		return !AiFrail.is(p) && fights(AiPartyMix.unit(p).kind());
+	}
+
+	private static int fighters(List<Player> members)
+	{
+		return (int) members.stream().filter(AiQuestMates::fights).count();
 	}
 
 	private static String pair(AiBot caller, AiBot asked)
@@ -524,6 +715,10 @@ final class AiQuestMates
 			}
 			return null;
 		}
+		if ((next == p) && (pack.phase != Phase.GATHER) && AiFrail.is(p) && (fighters(members) == 0))
+		{
+			return "бойцы ушли - лекарем на этот квест дальше нельзя, позову других"; // User 25.12: back to town, the call again (needsPack).
+		}
 		if ((next == p) && (pack.phase == Phase.GATHER))
 		{
 			final long ms = now - pack.since;
@@ -531,7 +726,19 @@ final class AiQuestMates
 			{
 				recruit(bot, p, pack.quest, pack.cond, ms, now);
 			}
-			if ((ms > GATHER_MS) || ((ms > CLAN_AFTER_MS) && !far(pack, p, GATHERED)))
+			final Gather gather = gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters(members));
+			if (gather == Gather.PART)
+			{
+				final Tries t = TRIES.computeIfAbsent(bot.getName(), k -> new Tries());
+				synchronized (t)
+				{
+					t.quest = pack.quest;
+					t.cond = pack.cond;
+					pause(bot, p, t, now);
+				}
+				return "бойцов на квест так и не набралось - одному лекарю туда нельзя";
+			}
+			if (gather == Gather.GO)
 			{
 				pack.phase = Phase.GO;
 				log(bot, "PACK goes: " + pack.party.getMemberCount() + " member(s), quest #" + pack.quest + " cond " + pack.cond);

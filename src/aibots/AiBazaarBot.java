@@ -923,9 +923,14 @@ final class AiBazaarBot
 			}
 		}
 		final Set<Integer> spares = AiEnchantSpare.spareObjects(p); // A3 (owner quiz 14.12 evening): the enchant spare of a worn piece is not listed.
+		final Set<Integer> firstSet = AiSocial.firstSetKept(p, profile); // ADR-0112: nor a part of a mage's first set waiting in the warehouse.
 		for (Item it : p.getWarehouse().getItems())
 		{
 			if (it.isStackable() || !it.isTradeable() || it.isQuestItem() || spares.contains(it.getObjectId()))
+			{
+				continue;
+			}
+			if (firstSet.contains(it.getObjectId()))
 			{
 				continue;
 			}
@@ -1693,9 +1698,10 @@ final class AiBazaarBot
 		final AiBrain.Profile prof = AiSocial.profile(p);
 		final List<Item> gear = new ArrayList<>(AiSocial.tradeGear(p, prof, keep));
 		gear.addAll(AiSocial.marketGear(p, prof, keep));
+		final Set<Integer> firstSet = AiSocial.firstSetKept(p, prof); // ADR-0112: a part of a mage's first set is not given in a swap.
 		for (Item it : p.getWarehouse().getItems())
 		{
-			if (it.isStackable() || !it.isTradeable() || it.isQuestItem() || (AiData.getGear(it.getId()) == null))
+			if (it.isStackable() || !it.isTradeable() || it.isQuestItem() || (AiData.getGear(it.getId()) == null) || firstSet.contains(it.getObjectId()))
 			{
 				continue;
 			}

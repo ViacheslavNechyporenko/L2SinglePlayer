@@ -746,7 +746,7 @@ final class AiCursed
 			}
 			return true;
 		}
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), bot.getName());
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena()), bot.escapeArrival()), at.getX(), at.getY(), at.getZ());
 		if (!plan.exists() || plan.walkOnly())
 		{
@@ -1017,7 +1017,7 @@ final class AiCursed
 			bot.go(holder.getX(), holder.getY(), holder.getZ(), 600, "идёт к держателю проклятого меча " + holder.getName());
 			return true;
 		}
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), bot.getName());
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena()), bot.escapeArrival()), holder.getX(), holder.getY(), holder.getZ());
 		if (!plan.exists() || plan.walkOnly())
 		{

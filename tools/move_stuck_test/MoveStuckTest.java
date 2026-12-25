@@ -363,7 +363,7 @@ public class MoveStuckTest
 		}
 		final String apply = body(src, "private void applyGeo(Player player, long now)");
 		final String noPath = body(apply, "if ((t.pts == null) || t.pts.isEmpty())");
-		if (!apply.contains("final boolean forDanger = (t != null) && (t == _geoDangerFor);") || !noPath.replaceAll("\\s+", " ").contains("if (forDanger) {") || !noPath.contains("_dangerKnown.add(_geoDangerCamp);"))
+		if (!apply.contains("final boolean forDanger = !forDeadly && (t != null) && (t == _geoDangerFor);") || !noPath.replaceAll("\\s+", " ").contains("if (forDanger) {") || !noPath.contains("_dangerKnown.add(_geoDangerCamp);"))
 		{
 			bad.add("a danger search with no path keeps the road (the camp is not searched round again)");
 		}

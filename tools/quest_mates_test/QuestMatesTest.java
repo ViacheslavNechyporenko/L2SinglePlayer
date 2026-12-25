@@ -88,11 +88,46 @@ public class QuestMatesTest
 		check("on a healthy mate - his", AiQuestMates.leaves(false, 0.9, false, true));
 		check("on a dying mate - everybody's", !AiQuestMates.leaves(false, 0.2, true, false));
 		check("in a mate's target - his", AiQuestMates.leaves(false, -1, true, true));
+		support();
 		// Zone ids: apart from the quest places AiCoach knows and from each other.
 		final int a = AiQuestMates.zoneId(214, new int[] {86092, 76960, -3574});
 		final int b = AiQuestMates.zoneId(214, new int[] {88256, 81820, -3448});
 		check("another spot - another id", a != b);
 		check("not a common quest place", (AiCoach.questOf(a) == 0) && (a < -1_000_000));
+	}
+
+	/** User 25.12: a vulnerable support calls at once and goes with two fighters at least; the others keep their 3-4 deaths. */
+	private static void support()
+	{
+		final AiQuestMates.Circle same = AiQuestMates.Circle.SAME_STEP;
+		final AiQuestMates.Circle clan = AiQuestMates.Circle.CLAN;
+		final AiQuestMates.Circle stranger = AiQuestMates.Circle.STRANGER;
+		check("a support: clan, same step, strangers", AiQuestMates.circles(true).equals(List.of(clan, same, stranger)));
+		check("the others: same step, clan, strangers", AiQuestMates.circles(false).equals(List.of(same, clan, stranger)));
+		check("a support asks its clan at once, the same step later", AiQuestMates.asks(clan, 0, true) && !AiQuestMates.asks(same, 0, true) && !AiQuestMates.asks(stranger, 0, true));
+		check("then the same step, then strangers", AiQuestMates.asks(same, AiQuestMates.CLAN_AFTER_MS, true) && !AiQuestMates.asks(stranger, AiQuestMates.CLAN_AFTER_MS, true) && AiQuestMates.asks(stranger, AiQuestMates.STRANGER_AFTER_MS, true));
+		for (AiQuestMates.Circle c : AiQuestMates.Circle.values())
+		{
+			for (long ms = 0; ms <= AiQuestMates.SEEK_MS; ms += 5_000)
+			{
+				check("the others as before: " + c + " " + ms, AiQuestMates.asks(c, ms, false) == AiQuestMates.asks(c, ms));
+			}
+		}
+		check("fighters, knights and nukers fight", AiQuestMates.fights(AiPartyMix.Kind.FIGHTER) && AiQuestMates.fights(AiPartyMix.Kind.TANK) && AiQuestMates.fights(AiPartyMix.Kind.NUKER));
+		check("healers and buffers do not", !AiQuestMates.fights(AiPartyMix.Kind.HEALER) && !AiQuestMates.fights(AiPartyMix.Kind.CHARGER) && !AiQuestMates.fights(AiPartyMix.Kind.BUFFER));
+		check("two or three fighters", (AiQuestMates.FIGHTERS_MIN == 2) && AiQuestMates.room(1, 0, true) && AiQuestMates.room(3, 2, true) && !AiQuestMates.room(4, 3, true));
+		check("a second support leaves room for two fighters", AiQuestMates.room(1, 0, false) && !AiQuestMates.room(2, 0, false) && AiQuestMates.room(2, 1, false));
+		final AiQuestMates.Gather wait = AiQuestMates.Gather.WAIT;
+		final AiQuestMates.Gather go = AiQuestMates.Gather.GO;
+		check("a support with one fighter waits, however long the others would", AiQuestMates.gather(AiQuestMates.GATHER_MS + 1, true, true, 1) == wait);
+		check("...and parts after the time of the call", AiQuestMates.gather(AiQuestMates.SEEK_MS + 1, true, true, 1) == AiQuestMates.Gather.PART);
+		check("two fighters near - goes", (AiQuestMates.gather(AiQuestMates.CLAN_AFTER_MS + 1, true, true, 2) == go) && (AiQuestMates.gather(AiQuestMates.CLAN_AFTER_MS + 1, false, true, 2) == wait));
+		check("the others go with anybody", (AiQuestMates.gather(AiQuestMates.CLAN_AFTER_MS + 1, true, false, 0) == go) && (AiQuestMates.gather(AiQuestMates.GATHER_MS + 1, false, false, 0) == go) && (AiQuestMates.gather(AiQuestMates.GATHER_MS, false, false, 0) == wait));
+		check("the pause before the next call is shorter than the call", AiQuestMates.ASK_AGAIN_MS < AiQuestMates.SEEK_MS);
+		for (int cls : List.of(15, 29, 42, 16, 17, 30, 43))
+		{
+			check("a vulnerable support: " + cls, AiFrail.isClass(cls) && !AiQuestMates.fights(new AiPartyMix.Unit(cls, 37, true).kind()));
+		}
 	}
 
 	private static void plan()
@@ -139,6 +174,19 @@ public class QuestMatesTest
 		wired("AiGroup", group, "AiQuestMates.left(_bot);");
 		check("the call goes before «profession first»", group.indexOf("AiQuestMates.seek(") < group.indexOf("if (_bot.getQuest().professionFocus())"));
 		check("the pack goes before «time for the profession quest»", group.indexOf("AiQuestMates.packTick(") < group.indexOf("пора делать квест на профессию"));
+		// User 25.12: a support does not go to the hunt alone.
+		wired("AiGroup", group, "AiQuestMates.townBound(_bot, p)");
+		final String mates = Files.readString(src.resolve("AiQuestMates.java"));
+		wired("AiQuestMates", mates, "|| !AiFrail.is(p) ||");
+		wired("AiQuestMates", mates, "return holdsSupport(bot, p);");
+		wired("AiQuestMates", mates, "&& !needsPack(bot, bot.getPlayer())");
+		wired("AiQuestMates", mates, "if (t.deaths <= 0)");
+		wired("AiQuestMates", mates, "AiSocial.say(p, ChatType.CLAN, ");
+		wired("AiQuestMates", mates, "for (Circle circle : circles(support))");
+		wired("AiQuestMates", mates, "((circle == Circle.SAME_STEP) || fights(o))");
+		wired("AiQuestMates", mates, "gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters(members))");
+		wired("AiQuest: the quest waits while the support walks to town", quest, "if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player))");
+		check("AiHunt takes to town whoever waits for a party", Files.readString(src.resolve("AiHunt.java")).contains("if (!_manualByPlayer && _bot.getGroup().waitsForParty(player))"));
 		final String hunt = Files.readString(src.resolve("AiHunt.java"));
 		wired("AiHunt", hunt, "AiQuestMates.ownTargets(me) ? core");
 		check("AiHunt asks «whose monster» in three places", hunt.split("AiQuestMates\\.handsOff\\(", -1).length == 4);

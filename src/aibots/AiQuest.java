@@ -1361,6 +1361,7 @@ final class AiQuest
 				final String who = npcText(npcId);
 				// R4-fix2: the bot remembers what help it needs (show the way / money for the teleport) and asks for it in chat.
 				final int fee = hunt.questBlockFee();
+				final boolean deadly = hunt.isQuestBlockedByDeadly(); // User quiz 25.12: asked before the target is dropped below.
 				if (reason.startsWith("далеко") || (fee > 0))
 				{
 					needHelp(plan, "нужно к " + who + " (" + why + "): " + reason + (fee > 0 ? " (у меня {adena})" : ""), xyz, who, fee, false);
@@ -1370,7 +1371,7 @@ final class AiQuest
 					needHelp(plan, "нужно к " + who + " (" + why + "), но не могу найти к нему дорогу - нужен кто-то, кто проведёт («иди за мной, покажу»)", xyz, who, 0, true);
 				}
 				rescueOrDrop(fee > 0 ? AiRescue.Kind.NO_MONEY : AiRescue.Kind.NO_WAY, reason.isEmpty() ? "не смог дойти до " + who : reason, "NPC " + npcId + " at " + xyz[0] + "," + xyz[1] + " unreachable / too far: " + reason, fee > 0 ? AiQuestLog.CODE_NO_MONEY : AiQuestLog.CODE_NO_PATH);
-				if (!_bot.getRescue().holds() && !reason.startsWith("далеко") && !AiGoalRoads.has(xyz[0], xyz[1], xyz[2])) // E10: no ban for every bot of an NPC with a goal road.
+				if (!_bot.getRescue().holds() && !deadly && !reason.startsWith("далеко") && !AiGoalRoads.has(xyz[0], xyz[1], xyz[2])) // E10: no ban for every bot of an NPC with a goal road.
 				{
 					AiLearned.ban("npc:" + npcId, "NPC " + npcId + " (quest " + plan.name() + ")", _bot.getName(), xyz[0], xyz[1]); // P2: for every bot - only once the rescue gave up.
 				}
@@ -1775,7 +1776,7 @@ final class AiQuest
 		final boolean shareSpent = (_onlineMs > (20 * 60_000)) && (((double) _questMs / _onlineMs) > MAX_QUEST_SHARE);
 		final boolean smallOnes = _bot.getCareer().wantsSideQuests() && !shareSpent;
 		final String done = player.getVariables().getString(VAR_DONE, "");
-		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel(), _bot.getName());
 		// R5-W: the way to the start NPC by the journey planner (walking, teleports within the bot's adena, SoE), not walking only.
 		final AiJourney.Reach reach = AiJourney.reach(field, AiJourney.budget(player.getAdena()), _bot.escapeArrival());
 		AiQuestPlan.Plan best = null;
@@ -2377,6 +2378,7 @@ final class AiQuest
 	private void rescueOrDrop(AiRescue.Kind kind, String say, String why, String code)
 	{
 		final AiQuestPlan.Plan plan = _active;
+		final boolean deadly = (kind == AiRescue.Kind.NO_WAY) && (_bot.getHunt().isQuestBlockedByDeadly() || _bot.getMove().blockedByDeadly()); // User quiz 25.12.
 		if (plan != null)
 		{
 			AiAgentGuides.failed(_bot.getName(), plan.id(), Math.max(0, _cond), why);
@@ -2397,6 +2399,19 @@ final class AiQuest
 			{
 				dbg("QUEST #" + plan.id() + " " + plan.name() + " PROBLEM (" + kind + "): " + why + " - not given up, rescue ladder");
 			}
+			return;
+		}
+		if ((plan != null) && deadly && AiQuestMates.covers(plan))
+		{
+			// User quiz 25.12: the way past monsters far above the bot is shut to it for a while - the quest of the second profession is
+			// never given up for that (ADR-0122), the step waits until the closures end.
+			_bot.getHunt().setQuestTarget(null, null, false);
+			journal(plan, AiQuestLog.Ev.PROBLEM, _cond, code, kind + ": " + why);
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": deadly monsters on every way to the step - it waits, the quest stays");
+			}
+			pause(System.currentTimeMillis() + AiRoutes.SHUT_MS, (_bot.getPlayer() == null ? 1 : _bot.getPlayer().getLevel()) + 1);
 			return;
 		}
 		drop(say, why, code);

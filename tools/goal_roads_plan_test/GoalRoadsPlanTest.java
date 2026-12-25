@@ -298,11 +298,11 @@ public final class GoalRoadsPlanTest
 	/** AiRoutes: Field#cost asks the goal roads before the blind rule; plan takes their exit, appends the road; the reset of the costs. */
 	static boolean routesWired(String routes)
 	{
-		final String cost = method(routes, "double cost(int tx, int ty, int tz)", true);
-		final String plan = method(routes, "static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level, boolean avoidTowns)", false);
+		final String cost = method(routes, "double cost(int tx, int ty, int tz, int danger)", true); // User quiz 25.12: with the monsters around the goal.
+		final String plan = method(routes, "static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level, boolean avoidTowns, Shut shut)", false);
 		final String reset = method(routes, "static void goalRoadsChanged()", false);
-		final boolean costOk = (at(cost, "AiGoalRoads.exitCost(dist, tx, ty, tz)") > 0) && (at(cost, "AiGoalRoads.exitCost(") < at(cost, "ENTRY_RADIUS")) && cost.contains("if (road != AiGoalRoads.NO_ROAD)");
-		final boolean planOk = (at(plan, "AiGoalRoads.bestExit(AiGoalRoads.exits(gx, gy, gz), dist, banned)") > 0) && plan.contains("(n == null) || (road != null) || (dist[n.id()]") && plan.contains("if (edges.isEmpty() && (road == null))") && plan.contains("AiGoalRoads.appendTo(pts, road);") && plan.contains("new PriorityQueue<>");
+		final boolean costOk = (at(cost, "shut == null ? AiGoalRoads.exitCost(dist, tx, ty, tz) : shut.exitCost(dist, tx, ty, tz)") > 0) && (at(cost, "AiGoalRoads.exitCost(") < at(cost, "ENTRY_RADIUS")) && cost.contains("if (road != AiGoalRoads.NO_ROAD)");
+		final boolean planOk = (at(plan, "AiGoalRoads.bestExit(shut == null ? AiGoalRoads.exits(gx, gy, gz) : shut.exits(gx, gy, gz), dist, banned)") > 0) && plan.contains("(n == null) || (road != null) || (dist[n.id()]") && plan.contains("if (edges.isEmpty() && (road == null))") && plan.contains("AiGoalRoads.appendTo(pts, road);") && plan.contains("new PriorityQueue<>");
 		return costOk && planOk && reset.contains("costsChanged();");
 	}
 
@@ -310,9 +310,10 @@ public final class GoalRoadsPlanTest
 	static boolean journeyWired(String journey)
 	{
 		final String exits = method(journey, "static double[][] exits(int x, int y, int z)", false);
-		final String to = method(journey, "public static Plan toPoint(Reach r, int x, int y, int z)", false);
+		final String to = method(journey, "private static Plan toPoint(Reach r, int x, int y, int z, int danger)", false);
+		final String walk = method(journey, "private static double walkTo(AiRoutes.Field f, int danger, double[][] road, double[][][] blind, int x, int y, int z)", false);
 		final boolean exitsOk = (at(exits, "AiGoalRoads.exitTable(x, y, z)") > 0) && exits.contains("return road != null ? road : blindExits(x, y, z);");
-		final boolean toOk = (at(to, "AiGoalRoads.exitTable(x, y, z)") > 0) && to.contains("if ((exits == null) || !AiGoalRoads.reached(exits, f.dist))") && to.contains("blind = blindExits(x, y, z);");
+		final boolean toOk = (at(to, "AiGoalRoads.exitTable(x, y, z)") > 0) && to.contains("walkTo(a.field(), danger, road, blind, x, y, z)") && walk.contains("double[][] exits = road;") && walk.contains("if ((exits == null) || !AiGoalRoads.reached(exits, dist))") && walk.contains("blind[0] = blindExits(x, y, z);");
 		final String blind = method(journey, "private static double[][] blindExits(int x, int y, int z)", false);
 		return exitsOk && toOk && blind.contains("AiRoutes.ENTRY_RADIUS") && !blind.contains("AiGoalRoads");
 	}
@@ -368,15 +369,15 @@ public final class GoalRoadsPlanTest
 		check(raidWired(raid), "wiring: AiRaid.rally asks AiGoalRoads.rally first and puts the point on the ground");
 		check(resetWired(goal), "wiring: AiGoalRoads.load / reanchor reset the walking costs through AiRoutes.goalRoadsChanged");
 		check(fallbackWired(goal), "wiring: AiGoalRoads.exitCost falls back to NO_ROAD when no anchor is reached");
-		check(count(routes, "AiGoalRoads.exits(") == 1, "wiring: AiRoutes asks AiGoalRoads.exits only in plan (Field#cost goes through exitCost)");
+		check(count(routes, "AiGoalRoads.exits(") == 2, "wiring: AiRoutes asks AiGoalRoads.exits only in plan and for the roads a bot's closures leave open (Field#cost goes through exitCost)");
 		check(goal.split("\n").length < 800, "AiGoalRoads below 800 lines (" + goal.split("\n").length + ")");
 		// Corruptions of copies: every one must be caught.
-		check(!routesWired(routes.replace("final double road = AiGoalRoads.exitCost(dist, tx, ty, tz);", "final double road = AiGoalRoads.NO_ROAD;")), "corruption caught: Field#cost without the goal roads");
+		check(!routesWired(routes.replace("final double road = shut == null ? AiGoalRoads.exitCost(dist, tx, ty, tz) : shut.exitCost(dist, tx, ty, tz);", "final double road = AiGoalRoads.NO_ROAD;")), "corruption caught: Field#cost without the goal roads");
 		check(!routesWired(routes.replace("AiGoalRoads.appendTo(pts, road);", "")), "corruption caught: the plan does not append the road");
 		check(!routesWired(routes.replace("(n == null) || (road != null) || (dist[n.id()]", "(n == null) || (dist[n.id()]")), "corruption caught: the blind exit still taken next to the goal road");
 		check(!routesWired(routes.replace("(n == null) || (road != null) || (dist[n.id()]", "(n == null) || !AiGoalRoads.exits(gx, gy, gz).isEmpty() || (dist[n.id()]")), "corruption caught: no blind exit when the road's anchor is not reached (3A)");
 		check(!journeyWired(journey.replace("AiGoalRoads.exitTable(x, y, z)", "null")), "corruption caught: AiJourney.exits without the goal roads");
-		check(!journeyWired(journey.replace("if ((exits == null) || !AiGoalRoads.reached(exits, f.dist))", "if (exits == null)")), "corruption caught: the journey keeps an unreached road table (3A)");
+		check(!journeyWired(journey.replace("if ((exits == null) || !AiGoalRoads.reached(exits, dist))", "if (exits == null)")), "corruption caught: the journey keeps an unreached road table (3A)");
 		check(!fallbackWired(goal.replace("return best == Double.MAX_VALUE ? NO_ROAD : best;", "return best;")), "corruption caught: exitCost gives MAX for an unreached anchor (3A)");
 		check(!questWired(quest.replace(" && !AiGoalRoads.has(xyz[0], xyz[1], xyz[2]))", ")")), "corruption caught: the quest bans an NPC with a road for every bot");
 		check(!raidWired(raid.replace("AiGoalRoads.rally(boss.getId())", "null")), "corruption caught: the raid ignores the boss's road");

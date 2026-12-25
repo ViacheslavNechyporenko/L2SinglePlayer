@@ -183,7 +183,7 @@ public class Run1225Test
 		wire(src, "AiHunt", "private void hunt(Player player, AiData.Zone zone)", "_toSpot = here;");
 		wire(src, "AiHunt", "private void emptyZone(Player player, AiData.Zone zone)", "nearestSpot(zone, _failedSpots,");
 		check(Files.readString(src.resolve("AiHunt.java")).contains("!atSpot(zone, zone == _dungeonZone ? Set.of() : _failedSpots,"), "AiHunt: the tick asks atSpot");
-		check(!method(src, "AiJourney", "private static double[][] entries(Teleporter t)").contains("RELAXED"), "AiJourney.entries: no entry without the slope check");
+		check(!method(src, "AiJourney", "private static Stand entries(Teleporter t)").contains("RELAXED"), "AiJourney.entries: no entry without the slope check");
 		final String journey = Files.readString(src.resolve("AiJourney.java"));
 		check(journey.indexOf("if (otherFloor(me.getZ(), gz))") < journey.indexOf("bot.payAndTeleport(dest.fee()"), "AiJourney: the floor is asked before the teleport");
 	}

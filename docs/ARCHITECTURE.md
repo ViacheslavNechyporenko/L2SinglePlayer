@@ -143,4 +143,5 @@
 | 18zzzr | [18zzzr-populyarnye-mesta-ohoty.md](architecture/18zzzr-populyarnye-mesta-ohoty.md) | Популярные места охоты (24.12, ADR-0109) |
 | 18zzzt | [18zzzt-sostav-pati-na-spotah.md](architecture/18zzzt-sostav-pati-na-spotah.md) | Состав пати на спотах и её данные (25.12, ADR-0114) |
 | 18zzzw | [18zzzw-sputniki-na-kvest-professii.md](architecture/18zzzw-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
+| 18zzzx | [18zzzx-pravki-po-progonu-obshchej-vetki.md](architecture/18zzzx-pravki-po-progonu-obshchej-vetki.md) | Правки по прогону общей ветки (25.12, ADR-0126) |
 <!-- dev-docs:toc end -->

@@ -261,7 +261,7 @@ final class AiErrand
 			{
 				return failed("не улетел в " + _target + ": ни один телепортист туда не летает");
 			}
-			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
+			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
 			double best = Double.MAX_VALUE;
 			for (AiJourney.Offer o : offers)
 			{
@@ -325,7 +325,7 @@ final class AiErrand
 	 */
 	private Status journeyTo(Player me, int x, int y, int z, String what, int arrive, int keep)
 	{
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()); // User quiz 25.12: without what deadly monsters shut for this bot.
 		final int[] soe = _bot.escapeArrival();
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena() - keep), soe), x, y, z);
 		if (!plan.exists())
@@ -341,11 +341,19 @@ final class AiErrand
 			{
 				return null;
 			}
+			if ((r == AiMove.Result.BLOCKED) && _bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING; // User quiz 25.12: deadly monsters on this way - the next tick plans another one.
+			}
 			return r == AiMove.Result.BLOCKED ? failed("не дошёл до " + what + ": не нашёл дорогу") : Status.RUNNING;
 		}
 		_activity = describeStart() + ": добираюсь до " + what + " - " + plan.describe();
 		if (AiJourney.advance(_bot, me, plan, describeStart()) == AiJourney.Step.FAILED)
 		{
+			if (_bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING;
+			}
 			return failed("не добрался до " + what + ": " + AiJourney.lastFailure(_bot));
 		}
 		return Status.RUNNING;

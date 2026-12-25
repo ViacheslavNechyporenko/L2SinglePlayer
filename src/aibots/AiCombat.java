@@ -1377,7 +1377,7 @@ final class AiCombat
 		double bestD = Double.MAX_VALUE;
 		for (org.l2jmobius.gameserver.entity.actor.instance.Monster m : World.getVisibleObjectsInRange(me, org.l2jmobius.gameserver.entity.actor.instance.Monster.class, range))
 		{
-			if (m.isAlikeDead() || !(AiBot.victimOf(m) instanceof Player victim) || (victim == me) || !me.getParty().containsPlayer(victim) || !(AiGroup.isSupport(victim) || AiGroup.isMystic(victim)) || !m.isAutoAttackable(me))
+			if (m.isAlikeDead() || !(AiBot.victimOf(m) instanceof Player victim) || (victim == me) || !me.getParty().containsPlayer(victim) || !(AiGroup.isSupport(victim) || AiGroup.isMystic(victim)) || !m.isAutoAttackable(me) || AiHunt.tooStrong(me, m)) // User quiz 25.12: far above this fighter.
 			{
 				continue;
 			}

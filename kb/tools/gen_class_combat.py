@@ -151,6 +151,7 @@ for cid in sorted(T):
         if not s: continue
         c=cat(s)
         if c is None: continue
+        if c=='sleep' and s['name']=='Sleep' and ROLE[cid] in ('NUKER','SUMMONER'): continue  # user 25.12: a mage never sleeps one enemy (Sleeping Cloud - aoe_control - stays)
         groups.setdefault(c,[]).append(sid)
     # power order for damage groups; best per kind among reuse<=10s single-target
     best={'m':0,'p':0}

@@ -347,7 +347,7 @@ final class AiCompanionBody
 		}
 		if (me.calculateDistance3D(npc) > BUFFER_TALK)
 		{
-			if (bot.go(npc.getX(), npc.getY(), npc.getZ(), BUFFER_ARRIVE, "идёт к баферу " + npc.getName()) == AiMove.Result.BLOCKED)
+			if (bot.getMove().goAct(npc.getX(), npc.getY(), npc.getZ(), BUFFER_ARRIVE, "идёт к баферу " + npc.getName()) == AiMove.Result.BLOCKED)
 			{
 				dbg(bot, "no way to the NPC buffer " + npc.getName() + " at " + npc.getX() + "," + npc.getY() + "," + npc.getZ());
 				return BuffStep.FAILED;

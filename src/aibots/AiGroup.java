@@ -429,16 +429,21 @@ final class AiGroup
 
 	/**
 	 * ADR-0114 (user 25.12: "a Shillien Elder - never alone"): a Shillien Oracle / Elder of 20+ without a party does not hunt: she waits in
-	 * the nearest town, sells buffs and looks for mages. Alone she goes only for her profession and for supplies.
+	 * the nearest town, sells buffs and looks for mages. Alone she goes only for her profession and for supplies. User 25.12: any vulnerable
+	 * support goes to town the same way to call for fighters to a hunt of its profession quest (AiQuestMates.townBound), not to the hunt.
 	 */
 	boolean waitsForParty(Player p)
 	{
-		return (p != null) && !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && AiPartyMix.shillien(p.getPlayerClass().getId()) && (p.getKarma() <= 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiSignsCrew.signed(_bot.getName()) && (_bot.getHunt().dungeonUntil() <= 0) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot) && !_bot.getQuest().professionFocus();
+		return (p != null) && !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (AiQuestMates.townBound(_bot, p) || (AiPartyMix.shillien(p.getPlayerClass().getId()) && (!_bot.getQuest().professionFocus() || AiQuestMates.needsPack(_bot, p)))) && (p.getKarma() <= 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiSignsCrew.signed(_bot.getName()) && (_bot.getHunt().dungeonUntil() <= 0) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot);
 	}
 
 	/**
 	 * ADR-0114 (the log of 24.12: 70 % of the parties were left within 2 minutes - for shots, a weapon or the profession quest): the bot's own
 	 * business before it looks for a party; checked once a minute, a trip for supplies starts at once. null - none.
+	 * User 25.12 ("a party - for an hour of farm without a stop"): less than {@value AiSupply#PARTY_STOCK_MIN} minutes of what the fight
+	 * depends on (AiSupply.shortOf) - to town first; no money for the hour - a loan of a clanmate (AiSupplyShare.borrow), nobody lends - it
+	 * farms alone and looks again. A Shillien Elder does not hunt alone: broke and without a lender, or back from a trip as short as before,
+	 * she goes with what she has.
 	 */
 	private String affairs(Player p, long now)
 	{
@@ -446,20 +451,83 @@ final class AiGroup
 		{
 			_nextAffairs = now + 60_000;
 			_affairs = null;
-			boolean trip = false;
+			_stocking = false;
 			final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-			final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
+			final AiSupply.Rates rates = _bot.getSupply().rates();
+			final AiSupply.Line low = AiSupply.shortOf(s, rates, AiSupply.PARTY_STOCK_MIN);
+			final long lack = low == null ? 0 : AiSupply.lack(s, rates, AiSupply.PARTY_STOCK_MIN);
 			final String weapon = _bot.getGoals().weaponRunsOut(p); // ADR-0107
-			trip = (low != null) || (weapon != null) || (p.getCurrentLoad() > (p.getMaxLoad() * 0.85));
+			final boolean load = p.getCurrentLoad() > (p.getMaxLoad() * 0.85);
+			if (low != null)
+			{
+				AiSupplyShare.log(_bot, "no party yet: enough for " + low.minutesLeft() + " min of " + AiSupply.PARTY_STOCK_MIN + " - " + AiSupply.words(low) + (lack > 0 ? ", " + lack + " adena short of an hour" : ""));
+				if ((lack > 0) && AiSupplyShare.borrow(_bot, p, low, lack, now))
+				{
+					_affairs = "сначала займу у соклана на расходники: " + AiSupply.words(low);
+					_stocking = true;
+					note("пати потом - " + _affairs);
+					return _affairs;
+				}
+			}
+			final boolean pays = (low != null) && ((lack == 0) || (AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank()) != null));
+			final boolean trip = pays || (weapon != null) || load;
 			_affairs = low != null ? "сначала в город: " + AiSupply.words(low) : weapon != null ? "сначала в город: " + weapon : trip ? "сначала в город: перегруз" : null;
 			if (trip && (now >= _nextOwnTrip))
 			{
 				_nextOwnTrip = now + 600_000;
+				_stocking = true;
 				note("пати потом - " + _affairs);
 				_bot.getGoals().forceTrip();
 			}
+			else if ((low != null) && (weapon == null) && !load && waitsForParty(p))
+			{
+				_affairs = null;
+			}
 		}
 		return _affairs;
+	}
+
+	/**
+	 * User 25.12: a party this bot has signed up for or is called to (a Seven Signs crew, a quest of the 2nd profession) waits for its trip or
+	 * its loan ({@link #affairs}), started just now. One that cannot be helped - broke, nobody lends, or just back from town - goes as it is.
+	 */
+	boolean stocksUp(Player p, long now)
+	{
+		return !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (affairs(p, now) != null) && _stocking;
+	}
+
+	/**
+	 * User 25.12, asked by the one who calls for companions, on his thread: has this bot an hour of consumables for his quest. Not - it looks
+	 * at its affairs on its own next slow tick (to town, a loan) and is asked again; what it could not help it takes as it is for ten minutes.
+	 */
+	boolean packReady(Player p, long now)
+	{
+		if ((now < _asIsUntil) || (p.getLevel() < YOUNG_BELOW) || (AiSupply.shortOf(AiSocial.snapshot(p, 0, Set.of()), _bot.getSupply().rates(), AiSupply.PARTY_STOCK_MIN) == null))
+		{
+			return true;
+		}
+		_packCalled = true;
+		return false;
+	}
+
+	/** User 25.12: an invitation to a party of the bots - why not now ({@link #affairs}), {@code null} - it may go. */
+	String partyLater(Player p, long now)
+	{
+		return p.isInParty() || (p.getLevel() < YOUNG_BELOW) || !available(p) ? null : affairs(p, now);
+	}
+
+	/** User 25.12: into a live player's party it goes at once, and says there how long its consumables last; {@code null} - an hour or more. */
+	String stockWarning(Player p)
+	{
+		final AiSupply.Line low = p.getLevel() < YOUNG_BELOW ? null : AiSupply.shortOf(AiSocial.snapshot(p, 0, Set.of()), _bot.getSupply().rates(), AiSupply.PARTY_STOCK_MIN);
+		return low == null ? null : low.have() <= 0 ? "Учти: " + AiSupply.name(low.itemId()) + " у меня кончились." : "Учти: " + AiSupply.name(low.itemId()) + " у меня минут на " + Math.max(1, low.minutesLeft()) + ".";
+	}
+
+	/** User 25.12: the loan is in the bag - the next look at its affairs is now, its trip does not wait for the pause of the last one. */
+	void restock()
+	{
+		_nextOwnTrip = 0;
+		_nextAffairs = 0;
 	}
 
 	/** ADR-0087 (pure): a young party - the joiner or a member ({class id, level, mystic}) is below {@link #YOUNG_BELOW}. */
@@ -579,9 +647,14 @@ final class AiGroup
 	private volatile long _luckUntil;
 	/** How big a party of fighters this bot gathers as its leader, 0-1 ({@link AiPartyMix#target}); a new one after every party. */
 	private volatile double _targetRoll = Rnd.nextDouble();
-	private long _nextAffairs;
-	private long _nextOwnTrip;
-	private String _affairs;
+	private volatile long _nextAffairs; // Volatile: restock() comes from the lender's thread.
+	private volatile long _nextOwnTrip;
+	private volatile String _affairs;
+	/** User 25.12: the last look at the affairs started a trip or a loan. */
+	private volatile boolean _stocking;
+	/** User 25.12: somebody called this bot to his quest while it was short ({@link #packReady}); until when it may go as it is, ms. */
+	private volatile boolean _packCalled;
+	private volatile long _asIsUntil;
 	private long _brokenSince;
 	/** ADR-0114: what the bot makes an hour now (AiPartyStats). */
 	private final AiPartyStats.Segment _segment = new AiPartyStats.Segment();
@@ -1126,6 +1199,10 @@ final class AiGroup
 		_nextSlow = now + SLOW_GAP_MS;
 		cleanBoard(now);
 		_gather = !p.isInParty() || leadsHunt() ? _bot.getHunt().gatherPlace(p) : null;
+		if (AiSupplyShare.repayTick(_bot, p, now))
+		{
+			return; // User 25.12: goes to the clanmate it owes.
+		}
 		if (_managed)
 		{
 			contract(p, now);
@@ -1154,6 +1231,16 @@ final class AiGroup
 		if (p.isInParty() || (p.getLevel() < MIN_LEVEL) || !available(p))
 		{
 			return;
+		}
+		if (_packCalled)
+		{
+			_packCalled = false;
+			if (stocksUp(p, now))
+			{
+				BOARD.remove(key(_bot.getName())); // User 25.12: called to a quest - an hour of consumables first, then it is asked again.
+				return;
+			}
+			_asIsUntil = now + 600_000;
 		}
 		if (AiQuestMates.seek(_bot, p, now))
 		{
@@ -1252,6 +1339,11 @@ final class AiGroup
 	 */
 	private void crewTick(Player p, long now, String why)
 	{
+		if (stocksUp(p, now))
+		{
+			BOARD.remove(key(_bot.getName())); // User 25.12: an hour of consumables first - it stays signed up and comes back to the crew.
+			return;
+		}
 		for (Post post : BOARD.values())
 		{
 			if (!why.equals(post.why()) || post.owner().equalsIgnoreCase(_bot.getName()))
@@ -1427,6 +1519,10 @@ final class AiGroup
 	private boolean join(Player p, AiBot owner, long now)
 	{
 		final Player op = owner.getPlayer();
+		if (AiSignsCrew.wish(_bot, p) == null ? partyLater(p, now) != null : stocksUp(p, now))
+		{
+			return false; // User 25.12: whatever led here - no party without an hour of consumables.
+		}
 		synchronized (LOCK)
 		{
 			if ((op == null) || p.isInParty() || (verdictAt(p, op, now, false).refusal() != null) || !available(p))
@@ -1576,28 +1672,31 @@ final class AiGroup
 
 	/**
 	 * What makes the bot leave now whatever the benefit (null = nothing). Core 05.12 (user quiz 05.12, round 2): short of a consumable
-	 * that may start a trip (AiSupply.needed - shots / arrows, HP potions, the pet's supplies, attack reagents below their trip threshold)
-	 * it asks the party and the clan to sell it at the reference price or give it; nobody - it goes to town by SoE when the party is not in
-	 * serious danger (a decision point: the code goes; in danger - it stays for now), and comes back (the ticket of {@link #leave}).
+	 * the fight depends on (shots / arrows, HP potions, the pet's supplies, attack reagents - below {@value AiSupply#PARTY_ASK_MIN} minutes, user
+	 * 25.12) it asks the party and the clan to sell it at the reference price or give it; nobody, and less than
+	 * {@value AiSupply#PARTY_LEAVE_MIN} minutes left (AiSupply.leavesFor; was an eighth of the stock - up to 90 minutes) - it goes to town by
+	 * SoE when the party is not in serious danger (a decision point: the code goes; in danger - it stays for now), and comes back (the
+	 * ticket of {@link #leave}).
 	 */
 	private String urgentAffairs(Player p)
 	{
 		final AiSupply.Rates rates = _bot.getSupply().rates();
 		AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-		AiSupply.Line low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
-		if (low != null)
+		final AiSupply.Line ask = AiSupply.shortOf(s, rates, AiSupply.PARTY_ASK_MIN);
+		if (ask != null)
 		{
 			final long now = System.currentTimeMillis();
 			if ((now - _supplyAskedAt) >= ASK_SUPPLY_MS)
 			{
 				_supplyAskedAt = now;
-				if (AiSupplyShare.askShare(_bot, p, low) > 0)
+				AiSupplyShare.log(_bot, "in a party: enough for " + ask.minutesLeft() + " min - asks its own: " + AiSupply.words(ask));
+				if (AiSupplyShare.askShare(_bot, p, ask) > 0)
 				{
 					s = AiSocial.snapshot(p, 0, Set.of());
-					low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
 				}
 			}
 		}
+		final AiSupply.Line low = AiSupply.leavesFor(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
 		if ((low != null) && p.isInParty() && (humanIn(p.getParty()) == null)) // Core 05.12: with a live player (it helps him) - asking only.
 		{
 			final boolean danger = AiSupplyShare.partyInDanger(_bot, p);
@@ -1634,7 +1733,7 @@ final class AiGroup
 			return;
 		}
 		final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-		final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
+		final AiSupply.Line low = AiSupply.shortOf(s, _bot.getSupply().rates(), AiSupply.PARTY_ASK_MIN);
 		if (low != null)
 		{
 			_supplyAskedAt = now;

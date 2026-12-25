@@ -346,7 +346,7 @@ final class AiReflex
 		}
 		if (player.calculateDistance2D(guide) > NPC_INTERACT)
 		{
-			if (_bot.getMove().go(guide.getX(), guide.getY(), guide.getZ(), NPC_INTERACT - 50, "идёт к помощнику новичков за бафом") == AiMove.Result.BLOCKED)
+			if (_bot.getMove().goAct(guide.getX(), guide.getY(), guide.getZ(), NPC_INTERACT - 50, "идёт к помощнику новичков за бафом") == AiMove.Result.BLOCKED)
 			{
 				_newbieUntil = now + NEWBIE_RETRY_MS;
 				intent.release(AiIntent.NEWBIE, false, NEWBIE_RETRY_MS, "no way to the guide");

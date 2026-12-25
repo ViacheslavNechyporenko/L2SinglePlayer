@@ -1405,6 +1405,17 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Наши пути слишком разные по силе - вместе нам не будет толку." : "Прости, друг, мы с тобой на разных ступенях силы.");
 				return;
 			}
+			// User 25.12 ("a party - for an hour of farm"): a bot's invitation waits for the consumables; a live player's is taken, he is told (below).
+			final String later = (companion == 0) && !buffDeal && (bot != null) && isBot(requestor) ? bot.getGroup().partyLater(target, System.currentTimeMillis()) : null;
+			if (later != null)
+			{
+				if (AiDebugLog.on(target.getName()))
+				{
+					AiDebugLog.log(target.getName(), "PARTY", "declined " + requestor.getName() + ": " + later);
+				}
+				AiSocial.declinePartyInvite(requestor);
+				return;
+			}
 			final String error = AiSocial.acceptPartyInvite(target, requestor);
 			if (AiDebugLog.on(target.getName()))
 			{
@@ -1426,6 +1437,11 @@ public class AiBotManager
 				{
 					// ADR-0089 (owner quiz 20.12): the assist of a live leader is a mode he switches by a word - the bot says which.
 					AiSocial.say(target, ChatType.PARTY, "Я с тобой. По твоей цели бью только по слову: «ассист» или «бей» — начну, «стоп» — перестану.");
+					final String stock = buffDeal ? null : bot.getGroup().stockWarning(target);
+					if (stock != null)
+					{
+						AiSocial.say(target, ChatType.PARTY, stock); // User 25.12.
+					}
 				}
 				askPartyForHelp(bot, requestor);
 			}

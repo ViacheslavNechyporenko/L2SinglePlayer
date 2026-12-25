@@ -2389,6 +2389,7 @@ public final class AiSocial
 		final AiBag.Context bagCtx = AiBag.context(player, profile, whFull); // Core 28.11b: what of the unknown items the bot keeps.
 		final java.util.Set<Integer> spares = AiEnchantSpare.spareObjects(player); // A3 (owner quiz 14.12 evening): the enchant spare is kept.
 		final int pkSpare = pkSpare(player, profile); // ADR-0086 (owner quiz 19.12): the weapon for the day the core takes the coupon one off.
+		final java.util.Set<Integer> firstSet = firstSetKept(player, profile); // ADR-0112: the parts of a mage's first set it does not wear yet.
 		final java.util.Set<Integer> clanHeld = AiClanStock.heldForClan(player); // ADR-0088: a piece borrowed from the clan, one carried to a live player.
 		final java.util.Set<Integer> kit = AiCompanion.kitObjects(player); // ADR-0089: the pieces of the companion's kit (empty for anybody else).
 		final java.util.Set<Integer> owedCrystals = AiCrystal.owedBy(player.getName()).keySet(); // Review 23.12: a crystallizer's crystals owed to a live player.
@@ -2436,6 +2437,7 @@ public final class AiSocial
 				better |= (sc == 0) && (AiBrain.score(g, profile, 99) > 0) && (g.grade() == (AiBrain.gradeForLevel(player.getLevel()) + 1));
 				better |= spares.contains(item.getObjectId()); // A3: the copy of a worn piece kept for the enchant ladder - not sold, listed or stored.
 				better |= item.getObjectId() == pkSpare; // ADR-0086: the spare under a PK-limited weapon - not sold, listed or stored either.
+				better |= firstSet.contains(item.getObjectId()); // ADR-0112: a part under a loose D piece waits for the rest of the set - it was sold and bought again.
 			}
 			// A2 (owner quiz 14.12 evening): a piece the bot would keep but cannot put on (a datapack condition - the PK count of the Traveler's
 			// weapons) lies in the warehouse, not in the bag (it is not counted - countsAsGear).
@@ -2546,6 +2548,45 @@ public final class AiSocial
 			}
 		}
 		return best == null ? 0 : best.getObjectId();
+	}
+
+	/**
+	 * ADR-0112 (run of 25.12: Ludgar sold the Stockings of Devotion 4 times in 47 minutes and bought them again): the unworn parts of the first
+	 * set of a mage it is owed to (AiFirstSet.keeps) - one copy of each part the bot does not wear, the bag before the warehouse, the highest
+	 * enchant first. Not sold, listed, swapped or stored ({@link #sortBag}, AiBazaarBot); one in the warehouse is taken out ({@link #warehouseGear}).
+	 * @return the object ids
+	 */
+	static java.util.Set<Integer> firstSetKept(Player player, AiBrain.Profile profile)
+	{
+		final long[] worn = lastingScores(player, profile, null);
+		final java.util.Set<Integer> owed = AiFirstSet.owed(profile, player.getLevel(), worn);
+		if (owed.isEmpty())
+		{
+			return java.util.Set.of(); // Most bots, cheap.
+		}
+		final java.util.Set<Integer> held = new java.util.HashSet<>(wornArmor(player).values());
+		final java.util.Set<Integer> out = new java.util.HashSet<>();
+		for (Iterable<Item> place : List.<Iterable<Item>> of(player.getInventory().getItems(), player.getWarehouse().getItems()))
+		{
+			final List<Item> pieces = new ArrayList<>();
+			for (Item item : place)
+			{
+				if (owed.contains(item.getId()) && !item.isEquipped() && countsAsGear(player, item))
+				{
+					pieces.add(item);
+				}
+			}
+			pieces.sort((a, b) -> Integer.compare(b.getEnchantLevel(), a.getEnchantLevel()));
+			for (Item item : pieces)
+			{
+				if (AiFirstSet.keeps(profile, player.getLevel(), worn, item.getId(), held::contains))
+				{
+					held.add(item.getId());
+					out.add(item.getObjectId());
+				}
+			}
+		}
+		return out;
 	}
 
 	/**
@@ -2742,18 +2783,25 @@ public final class AiSocial
 	/**
 	 * Core 28.11b (user quiz 28.11: "a burnt weapon - put on another one from the warehouse or the bag; the same for a piece of the set"):
 	 * the warehouse's gear better than the piece worn in its slot (an empty slot after a burn, the old set under a gift) - the best one per
-	 * slot.
+	 * slot. ADR-0112: and the parts of a mage's first set the bag has not ({@link #firstSetKept}), whatever loose piece holds their slot.
 	 */
 	public static List<Item> warehouseGear(Player player, AiBrain.Profile profile)
 	{
 		final long[] worn = lastingScores(player, profile, null);
 		final Map<Integer, Item> best = new HashMap<>();
 		final Map<Integer, Long> bestScore = new HashMap<>();
+		final java.util.Set<Integer> firstSet = firstSetKept(player, profile);
+		final List<Item> parts = new ArrayList<>();
 		for (Item it : player.getWarehouse().getItems())
 		{
 			final AiData.Gear g = AiData.getGear(it.getId());
 			if ((g == null) || it.isStackable() || (g.temp() > 0) || !countsAsGear(player, it)) // A2: what the bot cannot put on stays there.
 			{
+				continue;
+			}
+			if (firstSet.contains(it.getObjectId()))
+			{
+				parts.add(it); // ADR-0112: worn on the spot (AiFirstSet.gain), or it waits in the bag for the rest of the set.
 				continue;
 			}
 			final long sc = AiBrain.score(g, profile, player.getLevel());
@@ -2764,7 +2812,9 @@ public final class AiSocial
 				bestScore.put(slot, sc);
 			}
 		}
-		return new ArrayList<>(best.values());
+		final List<Item> out = new ArrayList<>(best.values());
+		out.addAll(parts);
+		return out;
 	}
 
 	/** Core 28.11b: a slot of the weapon or the body armor is empty (a burnt piece) - its replacement does not wait for the hourly trip. */
@@ -3198,7 +3248,9 @@ public final class AiSocial
 				slots[i] = g.slot();
 				scores[i] = AiBrain.score(g, profile, player.getLevel());
 			}
-			final int at = AiOutfitFit.upgrade(worn, ids, slots, scores, t, keptOut); // Core 08.12: the pure round (tools\outfit_test).
+			// Core 08.12: the pure round (tools\outfit_test); ADR-0112: a mage's first set holds its slots (tools\first_set_test).
+			final java.util.Set<Integer> firstSet = AiFirstSet.owed(profile, player.getLevel(), worn);
+			final int at = AiOutfitFit.upgrade(worn, ids, slots, scores, t, keptOut, firstSet, wornArmor(player));
 			blocked = (blocked == null) && (keptOut[0] >= 0) ? items.get(keptOut[0]) : blocked;
 			if (at < 0)
 			{
@@ -3210,7 +3262,7 @@ public final class AiSocial
 			tried.add(best.getObjectId());
 			if (dbg(player))
 			{
-				dbg(player, "EQUIP", "equips " + best.getTemplate().getName() + "(" + best.getId() + ") score gain " + bestGain);
+				dbg(player, "EQUIP", "equips " + best.getTemplate().getName() + "(" + best.getId() + ") score gain " + bestGain + (firstSet.contains(best.getId()) ? " (the first set of a mage)" : ""));
 			}
 			final int pdoll = PAPERDOLL[bestSlot];
 			if (((pdoll == Inventory.PAPERDOLL_LEAR) || (pdoll == Inventory.PAPERDOLL_REAR) || (pdoll == Inventory.PAPERDOLL_LFINGER) || (pdoll == Inventory.PAPERDOLL_RFINGER)) && (player.getInventory().getPaperdollItem(pdoll) != null))

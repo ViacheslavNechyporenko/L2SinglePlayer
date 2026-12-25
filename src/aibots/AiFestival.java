@@ -92,6 +92,8 @@ final class AiFestival
 	private static final String GIRAN_GK = "Clarissa";
 	private static final long TEAM_MAX_MS = 75 * 60_000L;
 	private static final long SCORE_MAX_MS = 6 * 60_000L;
+	/** Owner 25.12: why a team breaks up when life.ini Festival becomes false (the bot's own words). */
+	private static final String OFF = "походы на него выключены";
 	private static int _lastCycle = -1;
 	private static long _lastFormed;
 
@@ -143,6 +145,21 @@ final class AiFestival
 		return (t != null) && (t.stage != Stage.DONE);
 	}
 
+	/** Owner 25.12: life.ini Festival - false: no team is gathered, the ones on the way are let go ({@link #released}). */
+	static boolean on()
+	{
+		return AiLife.festival();
+	}
+
+	/**
+	 * Owner 25.12 (pure): the festival is switched off - is this team let go now? Not one that has played or plays (its score is handed in),
+	 * not one signed up for a festival that has begun: the festival manager holds its members and brings them back itself.
+	 */
+	static boolean released(boolean on, boolean started, boolean signed, boolean initialized)
+	{
+		return !on && !started && !(signed && initialized);
+	}
+
 	// ---------------------------------------------------------------- the coordinator
 
 	static void coordinate()
@@ -157,8 +174,12 @@ final class AiFestival
 				{
 					dissolve(t, t.stage == Stage.DONE ? null : "слишком долго");
 				}
+				else if (released(on(), t.started, t.stage == Stage.SIGNED, fest.isFestivalInitialized()))
+				{
+					dissolve(t, OFF);
+				}
 			}
-			if (!ss.isCompetitionPeriod() || fest.isFestivalInitialized())
+			if (!on() || !ss.isCompetitionPeriod() || fest.isFestivalInitialized())
 			{
 				return;
 			}
@@ -295,6 +316,11 @@ final class AiFestival
 				t.scoreSince = System.currentTimeMillis();
 			}
 			return scoreTick(bot, me, t, leader);
+		}
+		if (released(on(), t.started, t.stage == Stage.SIGNED, fest.isFestivalInitialized()))
+		{
+			dissolve(t, OFF); // In the Oracle's hall: AiClosedPlace.oracleTick leads out a bot that is no longer busy here.
+			return false;
 		}
 		if (fest.isFestivalInitialized() && (t.stage != Stage.SIGNED))
 		{

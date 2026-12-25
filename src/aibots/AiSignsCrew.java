@@ -400,6 +400,11 @@ final class AiSignsCrew
 		{
 			return false;
 		}
+		if (!AiSignsDungeon.on())
+		{
+			drop(bot, me, AiSignsDungeon.OutingEnd.OFF.key); // Owner 25.12: life.ini SignsDungeons = false - no crew stands at the guide.
+			return false;
+		}
 		final String name = bot.getName();
 		if (me.isDead() || AiCompanion.serving(bot) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiClanDuty.busy(bot))
 		{
@@ -436,7 +441,7 @@ final class AiSignsCrew
 		}
 		if (Math.hypot(me.getX() - s.x, me.getY() - s.y) > GUIDE_NEAR)
 		{
-			bot.go(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
+			bot.getMove().goAct(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
 			return true;
 		}
 		bot.setHunting(false);

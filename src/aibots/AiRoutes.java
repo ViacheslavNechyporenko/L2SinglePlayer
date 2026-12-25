@@ -5,8 +5,10 @@
  */
 package org.l2jmobius.gameserver.aibots;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -165,14 +167,19 @@ public final class AiRoutes
 	 * Core 07.11b (danger-aware walking, like a player who does not run through strong aggressive monsters): every stretch (hop)
 	 * of a road edge knows the level of the aggressive monsters next to it ({@link #setDanger}; the hunting spots of zones with
 	 * aggressive monsters within {@value #DANGER_RADIUS}). For a bot of level L such a stretch costs more where they are stronger
-	 * than L: up to {@value #DANGER_SAFE} levels above - nothing, up to {@value #DANGER_AVOID} - {@value #DANGER_STEP} of its
-	 * length more per level, above that {@value #DANGER_AVOID_FACTOR} times its length (walked only when there is no other road).
+	 * than L: up to {@value #DANGER_SAFE} levels above - nothing, below {@value #DANGER_AVOID} - {@value #DANGER_STEP} of its
+	 * length more per level. User quiz 25.12 (350 deaths of bots of 39-44 on the road through monsters of 57-60; "just take the lowered
+	 * weight away"): from {@value #DANGER_AVOID} levels above on the stretch is not dear, it is closed - an edge with one is walked by
+	 * nobody on the way somewhere else. Only a goal that lies among such monsters itself is reached over one last edge like that, at
+	 * {@value #DANGER_AVOID_FACTOR} times the length of the stretch ({@link #lastStretch}).
 	 * The journey planner then flies to the arrival that does not lead through them (Dion -> Plains of Dion or Bee Hive -> Floran,
 	 * by the bot's level). Only the stretches next to the monsters cost more, not the whole road.
 	 */
 	static final int DANGER_RADIUS = 1000;
 	static final int DANGER_SAFE = 3;
 	static final int DANGER_AVOID = 8;
+	/** User quiz 25.12: monsters farther above or below than this are on another floor (a dungeon under the road) - no danger there. */
+	static final int DANGER_HEIGHT = 700;
 	private static final double DANGER_STEP = 0.6;
 	private static final double DANGER_AVOID_FACTOR = 8;
 	/** Levels are grouped by {@value #BAND_LEVELS} for the cached fields (a band is costed for its middle level). */
@@ -180,7 +187,32 @@ public final class AiRoutes
 	static final int MAX_BAND = 17;
 	/** Per edge (index = Edge.id): [level, length, level, length...] of its stretches next to aggressive monsters; null = none. */
 	private static volatile int[][] _danger = new int[0][];
+	/** User quiz 25.12: the hunting spots of the zones with aggressive monsters {x, y, level, z} by cells ({@link #setDanger}). */
+	private static volatile Map<Long, List<int[]>> _dangerGrid = Map.of();
+	/** User quiz 25.12: {@link #dangerLevel} at every road node, by its id. */
+	private static volatile int[] _nodeDanger = new int[0];
 	private static volatile int _dangerEdges;
+
+	/**
+	 * User quiz 25.12: where aggressive monsters stand so thick that nobody passes between them ({@link #setPacks}). The spots of the hunting
+	 * zones do not tell it: the monsters of Antharas' Lair are spread over 2 353 around their spot, and the road from the teleport ran 1 900
+	 * from it - "no danger" - through Cave Maidens of 59.
+	 */
+	private record Packs(Graph graph, int[] edges, int[] nodes, Map<Long, List<int[]>> grid)
+	{
+	}
+
+	/**
+	 * The circles of aggression ({@link AiMove#deadlyRadius}) that cover a point on average, from which on the monsters there leave no way
+	 * between them. A field of circles thrown at random closes up at about 1.1; fewer are walked around by the bot itself (AiMove).
+	 */
+	static final double PACK_COVER = 1.2;
+	/** The side of the grid cell the spawn territories are listed by, and the steps the cover is counted at. */
+	private static final int PACK_CELL = 1000;
+	private static final int PACK_STEP = 200;
+	/** The spawn territories with aggressive monsters {x, y, z, radius, level, monsters, aggro range} (AiKb.load), kept for {@link AiData#reloadRoutes}. */
+	private static volatile List<int[]> _territories = List.of();
+	private static volatile Packs _packs = new Packs(null, new int[0], new int[0], Map.of());
 
 	private AiRoutes()
 	{
@@ -705,7 +737,14 @@ public final class AiRoutes
 		return c;
 	}
 
+	/** The walking cost of an edge for a band; infinite - closed (user quiz 25.12: aggressive monsters {@value #DANGER_AVOID}+ levels above). */
 	private static double edgeCost(Edge e, int band)
+	{
+		return edgeCost(e, band, false);
+	}
+
+	/** @param last the last edge to a goal among the strong monsters: a stretch next to them is dear, not closed */
+	private static double edgeCost(Edge e, int band, boolean last)
 	{
 		double c = TRAPPED.isEmpty() || !TRAPPED.contains(e) ? e.len() : (e.len() * TRAP_FACTOR) + TRAP_EXTRA;
 		final int[][] danger = _danger;
@@ -716,8 +755,12 @@ public final class AiRoutes
 			for (int i = 0; i < d.length; i += 2)
 			{
 				final int over = d[i] - level;
-				if (over > DANGER_AVOID)
+				if (deadly(d[i], band))
 				{
+					if (!last)
+					{
+						return Double.POSITIVE_INFINITY;
+					}
 					c += d[i + 1] * (DANGER_AVOID_FACTOR - 1);
 				}
 				else if (over > DANGER_SAFE)
@@ -726,7 +769,40 @@ public final class AiRoutes
 				}
 			}
 		}
+		final Packs packs = _packs;
+		if ((band >= 0) && (e.id() < packs.edges().length) && (packs.graph() == _graph) && deadly(packs.edges()[e.id()], band))
+		{
+			if (!last)
+			{
+				return Double.POSITIVE_INFINITY;
+			}
+			c = Math.max(c, e.len() * DANGER_AVOID_FACTOR);
+		}
 		return c;
+	}
+
+	/** User quiz 25.12: aggressive monsters of this level are {@value #DANGER_AVOID}+ above the band - no way leads past them (0 - none there). */
+	static boolean deadly(int monsterLevel, int band)
+	{
+		return (band >= 0) && (monsterLevel > 0) && ((monsterLevel - bandLevel(band)) >= DANGER_AVOID);
+	}
+
+	/** The level of the aggressive monsters around a place (the same rules as along the roads, {@link #setDanger}, {@link #setPacks}); 0 - none. */
+	static int dangerLevel(int x, int y, int z)
+	{
+		return Math.max(dangerAt(_dangerGrid, x, y, z), packAt(_packs.grid(), x, y, z));
+	}
+
+	/**
+	 * User quiz 25.12: instead of {@link #dangerLevel} of a goal no open road leads to - it is quiet itself (the start
+	 * of quest #341), the monsters stand on the last road to it: that one edge may be walked, like to a goal among them.
+	 */
+	static final int ON_THE_LAST_ROAD = Integer.MAX_VALUE;
+
+	/** User quiz 25.12: the place lies among monsters {@link #deadly} for the band. */
+	static boolean deadlyPlace(int x, int y, int z, int band)
+	{
+		return (band >= 0) && deadly(dangerLevel(x, y, z), band);
 	}
 
 	/** @return the level band of a bot (-1 = no danger costs: level unknown) */
@@ -765,7 +841,8 @@ public final class AiRoutes
 				{
 					n.x(),
 					n.y(),
-					lvl
+					lvl,
+					n.z()
 				});
 			}
 		}
@@ -782,7 +859,7 @@ public final class AiRoutes
 					{
 						final int[] a = pts[i - 1];
 						final int[] b = pts[i];
-						final int lvl = Math.max(Math.max(dangerAt(grid, a[0], a[1]), dangerAt(grid, b[0], b[1])), dangerAt(grid, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2));
+						final int lvl = Math.max(Math.max(dangerAt(grid, a[0], a[1], heightOf(a)), dangerAt(grid, b[0], b[1], heightOf(b))), dangerAt(grid, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, a.length < 3 ? ANY_HEIGHT : b.length < 3 ? ANY_HEIGHT : (a[2] + b[2]) / 2));
 						if (lvl > 0)
 						{
 							stretches.merge(lvl, (int) Math.hypot(b[0] - a[0], b[1] - a[1]), Integer::sum);
@@ -803,9 +880,204 @@ public final class AiRoutes
 				}
 			}
 		}
+		final int[] atNodes = new int[g.nodes().length];
+		for (Node n : g.nodes())
+		{
+			if (n != null)
+			{
+				atNodes[n.id()] = dangerAt(grid, n.x(), n.y(), n.z());
+			}
+		}
+		_dangerGrid = grid;
+		_nodeDanger = atNodes;
 		_danger = danger;
 		_dangerEdges = marked;
+		markPacks();
 		costsChanged();
+	}
+
+	/**
+	 * User quiz 25.12: the spawn territories of the aggressive monsters (AiKb.load, a thread of its own after the start). They only close
+	 * roads to bots {@value #DANGER_AVOID}+ levels below ({@link #edgeCost}); the price of the others is that of {@link #setDanger}.
+	 * @param territories {x, y, z, radius (0 - one point), level, monsters, aggro range}
+	 */
+	static void setPacks(List<int[]> territories)
+	{
+		_territories = List.copyOf(territories);
+		markPacks();
+		costsChanged();
+	}
+
+	/** The level of the packs at every road node and along every road edge of the graph ({@link #packAt} at the ends and the middle of every hop). */
+	private static synchronized void markPacks()
+	{
+		final Graph g = _graph;
+		final Map<Long, List<int[]>> grid = new HashMap<>();
+		for (int[] t : _territories)
+		{
+			final int reach = packReach(t) + AiMove.deadlyRadius(t[6]);
+			for (int cx = Math.floorDiv(t[0] - reach, PACK_CELL); cx <= Math.floorDiv(t[0] + reach, PACK_CELL); cx++)
+			{
+				for (int cy = Math.floorDiv(t[1] - reach, PACK_CELL); cy <= Math.floorDiv(t[1] + reach, PACK_CELL); cy++)
+				{
+					grid.computeIfAbsent(packCell(cx, cy), k -> new ArrayList<>()).add(t);
+				}
+			}
+		}
+		int last = -1;
+		for (List<Edge> list : g.out())
+		{
+			for (Edge e : list)
+			{
+				last = Math.max(last, e.id());
+			}
+		}
+		final int[] edges = new int[grid.isEmpty() ? 0 : last + 1];
+		final int[] nodes = new int[g.nodes().length];
+		if (!grid.isEmpty())
+		{
+			for (Node n : g.nodes())
+			{
+				if (n != null)
+				{
+					nodes[n.id()] = packAt(grid, n.x(), n.y(), n.z());
+				}
+			}
+			final Map<Long, Integer> known = new HashMap<>(); // The roads there and back, and many roads of one valley, share their points.
+			for (List<Edge> list : g.out())
+			{
+				for (Edge e : list)
+				{
+					// The nodes themselves too: a spot of a cave may be joined to the roads on the ridge 3 000 above it.
+					int worst = Math.max(nodes[e.from()], nodes[e.to()]);
+					final int[][] pts = e.pts();
+					for (int i = 0; i < pts.length; i++)
+					{
+						final int[] b = pts[i];
+						worst = Math.max(worst, packAt(known, grid, b[0], b[1], heightOf(b)));
+						if (i > 0)
+						{
+							final int[] a = pts[i - 1];
+							worst = Math.max(worst, packAt(known, grid, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a.length < 3) || (b.length < 3) ? ANY_HEIGHT : (a[2] + b[2]) / 2));
+						}
+					}
+					edges[e.id()] = worst;
+				}
+			}
+		}
+		_packs = new Packs(g, edges, nodes, grid);
+	}
+
+	/**
+	 * User quiz 25.12: the straight off-road walk to the first road node leads through a pack {@link #deadly} for the band (from the
+	 * teleport of Antharas' Lair the nodes 5 000 away lay behind it). A bot that stands in a pack already walks out of it.
+	 */
+	private static boolean packBetween(int x, int y, int z, Node to, int band)
+	{
+		final Map<Long, List<int[]>> grid = band < 0 ? Map.of() : _packs.grid();
+		if (grid.isEmpty() || deadly(packAt(grid, x, y, z), band))
+		{
+			return false;
+		}
+		final int steps = 1 + (int) (Math.hypot(to.x() - x, to.y() - y) / PACK_CELL);
+		for (int i = 1; i <= steps; i++)
+		{
+			final double at = (double) i / steps;
+			if (deadly(packAt(grid, (int) (x + ((to.x() - x) * at)), (int) (y + ((to.y() - y) * at)), (int) (z + ((to.z() - z) * at))), band))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static long packCell(int cx, int cy)
+	{
+		return (((long) cx) << 32) ^ (cy & 0xffffffffL);
+	}
+
+	/** How far from the middle of a territory its monsters see a bot. */
+	private static int packReach(int[] t)
+	{
+		return Math.max(t[3], AiMove.deadlyRadius(t[6]));
+	}
+
+	private static int packAt(Map<Long, Integer> known, Map<Long, List<int[]>> grid, int x, int y, int z)
+	{
+		if (z == ANY_HEIGHT)
+		{
+			return packAt(grid, x, y, z);
+		}
+		final long key = ((x / PACK_STEP) & 0x1fffffL) | (((y / PACK_STEP) & 0x1fffffL) << 21) | (((z / PACK_STEP) & 0x1fffffL) << 42);
+		final Integer was = known.get(key);
+		if (was != null)
+		{
+			return was;
+		}
+		final int level = packAt(grid, x, y, z);
+		known.put(key, level);
+		return level;
+	}
+
+	private static int packAt(Map<Long, List<int[]>> grid, int x, int y, int z)
+	{
+		return packAt(grid, x, y, z, false);
+	}
+
+	private static int packAt(Map<Long, List<int[]>> grid, int x, int y, int z, boolean rim)
+	{
+		final List<int[]> near = grid.isEmpty() ? null : grid.get(packCell(Math.floorDiv(x, PACK_CELL), Math.floorDiv(y, PACK_CELL)));
+		return near == null ? 0 : packLevel(near, x, y, z, rim);
+	}
+
+	/**
+	 * @return the level of the pack at a point: the strongest monsters whose circles of aggression alone cover it {@value #PACK_COVER} times
+	 *         on average (a territory spreads its monsters evenly); 0 - they leave a way between them
+	 * @param rim also the ground beside a territory that its outermost monsters see - where nobody should be set down by a teleport
+	 */
+	static int packLevel(List<int[]> territories, int x, int y, int z, boolean rim)
+	{
+		List<double[]> cover = null; // level, circles over the point
+		for (int[] t : territories)
+		{
+			if (((z != ANY_HEIGHT) && (Math.abs((long) t[2] - z) > DANGER_HEIGHT)) || (Math.hypot(t[0] - x, t[1] - y) > (packReach(t) + (rim ? AiMove.deadlyRadius(t[6]) : 0))))
+			{
+				continue;
+			}
+			final double share = (double) AiMove.deadlyRadius(t[6]) / packReach(t);
+			if (cover == null)
+			{
+				cover = new ArrayList<>();
+			}
+			cover.add(new double[]
+			{
+				t[4],
+				t[5] * share * share
+			});
+		}
+		if (cover == null)
+		{
+			return 0;
+		}
+		cover.sort((a, b) -> Double.compare(b[0], a[0]));
+		double sum = 0;
+		for (double[] c : cover)
+		{
+			sum += c[1];
+			if (sum >= PACK_COVER)
+			{
+				return (int) c[0];
+			}
+		}
+		return 0;
+	}
+
+	/** {@link #dangerLevel} at a road node. */
+	private static int nodeDanger(int id)
+	{
+		final int[] danger = _nodeDanger;
+		final Packs packs = _packs;
+		return Math.max(id < danger.length ? danger[id] : 0, (id < packs.nodes().length) && (packs.graph() == _graph) ? packs.nodes()[id] : 0);
 	}
 
 	private static long cell(int x, int y)
@@ -813,8 +1085,19 @@ public final class AiRoutes
 		return (((long) Math.floorDiv(x, DANGER_RADIUS)) << 32) ^ (Math.floorDiv(y, DANGER_RADIUS) & 0xffffffffL);
 	}
 
-	private static int dangerAt(Map<Long, List<int[]>> grid, int x, int y)
+	private static final int ANY_HEIGHT = Integer.MIN_VALUE;
+
+	private static int heightOf(int[] p)
 	{
+		return p.length < 3 ? ANY_HEIGHT : p[2];
+	}
+
+	private static int dangerAt(Map<Long, List<int[]>> grid, int x, int y, int z)
+	{
+		if (grid.isEmpty())
+		{
+			return 0;
+		}
 		int worst = 0;
 		final int cx = Math.floorDiv(x, DANGER_RADIUS);
 		final int cy = Math.floorDiv(y, DANGER_RADIUS);
@@ -829,7 +1112,7 @@ public final class AiRoutes
 				}
 				for (int[] s : spots)
 				{
-					if ((s[2] > worst) && (Math.hypot(s[0] - x, s[1] - y) <= DANGER_RADIUS))
+					if ((s[2] > worst) && ((z == ANY_HEIGHT) || (Math.abs((long) s[3] - z) <= DANGER_HEIGHT)) && (Math.hypot(s[0] - x, s[1] - y) <= DANGER_RADIUS))
 					{
 						worst = s[2];
 					}
@@ -901,6 +1184,13 @@ public final class AiRoutes
 		return g.nodes().length + " road nodes, " + edges + " directed road edges (" + _dangerEdges + " next to aggressive monsters), spots for " + g.zoneSpots().size() + " zones";
 	}
 
+	/** User quiz 25.12: not a hunting zone of the KB but one place (of a quest) - it has no road nodes of its own. */
+	static boolean placeOnly(Zone zone)
+	{
+		final int[] ids = _graph.zoneNodes().get(zone.id());
+		return (ids == null) || (ids.length == 0);
+	}
+
 	/** Hunting spots of a zone: [x, y, z, monsters], biggest first; empty if the routes KB is missing. */
 	static int[][] spots(int zoneId)
 	{
@@ -953,7 +1243,16 @@ public final class AiRoutes
 		final double[] dist;
 		/** Level band the walking was costed for ({@link AiRoutes#band}; -1 = no danger costs). */
 		final int band;
+		/** User quiz 25.12: the closures of the bot the field was counted for ({@link Shut}), {@code null} - the field of everybody. */
+		final Shut shut;
+		/**
+		 * User quiz 25.12: where a teleport lands among monsters {@link AiRoutes#deadly} for the band - nobody walks on from there to another
+		 * place; {@link #dist} has only the road nodes around, for a goal among the same monsters.
+		 */
+		final boolean landing;
 		private volatile double[] _towns;
+		/** Counted again when the memory was needed: twice the size of the field, asked for few goals. */
+		private volatile SoftReference<double[]> _last = new SoftReference<>(null);
 
 		Field(int x, int y, int z, double[] dist)
 		{
@@ -962,6 +1261,13 @@ public final class AiRoutes
 
 		Field(int x, int y, int z, double[] dist, int band)
 		{
+			this(x, y, z, dist, band, null, false);
+		}
+
+		Field(int x, int y, int z, double[] dist, int band, Shut shut, boolean landing)
+		{
+			this.shut = shut;
+			this.landing = landing;
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -969,6 +1275,37 @@ public final class AiRoutes
 			this.band = band;
 		}
 		
+		/** @return {@code true} - the point is near enough to be walked to without a road, and nothing the bot must not walk into is between */
+		boolean straightTo(int tx, int ty, int tz)
+		{
+			return offroad(x, y, z, tx, ty, tz, NEAR_WALK) && ((shut == null) || !shut.on(x, y, z, tx, ty, tz)) && (!landing || deadlyPlace(tx, ty, tz, band));
+		}
+
+		/**
+		 * User quiz 25.12: the walking costs to the road nodes for a goal whose surroundings have aggressive monsters of {@code danger}
+		 * ({@link AiRoutes#dangerLevel}): {@link #dist}; for a goal among monsters {@link AiRoutes#deadly} for the band - with one last edge past
+		 * them.
+		 * @return {@code null} - no way on foot: the bot would have to walk out of a place a teleport must not take it to, or there is no graph
+		 */
+		double[] nodes(int danger)
+		{
+			if (dist == null)
+			{
+				return null;
+			}
+			if (!deadly(danger, band))
+			{
+				return landing ? null : dist;
+			}
+			double[] last = _last.get();
+			if (last == null)
+			{
+				last = lastStretch(_graph, dist, band, shut, null);
+				_last = new SoftReference<>(last);
+			}
+			return last;
+		}
+
 		/** @return walking cost to the gatekeeper of town {@code t} (computed once per field) */
 		double townCost(int t)
 		{
@@ -980,8 +1317,8 @@ public final class AiRoutes
 				for (int i = 0; i < c.length; i++)
 				{
 					final AiData.Town town = towns.get(i);
-					c[i] = cost(town.x(), town.y(), town.z());
-					if ((i < townNode.length) && (townNode[i] >= 0) && (dist != null))
+					c[i] = cost(town.x(), town.y(), town.z(), dangerLevel(town.x(), town.y(), town.z())); // On the way to somewhere else.
+					if ((i < townNode.length) && (townNode[i] >= 0) && (dist != null) && !landing)
 					{
 						c[i] = Math.min(c[i], dist[townNode[i]]);
 					}
@@ -1000,16 +1337,23 @@ public final class AiRoutes
 		 */
 		double cost(int tx, int ty, int tz)
 		{
-			final double straight = Math.hypot(tx - x, ty - y);
-			if (offroad(x, y, z, tx, ty, tz, NEAR_WALK))
+			final double open = cost(tx, ty, tz, dangerLevel(tx, ty, tz));
+			return (open < Double.MAX_VALUE) || (band < 0) ? open : cost(tx, ty, tz, ON_THE_LAST_ROAD);
+		}
+
+		/** @param danger the monsters around the goal ({@link AiRoutes#dangerLevel}) or {@link AiRoutes#ON_THE_LAST_ROAD} */
+		double cost(int tx, int ty, int tz, int danger)
+		{
+			if (straightTo(tx, ty, tz))
 			{
-				return straight;
+				return Math.hypot(tx - x, ty - y);
 			}
 			double best = Double.MAX_VALUE;
+			final double[] dist = nodes(danger); // User quiz 25.12: a goal among monsters far above the bot - over one last edge.
 			if (dist != null)
 			{
 				// E10: a goal with a goal road is left only along it (the anchor node + the road's length, no OFFROAD factor).
-				final double road = AiGoalRoads.exitCost(dist, tx, ty, tz);
+				final double road = shut == null ? AiGoalRoads.exitCost(dist, tx, ty, tz) : shut.exitCost(dist, tx, ty, tz);
 				if (road != AiGoalRoads.NO_ROAD)
 				{
 					return road;
@@ -1023,7 +1367,7 @@ public final class AiRoutes
 						continue;
 					}
 					exit = true;
-					if (dist[i] < Double.MAX_VALUE)
+					if ((dist[i] < Double.MAX_VALUE) && ((shut == null) || !shut.on(nodes[i].x(), nodes[i].y(), nodes[i].z(), tx, ty, tz)))
 					{
 						best = Math.min(best, dist[i] + (Math.hypot(nodes[i].x() - tx, nodes[i].y() - ty) * OFFROAD));
 					}
@@ -1032,7 +1376,7 @@ public final class AiRoutes
 				{
 					for (int i = 0; i < nodes.length; i++)
 					{
-						if ((nodes[i] == null) || (dist[i] == Double.MAX_VALUE))
+						if ((nodes[i] == null) || (dist[i] == Double.MAX_VALUE) || ((shut != null) && shut.on(nodes[i].x(), nodes[i].y(), nodes[i].z(), tx, ty, tz)))
 						{
 							continue;
 						}
@@ -1056,17 +1400,32 @@ public final class AiRoutes
 			{
 				for (int id : ids)
 				{
-					best = Math.min(best, dist[id]);
+					double d = landing ? Double.MAX_VALUE : dist[id];
+					if (d == Double.MAX_VALUE)
+					{
+						final int danger = nodeDanger(id);
+						if (deadly(danger, band))
+						{
+							d = nodes(danger)[id]; // User quiz 25.12: the zone itself lies among monsters far above the bot.
+						}
+					}
+					best = Math.min(best, d);
 				}
 			}
 			for (int[] s : zone.spots())
 			{
-				if (offroad(x, y, z, s[0], s[1], s[2], NEAR_WALK))
+				if (straightTo(s[0], s[1], s[2]))
 				{
 					best = Math.min(best, Math.hypot(s[0] - x, s[1] - y));
 				}
 			}
-			return ((ids == null) || (ids.length == 0)) ? Math.min(best, cost(zone.x(), zone.y(), zone.z())) : best;
+			return ((ids == null) || (ids.length == 0)) ? Math.min(best, cost(zone.x(), zone.y(), zone.z(), dangerLevel(zone.x(), zone.y(), zone.z()))) : best;
+		}
+
+		/** User quiz 25.12: to a place no open road leads to ({@link AiRoutes#ON_THE_LAST_ROAD}). */
+		double lastCost(Zone place)
+		{
+			return cost(place.x(), place.y(), place.z(), ON_THE_LAST_ROAD);
 		}
 
 		/** @return the spot of the zone with the cheapest walk, or {@code null} if none is walkable */
@@ -1102,6 +1461,23 @@ public final class AiRoutes
 		return bandField(x, y, z, band(level));
 	}
 
+	/** User quiz 25.12: the same for this bot - without the stretches its own closures shut ({@link #shut}). */
+	static Field field(int x, int y, int z, int level, String bot)
+	{
+		final Shut shut = shutOf(bot, System.currentTimeMillis());
+		return shut == null ? field(x, y, z, level) : personalField(x, y, z, band(level), shut);
+	}
+
+	/**
+	 * User quiz 25.12: the walking field from where a teleport lands - a landing among monsters {@link #deadly} for the band, or in their
+	 * sight (Antharas' Lair: 1 100 from the nearest Cave Maidens), leads nowhere but to a goal among them ({@link Field#landing}): the
+	 * teleport is no transit.
+	 */
+	static Field landingField(int x, int y, int z, int band)
+	{
+		return deadlyPlace(x, y, z, band) || deadly(packAt(_packs.grid(), x, y, z, true), band) ? buildField(_graph, x, y, z, band, null, true) : bandField(x, y, z, band);
+	}
+
 	static Field bandField(int x, int y, int z, int band)
 	{
 		final int stamp = COSTS_STAMP.get(); // ADR-0054: before the graph (see COSTS_STAMP).
@@ -1118,7 +1494,7 @@ public final class AiRoutes
 			FIELD_HITS.incrementAndGet();
 			return kept.field();
 		}
-		final Field field = buildField(g, x, y, z, band);
+		final Field field = buildField(g, x, y, z, band, null, false);
 		FIELD_BUILT.incrementAndGet();
 		// Kept from the second request of the place on, and only if nothing changed while it was built.
 		if ((FIELD_SEEN.put(key, Boolean.TRUE) != null) && (COSTS_STAMP.get() == stamp) && (_graph == g))
@@ -1129,15 +1505,19 @@ public final class AiRoutes
 	}
 
 	/** The Dijkstra of {@link #bandField}: from the road nodes near the point over the whole graph. */
-	private static Field buildField(Graph g, int x, int y, int z, int band)
+	private static Field buildField(Graph g, int x, int y, int z, int band, Shut shut, boolean landing)
 	{
 		final Node[] nodes = g.nodes();
+		if (nodes.length == 0)
+		{
+			return new Field(x, y, z, null, band, shut, landing);
+		}
 		final double[] dist = new double[nodes.length];
 		Arrays.fill(dist, Double.MAX_VALUE);
 		final PriorityQueue<double[]> pq = new PriorityQueue<>((a, b) -> Double.compare(a[0], b[0]));
 		for (Node n : nodes)
 		{
-			if ((n == null) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS))
+			if ((n == null) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS) || ((shut != null) && shut.on(x, y, z, n.x(), n.y(), n.z())) || (!landing && packBetween(x, y, z, n, band)))
 			{
 				continue;
 			}
@@ -1152,10 +1532,13 @@ public final class AiRoutes
 		}
 		if (pq.isEmpty() && (closedFloor(x, y, z) == 0))
 		{
-			relaxedEntries(nodes, x, y, null, dist, pq);
+			relaxedEntries(nodes, x, y, shut == null ? null : shut.beyond(nodes, x, y, z), dist, pq);
 		}
-		dijkstra(g, dist, pq, null, band);
-		return new Field(x, y, z, dist, band);
+		if (!landing)
+		{
+			dijkstra(g, dist, pq, null, band, Set.of(), shut == null ? null : shut.edges(g));
+		}
+		return new Field(x, y, z, dist, band, shut, landing);
 	}
 
 	/** R4-fix2: entry nodes without the slope check (see {@link #RELAXED_ENTRY_RADIUS}). */
@@ -1205,7 +1588,7 @@ public final class AiRoutes
 
 	private static void dijkstra(Graph g, double[] dist, PriorityQueue<double[]> pq, Edge[] via, int band)
 	{
-		dijkstra(g, dist, pq, via, band, Set.of());
+		dijkstra(g, dist, pq, via, band, Set.of(), null);
 	}
 
 	/**
@@ -1214,17 +1597,18 @@ public final class AiRoutes
 	 * over plain arrays ({@link #searchFlat}); a road plan keeps the queue of before, so equal costs are settled in the same order
 	 * and the road is the same one.
 	 * @param banned Core 03.12: nodes not entered (a red name's towns)
+	 * @param skip user quiz 25.12: the edges the bot's own closures shut, by position ({@link Flat}); {@code null} - none
 	 */
-	private static void dijkstra(Graph g, double[] dist, PriorityQueue<double[]> pq, Edge[] via, int band, Set<Integer> banned)
+	private static void dijkstra(Graph g, double[] dist, PriorityQueue<double[]> pq, Edge[] via, int band, Set<Integer> banned, BitSet skip)
 	{
 		final EdgeCosts costs = edgeCosts(g, band);
 		final boolean bans = !banned.isEmpty();
 		if ((costs != null) && (via == null) && !bans)
 		{
-			searchFlat(costs, dist, pq);
+			searchFlat(costs, dist, pq, skip);
 			return;
 		}
-		final int[] head = costs != null ? costs.flat().head() : null;
+		final int[] head = costs != null ? costs.flat().head() : skip != null ? flat(g).head() : null;
 		final double[] at = costs != null ? costs.at() : null;
 		while (!pq.isEmpty())
 		{
@@ -1238,7 +1622,7 @@ public final class AiRoutes
 			for (int j = 0; j < list.size(); j++)
 			{
 				final Edge e = list.get(j);
-				if (bans && banned.contains(e.to()))
+				if ((bans && banned.contains(e.to())) || ((skip != null) && skip.get(head[u] + j)))
 				{
 					continue;
 				}
@@ -1265,7 +1649,7 @@ public final class AiRoutes
 	 * read per edge. The distances are the same numbers as from {@link #dijkstra}: every sum is the same {@code dist[u] + cost}, and
 	 * the least cost of a node does not depend on the order equal costs are settled in.
 	 */
-	private static void searchFlat(EdgeCosts costs, double[] dist, PriorityQueue<double[]> starts)
+	private static void searchFlat(EdgeCosts costs, double[] dist, PriorityQueue<double[]> starts, BitSet skip)
 	{
 		final int[] head = costs.flat().head();
 		final int[] to = costs.flat().to();
@@ -1290,7 +1674,7 @@ public final class AiRoutes
 			{
 				final double c = du + at[k];
 				final int v = to[k];
-				if (c < dist[v])
+				if ((c < dist[v]) && ((skip == null) || !skip.get(k)))
 				{
 					dist[v] = c;
 					heap.add(c, v);
@@ -1384,6 +1768,258 @@ public final class AiRoutes
 		}
 	}
 
+	// ---------------------------------------------------------------- user quiz 25.12: monsters far above the bot are no way through
+
+	/**
+	 * The costs {@code dist} with one more edge: past monsters {@link #deadly} for the band to a goal that lies among them, at the price of
+	 * before ({@value #DANGER_AVOID_FACTOR} times the stretch). {@code dist} itself is not touched.
+	 * @param via the edge each node was reached by (a road plan; changed), {@code null} - only the costs
+	 */
+	private static double[] lastStretch(Graph g, double[] dist, int band, Shut shut, Edge[] via)
+	{
+		final EdgeCosts costs = edgeCosts(g, band);
+		if ((costs == null) || (band < 0) || (g.nodes().length != dist.length))
+		{
+			return dist;
+		}
+		final BitSet skip = shut == null ? null : shut.edges(g);
+		final double[] out = dist.clone();
+		int k = 0;
+		for (List<Edge> list : g.out())
+		{
+			for (Edge e : list)
+			{
+				final int at = k++;
+				if ((costs.at()[at] != Double.POSITIVE_INFINITY) || (dist[e.from()] == Double.MAX_VALUE) || ((skip != null) && skip.get(at)))
+				{
+					continue;
+				}
+				final double c = dist[e.from()] + edgeCost(e, band, true);
+				if (c < out[e.to()])
+				{
+					out[e.to()] = c;
+					if (via != null)
+					{
+						via[e.to()] = e;
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	/** Game units: a closure of a bot is at least this wide around the monster - the camp it stands in. */
+	static final int SHUT_RADIUS = 1000;
+	/** Milliseconds: a closure lasts this long. */
+	static final long SHUT_MS = 30 * 60_000L;
+	/** Closures kept per bot, the oldest go first. */
+	static final int SHUT_MAX = 12;
+	/** Walking fields around the closures kept, all bots together. */
+	private static final int SHUT_FIELDS = 128;
+
+	/** A place one bot found no way round: the monster's x, y, z, the radius, until when. */
+	record Closure(int x, int y, int z, int r, long until)
+	{
+		int[] circle()
+		{
+			return new int[]
+			{
+				x,
+				y,
+				r,
+				0,
+				0,
+				0,
+				z
+			};
+		}
+	}
+
+	/** The closures of one bot at one moment (never changed; another set - another object) and the road edges they shut. */
+	static final class Shut
+	{
+		final List<Closure> places;
+		private final List<int[]> _circles = new ArrayList<>();
+		private volatile Graph _of;
+		private volatile BitSet _edges;
+
+		Shut(List<Closure> places)
+		{
+			this.places = List.copyOf(places);
+			for (Closure c : places)
+			{
+				_circles.add(c.circle());
+			}
+		}
+
+		/** A straight walk from a to b leads into one of the places (out of it - never, {@link AiPath#enters}). */
+		boolean on(int ax, int ay, int az, int bx, int by, int bz)
+		{
+			for (int[] c : _circles)
+			{
+				if (AiPath.enters(c, ax, ay, az, bx, by, bz))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** The walk along the points leads into one of the places. */
+		boolean on(int[][] pts)
+		{
+			for (int i = 1; i < pts.length; i++)
+			{
+				final int[] a = pts[i - 1];
+				final int[] b = pts[i];
+				if (on(a[0], a[1], a.length < 3 ? 0 : a[2], b[0], b[1], b.length < 3 ? 0 : b[2]))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** The positions ({@link Flat}) of the edges of the graph that lead into one of the places. */
+		BitSet edges(Graph g)
+		{
+			BitSet set = _edges;
+			if ((set == null) || (_of != g))
+			{
+				set = new BitSet();
+				int k = 0;
+				for (List<Edge> list : g.out())
+				{
+					for (Edge e : list)
+					{
+						if (on(e.pts()))
+						{
+							set.set(k);
+						}
+						k++;
+					}
+				}
+				_edges = set;
+				_of = g;
+			}
+			return set;
+		}
+
+		/** The road nodes a straight walk from here to leads into one of the places. */
+		Set<Integer> beyond(Node[] nodes, int x, int y, int z)
+		{
+			final Set<Integer> out = new java.util.HashSet<>();
+			for (Node n : nodes)
+			{
+				if ((n != null) && (Math.hypot(n.x() - x, n.y() - y) <= RELAXED_ENTRY_RADIUS) && on(x, y, z, n.x(), n.y(), n.z()))
+				{
+					out.add(n.id());
+				}
+			}
+			return out;
+		}
+
+		/** The goal roads to (x, y, z) that do not lead into one of the places. */
+		List<AiGoalRoads.Exit> exits(int x, int y, int z)
+		{
+			final List<AiGoalRoads.Exit> out = new ArrayList<>(AiGoalRoads.exits(x, y, z));
+			out.removeIf(e -> on(e.road().pts()));
+			return out;
+		}
+
+		/** {@link AiGoalRoads#exitCost} over {@link #exits} only. */
+		double exitCost(double[] dist, int x, int y, int z)
+		{
+			final AiGoalRoads.Exit e = AiGoalRoads.bestExit(exits(x, y, z), dist, Set.of());
+			return e == null ? AiGoalRoads.NO_ROAD : dist[e.node()] + e.len();
+		}
+	}
+
+	/** Bot name (lower case) -> its closures. Memory only: nobody else's way changes and a restart forgets them. */
+	private static final Map<String, Shut> SHUT = new ConcurrentHashMap<>();
+
+	private record ShutKey(Shut shut, FieldKey key)
+	{
+	}
+
+	private static final Map<ShutKey, CachedField> SHUT_WALKS = Collections.synchronizedMap(lru(SHUT_FIELDS));
+
+	/**
+	 * User quiz 25.12: this bot found no way round monsters far above it at (x, y, z) - for {@value #SHUT_MS} ms its roads do not lead past them
+	 * (its own memory: nothing is closed to anybody else).
+	 */
+	static void shut(String bot, int x, int y, int z, int radius, long now)
+	{
+		if ((bot != null) && !bot.isEmpty())
+		{
+			SHUT.compute(bot.toLowerCase(), (k, old) -> new Shut(withClosure(old == null ? List.of() : old.places, new Closure(x, y, z, Math.max(SHUT_RADIUS, radius), now + SHUT_MS), now)));
+		}
+	}
+
+	/** Pure (harness): the closures still running plus a new one - it takes the place of one around the same monster. */
+	static List<Closure> withClosure(List<Closure> old, Closure add, long now)
+	{
+		final List<Closure> out = new ArrayList<>();
+		for (Closure c : old)
+		{
+			if ((c.until() > now) && (Math.hypot(c.x() - add.x(), c.y() - add.y()) > (SHUT_RADIUS / 4)))
+			{
+				out.add(c);
+			}
+		}
+		out.add(add);
+		while (out.size() > SHUT_MAX)
+		{
+			out.remove(0);
+		}
+		return out;
+	}
+
+	/** The closures of the bot running at {@code now}, {@code null} - none. */
+	static Shut shutOf(String bot, long now)
+	{
+		final Shut kept = bot == null ? null : SHUT.get(bot.toLowerCase());
+		if (kept == null)
+		{
+			return null;
+		}
+		final List<Closure> running = new ArrayList<>(kept.places);
+		running.removeIf(c -> c.until() <= now);
+		if (running.size() == kept.places.size())
+		{
+			return kept;
+		}
+		final Shut left = running.isEmpty() ? null : new Shut(running);
+		if (left == null)
+		{
+			SHUT.remove(bot.toLowerCase(), kept);
+		}
+		else
+		{
+			SHUT.replace(bot.toLowerCase(), kept, left);
+		}
+		return left;
+	}
+
+	/** The walking field from (x, y, z) without what the closures shut. */
+	static Field personalField(int x, int y, int z, int band, Shut shut)
+	{
+		final int stamp = COSTS_STAMP.get();
+		final Graph g = _graph;
+		final ShutKey key = new ShutKey(shut, new FieldKey(x, y, z, band));
+		final CachedField kept = SHUT_WALKS.get(key);
+		if ((kept != null) && (kept.stamp() == stamp) && (kept.graph() == g))
+		{
+			return kept.field();
+		}
+		final Field field = buildField(g, x, y, z, band, shut, false);
+		if ((COSTS_STAMP.get() == stamp) && (_graph == g))
+		{
+			SHUT_WALKS.put(key, new CachedField(stamp, g, field));
+		}
+		return field;
+	}
+
 	/** Road node nearest to (x, y) within {@code radius}, or -1. */
 	static int nodeNear(int x, int y, int radius)
 	{
@@ -1453,6 +2089,12 @@ public final class AiRoutes
 	/** @param avoidTowns Core 03.12: a red name - no road node in a town is entered, left or passed ({@link #townNodes}) */
 	static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level, boolean avoidTowns)
 	{
+		return plan(x, y, z, gx, gy, gz, skip, level, avoidTowns, null);
+	}
+
+	/** @param shut user quiz 25.12: the bot's own closures ({@link #shutOf}), {@code null} - none */
+	static Route plan(int x, int y, int z, int gx, int gy, int gz, Set<Integer> skip, int level, boolean avoidTowns, Shut shut)
+	{
 		final int band = band(level);
 		final Graph g = _graph;
 		final Node[] nodes = g.nodes();
@@ -1461,13 +2103,13 @@ public final class AiRoutes
 		{
 			return null;
 		}
-		final double[] dist = new double[nodes.length];
+		double[] dist = new double[nodes.length];
 		Arrays.fill(dist, Double.MAX_VALUE);
 		final Edge[] via = new Edge[nodes.length];
 		final PriorityQueue<double[]> pq = new PriorityQueue<>((a, b) -> Double.compare(a[0], b[0]));
 		for (Node n : nodes)
 		{
-			if ((n == null) || skip.contains(n.id()) || banned.contains(n.id()) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS))
+			if ((n == null) || skip.contains(n.id()) || banned.contains(n.id()) || !offroad(x, y, z, n.x(), n.y(), n.z(), ENTRY_RADIUS) || ((shut != null) && shut.on(x, y, z, n.x(), n.y(), n.z())) || packBetween(x, y, z, n, band))
 			{
 				continue;
 			}
@@ -1485,14 +2127,25 @@ public final class AiRoutes
 		{
 			final Set<Integer> notIn = new java.util.HashSet<>(skip);
 			notIn.addAll(banned);
+			if (shut != null)
+			{
+				notIn.addAll(shut.beyond(nodes, x, y, z));
+			}
 			relaxedEntries(nodes, x, y, notIn, dist, pq);
 		}
-		dijkstra(g, dist, pq, via, band, banned);
+		dijkstra(g, dist, pq, via, band, banned, shut == null ? null : shut.edges(g));
+		// User quiz 25.12: a goal among monsters far above the bot is reached over one last edge past them; the road up to it never is.
+		Edge[] lastVia = via;
+		if (deadlyPlace(gx, gy, gz, band) || !exits(nodes, dist, gx, gy, gz))
+		{
+			lastVia = via.clone();
+			dist = lastStretch(g, dist, band, shut, lastVia);
+		}
 		int exit = -1;
 		double best = Double.MAX_VALUE;
 		// E10: a goal with a goal road is left only along it - the anchor node, the road's length (no OFFROAD), its points appended below;
 		// no anchor reached (a town for a red name, a node behind a trap) - the blind exit rule, as before.
-		final AiGoalRoads.Exit road = AiGoalRoads.bestExit(AiGoalRoads.exits(gx, gy, gz), dist, banned);
+		final AiGoalRoads.Exit road = AiGoalRoads.bestExit(shut == null ? AiGoalRoads.exits(gx, gy, gz) : shut.exits(gx, gy, gz), dist, banned);
 		if (road != null)
 		{
 			exit = road.node();
@@ -1505,7 +2158,7 @@ public final class AiRoutes
 				continue;
 			}
 			final double d = Math.hypot(n.x() - gx, n.y() - gy);
-			if (offroad(n.x(), n.y(), n.z(), gx, gy, gz, ENTRY_RADIUS) && ((dist[n.id()] + (d * OFFROAD)) < best))
+			if (offroad(n.x(), n.y(), n.z(), gx, gy, gz, ENTRY_RADIUS) && ((dist[n.id()] + (d * OFFROAD)) < best) && ((shut == null) || !shut.on(n.x(), n.y(), n.z(), gx, gy, gz)))
 			{
 				best = dist[n.id()] + (d * OFFROAD);
 				exit = n.id();
@@ -1517,6 +2170,11 @@ public final class AiRoutes
 		}
 		final List<Edge> edges = new ArrayList<>();
 		int cur = exit;
+		if (lastVia[cur] != via[cur])
+		{
+			edges.add(lastVia[cur]);
+			cur = lastVia[cur].from();
+		}
 		while (via[cur] != null)
 		{
 			edges.add(0, via[cur]);
@@ -1547,6 +2205,19 @@ public final class AiRoutes
 			return new Route(pts, best, entry.name(), AiGoalRoads.exitName(nodes[exit].name(), road));
 		}
 		return new Route(pts, best, entry.name(), nodes[exit].name());
+	}
+
+	/** An open road leads to a node the goal is walked to from. */
+	private static boolean exits(Node[] nodes, double[] dist, int gx, int gy, int gz)
+	{
+		for (Node n : nodes)
+		{
+			if ((n != null) && (dist[n.id()] < Double.MAX_VALUE) && offroad(n.x(), n.y(), n.z(), gx, gy, gz, ENTRY_RADIUS))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** @return the id of the entry node of a planned route (the first point), or -1 */

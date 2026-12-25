@@ -5,6 +5,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -107,6 +109,7 @@ public class HealerHandTest
 
 	private static void run(File datapack, Path src) throws Exception
 	{
+		sleepTables(src.resolve("..").resolve("..").resolve("kb").normalize());
 		ServerConfig.DATAPACK_ROOT = datapack;
 		PlayerConfig.PLAYER_MAXIMUM_LEVEL = 81;
 		ThreadPool.init();
@@ -163,6 +166,65 @@ public class HealerHandTest
 		wired(f, "melee(on) && !held(on) && (!AiGroup.isMystic(me) || AiMana.armed(me, on) || (AiFrail.is(me) && me.isInParty())) &&", "the hunting tick does not step away from a monster hit by hand");
 		wired(h, "_bot.getMana().hand(player, AiMana.armed(player))", "AiHunt.handAllowed - one rule");
 		wired(h, ".mage() && !AiMana.armed(player, null) &&", "a healer with a spell for the undead only takes no monsters above its level");
+	}
+
+	private static final int SLEEP = 1069;
+	private static final int TRANCE = 1394;
+	private static final int SLEEPING_CLOUD = 1072;
+
+	/** User 25.12: "mages do not sleep at all, in PvP or PvE; a mass sleep in rare cases; the Trance of the supports - use it": the real tables of kb. */
+	private static void sleepTables(Path kb) throws Exception
+	{
+		final Map<?, ?> plans = classes(kb, "class_tactics.json");
+		final Map<?, ?> profiles = classes(kb, "class_combat.json");
+		int mages = 0;
+		int trances = 0;
+		int clouds = 0;
+		for (Map.Entry<?, ?> e : profiles.entrySet())
+		{
+			final Object profile = e.getValue();
+			final Object plan = plans.get(e.getKey());
+			final String role = AiData.getString(profile, "role", "");
+			final String name = AiData.getString(profile, "name", "?");
+			clouds += holds(profile, SLEEPING_CLOUD) ? 1 : 0;
+			if ("NUKER".equals(role) || "SUMMONER".equals(role))
+			{
+				mages++;
+				check(plan != null, name + " has a plan");
+				check(!holds(profile, SLEEP) && !holds(plan, SLEEP), name + ": a mage does not use Sleep");
+			}
+			else if (holds(plan, TRANCE))
+			{
+				trances++;
+				check("HEALER".equals(role) && holds(profile, TRANCE), name + " keeps Trance");
+			}
+		}
+		check(mages == 21, "the nukers and the summoners, their first and third professions too: " + mages);
+		check(trances == 4, "Trance stays at Bishop, Cardinal, Elven Elder and Eva's Saint: " + trances);
+		check(clouds == 4, "the mass sleep is not touched: " + clouds);
+		final String sorcerer = "{\"control\": [1160, 1169], \"openers\": {\"mage\": [1083]}}";
+		check(!holds(AiData.parseJson(sorcerer), SLEEP), "a plan without it");
+		check(holds(AiData.parseJson(sorcerer.replace("1169", "1069")), SLEEP), "a Sleep put back into a plan is caught");
+		check(holds(AiData.parseJson(sorcerer.replace("1083", "1069")), SLEEP), "into an opener too");
+	}
+
+	private static Map<?, ?> classes(Path kb, String name) throws Exception
+	{
+		return (Map<?, ?>) AiData.get(AiData.parseJson(Files.readString(kb.resolve(name))), "classes");
+	}
+
+	/** The skill id stands in any list of the class. */
+	private static boolean holds(Object o, int id)
+	{
+		if (o instanceof Map<?, ?> map)
+		{
+			return map.values().stream().anyMatch(x -> holds(x, id));
+		}
+		if (o instanceof List<?> list)
+		{
+			return list.stream().anyMatch(x -> holds(x, id));
+		}
+		return (o instanceof Number n) && (n.intValue() == id);
 	}
 
 	private static String text(Path src, String name) throws Exception

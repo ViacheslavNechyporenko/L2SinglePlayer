@@ -740,6 +740,38 @@ final class AiHunt
 		return World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE, m -> AiBot.onMe(m, player)).size();
 	}
 
+	/** User 25.12 (AiDeathMemory): the NPC id of the monster that has just killed the bot - by its name and level, those on the bot first; 0 - none. */
+	static int killerNpc(Player player, String killer, int killerLevel)
+	{
+		return player == null ? 0 : World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE * 2, m -> (m.getLevel() == killerLevel) && m.getName().equals(killer)).stream().min(Comparator.comparingDouble(m -> player.calculateDistance2D(m) + (AiBot.onMe(m, player) ? 0 : CHASE_RANGE * 2))).map(Monster::getId).orElse(0);
+	}
+
+	/**
+	 * User 25.12 (AiAfterRes): the live aggressive monsters around {x, y, radius of their aggression with a margin}, those it has outgrown
+	 * by 10 levels aside. {@code close} - only the ones the bot cannot sit next to.
+	 */
+	static double[][] dangersNear(Player player, boolean close)
+	{
+		return World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE * 2, m -> !m.isAlikeDead() && m.isAggressive() && (m.getLevel() > (player.getLevel() - 10)) && (!close || (player.calculateDistance3D(m) <= Math.max(600, m.getAggroRange() + 100)))).stream().map(m -> new double[]
+		{
+			m.getX(),
+			m.getY(),
+			Math.max(600, m.getAggroRange() + 100)
+		}).toArray(double[][]::new);
+	}
+
+	/** User 25.12 (AiAfterRes): the road rest after a resurrection - HP, a caster's MP too. @return {@code true} while it sits */
+	boolean restAfterRes(Player player)
+	{
+		return rest(player, true, AiMana.mysticOnMana(player));
+	}
+
+	/** User 25.12 (AiDeathMemory): the monster is one of the quest the bot hunts for now. */
+	boolean huntsForQuest(int mob)
+	{
+		return (_questZone != null) && _questMobs.contains(mob);
+	}
+
 	/** R4-fix2b: running away right now (AiBot keeps calling {@link #panic} until it is over). */
 	boolean isFleeing()
 	{
@@ -802,26 +834,22 @@ final class AiHunt
 		final WorldObject target = player.getTarget();
 		if (AiFrail.alone(player) && (player.getKarma() <= 0)) // A red name is not sent to town (Core 16.11) - it runs as before.
 		{
-			// ADR-0117 (owner 25.12): a vulnerable support alone does not run in circles for 15-45 s first - it goes for its scroll at once;
-			// with the monsters on it the reading waits for AiFrail (clearChasers): a stopping skill, else the run from their spawn.
+			// User 25.12: a vulnerable support alone neither runs in circles nor starts with its scroll - it roots the monsters, steps away,
+			// gets out of combat and relogs (AiFrail through AiBot.leaveFight and leaveFight below), and decides about the scroll after that.
 			if (_bot.isEscaping())
 			{
 				return true;
 			}
 			final String why = "PANIC: a support alone, " + attackers + " monster(s) on it, HP " + (int) (hp * 100) + "%";
-			if (!_bot.useEscapeScroll(why))
+			if (!_bot.leaveFight(why))
 			{
-				_bot.teleportToTown(why + " - no Scroll of Escape, /unstuck");
-			}
-			if (!_bot.isEscaping())
-			{
-				return false; // Stunned, asleep: the next tick asks again.
+				return false; // Dead, teleporting.
 			}
 			onDeath(player, target == null ? "?" : target.getName(), target instanceof Creature c ? c.getLevel() : 0, true);
 			_bot.stand();
 			if (dbg())
 			{
-				dbg("HUNT", "PANIC at " + AiBot.pos(player) + ": a support alone, HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", " + attackers + " monster(s) on me - stops them or runs from their spawn, then reads");
+				dbg("HUNT", "PANIC at " + AiBot.pos(player) + ": a support alone, HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", " + attackers + " monster(s) on me - roots them, steps away and relogs, or runs from their spawn");
 			}
 			_bot.event("escape", "один не справляюсь (" + attackers + " мобов на мне, HP " + (int) (hp * 100) + "%) - ухожу");
 			return true;
@@ -1034,8 +1062,11 @@ final class AiHunt
 	 */
 	int clearChasers(Player player, boolean runOut, long ranMs)
 	{
-		final boolean frail = AiFrail.alone(player);
-		final List<Monster> on = frail ? AiFrail.chasers(player) : World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE, m -> AiBot.onMe(m, player));
+		if (AiFrail.alone(player))
+		{
+			return leaveFight(player, ranMs);
+		}
+		final List<Monster> on = World.getVisibleObjectsInRange(player, Monster.class, CHASE_RANGE, m -> AiBot.onMe(m, player));
 		if (on.isEmpty())
 		{
 			if (_fleeTo != null)
@@ -1046,30 +1077,6 @@ final class AiHunt
 			return 0;
 		}
 		final double hp = player.getCurrentHp() / Math.max(1, player.getMaxHp());
-		if (frail)
-		{
-			// ADR-0117 (owner 25.12): it never turns to fight them. Stopped - reads; a stopping skill - casts; else runs; too long - relogs.
-			switch (AiFrail.step(_bot, player, on, ranMs))
-			{
-				case SAFE ->
-				{
-					_fleeTo = null;
-					return 0;
-				}
-				case CAST -> setHunting(false);
-				case RELOG ->
-				{
-					_fleeTo = null;
-					_bot.relog("a support alone, " + on.size() + " monster(s) on it for " + (ranMs / 1000) + " s");
-				}
-				default ->
-				{
-					setHunting(false);
-					runFrom(player, on.size(), hp, "саппорт уходит от мобов");
-				}
-			}
-			return on.size();
-		}
 		double weakest = 1;
 		int above = 0;
 		for (Monster m : on)
@@ -1094,6 +1101,35 @@ final class AiHunt
 			setHunting(false);
 		}
 		return on.size();
+	}
+
+	/**
+	 * ADR-0117, user 25.12: one tick of a vulnerable support alone leaving the monsters on it ({@link AiFrail#step}) - it never turns to
+	 * fight them and does not read under them; the end of it is the relog.
+	 * @return the monsters on it, at least 1 - nothing is read now
+	 */
+	private int leaveFight(Player player, long ranMs)
+	{
+		final List<Monster> on = AiFrail.chasers(player);
+		final AiFrail.Flight flight = _bot.flight(player);
+		setHunting(false);
+		switch (AiFrail.step(_bot, player, flight, on, ranMs))
+		{
+			case ROOT -> _fleeTo = null; // After the cast - a new point from where the monsters are then.
+			case RUN -> runFrom(player, on.size(), player.getCurrentHp() / Math.max(1, player.getMaxHp()), "саппорт уходит от мобов");
+			case AWAY -> runFrom(player, on.size(), player.getCurrentHp() / Math.max(1, player.getMaxHp()), "саппорт отходит от удержанных мобов");
+			case WAIT ->
+			{
+				_fleeTo = null;
+				_bot.halt();
+			}
+			case RELOG ->
+			{
+				_fleeTo = null;
+				_bot.relog("a support alone, " + (flight.calm ? "out of combat, " : "") + on.size() + " monster(s) on it for " + (ranMs / 1000) + " s", flight);
+			}
+		}
+		return Math.max(1, on.size());
 	}
 
 	/** A reachable point {@value #FLEE_DISTANCE} away from the monsters chasing the bot (straight away first, then to the sides). */
@@ -1330,13 +1366,50 @@ final class AiHunt
 		}
 		for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, PRESS_RANGE))
 		{
-			if (m.isAlikeDead() || m.isRaid() || m.isRaidMinion() || !m.isTargetable() || m.isInsideZone(ZoneId.PEACE) || _pressIgnore.containsKey(m.getObjectId()) || (pressTier(me, AiBot.victimOf(m), ownOnly) < 0) || !m.isAutoAttackable(me) || AiQuestMates.handsOff(me, m)) // ADR-0122: a quest monster of a mate is his.
+			if (m.isAlikeDead() || m.isRaid() || m.isRaidMinion() || !m.isTargetable() || m.isInsideZone(ZoneId.PEACE) || _pressIgnore.containsKey(m.getObjectId()) || (pressTier(me, AiBot.victimOf(m), ownOnly) < 0) || !m.isAutoAttackable(me) || AiQuestMates.handsOff(me, m) || tooStrong(me, m)) // ADR-0122: a quest monster of a mate is his.
 			{
 				continue;
 			}
 			list.add(m);
 		}
 		return list;
+	}
+
+	/**
+	 * User quiz 25.12 (pure): a party member leaves the monster of its leader, of its pair or on a mate alone when it is {@link AiMove#deadly} for
+	 * the member itself - unless it is on the member (or its pet) already. A raid and a Seven Signs dungeon are fought by everybody.
+	 */
+	static boolean tooStrong(int monster, int own, boolean member, boolean onMe, boolean raid, boolean dungeon)
+	{
+		return member && !onMe && !raid && !dungeon && AiMove.deadly(monster, own);
+	}
+
+	/** {@link #tooStrong(int, int, boolean, boolean, boolean, boolean)} for this bot and this creature - every reader of a party's target asks it. */
+	static boolean tooStrong(Player me, Creature mob)
+	{
+		if ((me == null) || !(mob instanceof Monster m) || !AiMove.deadly(m.getLevel(), me.getLevel()))
+		{
+			return false;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party party = me.getParty(); // Once: the party may break up meanwhile.
+		final AiBot bot = AiBotManager.getInstance().getBot(me.getName());
+		return tooStrong(m.getLevel(), me.getLevel(), (party != null) && (party.getLeader() != me), pressTier(me, AiBot.victimOf(m), true) >= 0, m.isRaid() || m.isRaidMinion() || ((bot != null) && AiRaid.busy(bot)), me.isIn7sDungeon());
+	}
+
+	/**
+	 * User 25.12: the monster killed this bot here twice and nothing has changed since ({@link AiDeathMemory#blocks}) - the choice of a target
+	 * asks it. Not for a follower (its leader chooses), a monster on the bot or its pet, a raid.
+	 */
+	private boolean killedMe(Player me, Monster m)
+	{
+		final AiDeathMemory deaths = _bot.getDeaths();
+		if (!deaths.refusesAny() || m.isRaid() || m.isRaidMinion() || (pressTier(me, AiBot.victimOf(m), true) >= 0))
+		{
+			return false;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party party = me.getParty(); // Once: the party may break up meanwhile.
+		final AiData.Zone quest = _questZone;
+		return ((party == null) || (party.getLeader() == me)) && deaths.refuses(me, m.getId(), m.getX(), m.getY(), (quest != null) && _questMobs.contains(m.getId()) && AiQuestMates.covers(AiCoach.questOf(quest.id())));
 	}
 
 	/** Core 04.12b: a monster presses the bot or its party ({@link #pressing}). */
@@ -1487,6 +1560,11 @@ final class AiHunt
 			{
 				return null; // Owner 12.12 (quiz 12.12): the drop of a far ranged kill first - no new target while the bot collects it (farLoot).
 			}
+			if ((picked instanceof Monster km) && killedMe(me, km))
+			{
+				picked = null; // User 25.12: it killed the bot here twice - the hunt tick looks for another one.
+				_seekNow = true;
+			}
 			if (((System.currentTimeMillis() - _huntAt) < HUNT_FRESH_MS) && humanPick(me))
 			{
 				picked = ownPick(me, picked); // ADR-0108 (owner quiz 24.12): only while the bot hunts its zone alone; O(1), no search.
@@ -1545,7 +1623,7 @@ final class AiHunt
 		if ((giver != null) && !giver.isDead() && (giver.calculateDistance3D(me) < assistRange()))
 		{
 			final Creature byWord = AiAssist.monster(me, giver);
-			if (byWord != null)
+			if ((byWord != null) && !tooStrong(me, byWord))
 			{
 				return byWord;
 			}
@@ -1563,7 +1641,8 @@ final class AiHunt
 		{
 			return ofPair; // ADR-0108 (owner quiz 24.12, round 3): the monster of its pair before the leader's.
 		}
-		return AiAssist.monster(me, leader);
+		final Creature led = AiAssist.monster(me, leader);
+		return tooStrong(me, led) ? null : led;
 	}
 
 	/** {x, y, z, arrive} of the member's fan spot behind its leader, {@code null} - none yet. */
@@ -1867,7 +1946,7 @@ final class AiHunt
 			return null;
 		}
 		final int id = AiPartyPairs.mobOf(leader.getObjectId(), me.getObjectId(), System.currentTimeMillis());
-		return (id != 0) && (World.findObject(id) instanceof Monster m) && !m.isAlikeDead() && (me.calculateDistance3D(m) <= AiPartyPairs.LEASH) ? m : null;
+		return (id != 0) && (World.findObject(id) instanceof Monster m) && !m.isAlikeDead() && (me.calculateDistance3D(m) <= AiPartyPairs.LEASH) && !tooStrong(me, m) ? m : null;
 	}
 
 	/** ADR-0056: a mystic with a live fighting pet takes a new monster only from the autoplay's socket ({@link #petFirst}). */
@@ -2499,6 +2578,10 @@ final class AiHunt
 		if (player == null)
 		{
 			return;
+		}
+		if (hunting && _bot.inFlight())
+		{
+			return; // User 25.12: a vulnerable support leaving its monsters - no autoplay, whoever asks (a mode applied again after a fight).
 		}
 		if (!mayStart(hunting, _bot.isReadingEscape()))
 		{
@@ -3548,7 +3631,7 @@ final class AiHunt
 		{
 			return; // R4-fix3: second try at the quest place - from the town (other roads, maybe a gatekeeper).
 		}
-		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel(), _bot.getName()); // User quiz 25.12: without what is shut for this bot.
 		if ((zone != _manualZone) && (System.currentTimeMillis() >= _noGkUntil))
 		{
 			final AiRoutes.Way way = AiRoutes.bestWay(field, zone, travelAdena(player), _bot.escapeArrival()); // Core 16.11: no gatekeeper for a red name.
@@ -3589,7 +3672,14 @@ final class AiHunt
 			}
 			if (_spot == null)
 			{
-				blockedZone(player, zone, "no spot of the zone has a way from here", !_failedSpots.isEmpty());
+				if (deadlyLately(zone))
+				{
+					blockedZone(player, zone, "deadly monsters on every way to the zone from here", false); // User quiz 25.12: shut for this bot only.
+				}
+				else
+				{
+					blockedZone(player, zone, "no spot of the zone has a way from here", !_failedSpots.isEmpty());
+				}
 				return;
 			}
 			if (dbg())
@@ -3607,6 +3697,11 @@ final class AiHunt
 		{
 			return;
 		}
+		if (_bot.getMove().blockedByDeadly())
+		{
+			deadlyWay(player, zone);
+			return;
+		}
 		final int index = spotIndex(zone, spot);
 		_failedSpots.add(index);
 		if (dbg())
@@ -3620,6 +3715,51 @@ final class AiHunt
 		}
 	}
 	
+	/** User quiz 25.12: another way to the same zone is planned this many times after deadly monsters shut one, then the zone is put off. */
+	private static final int DEADLY_TRIES = 3;
+	private AiData.Zone _deadlyZone;
+	private int _deadlyTries;
+	private long _deadlySince;
+
+	/** User quiz 25.12: deadly monsters shut a way of this bot to this zone within {@link AiRoutes#SHUT_MS}. */
+	private boolean deadlyLately(AiData.Zone zone)
+	{
+		final AiData.Zone z = _deadlyZone;
+		return (z != null) && (z.id() == zone.id()) && (z.x() == zone.x()) && (z.y() == zone.y()) && ((System.currentTimeMillis() - _deadlySince) < AiRoutes.SHUT_MS);
+	}
+
+	/** User quiz 25.12: the quest place could not be reached because of deadly monsters - no hole in the roads and no fault of the quest. */
+	boolean isQuestBlockedByDeadly()
+	{
+		final AiData.Zone quest = _questZone;
+		return _questBlocked && (quest != null) && deadlyLately(quest);
+	}
+
+	/**
+	 * User quiz 25.12: the walk to the zone (or to the teleporter on the way) ended before deadly monsters. The place is shut for this bot
+	 * now, so the next tick plans another way - another teleport, a walk from another town; {@value #DEADLY_TRIES} of them shut - the zone is
+	 * put off by this bot only ({@link #blockedZone}).
+	 */
+	private void deadlyWay(Player player, AiData.Zone zone)
+	{
+		if (!deadlyLately(zone))
+		{
+			_deadlyZone = zone;
+			_deadlySince = System.currentTimeMillis();
+			_deadlyTries = 0;
+		}
+		_spot = null;
+		if (++_deadlyTries <= DEADLY_TRIES)
+		{
+			if (dbg())
+			{
+				dbg("ZONE", "zone #" + zone.id() + " " + zone.name() + ": deadly monsters shut the way at " + AiBot.pos(player) + " - another way is planned (" + _deadlyTries + "/" + DEADLY_TRIES + ")");
+			}
+			return;
+		}
+		blockedZone(player, zone, "deadly monsters on " + _deadlyTries + " ways in a row", false);
+	}
+
 	/** R4-fix3: walk (SoE if far) to the nearest town's gatekeeper; there the quest place is tried again. */
 	private boolean viaTown(Player player)
 	{
@@ -3877,7 +4017,7 @@ final class AiHunt
 		final long now = System.currentTimeMillis();
 		_karmaTried.values().removeIf(t -> (now - t) > KARMA_RETRY_MS);
 		final int level = player.getLevel();
-		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), level);
+		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), level, _bot.getName());
 		final int t = AiRoutes.nearestTownAnyDistance(player.getX(), player.getY());
 		final AiData.Town town = t < 0 ? null : AiData.getTowns().get(t);
 		// Core 03.12 (user quiz 03.12: "monsters of its working level"; the run 01.12: a Lv 70 washed on 55-62 monsters for hours - the core
@@ -4158,7 +4298,7 @@ final class AiHunt
 		if (zone == _questZone)
 		{
 			_questBlocked = true;
-			final AiRoutes.Way rich = AiRoutes.bestWay(AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel()), zone, Integer.MAX_VALUE);
+			final AiRoutes.Way rich = AiRoutes.bestWay(AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel(), _bot.getName()), zone, Integer.MAX_VALUE);
 			_questBlockFee = rich.byGatekeeper() ? rich.fee() : 0;
 			_questBlockReason = rich.byGatekeeper() && (rich.fee() > Math.max(0, player.getAdena() - 300)) ? "не нашёл дорогу пешком, а на телепорты нужно " + rich.fee() + " адены (" + rich.describe() + ")" : "не нашёл туда дорогу";
 			_failedSpots.clear();
@@ -4229,6 +4369,11 @@ final class AiHunt
 			}
 			case FAILED:
 			{
+				if (_bot.getMove().blockedByDeadly())
+				{
+					deadlyWay(player, zone); // User quiz 25.12: not the teleporter's fault - this walk to him is shut, another way is planned.
+					break;
+				}
 				_noGkUntil = System.currentTimeMillis() + NO_GK_MS;
 				_bot.event("blocked", AiJourney.lastFailure(_bot) + " - иду " + (zone == _questZone ? "к месту квеста" : "на охоту") + " пешком");
 				if (dbg())
@@ -4484,6 +4629,14 @@ final class AiHunt
 			}
 			return;
 		}
+		if ((zone == _questZone) && ((_failedSpots.size() + 1) >= zone.spots().length) && _bot.getDeaths().refusedLately(_questMobs))
+		{
+			// User 25.12: its monsters are there - the bot itself does not take them for now; the quest waits and is not given up.
+			_bot.getQuest().pause(System.currentTimeMillis() + AiDeathMemory.QUEST_PAUSE_MS, player.getLevel() + 1);
+			_failedSpots.clear();
+			_inZone = false;
+			return;
+		}
 		if ((zone == _questZone) && ((_failedSpots.size() + 1) >= zone.spots().length))
 		{
 			_questBlocked = true; // Every spot of the quest monsters was empty for this bot.
@@ -4603,8 +4756,24 @@ final class AiHunt
 
 	private boolean rest(Player player, boolean road)
 	{
+		return rest(player, road, false);
+	}
+
+	/**
+	 * User 25.12 (AiPkDrop: "it must be fit before it goes for its things"): the preparation of {@link #travel} for a walk another file leads -
+	 * the road rest (HP and, for every class, MP up to {@value #ROAD_REST_UNTIL}), then the Newbie Guide's buffs (never with a red name).
+	 * @return {@code true} while it holds the bot; {@code false} - prepared, or the rest is not possible here and now
+	 */
+	boolean prepareRoad(Player player)
+	{
+		return rest(player, true, true) || ((player.getKarma() <= 0) && _reflex.newbieBuffs(player));
+	}
+
+	/** @param mana the road rest counts the MP of a fighter too ({@link #prepareRoad}) */
+	private boolean rest(Player player, boolean road, boolean mana)
+	{
 		// ADR-0055 (owner report 12.12): the holder of a cursed weapon fights by hand - it rests for its HP only, never for the mana.
-		final boolean caster = !player.isCursedWeaponEquipped() && AiSocial.profile(player).mage(); // The road rest (unchanged).
+		final boolean caster = !player.isCursedWeaponEquipped() && (mana || AiSocial.profile(player).mage()); // The road rest.
 		final boolean mystic = AiMana.mysticOnMana(player); // Core 07.12b: the field rest for MP (AiMana).
 		final boolean lesson = "1".equals(_bot.getPersona().career("lever.rest", ""));
 		final double until = lesson ? LESSON_REST_UNTIL : ROAD_REST_UNTIL;
@@ -5007,7 +5176,7 @@ final class AiHunt
 			{
 				aggressive.add(m);
 			}
-			return !m.isAlikeDead() && !m.isRaid() && !_pairSkip.contains(m.getObjectId()) && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && !AiQuestMates.handsOff(player, m) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400)) && (!human || !_pickIgnore.containsKey(m.getObjectId()) || AiBot.onMe(m, player)) && (freeOrMine(m, player) || (human && (pickAccess(m, player) != AiHuntPick.Access.NO)));
+			return !m.isAlikeDead() && !m.isRaid() && !_pairSkip.contains(m.getObjectId()) && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && !AiQuestMates.handsOff(player, m) && !killedMe(player, m) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400)) && (!human || !_pickIgnore.containsKey(m.getObjectId()) || AiBot.onMe(m, player)) && (freeOrMine(m, player) || (human && (pickAccess(m, player) != AiHuntPick.Access.NO)));
 		}));
 		// R4-fix P3: one at a time - a monster standing in a pack counts farther (30.10: deaths to packs of werewolves).
 		final Map<Monster, Integer> crowd = new java.util.HashMap<>();
