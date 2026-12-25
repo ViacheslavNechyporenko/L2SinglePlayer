@@ -1587,6 +1587,11 @@ public final class AiBrain
 	 */
 	public static String gearNeed(Snapshot s, TripPlan plan)
 	{
+		final List<Integer> firstSet = AiFirstSet.due(s); // ADR-0112: the Devotion set of a mage is worth a trip.
+		if (!firstSet.isEmpty() && plan.gmGear().containsAll(firstSet))
+		{
+			return "магу нужен первый сет - купить " + itemName(firstSet.get(0));
+		}
 		for (int id : plan.gmGear())
 		{
 			final AiData.Gear g = AiData.getGear(id);

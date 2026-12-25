@@ -2,7 +2,7 @@
 01. NECROMANCER / SOULTAKER
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Demon's Set -> Divine Set -> Light/Heavy (нежелательно)
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -22,7 +22,7 @@
 02. SORCERER / ARCHMAGE
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Divine Set -> Demon's Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -42,7 +42,7 @@
 03. SPELLSINGER / MYSTIC MUSE
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Divine Set -> Demon's Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -62,7 +62,7 @@
 04. SPELLHOWLER / STORM SCREAMER
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Devotion Set (каст +15%, до C) -> Tunic of Knowledge Set (нежелательно) -> Mithril Tunic Set (нежелательно) -> Elven Mithril Set (нежелательно) -> Clan Oath Robe Set (нежелательно)
 - C: Karmian Set -> Demon's Set (соло-ваншот мобов) -> Divine Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -82,7 +82,7 @@
 05. BISHOP / CARDINAL
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
 - C: Karmian Set -> Divine Set -> Plated Leather Set (нежелательно)
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -102,7 +102,7 @@
 06. ELVEN ELDER / EVA'S SAINT
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
 - C: Karmian Set -> Divine Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -122,7 +122,7 @@
 07. SHILLIEN ELDER / SHILLIEN SAINT
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
 - C: Karmian Set -> Divine Set
 - B: Avadon Robe Set -> Blue Wolf Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -142,7 +142,7 @@
 08. PROPHET / HIEROPHANT
 ==================================================
 Броня:
-- NG: Devotion Set -> Leather Set -> Bronze Set
+- NG: Devotion Set -> Leather Set (нежелательно) -> Bronze Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Brigandine Set (соло-мили)
 - C: Karmian Set -> Divine Set -> Plated Leather Set (соло-мили)
 - B: Blue Wolf Robe Set -> Avadon Robe Set -> Blue Wolf Heavy Set (соло-мили)
@@ -160,7 +160,7 @@
 09. WARCRYER / DOOMCRYER
 ==================================================
 Броня:
-- NG: Devotion Set -> Bronze Set -> Leather Set
+- NG: Devotion Set -> Bronze Set (нежелательно) -> Leather Set (нежелательно)
 - D: Brigandine Set (кач) / Mithril Tunic Set (бафф) -> Tunic of Knowledge Set
 - C: Karmian Set (бафф/маг) / Plated Leather Set (соло-кач с руки) -> Full Plate Set -> Divine Set
 - B: Blue Wolf Robe Set (бафф) / Blue Wolf Heavy Set (мили-кач) -> Avadon Robe Set -> Doom Plate Set
@@ -178,7 +178,7 @@
 10. OVERLORD / DOMINATOR
 ==================================================
 Броня:
-- NG: Devotion Set -> Bronze Set -> Leather Set
+- NG: Devotion Set -> Bronze Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Brigandine Set -> Tunic of Knowledge Set
 - C: Karmian Set -> Divine Set -> Full Plate Set
 - B: Blue Wolf Robe Set -> Avadon Robe Set -> Doom Plate Set (масс-PvP)
@@ -196,7 +196,7 @@
 11. WARLOCK / ARCANA LORD
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Reinforced Leather Set (мили с котом)
 - C: Karmian Set -> Divine Set -> Plated Leather Set (мили-кач с котом)
 - B: Blue Wolf Robe Set -> Avadon Robe Set -> Leather Armor of Doom Set (кач с котом)
@@ -215,7 +215,7 @@
 ==================================================
 (В датапаке нет пассивки на Light Armor — только Robe!)
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
 - C: Karmian Set -> Divine Set
 - B: Blue Wolf Robe Set -> Avadon Robe Set -> Zubei's Robe Set -> Robe of Doom Set
@@ -233,7 +233,7 @@
 13. PHANTOM SUMMONER / SPECTRAL MASTER
 ==================================================
 Броня:
-- NG: Devotion Set -> Cotton Set -> Leather Set
+- NG: Devotion Set -> Cotton Set (нежелательно) -> Leather Set (нежелательно)
 - D: Mithril Tunic Set -> Tunic of Knowledge Set -> Reinforced Leather Set
 - C: Karmian Set -> Divine Set -> Plated Leather Set (мили с тенью)
 - B: Blue Wolf Robe Set -> Avadon Robe Set -> Leather Armor of Doom Set (мили с тенью)
@@ -615,12 +615,12 @@
 
 33. HUMAN MYSTIC / WIZARD / CLERIC
 - Human Wizard (1-я профа под Сорка / Некра / Варлока):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Cleric (1-я профа под Бишопа / ПП):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
@@ -639,12 +639,12 @@
 
 35. ELVEN MYSTIC / ELVEN WIZARD / ELVEN ORACLE
 - Elven Wizard (1-я профа под ММа / Коня):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Elven Oracle (1-я профа под ЕЕ):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
@@ -663,12 +663,12 @@
 
 37. DARK MYSTIC / DARK WIZARD / SHILLIEN ORACLE
 - Dark Wizard (1-я профа под СХа / ФСа):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Devotion Set (нюкер) | Tunic of Knowledge Set -> Mithril Tunic Set -> Clan Oath Robe Set (саммонер)
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer / Atuba Mace -> Staff of Life / Vajra Wands
 - Shillien Oracle (1-я профа под ШЕ):
-  Броня NG: Devotion Set -> Cotton Set
+  Броня NG: Devotion Set -> Cotton Set (нежелательно)
   Броня D: Mithril Tunic Set -> Tunic of Knowledge Set -> Clan Oath Robe Set
   Оружие NG: Voodoo Doll -> Mage Staff -> Cedar Staff
   Оружие D: Ghost Staff -> Atuba Hammer -> Staff of Life -> Mace of Prayer
@@ -687,7 +687,7 @@
 
 39. ORC MYSTIC / ORC SHAMAN
 - Orc Shaman (1-я профа под ОЛа / Варка):
-  Броня NG: Devotion Set -> Bronze Set -> Leather Set
+  Броня NG: Devotion Set -> Bronze Set (нежелательно) -> Leather Set (нежелательно)
   Броня D: Mithril Tunic Set / Tunic of Knowledge Set -> Brigandine Set (мили-кач)
   Оружие NG: Voodoo Doll -> Mage Staff -> Club (мили)
   Оружие D: Ghost Staff -> Atuba Hammer -> Bonebreaker (мили-кач)
