@@ -11,8 +11,10 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.logging.Level;
@@ -5130,10 +5132,50 @@ final class AiHunt
 		{
 			letGo(player, old); // ADR-0108: the autoplay would run to the dropped one (not hit yet - the callers check).
 		}
-		if ((_bot.getMove().go(monster.getX(), monster.getY(), monster.getZ(), 300, "идёт к мобу " + monster.getName()) == AiMove.Result.BLOCKED) && human)
+		if (_bot.getMove().go(monster.getX(), monster.getY(), monster.getZ(), 300, "идёт к мобу " + monster.getName()) == AiMove.Result.BLOCKED)
 		{
-			giveUpPick(player, monster, "no way to it");
+			if (_bot.getMove().blockedByDeadly())
+			{
+				// ADR-0126 (run of 25.12: Ularin chose one Satyr after another behind the same deadly monsters, 9 times in 3 min): the place, not the one monster.
+				final long now = System.currentTimeMillis();
+				_walledOff.removeIf(w -> w[3] <= now);
+				_walledOff.add(new long[]
+				{
+					monster.getX(),
+					monster.getY(),
+					monster.getZ(),
+					now + WALLED_MS
+				});
+				if (dbg())
+				{
+					dbg("HUNT", "WALLED OFF: " + monster.getName() + " at " + monster.getX() + "," + monster.getY() + "," + monster.getZ() + " - no monster within " + WALLED_RANGE + " of it for " + (WALLED_MS / 60_000) + " min");
+				}
+			}
+			if (human)
+			{
+				giveUpPick(player, monster, "no way to it");
+			}
 		}
+	}
+
+	/** ADR-0126: a monster behind deadly ones with no way round - its neighbours this near are behind them too (ms, game units, height). */
+	static final long WALLED_MS = 5 * 60_000L;
+	static final int WALLED_RANGE = 1000;
+	static final int WALLED_HEIGHT = 400;
+	/** The bot's own such places {x, y, z, until}: no choice of a target there, unless the monster is on the bot. */
+	private final Queue<long[]> _walledOff = new ConcurrentLinkedQueue<>();
+
+	/** Pure: the point is at one of the places {x, y, z, until} that still count. */
+	static boolean walledOff(Iterable<long[]> places, int x, int y, int z, long now)
+	{
+		for (long[] w : places)
+		{
+			if ((now < w[3]) && (Math.hypot(w[0] - x, w[1] - y) <= WALLED_RANGE) && (Math.abs(w[2] - z) <= WALLED_HEIGHT))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** The monster {@link #engage} walks to (a new one resets the walk). */
@@ -5169,6 +5211,7 @@ final class AiHunt
 		final int aim = aimLevel(player);
 		final Set<Integer> questMobs = (zone != null) && (zone == _questZone) ? _questMobs : Set.of();
 		final Set<Integer> farmMobs = (zone != null) && (zone == _farmZone) ? _farmMobs : Set.of(); // 14.12: grey ones too, like the quest monsters.
+		final long searched = System.currentTimeMillis();
 		final List<Monster> aggressive = new ArrayList<>(); // ADR-0108: the possible neighbours, collected by the same search.
 		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, reach, m ->
 		{
@@ -5176,7 +5219,7 @@ final class AiHunt
 			{
 				aggressive.add(m);
 			}
-			return !m.isAlikeDead() && !m.isRaid() && !_pairSkip.contains(m.getObjectId()) && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && !AiQuestMates.handsOff(player, m) && !killedMe(player, m) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400)) && (!human || !_pickIgnore.containsKey(m.getObjectId()) || AiBot.onMe(m, player)) && (freeOrMine(m, player) || (human && (pickAccess(m, player) != AiHuntPick.Access.NO)));
+			return !m.isAlikeDead() && !m.isRaid() && !_pairSkip.contains(m.getObjectId()) && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && !AiQuestMates.handsOff(player, m) && !killedMe(player, m) && (!walledOff(_walledOff, m.getX(), m.getY(), m.getZ(), searched) || AiBot.onMe(m, player)) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400)) && (!human || !_pickIgnore.containsKey(m.getObjectId()) || AiBot.onMe(m, player)) && (freeOrMine(m, player) || (human && (pickAccess(m, player) != AiHuntPick.Access.NO)));
 		}));
 		// R4-fix P3: one at a time - a monster standing in a pack counts farther (30.10: deaths to packs of werewolves).
 		final Map<Monster, Integer> crowd = new java.util.HashMap<>();

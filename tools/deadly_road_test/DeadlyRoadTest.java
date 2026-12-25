@@ -498,6 +498,20 @@ public class DeadlyRoadTest
 		rule("AiBot.java", "", "!AiHunt.tooStrong(player, target) && target.isMonster()", "findThreat: the leader's monster");
 		rule("AiErrand.java", "", ".anotherWay(x, y)", "an errand plans another way");
 		rule("AiQuest.java", "", "&& deadly && AiQuestMates.covers(plan)", "a quest of the second profession waits, it is not dropped");
+		rule("AiHunt.java", "private void engage(", "_walledOff.add(", "engage: the place behind the deadly ones is remembered");
+		rule("AiHunt.java", "private Monster findTarget(", "!walledOff(_walledOff,", "findTarget: no monster of such a place");
+		final List<long[]> walled = List.of(new long[]
+		{
+			0,
+			0,
+			-4264,
+			1000
+		});
+		check(AiHunt.walledOff(walled, 0, 0, -4264, 999) && AiHunt.walledOff(walled, 1000, 0, -4000, 999), "the monster and its neighbour within 1000 - not chosen");
+		check(!AiHunt.walledOff(walled, 1001, 0, -4264, 999), "farther - chosen");
+		check(!AiHunt.walledOff(walled, 0, 0, -3600, 999), "another floor - chosen");
+		check(!AiHunt.walledOff(walled, 0, 0, -4264, 1000) && !AiHunt.walledOff(List.of(), 0, 0, 0, 0), "the time is over, no places - chosen");
+		check(AiHunt.WALLED_MS == 300_000, "5 minutes");
 		final Map<String, String> src = new LinkedHashMap<>();
 		for (String[] r : RULES)
 		{
