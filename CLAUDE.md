@@ -1286,7 +1286,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   `walk_test`, `move_stuck_test`, `goal_roads_plan_test`, `group_clan_test`, `signs_crew_test`. Сколько ботов в местах на живом сервере — только в игре;
   замер по логам (боты, опыт пришедших, смерти) — `python tools\spot_watch\watch.py collect / compare`, логи только читает.
 - Проверка состава пати без игры (25.12, ADR-0114): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\party_mix_test\run.ps1 [-DepsRoot <папка
-  с tools\jdk-27* и server\>]` — таблица, терпение, расчёт на классах лога 24.12, файл данных, врезки; 25.12: PARTY MIX TEST ALL OK (65). Гонять после правок
+  с tools\jdk-27* и server\>]` — таблица, терпение, расчёт на классах лога 24.12, файл данных, врезки; 25.12: PARTY MIX TEST ALL OK (66). Гонять после правок
   `AiPartyMix`, `AiPartyStats`, `AiGroup`, `AiBuffs.shopEmpower`, `AiHunt.waitForParty`; вместе с ним — `popular_places_test`, `group_clan_test`,
   `signs_crew_test`. После прогона — `python tools\party_mix_test\report.py [--log server\game\log\aibots\debug*.log]` (только читает; `--selftest`):
   какая пачка быстрее при равных вещах и цели прогона.
