@@ -63,6 +63,11 @@ public class HuntZoneTest
 
 	private static void numbers()
 	{
+		// ADR-0115 (user quiz 25.12): the 15 s combat stance of the core alone does not hold a healthy bot by the corpse.
+		check(!AiHunt.holdsStance(false, false, false), "stance only: a healthy bot nobody fights looks for monsters");
+		check(AiHunt.holdsStance(true, false, false), "stance: still fighting - stays");
+		check(AiHunt.holdsStance(false, true, false), "stance: sweeping a corpse - stays");
+		check(AiHunt.holdsStance(false, false, true), "stance: wounded / out of mana / a tired member - waits to sit down");
 		System.out.println("--- the floor and the working level");
 		check(AiHunt.ZONE_BELOW_MAX == 8, "the quiz: at most 8 levels below the bot");
 		check(AiHunt.zoneFloor(78) == 70, "Lv 78 - the median of a zone is 70 at least");
@@ -395,7 +400,7 @@ public class HuntZoneTest
 		final List<String> out = new ArrayList<>();
 		final String choose = body(hunt, "private AiData.Zone chooseZone(Player player)");
 		rule(out, "chooseZone: the floor from the base level", choose.contains("final int floor = zoneFloor(levelBase(player));"));
-		rule(out, "chooseZone: the rule choosesZone decides", choose.contains("if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor,"));
+		rule(out, "chooseZone: the rule choosesZone decides", choose.contains("final boolean chooses = choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor,"));
 		rule(out, "chooseZone: AiRoutes.chooseZone with the floor", choose.contains("crowd(player), aggroLevels, floor, popular(player));"));
 		rule(out, "chooseZone: an easier zone with the floor first, then without", ordered(choose, "excluded, inTown, floor, !walksOnly(player));", "if (lifted)", "excluded, inTown, 0, !walksOnly(player));"));
 		rule(out, "chooseZone: the lifted floor is written", choose.contains("\" LIFTED)\""));
@@ -404,6 +409,9 @@ public class HuntZoneTest
 		rule(out, "levelBase: the senior member without the career", body(hunt, "private int levelBase(Player player)").contains("return partyBase(levels, 0);"));
 		final String tick = body(hunt, "private void hunt(Player player, AiData.Zone zone)");
 		rule(out, "hunt: the counter after the rest and the autoplay start, before the targets", ordered(tick, "if (rest(player, false))", "setHunting(true);", "if (noExpHere(player, zone))", "return;", "player.getTarget()"));
+		rule(out, "hunt: idle in the stance looks for monsters, after the monsters on the party", ordered(tick, "if (!press.isEmpty())", "if ((target != null) || player.isMoving() || staysInStance(player))", "if (loot(player))", "if (++_idleTicks < SEEK_IDLE_TICKS)", "findTarget(player, zone, SEEK_RANGE)"));
+		final String waits = body(hunt, "private boolean waitsToRest(Player player)");
+		rule(out, "waitsToRest: the thresholds of the field rest", waits.contains("LESSON_FIELD_REST_BELOW_HP : FIELD_REST_BELOW_HP") && waits.contains("AiMana.lowOnMana(player)") && waits.contains("tiredMember(player) != null") && waits.contains("_noRestUntil") && waits.contains("AiLimits.underLimits(player)"));
 		final String here = body(hunt, "private boolean noExpHere(Player player, AiData.Zone zone)");
 		rule(out, "noExpHere: only the zone by level (no manual / revenge, farm or quest place, even the same zone), no karma, no living player, the autoplay on", here.contains("(zone != _zone) || (_manualZone != null) || (_farmZone != null) || (zone == _questZone) || (player.getKarma() > 0) || !player.isAutoPlaying() || withLivingPlayer(player)"));
 		rule(out, "noExpHere: not when the exp is full", here.contains("table.getExpForLevel(table.getMaxLevel()) - 1"));
@@ -439,6 +447,8 @@ public class HuntZoneTest
 		spoil(hunt, routes, "if (noExpHere(player, zone))", "if (false)", "the counter after the rest");
 		spoil(hunt, routes, "return boundedWork(base, career, lag, penalty);", "return Math.max(1, (base + career) - lag - penalty);", "through boundedWork");
 		spoil(hunt, routes, "excluded, inTown, floor, !walksOnly(player));", "excluded, inTown, 0, !walksOnly(player));", "an easier zone with the floor first");
+		spoil(hunt, routes, "player.isMoving() || staysInStance(player))", "player.isMoving() || player.isInCombat())", "idle in the stance");
+		spoil(hunt, routes, "|| (tiredMember(player) != null);", ";", "the thresholds of the field rest");
 		spoil(hunt, routes, "|| withLivingPlayer(player))", ")", "no living player");
 		spoil(hunt, routes, "|| (_manualZone != null) || (_farmZone != null) || (zone == _questZone) ||", "|| (zone != currentZone()) ||", "no manual / revenge, farm or quest place");
 	}

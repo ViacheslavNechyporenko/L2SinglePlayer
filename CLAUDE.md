@@ -111,6 +111,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    Core 07.12b: `AiMana.java` (мана мистиков: рука только в крайнем случае, сесть при 15 % или когда не хватает на скилл, встать на случайных 50–70 %, банка маны,
    кого заливать Recharge) — логика, ядро не вызывает: геттеры Player / Party / Skill, `AiBot.victimOf`; действия — `AiBot.sit / stand`, `AiRaid.drinkMana`,
    `AiCombat.recharge` (→ `castBuff`), набор действий автоплея — `AiHunt.syncHand`. «Мистик» — только `AiGroup.isMystic`; на Олимпиаде правило не действует.
+   Умение, которое не действует на расу цели, — не умение (25.12, ADR-0117: лекарь с одним Disrupt Undead стоял под ударами орка): новое место,
+   которое спрашивает «есть ли магу чем кастовать», зовёт `AiMana.armed`, а не смотрит, пуст ли список автоумений.
    `AiPetBuffs.java` (бафы бафающего саммона — Feline Queen / Unicorn Seraphim, смена «боец → баффер → баф → боец», заряды пета по типу саммона) — тело, ядро
    разрешено (`Summon#useMagic / unSummon`, параметры шаблона NPC, авто-заряды); `AiBuffs` бафы саммона кастует только через `AiPet.buffs().deal`. Основной
    саммон — всегда боец (`AiPet.mainOrder`). Рейты: `RatePartyXp / RatePartySp / PetXpRate` в ядре — множители ПОВЕРХ `RateXp / RateSp`; шаг 10 ставит 1, шаг 16
@@ -252,6 +254,12 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    или снимает вещь (`useEquippableItem`, `equipItem`, `unEquipItem…`), сначала спрашивает `AiSocial.mayChange(player, item)`
    (запрет ядра стоит только в пакете клиента `UseItem`); новый файл с такими вызовами вносится в список харнесса
    `tools\hunt_fixes_test`. Держатель любого класса бьёт с руки (`AiMana.hand(…, cursed)`; мана мистика — `AiMana.mysticOnMana`).
+   **Сидящий бот читает свиток, только когда встал** (25.12, ADR-0119): ждёт сам `AiBot.startEscape` (`_rising`) — ядро держит сидящего
+   «парализованным»; новое место, которое просит побег, считает попытку только по ответу `true`. Пауза «вещь никто не продаёт» —
+   только в городе (`AiTrip.inTown`): вывод «здесь не продают», сделанный в поле, ничего не значит.
+   **Дорога и застой** (25.12, ADR-0120): сидящего поднимает сам `AiMove.go` — «водителю» вставать не нужно; «бот на месте охоты» —
+   только `AiHunt.atSpot` (точка, признанная пустой, местом не считается); группу сторож только распускает (`AiBot.watchStep`), перепланы и
+   побег — одиночке. Телепортист скрипта датапака — в `SCRIPT_LISTS` `kb_teleports.py`; «сквозь этаж» к телепортисту не ходить (`AiJourney.otherFloor`).
    **Побег «в город»** (SoE / `/unstuck` ради города, не аварийный) читается только за `AiBot.escapeLandsInTown()` — ядро возвращает
    по `RespawnZone`, на стартовых полянах — на них же; иначе бот сначала идёт к городу пешком. Автоплей во время чтения не
    стартует (`AiHunt.mayStart` в `setHunting`; `startHunting` мимо `setHunting` не звать). Споры за место — только с
@@ -603,7 +611,9 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    (квиз 23.12: AA в датапаке не производится). **Своя пачка в катакомбы** — только `AiSignsCrew`: от 5, лекарь и танк, бафы перед входом; цель
    в подземелье — только за `AiSignsCrew.crowded` (не больше одного свободного агрессивного соседа в 600). **Свита**: цель урона в рейде — только
    `AiRaidGuards.pick` (лекари → самый опасный → меньше HP; свита на 9+ уровней ниже бойца — нет); вернувшаяся свита разворачивает урон с босса
-   из пульса (`AiRaid.guardsUp`) — так просил владелец, в тик бота не переносить. Проверка без игры: `tools\crystal_test`, `mammon_test`,
+   из пульса (`AiRaid.guardsUp`) — так просил владелец, в тик бота не переносить.
+   Уровень бойца рейда — от `Raid.curseLevel` (низший в свите, 25.12, ADR-0118), не от `bossLevel`; кого бьёт босс — только `AiBot.victimOf`; бой
+   ждёт `AiRaidReview.START_MANA` (90 %) маны лекарей. Проверка без игры: `tools\crystal_test`, `mammon_test`,
    `raid_guards_test`, `signs_crew_test` (`run.ps1`), вместе с ними — `traders_test`, `luxury_test`, `recipe_fate_test`, `run1220_test`, `console_test`.
    **Список по умолчанию** (24.12, слово владельца) — `kb\crystals_default.json` (выбор владельца, 512 вещей): с него сервер
    пишет `crystals.json`, которого ещё нет, и его ставит кнопка страницы «По умолчанию»; существующий `crystals.json` он не
@@ -627,6 +637,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    половины (`AiPopular.Hunter.forFat`); состав группы там — по общей таблице ADR-0114 (ниже). `priority` и `for` («только маги») места ставит человек; зовёт и переросших, слабых — никогда.
    `group: [min, max]` — размер пати места (Cruma Tower 6–9 физов, Sea of Spores до двух магов с заливкой): предел — `AiGroup.placeMax`, сбор заранее —
    `AiPopular.gather`. Занятый профессией бот (`professionFocus`) не зовёт и не вступает: новый путь вступления ставится за эту проверку.
+   **Физы без лука и мобы x2–x4** (25.12, ADR-0116): `AiFatMobs.java` — логика, ядро не вызывает; мобы — `kb\fat_mobs.json`. Это вкус бота, а не места: `priority`
+   ради него не поднимать (слово пользователя участника). Кто «физы ближнего боя» — только `AiPopular.Hunter.melee`; полное место не тянет (`AiFatMobs.free`).
    Состав пати на спотах (25.12, ADR-0114, ARCHITECTURE 18zzzt): `AiPartyMix.java` (таблица составов) и `AiPartyStats.java` (что пати делает за час,
    `data\aibots\party_stats.jsonl`) — логика, ядро не вызывают. **Вступление бота в пати ботов** решает только `AiGroup.verdictAt`: все 20+ — таблица
    `AiPartyMix.judge` (маги — с заливкой, физы — с хилом), молодые и пачка Семи Печатей — прежний `fit`. Правила — в среднем: новое исключение —
@@ -1211,7 +1223,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   только в игре.
 - Проверка правок по прогону 16.12 без игры (ADR-0074, ADR-0075; каждый `run.ps1` сам собирает модуль в свою `build`; `-DepsRoot
   <папка с tools\jdk-27* и server\>` — для git worktree, где их нет): `tools\money_order_test` (деньги, копилка, цель крафта,
-  распределение целей 433 ботов на настоящей базе, 20 порч; ~6 минут), `tools\hunt_zone_test` (предел зон, перевыбор, «без опыта»),
+  распределение целей 433 ботов на настоящей базе, 20 порч; ~6 минут), `tools\hunt_zone_test` (предел зон, перевыбор, «без опыта», ADR-0115 — боевая стойка 15 с охоту не держит),
   `tools\run_fixes_test` (убийца-саммон, легенды, сортировка кланов; 17.12, ADR-0078 — запрос главы хроники; 18.12, ADR-0081 — короткая
   глава из событий после трёх отказов). Числа — `docs\CHANGELOG.md`, 16.12 и 17.12. Гонять после правок
   `AiCraft*`, `AiGearDeal`, `AiSupply`, `AiBrain.planTrip / professionFund`, `AiBazaarBot.budget`; `AiHunt.workLevel / chooseZone`,
@@ -1301,10 +1313,21 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   городе — только в игре.
 - Проверка популярных мест без игры (24.12, ADR-0109): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\popular_places_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — файл мест, заполнение мест на настоящей базе, жирные зоны, состав групп, «только пешком», общий запрет зоны, горная
-  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (235). Гонять после правок `AiPopular`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
+  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (283). Гонять после правок `AiPopular`, `AiFatMobs`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
   `AiHunt.blockedZone / chooseZone`, `AiMove.roadStep / passes`, `kb\popular_places.json`, `kb\hunting_zones.json`; вместе с ним — `hunt_zone_test`,
   `walk_test`, `move_stuck_test`, `goal_roads_plan_test`, `group_clan_test`, `signs_crew_test`. Сколько ботов в местах на живом сервере — только в игре;
   замер по логам (боты, опыт пришедших, смерти) — `python tools\spot_watch\watch.py collect / compare`, логи только читает.
+- Проверка побега сидящего бота без игры (25.12, ADR-0119): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\escape_sit_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — правило вставания, «в городе ли бот» на местах из лога, врезки с порчами; 25.12: ESCAPE SIT
+  TEST ALL OK (65). Гонять после правок побега в `AiBot`, `AiTrip.escapeStep / inTown`, `AiTripGear.merchantStep`, `AiErrand.toTown`; вместе с ним —
+  `hunt_fixes_test`, `gear_deal_test`. Вставание и чтение в мире — только в игре.
+- Проверка правок по прогону 25.12 без игры (ADR-0120): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run1225_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — сторож групп, гид и пати фестиваля, вставание, пустые места охоты, план в Круму на настоящей
+  базе, врезки с порчами; 25.12: RUN 1225 TEST ALL OK (48). Гонять после правок `AiBot.progressWatch`, `AiFestival.dissolve`, `AiMove.go`,
+  `AiHunt.hunt / emptyZone`, `AiJourney`, `kb\teleports.json`; вместе с ним — `walk_test`, `route_links_test`, `closed_place_test`.
+- Проверка «лекарь бьёт рукой» без игры (25.12, ADR-0117): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\healer_hand_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — умения «только по нежити» на настоящем датапаке, рука и каст по расе цели, врезки; 25.12:
+  HEALER HAND TEST ALL OK (21). Гонять после правок `AiMana` (`cheapestCast`, `armed`, `hand`), `AiTactics.fitsRace / fitsWeapon`, `AiTacticsFight.pveTick`.
 - Проверка состава пати без игры (25.12, ADR-0114): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\party_mix_test\run.ps1 [-DepsRoot <папка
   с tools\jdk-27* и server\>]` — таблица, терпение, расчёт на классах лога 24.12, файл данных, врезки; 25.12: PARTY MIX TEST ALL OK (66). Гонять после правок
   `AiPartyMix`, `AiPartyStats`, `AiGroup`, `AiBuffs.shopEmpower`, `AiHunt.waitForParty`; вместе с ним — `popular_places_test`, `group_clan_test`,

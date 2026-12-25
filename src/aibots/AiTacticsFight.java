@@ -825,7 +825,8 @@ final class AiTacticsFight
 					return true;
 				}
 			}
-			if (melee(on) && !held(on) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER)))
+			// ADR-0117: a mystic with nothing to cast at this monster hits it by hand - it does not step away from it.
+			if (melee(on) && !held(on) && (!AiGroup.isMystic(me) || AiMana.armed(me, on)) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER)))
 			{
 				final Step kite = AiTacticsKite.kite(bot, me, role, on, null);
 				if (kite != null)

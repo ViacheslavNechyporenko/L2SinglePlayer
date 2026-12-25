@@ -192,6 +192,34 @@ public class AiBot
 	 * a member walks to the leader or waits for him - AiGroup has its own limits for that) and from the moment the bot joined.
 	 */
 	private static final long WATCH_GROUP_MS = 10 * 60_000L;
+
+	/** ADR-0120: what the progress watchdog does now. */
+	enum WatchStep
+	{
+		WAIT,
+		LEAVE_GROUP,
+		REPLAN,
+		ESCAPE
+	}
+
+	/**
+	 * ADR-0120 (run 25.12: six bots of a dissolved festival party stood in Gludio for 3 h 45 min, 141 bots lost ~31 h): the re-plan at
+	 * {@value #WATCH_REPLAN_MS} ms took the first stage before a group's own {@value #WATCH_GROUP_MS} ms were over, and a group was never
+	 * ended. A group is only ever left - its members re-plan nothing, their leader decides where they go; alone the bot re-plans, then escapes.
+	 */
+	static WatchStep watchStep(boolean inGroup, int stage, long elapsed)
+	{
+		if (inGroup)
+		{
+			return elapsed > WATCH_GROUP_MS ? WatchStep.LEAVE_GROUP : WatchStep.WAIT;
+		}
+		if ((stage == 0) && (elapsed > WATCH_REPLAN_MS))
+		{
+			return WatchStep.REPLAN;
+		}
+		return (stage == 1) && (elapsed > WATCH_ESCAPE_MS) ? WatchStep.ESCAPE : WatchStep.WAIT;
+	}
+
 	/**
 	 * Core 07.11 (07.11 night: 349 deaths "killed by" the bot itself - the core's drowning, 1% of max HP a second after the breath
 	 * gauge; Coror drowned 67 times in a row in Dion town): longest time in real water before the bot escapes to town.
@@ -1251,7 +1279,8 @@ public class AiBot
 		_wdExp = Math.min(_wdExp, exp); // A death costs exp: not progress, and the next gain still counts.
 		_wdAway = Math.max(_wdAway, away);
 		final long elapsed = now - _wdSince;
-		if ((_wdStage == 0) && botLed && (p.isInParty() || (_goals.getMode() != AiGoals.Mode.HUNT)) && (elapsed > WATCH_GROUP_MS))
+		final WatchStep step = watchStep(botLed && (p.isInParty() || (_goals.getMode() != AiGoals.Mode.HUNT)), _wdStage, elapsed);
+		if (step == WatchStep.LEAVE_GROUP)
 		{
 			// Core 07.11: no exp for 5 min in a party of bots / assisting a bot - the group is broken (deadlock, a leader on a trip,
 			// a leader standing in water...); this bot leaves it and hunts on its own.
@@ -1269,7 +1298,7 @@ public class AiBot
 			event("blocked", "мы с группой " + (elapsed / 60_000) + " минут стояли без толку - пошёл" + _persona.g("", "ла") + " охотиться сам" + _persona.g("", "а"));
 			return false;
 		}
-		if ((_wdStage == 0) && (elapsed > WATCH_REPLAN_MS))
+		if (step == WatchStep.REPLAN)
 		{
 			_wdStage = 1;
 			if (dbg())
@@ -1284,7 +1313,7 @@ public class AiBot
 			event("blocked", "уже " + (elapsed / 60_000) + " минут топчусь на одном месте без толку - начинаю заново из ближайшего города");
 			return false;
 		}
-		if ((_wdStage == 1) && (elapsed > WATCH_ESCAPE_MS))
+		if (step == WatchStep.ESCAPE)
 		{
 			_wdStage = 2;
 			final boolean inTown = p.isInsideZone(ZoneId.PEACE);
@@ -2168,10 +2197,10 @@ public class AiBot
 		return _escapeBroken;
 	}
 	
-	/** @return {@code true} while the bot reads SoE / casts /unstuck, or clears the monsters off itself to read (Core 04.12) */
+	/** @return {@code true} while the bot reads SoE / casts /unstuck, or clears the monsters off itself (Core 04.12) / stands up (ADR-0119) to read */
 	boolean isEscaping()
 	{
-		return (_escapeUntil > 0) || _clearing;
+		return (_escapeUntil > 0) || _clearing || _rising;
 	}
 
 	/** Core 04.12: {@code true} only while the bot really reads SoE / casts /unstuck (not while it clears the monsters off itself first). */
@@ -2183,6 +2212,10 @@ public class AiBot
 	/** "" or what the bot is reading, for the STATE line and the chat persona. */
 	String escapeText()
 	{
+		if (_rising)
+		{
+			return "встаёт, потом " + (_escapeScroll ? "Scroll of Escape" : "/unstuck");
+		}
 		if (_clearing)
 		{
 			return "сначала отбивается / отрывается от мобов, потом " + (_escapeScroll ? "Scroll of Escape" : "/unstuck");
@@ -2201,9 +2234,36 @@ public class AiBot
 	static final long CLEAR_RUN_MS = 60_000;
 
 	/**
+	 * ADR-0119 (user report 25.12, "why is Edvin still in No grade"): an escape asked by a bot that sits. The core keeps a sitting player
+	 * paralyzed (SitDownTask) until {@code StandUpTask}, 2.5 s after standing up - the escape was refused, the trip went on without a town
+	 * and the journey failed. The bot stands up first and reads when it stands, {@value #RISE_MS} ms at most.
+	 */
+	private volatile boolean _rising;
+	private volatile long _riseSince;
+	static final long RISE_MS = 10_000;
+
+	/** ADR-0119: what the bot that asked for an escape sitting does this tick. */
+	enum Rise
+	{
+		STAND,
+		READ,
+		GIVE_UP
+	}
+
+	/** ADR-0119, the rule (pure): stands and may use items - reads; else stands up / waits, {@value #RISE_MS} ms at most. */
+	static Rise riseStep(boolean sitting, boolean canUse, long waited)
+	{
+		if (!sitting && canUse)
+		{
+			return Rise.READ;
+		}
+		return waited > RISE_MS ? Rise.GIVE_UP : Rise.STAND;
+	}
+
+	/**
 	 * Starts reading a Scroll of Escape ({@value #SOE_CAST_MS} ms) or /unstuck ({@value #UNSTUCK_CAST_MS} ms): the bot stops and
 	 * stands, the players around see the cast; the teleport (and the scroll) at the end ({@link #escapeTick}).
-	 * @return {@code false} if it cannot start (dead, teleporting, no scroll for SoE)
+	 * @return {@code false} if it cannot start (dead, teleporting, stunned / asleep / paralyzed, no scroll for SoE)
 	 */
 	private boolean startEscape(boolean scroll, String why)
 	{
@@ -2216,13 +2276,28 @@ public class AiBot
 		{
 			return true;
 		}
-		if (!AiAct.canUseItems(p))
-		{
-			return false; // Owner report 11.12: no scroll and no /unstuck while stunned / asleep / paralyzed - like a player; the next tick asks again.
-		}
 		if (scroll && !hasEscapeScroll())
 		{
 			return false;
+		}
+		if (p.isSitting() && !p.isInStoreMode())
+		{
+			_escapeScroll = scroll;
+			_escapeWhy = why;
+			_escapeBroken = false;
+			_escapeFirm = why.startsWith("PANIC") || why.startsWith("drowning");
+			_riseSince = System.currentTimeMillis();
+			_rising = true;
+			rise(p);
+			if (dbg())
+			{
+				dbg("TELEPORT", "wants " + (scroll ? "a Scroll of Escape" : "/unstuck") + " (" + why + ") but sits - stands up first");
+			}
+			return true;
+		}
+		if (!AiAct.canUseItems(p))
+		{
+			return false; // Owner report 11.12: no scroll and no /unstuck while stunned / asleep / paralyzed - like a player; the next tick asks again.
 		}
 		final int on = why.startsWith("drowning") || p.isInsideZone(ZoneId.PEACE) ? 0 : AiHunt.chasers(p);
 		if (on > 0)
@@ -2294,6 +2369,7 @@ public class AiBot
 		final boolean reading = _escapeUntil > 0;
 		_escapeUntil = 0;
 		_clearing = false; // Core 04.12: a fight of its own (AiCombat) takes over the clearing too.
+		_rising = false;
 		_escapeBroken = true; // ADR-0055: the town trip reads again (AiTrip.readAgain).
 		if ((p != null) && reading)
 		{
@@ -2309,6 +2385,11 @@ public class AiBot
 	/** While escaping: stand still; at the end - the scroll is used up and the bot is in town. */
 	private void escapeTick(Player p)
 	{
+		if (_rising)
+		{
+			riseTick(p);
+			return;
+		}
 		if (_clearing)
 		{
 			clearTick(p);
@@ -2351,6 +2432,50 @@ public class AiBot
 		}
 		teleportToTownNow(why + " (/unstuck)");
 		event("teleport", "/unstuck - перенёсся в ближайший город");
+	}
+
+	/** ADR-0119: stands up as a player - not while stunned / asleep / out of control; the core does nothing while it still sits it down or stands it up. */
+	private static void rise(Player p)
+	{
+		if (!p.isStunned() && !p.isSleeping() && !p.isControlBlocked())
+		{
+			p.standUp();
+		}
+	}
+
+	/** ADR-0119: one tick of standing up before the reading ({@link #startEscape}); standing, it asks for the escape again. */
+	private void riseTick(Player p)
+	{
+		if ((p == null) || p.isDead() || p.isTeleporting())
+		{
+			_rising = false;
+			return;
+		}
+		switch (riseStep(p.isSitting(), AiAct.canUseItems(p), System.currentTimeMillis() - _riseSince))
+		{
+			case READ:
+			{
+				final boolean scroll = _escapeScroll && hasEscapeScroll();
+				_rising = false;
+				startEscape(scroll, _escapeWhy);
+				break;
+			}
+			case GIVE_UP:
+			{
+				_rising = false;
+				_escapeBroken = true; // The town trip asks again (AiTrip.readAgain).
+				if (dbg())
+				{
+					dbg("TELEPORT", "did not get up within " + (RISE_MS / 1000) + " s - the escape is dropped (" + _escapeWhy + ")");
+				}
+				break;
+			}
+			case STAND:
+			{
+				rise(p);
+				break;
+			}
+		}
 	}
 
 	/** Core 04.12: one tick of clearing the monsters off the bot before the reading ({@link #startEscape}). */

@@ -46,6 +46,7 @@ public class PopularPlacesTest
 			file();
 			rules();
 			fat();
+			fatMobs(Path.of(args[0]));
 			sized();
 			scale();
 			// The levels of the run 24.12 (772 bots), then a grown server.
@@ -174,6 +175,71 @@ public class PopularPlacesTest
 		check((AiPopular.pull(Map.of(), MAGE, 0).get(428) > 0) && (AiPopular.pull(Map.of(), who(3, 1), 0).get(428) > 0), "Field of Silence calls a lone mystic and a party of mostly mystics");
 		check((AiPopular.pull(Map.of(), ONE, 0).get(428) == null) && (AiPopular.pull(Map.of(), who(4, 2), 0).get(428) == null), "... not a lone fighter, not a mixed party");
 		check(AiPopular.calls(AiData.getZone(428), 45) && !AiPopular.calls(AiData.getZone(428), 46), "... up to level 45");
+	}
+
+	static AiData.Zone from(AiData.Town t, int level, AiPopular.Hunter who, Map<Integer, Integer> heads)
+	{
+		return AiRoutes.chooseZone(level, t.x(), t.y(), t.z(), Set.of(), Set.of(), 300_000, heads, 0, AiHunt.zoneFloor(level), AiPopular.call(heads, who, 0));
+	}
+
+	/** ADR-0116 (user 25.12): fighters without a bow look for x2-x4 monsters everywhere, up to 5 levels lower. */
+	static void fatMobs(Path src) throws Exception
+	{
+		System.out.println("--- x2-x4 monsters for melee fighters");
+		check(AiFatMobs.fat(20500) == (AiData.get(AiData.get(AiData.readKb("fat_mobs.json"), "mobs"), "20500") != null), "the file is read");
+		check(AiData.getZones().stream().filter(z -> AiPopular.fat(z.id())).allMatch(z -> AiFatMobs.want(new AiPopular.Hunter(3, 3), z.id(), z.lvlMedian()) != null || (AiPopular.placeOf(z.id()) != null)), "every fat zone has wanted monsters at its own level");
+		check(AiFatMobs.wanted(29, 34) && !AiFatMobs.wanted(28, 34) && AiFatMobs.wanted(37, 34) && !AiFatMobs.wanted(38, 34), "from 5 below the working level to 3 above");
+		final AiPopular.Hunter bow = new AiPopular.Hunter(1, 1, 0, 1);
+		final AiPopular.Hunter pair = new AiPopular.Hunter(2, 1, 1, 0); // A knight and his healer.
+		final AiPopular.Hunter three = new AiPopular.Hunter(4, 3, 3, 0);
+		check(pair.melee() && three.melee() && ONE.melee() && !bow.melee() && !MAGE.melee(), "melee: alone, with a healer, a party - not a bow, not a mage");
+		check(!new AiPopular.Hunter(3, 2, 1, 1).melee() && !new AiPopular.Hunter(3, 1, 1, 2).melee() && !new AiPopular.Hunter(10, 8, 8, 0).melee(), "not when the bows and nukers are as many, not above nine");
+		check((AiFatMobs.want(three, 309, 34) != null) && (AiFatMobs.want(three, 309, 36) == null) && (AiFatMobs.want(three, 348, 34) == null) && (AiFatMobs.want(bow, 309, 32) == null), "Orc Barracks up to 34, Execution Grounds never, a bow never");
+		check((AiFatMobs.want(three, 457, 42) == null) && (AiFatMobs.want(new AiPopular.Hunter(7, 6, 6, 0), 457, 42) != null), "Cruma Tower keeps the size of its parties");
+		check(AiFatMobs.free(three, 363, 14) && !AiFatMobs.free(three, 363, 15), "36 monsters: a party of 4 is the last one after 14 others");
+		check(AiFatMobs.instead(1000, 200) && !AiFatMobs.instead(1200, 200) && !AiFatMobs.instead(1450, 1300), "the target: at most 900 farther, never beyond 1400");
+		for (int level = 30; level <= 36; level++)
+		{
+			final StringBuilder sb = new StringBuilder();
+			int fat3 = 0;
+			for (AiPopular.Hunter who : new AiPopular.Hunter[]{three, pair, ONE, bow})
+			{
+				final Map<String, Integer> to = new java.util.TreeMap<>();
+				int n = 0;
+				for (AiData.Town t : AiData.getTowns())
+				{
+					final AiData.Zone z = from(t, level, who, Map.of());
+					n += (z != null) && (AiFatMobs.want(three, z.id(), level) != null) ? 1 : 0;
+					to.merge(z == null ? "none" : String.valueOf(z.id()), 1, Integer::sum);
+				}
+				fat3 = who == three ? n : fat3;
+				sb.append(who == three ? "party " : who == pair ? "; with a healer " : who == ONE ? "; alone " : "; bow ").append(n).append(' ').append(to);
+			}
+			check(fat3 == AiData.getTowns().size(), "work " + level + ", an empty world, towns from which x2 is chosen: " + sb);
+		}
+		// The run 25.12 05:03 by the working level, one after another.
+		final Map<Integer, Integer> now = run(new int[][]{{30, 40}, {31, 60}, {32, 120}, {33, 150}, {34, 130}, {35, 110}, {36, 80}, {37, 50}, {38, 30}}, true);
+		int fat = 0;
+		int all = 0;
+		for (Map.Entry<Integer, Integer> f : FIGHTERS.entrySet())
+		{
+			all += f.getValue();
+			fat += AiPopular.fat(f.getKey()) ? f.getValue() : 0;
+		}
+		System.out.println("  the run 25.12: fighters in the x2 zones " + fat + " of " + all);
+		for (AiPopular.Place p : AiPopular.places())
+		{
+			if (here(p, now) > 0)
+			{
+				System.out.println("       " + p.name() + ": " + here(p, now) + ", fighters " + here(p, FIGHTERS));
+			}
+			check(here(p, now) <= (AiPopular.to(p) + 9), p.name() + " is not overfull: " + here(p, now));
+		}
+		final String hunt = Files.readString(src.resolve("AiHunt.java")).replace("\r\n", "\n");
+		for (String s : new String[]{"petFirst(me, fatFirst(me, picked))", "(m.getLevel() >= minLevel) || fat.test(m)", "|| fat.test(m) || questMobs", "&& !wantsFat(player, m) && triesBetter(", "(fat || AiRoutes.fits(zone, biased))", "if (chooses || looksForFat)", "blades += !mystic && !AiSocial.hasBow(m)"})
+		{
+			check(hunt.contains(s), "AiHunt: " + s);
+		}
 	}
 
 	/** User 25.12: Cruma Tower - fighters, 6-9 together, only inside; Sea of Spores - mystics, at most two mages and mana help. */
@@ -347,7 +413,7 @@ public class PopularPlacesTest
 		final int gate = group.indexOf("if (_bot.getQuest().professionFocus())");
 		check((gate > 0) && (gate < group.indexOf("AiSignsCrew.wish(_bot, p)")) && group.substring(gate, gate + 500).contains("BOARD.remove(key(_bot.getName()));"), "a bot busy with its profession neither calls nor joins, a crew too");
 		check(Files.readString(src.resolve("AiSignsCrew.java")).replace("\r\n", "\n").contains("long now, String how)\n	{\n		if (bot.getQuest().professionFocus())"), "... and signs up for no crew");
-		check(hunt.contains("System.currentTimeMillis() - _chosenAt) || gathered(player, zone))"), "a gathered party chooses its place");
+		check(hunt.contains("System.currentTimeMillis() - _chosenAt) || gathered(player, zone);"), "a gathered party chooses its place");
 		check(Files.readString(src.resolve("AiMove.java")).contains("<= ROAD_ADVANCE) && passes("), "AiMove.roadStep asks passes");
 	}
 

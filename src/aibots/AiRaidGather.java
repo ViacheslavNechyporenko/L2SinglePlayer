@@ -380,7 +380,7 @@ final class AiRaidGather
 					}
 					final AiRaid.Role own = AiRaid.role(p);
 					final AiRaid.Role as = (own == AiRaid.Role.TANK) && noTank ? AiRaid.Role.TANK : (own == AiRaid.Role.HEALER) || (own == AiRaid.Role.DESTROYER) ? own : AiRaid.Role.DD;
-					if (!AiRaid.fits(p, as, r.bossLevel) || (noTank && (as != AiRaid.Role.TANK)) || (!noTank && noHealer && (as != AiRaid.Role.HEALER)))
+					if (!AiRaid.fits(p, as, r.bossLevel, r.curseLevel) || (noTank && (as != AiRaid.Role.TANK)) || (!noTank && noHealer && (as != AiRaid.Role.HEALER)))
 					{
 						continue;
 					}
@@ -643,7 +643,7 @@ final class AiRaidGather
 			inviteLive(r);
 			return true;
 		}
-		final String level = levelRefusal(player.getLevel(), r.bossLevel, r.bossName, AiRaid.CURSE_GAP);
+		final String level = levelRefusal(player.getLevel(), r.bossLevel, r.bossName, (r.curseLevel + AiRaid.CURSE_GAP) - r.bossLevel);
 		if (level != null)
 		{
 			AiSocial.whisper(me, player, level);
@@ -773,7 +773,7 @@ final class AiRaidGather
 		}
 		if (r.phase.ordinal() <= AiRaid.Phase.BUFF.ordinal())
 		{
-			sb.append("Живого игрока ").append(r.bossLevel - 10).append("–").append(r.bossLevel + AiRaid.CURSE_GAP).append(" уровня берём на свободное место (свободно ").append(Math.max(0, freeSeats(r))).append("): пати ему кидает лидер пачки ").append(r.partyLeader.isEmpty() ? "на месте сбора" : r.partyLeader).append(", когда он попросит («можно с вами», «дайте пати»). В чужую пати из рейда не уходишь.");
+			sb.append("Живого игрока ").append(r.bossLevel - 10).append("–").append(r.curseLevel + AiRaid.CURSE_GAP).append(" уровня берём на свободное место (свободно ").append(Math.max(0, freeSeats(r))).append("): пати ему кидает лидер пачки ").append(r.partyLeader.isEmpty() ? "на месте сбора" : r.partyLeader).append(", когда он попросит («можно с вами», «дайте пати»). В чужую пати из рейда не уходишь.");
 		}
 		return sb.toString();
 	}

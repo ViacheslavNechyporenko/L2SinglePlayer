@@ -239,6 +239,8 @@ final class AiRaid
 		final int bossId;
 		final String bossName;
 		final int bossLevel;
+		/** ADR-0118: the lowest level of the boss and its guards - nobody more than {@link #CURSE_GAP} above it goes (an epic - the boss's own). */
+		final int curseLevel;
 		final int x;
 		final int y;
 		final int z;
@@ -284,6 +286,7 @@ final class AiRaid
 			this.bossId = boss.getId();
 			this.bossName = boss.getName();
 			this.bossLevel = boss.getLevel();
+			this.curseLevel = epicId > 0 ? boss.getLevel() : AiRaidGuards.curseLevel(boss);
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -701,16 +704,17 @@ final class AiRaid
 		return Role.DD;
 	}
 
-	static boolean fits(Player p, Role role, int bossLevel)
+	/** @param curseLevel the lowest level of the boss and its guards (ADR-0118, {@link Raid#curseLevel}) */
+	static boolean fits(Player p, Role role, int bossLevel, int curseLevel)
 	{
-		return (p.getLevel() <= (bossLevel + CURSE_GAP)) && AiRaidGather.memberFits(p.getLevel(), bossLevel, (role != Role.HEALER) && (role != Role.BUFFER), AiSocial.weaponGrade(p)) && gradeOk(p, role, bossLevel);
+		return !AiRaidGuards.curses(p.getLevel(), curseLevel) && AiRaidGather.memberFits(p.getLevel(), bossLevel, (role != Role.HEALER) && (role != Role.BUFFER), AiSocial.weaponGrade(p)) && gradeOk(p, role, bossLevel);
 	}
 
 	/**
 	 * A full party (user 18.11): a tank, a healer (2 Bishops better), a buffer, damage; every member through the grade gate.
 	 * @param seats the bots of the squad - all of them or none (Core 03.12: 9, 8 beside a live caller)
 	 */
-	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int seats, AiRaidReview.Plan lesson)
+	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int curseLevel, int seats, AiRaidReview.Plan lesson)
 	{
 		final Map<String, Role> picked = new LinkedHashMap<>();
 		final Map<Role, Integer> need = new LinkedHashMap<>();
@@ -729,7 +733,7 @@ final class AiRaid
 					break;
 				}
 				final Player p = b.getPlayer();
-				if (!picked.containsKey(b.getName()) && (role(p) == n.getKey()) && fits(p, n.getKey(), bossLevel))
+				if (!picked.containsKey(b.getName()) && (role(p) == n.getKey()) && fits(p, n.getKey(), bossLevel, curseLevel))
 				{
 					picked.put(b.getName(), n.getKey());
 				}
@@ -739,7 +743,7 @@ final class AiRaid
 		{
 			final Player p = b.getPlayer();
 			final Role r = role(p) == Role.DESTROYER ? Role.DESTROYER : role(p) == Role.HEALER ? Role.HEALER : Role.DD;
-			if ((picked.size() < seats) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel))
+			if ((picked.size() < seats) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel, curseLevel))
 			{
 				picked.put(b.getName(), r);
 			}
@@ -927,7 +931,7 @@ final class AiRaid
 		final List<AiBot> rest = new ArrayList<>(willing);
 		while (r.squads.size() < wanted)
 		{
-			final Map<String, Role> sq = compose(rest, boss.getLevel(), seats(r), AiRaidReview.plan(r.clanId, r.bossId));
+			final Map<String, Role> sq = compose(rest, boss.getLevel(), r.curseLevel, seats(r), AiRaidReview.plan(r.clanId, r.bossId));
 			if (sq.isEmpty())
 			{
 				break;
@@ -943,7 +947,7 @@ final class AiRaid
 			{
 				final List<AiBot> mixed = new ArrayList<>(rest);
 				mixed.addAll(helpers.keySet());
-				final Map<String, Role> sq = compose(mixed, boss.getLevel(), seats(r), AiRaidReview.plan(r.clanId, r.bossId));
+				final Map<String, Role> sq = compose(mixed, boss.getLevel(), r.curseLevel, seats(r), AiRaidReview.plan(r.clanId, r.bossId));
 				dbg(r.caller, tag(r) + "helpers taken: " + helpers.keySet().stream().filter(h -> sq.containsKey(h.getName())).count() + " of " + helpers.size() + ", squad of " + sq.size());
 				if (!sq.isEmpty())
 				{
@@ -1181,7 +1185,7 @@ final class AiRaid
 		int asked = 0;
 		for (Player p : World.getPlayers())
 		{
-			if ((asked >= 3) || AiBotManager.getInstance().isBot(p) || p.isGM() || (p.getLevel() > (boss.getLevel() + CURSE_GAP)) || (p.getLevel() < (boss.getLevel() - 10)) || LIVE_OFFERS.containsKey(p.getName().toLowerCase()) || ((now - LIVE_ASKED.getOrDefault(p.getName().toLowerCase(), 0L)) < 3_600_000L))
+			if ((asked >= 3) || AiBotManager.getInstance().isBot(p) || p.isGM() || AiRaidGuards.curses(p.getLevel(), r.curseLevel) || (p.getLevel() < (boss.getLevel() - 10)) || LIVE_OFFERS.containsKey(p.getName().toLowerCase()) || ((now - LIVE_ASKED.getOrDefault(p.getName().toLowerCase(), 0L)) < 3_600_000L))
 			{
 				continue;
 			}
@@ -2486,7 +2490,7 @@ final class AiRaid
 		for (AiBot b : AiClan.bots(clan))
 		{
 			final Player p = b.getPlayer();
-			if ((p != null) && free(b) && fits(p, role(p), bossLevel))
+			if ((p != null) && free(b) && fits(p, role(p), bossLevel, bossLevel))
 			{
 				n++;
 			}
@@ -2971,6 +2975,21 @@ final class AiRaid
 				{
 					rebuff(bot, me, r);
 				}
+				// ADR-0118: the start waits for the healers' mana - they sit meanwhile (standing they never got to it), up at the first blow.
+				else if (role == Role.HEALER)
+				{
+					if (AiRaidReview.rests(me.getCurrentMp(), me.getMaxMp(), me.isInCombat()))
+					{
+						if (!me.isCastingNow() && !me.isMoving())
+						{
+							bot.sit();
+						}
+					}
+					else
+					{
+						bot.stand();
+					}
+				}
 				return true;
 			}
 			case FIGHT ->
@@ -3116,6 +3135,11 @@ final class AiRaid
 		}
 		if (retreat(r, boss))
 		{
+			return;
+		}
+		if (me.isSitting())
+		{
+			bot.stand(); // ADR-0118: a healer rested before the fight.
 			return;
 		}
 		final BossInfo bi = info(boss);
@@ -3329,7 +3353,7 @@ final class AiRaid
 		{
 			for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, 900))
 			{
-				final Creature t = m.getTarget() instanceof Creature c ? c : null;
+				final Creature t = AiBot.victimOf(m); // ADR-0118: getTarget() of a melee monster is empty.
 				if (!m.isDead() && (m != boss) && (t != null) && (r.roles.get(t.getName()) == Role.HEALER))
 				{
 					return m; // A Death Knight on our healer.
@@ -3419,7 +3443,7 @@ final class AiRaid
 		{
 			bot.getCombat().engage(boss, "танкует владыку " + r.bossName);
 		}
-		final Creature bossTarget = boss.getTarget() instanceof Creature c ? c : null;
+		final Creature bossTarget = AiBot.victimOf(boss); // ADR-0118 (run 25.12: the boss off the tank in 7 fights of 9): getTarget() of a melee boss is empty.
 		if ((bossTarget != null) && (bossTarget != me) && bossTarget.isPlayer() && (r.roles.get(bossTarget.getName()) != Role.TANK) && taunt(bot, me, boss))
 		{
 			return;
@@ -3484,9 +3508,10 @@ final class AiRaid
 		{
 			drinkMana(me);
 		}
-		final boolean onMe = boss.getTarget() == me;
-		Player worst = onMe ? me : null;
-		double worstPct = onMe ? me.getCurrentHpPercent() : 101;
+		final boolean onMe = AiBot.victimOf(boss) == me; // ADR-0118: getTarget() of a melee boss is empty.
+		final boolean meFirst = onMe && (me.getCurrentHpPercent() < 85); // Whole, though hit - the mana goes to the others.
+		Player worst = meFirst ? me : null;
+		double worstPct = meFirst ? me.getCurrentHpPercent() : 101;
 		final List<Player> party = new ArrayList<>();
 		for (AiBot m : members(r))
 		{
@@ -3500,7 +3525,7 @@ final class AiRaid
 				party.add(p);
 			}
 		}
-		if (!onMe)
+		if (!meFirst)
 		{
 			for (Player p : party)
 			{

@@ -1239,14 +1239,24 @@ final class AiTrip
 				dbg("TRIP", "ESCAPE: no way on foot towards " + AiKb.townName(nearest) + " from " + AiBot.pos(me) + " - reads here");
 			}
 		}
+		final boolean scroll = _bot.useEscapeScroll("town trip ESCAPE step (town " + (int) townDistance + " away)");
+		if (!scroll && !_bot.castUnstuck("town trip ESCAPE step: no Scroll of Escape, town " + (int) townDistance + " away - /unstuck"))
+		{
+			return; // ADR-0119: nothing was read (stunned, asleep...) - not a try, the next tick asks again (the step has its own time limit).
+		}
 		_escapeTried = true;
 		_escapeReads++;
-		if (_bot.useEscapeScroll("town trip ESCAPE step (town " + (int) townDistance + " away)"))
+		if (!scroll)
 		{
-			return; // 10 s of reading, then in town.
+			_bot.event("teleport", "свитков SoE нет - в город через /unstuck");
 		}
-		_bot.event("teleport", "свитков SoE нет - в город через /unstuck");
-		_bot.teleportToTown("town trip ESCAPE step: no Scroll of Escape, town " + (int) townDistance + " away - /unstuck");
+	}
+
+	/** ADR-0119: the bot stands in a town (the landing rule of the escape, AiBot.landsInTown) - only there "nobody sells it here" says something. */
+	static boolean inTown(int x, int y)
+	{
+		final int nearest = AiRoutes.nearestTownAnyDistance(x, y);
+		return (nearest >= 0) && AiBot.landsInTown(Math.hypot(AiData.getTowns().get(nearest).x() - x, AiData.getTowns().get(nearest).y() - y));
 	}
 
 	/** @return {@code true} when standing next to the NPC; otherwise walks towards it (an unreachable NPC is skipped) */

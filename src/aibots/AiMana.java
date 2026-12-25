@@ -334,7 +334,8 @@ final class AiMana
 
 	/**
 	 * May this bot hit monsters by hand now ({@link #hand}). {@code armed} - it has an attack skill on auto use; a mystic with none could
-	 * never finish a monster (agent's assumption 07.12b: it counts as the last resort).
+	 * never finish a monster (agent's assumption 07.12b: it counts as the last resort). ADR-0117 (user quiz 25.12): so does a healer whose
+	 * only attack skill is for the undead, against anything else.
 	 */
 	boolean hand(Player p, boolean armed)
 	{
@@ -356,15 +357,22 @@ final class AiMana
 
 	/**
 	 * The MP cost of the cheapest attack skill on auto use the player knows (AiReflex.refreshAutoSkills), or -1 with none. A skill dearer
-	 * than the whole MP bar never counts (it could never be paid).
+	 * than the whole MP bar never counts (it could never be paid). ADR-0117: nor does a skill that does not work on the race of its target -
+	 * an Oracle whose only attack skill is Disrupt Undead has nothing to cast at an orc.
 	 */
 	static int cheapestCast(Player p)
+	{
+		return cheapestCast(p, p.getTarget() instanceof Creature c ? c : null);
+	}
+
+	/** ADR-0117: {@link #cheapestCast(Player)} against this target ({@code null} - a skill for one race only does not count). */
+	static int cheapestCast(Player p, Creature target)
 	{
 		int best = -1;
 		for (Integer id : p.getAutoUseSettings().getAutoSkills())
 		{
 			final Skill s = p.getKnownSkill(id);
-			if (s == null)
+			if ((s == null) || !AiTactics.fitsRace(s, target))
 			{
 				continue;
 			}
@@ -381,6 +389,12 @@ final class AiMana
 	static boolean armed(Player p)
 	{
 		return cheapestCast(p) >= 0;
+	}
+
+	/** ADR-0117: the same against this target. */
+	static boolean armed(Player p, Creature target)
+	{
+		return cheapestCast(p, target) >= 0;
 	}
 
 	/** Its MP pays for one of its auto attack skills now. */

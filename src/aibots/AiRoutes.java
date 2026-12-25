@@ -1670,8 +1670,10 @@ public final class AiRoutes
 			// Prefer monsters above the bot's level (better exp; Owner 10.12 - two levels, was one), avoid far mismatches; cheap check before the ways.
 			final Double place = call.pull().get(zone.id());
 			final Double pulled = (place != null) && ((place < 0) || AiPopular.calls(zone, level)) ? place : null; // A full place pushes everybody away, one with room calls only its level.
-			final double crowded = pulled != null ? -pulled : Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS;
-			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) + crowded + (zone.aggroShare() * aggroLevels) + call.taste().getOrDefault(zone.id(), 0.0);
+			final AiFatMobs.Want fat = (call.who() == null) || ((pulled != null) && (pulled < 0)) || !AiFatMobs.free(call.who(), zone.id(), crowd.getOrDefault(zone.id(), 0)) ? null : AiFatMobs.want(call.who(), zone.id(), level); // ADR-0116: melee fighters look for x2-x4 monsters, a few levels lower too; a full place is not liked.
+			final double crowded = pulled != null ? -pulled : Math.max(0, crowd.getOrDefault(zone.id(), 0) - (fat == null ? CROWD_FREE : AiFatMobs.room(fat)) + 1) * CROWD_LEVELS;
+			final double byLevel = fat == null ? levelMismatch(zone.lvlMedian(), level) + call.taste().getOrDefault(zone.id(), 0.0) : AiFatMobs.mismatch(fat, call.who(), level, zone.aggroShare());
+			final double levelMismatch = byLevel + crowded + (zone.aggroShare() * aggroLevels);
 			if (levelMismatch >= bestScore)
 			{
 				continue;

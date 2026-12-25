@@ -86,7 +86,8 @@ final class AiFestival
 	/** The teams are formed this many minutes before a festival at most / least (the walk, the Oracle, the signup). */
 	private static final int FORM_MAX_MINS = 25;
 	private static final int FORM_MIN_MINS = 7;
-	private static final int ORACLE_RANGE = 3500;
+	/** ADR-0120 (run 25.12: 23 of ~24 teams "no guide of our level" - the guides stand 4 163-5 200 from where a team arrives): the whole hall. */
+	static final int ORACLE_RANGE = AiClosedPlace.ORACLE_REACH;
 	private static final int TALK_DISTANCE = 180;
 	private static final String GIRAN_GK = "Clarissa";
 	private static final long TEAM_MAX_MS = 75 * 60_000L;
@@ -238,6 +239,12 @@ final class AiFestival
 		}
 	}
 
+	/** ADR-0120: the festival's own party ends with the team; a party of AiGroup (its contract) or of another leader is not touched. */
+	static boolean breaksUp(String teamLeader, String partyLeader, boolean managed)
+	{
+		return !managed && teamLeader.equalsIgnoreCase(partyLeader);
+	}
+
 	private static void dissolve(Team t, String why)
 	{
 		TEAMS.remove(t);
@@ -248,6 +255,11 @@ final class AiFestival
 			if ((b != null) && (why != null))
 			{
 				b.event("festival", "Фестиваль Тьмы не вышел: " + why);
+			}
+			final Player p = b == null ? null : b.getPlayer();
+			if ((p != null) && p.isInParty() && (p.getParty().getLeader() != null) && breaksUp(t.leader, p.getParty().getLeader().getName(), b.getGroup().isManaged()))
+			{
+				b.leaveParty(); // ADR-0120: the party was made for the festival only - left whole it stood in the town for hours.
 			}
 		}
 		if (why != null)

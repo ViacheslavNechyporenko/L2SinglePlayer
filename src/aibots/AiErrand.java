@@ -203,16 +203,19 @@ final class AiErrand
 		// ADR-0055 (owner quiz 12.12): the escape only where it lands in a town - from a ground it returns to the bot walks out first.
 		if (!_escapeTried && (d > SOE_DISTANCE) && _bot.escapeLandsInTown())
 		{
-			_escapeTried = true;
 			if (_bot.useEscapeScroll("errand " + _kind))
 			{
+				_escapeTried = true;
 				_activity = describeStart() + ": читаю SoE (10 с), лечу в город";
 				return null;
 			}
 			// Core 06.11b (user): no SoE - /unstuck (20 s), not a long walk.
-			_bot.teleportToTown("errand " + _kind + ": no Scroll of Escape - /unstuck");
-			_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
-			return null;
+			if (_bot.castUnstuck("errand " + _kind + ": no Scroll of Escape - /unstuck"))
+			{
+				_escapeTried = true;
+				_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
+			}
+			return null; // ADR-0119: nothing was read (stunned, asleep...) - not a try, the next tick asks again.
 		}
 		_activity = describeStart() + ": иду в город " + AiKb.townName(town) + " (ещё ~" + (int) d + " шагов)";
 		if (_bot.go(t.x(), t.y(), t.z(), 1500, "идёт в город (" + describeStart() + ")") == AiMove.Result.BLOCKED)

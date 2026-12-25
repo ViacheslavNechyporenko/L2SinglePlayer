@@ -91,6 +91,9 @@ final class AiMove
 	private static final long NEAR_LOST_MS = 25_000;
 	/** Trail sampling (own walk, players): a point every this many units. */
 	private static final int TRAIL_STEP = 120;
+	/** ADR-0120: the core moves nobody for 2.5 s after "stand up"; a bot that does not get up for this long is stuck by the usual rules. */
+	private static final long RISE_MS = 3000;
+	private static final long RISE_MAX_MS = 15_000;
 	/** A goal this long without arriving is a dead end for the user (U3). */
 	private static final long PROBLEM_MS = AiLearned.PROBLEM_MINUTES * 60_000L;
 	/** Efforts towards goals not wanted for this long are forgotten. */
@@ -111,6 +114,8 @@ final class AiMove
 	private int _stillX;
 	private int _stillY;
 	private long _stillSince;
+	private long _riseUntil; // ADR-0120: getting up before the walk.
+	private long _riseSince;
 	private long _lastCall;
 	private int _failures;
 	private int _side = 1;
@@ -433,6 +438,40 @@ final class AiMove
 		}
 	}
 
+	/**
+	 * ADR-0120 (run 25.12: Sigdor sat 40 min under the walk orders of its festival team, six bots of a dungeon party 545 lines "MOVEMENT
+	 * DISABLED"): the core does not move a sitting player, so whoever sends the bot somewhere gets it up first.
+	 */
+	static boolean rises(boolean sits, boolean rising, long waited)
+	{
+		return (sits || rising) && (waited <= RISE_MAX_MS);
+	}
+
+	private boolean getsUp(Player player, long now)
+	{
+		final boolean sits = player.isSitting() && !player.isInStoreMode();
+		final boolean rising = now < _riseUntil;
+		if (!sits && !rising)
+		{
+			_riseSince = 0;
+			return false;
+		}
+		if (_riseSince == 0)
+		{
+			_riseSince = now;
+		}
+		if (!rises(sits, rising, now - _riseSince))
+		{
+			return false;
+		}
+		if (sits)
+		{
+			_bot.stand();
+			_riseUntil = now + RISE_MS;
+		}
+		return true;
+	}
+
 	private Result go(int x, int y, int z, int arrive, String why, Npc npc)
 	{
 		final Player player = _bot.getPlayer();
@@ -546,6 +585,12 @@ final class AiMove
 			}
 			_hasGoal = false;
 			return Result.ARRIVED;
+		}
+		if (getsUp(player, now))
+		{
+			_stillSince = now; // Getting up is not being stuck.
+			_lastProgress = now;
+			return Result.MOVING;
 		}
 		if (!effort.reported && ((now - effort.since) > PROBLEM_MS) && !why.startsWith("бродит")) // N1: a wander point is not a dead end (31.10: 151 of 200 reports).
 		{

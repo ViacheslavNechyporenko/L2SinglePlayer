@@ -65,6 +65,13 @@ public final class AiJourney
 	static final long NO_TELEPORT = Long.MIN_VALUE;
 	/** A teleporter is talked to from this close. */
 	static final int INTERACT = 200;
+	/** ADR-0120: this far above or below the NPC is another floor (the Ivory Tower's are 510 apart) - 54 bots used the Cubic through it. */
+	private static final int SAME_FLOOR = 300;
+
+	static boolean otherFloor(int z, int npcZ)
+	{
+		return Math.abs(z - npcZ) > SAME_FLOOR;
+	}
 	/** The teleporter NPC is looked for this far around the place he stands. */
 	private static final int NPC_SEARCH = 3000;
 
@@ -76,8 +83,19 @@ public final class AiJourney
 	{
 	}
 
-	public record Teleporter(int npc, String name, int x, int y, int z, int town, String region, List<Dest> dests)
+	/** @param maxLevel ADR-0120: the NPC sends nobody above this level (Mozella at the Cruma Tower: 55); 0 = everybody */
+	public record Teleporter(int npc, String name, int x, int y, int z, int town, String region, List<Dest> dests, int maxLevel)
 	{
+		public Teleporter(int npc, String name, int x, int y, int z, int town, String region, List<Dest> dests)
+		{
+			this(npc, name, x, y, z, town, region, dests, 0);
+		}
+
+		boolean takes(int level)
+		{
+			return (maxLevel <= 0) || (level <= maxLevel);
+		}
+
 		public String where()
 		{
 			if ((town < 0) && !dests.isEmpty() && dests.get(0).name().contains("->"))
@@ -225,7 +243,7 @@ public final class AiJourney
 				{
 					dests.add(new Dest(AiData.getString(d, "name", ""), AiData.getString(d, "label", AiData.getString(d, "name", "")), AiData.getInt(d, "x"), AiData.getInt(d, "y"), AiData.getInt(d, "z"), AiData.getInt(d, "fee"), AiData.getString(d, "list", "NORMAL"), AiData.getInt(d, "index")));
 				}
-				list.add(new Teleporter(AiData.getInt(t, "npc"), AiData.getString(t, "name", "?"), AiData.getInt(t, "x"), AiData.getInt(t, "y"), AiData.getInt(t, "z"), AiData.getInt(t, "town"), AiData.getString(t, "region", ""), Collections.unmodifiableList(dests)));
+				list.add(new Teleporter(AiData.getInt(t, "npc"), AiData.getString(t, "name", "?"), AiData.getInt(t, "x"), AiData.getInt(t, "y"), AiData.getInt(t, "z"), AiData.getInt(t, "town"), AiData.getString(t, "region", ""), Collections.unmodifiableList(dests), AiData.getInt(t, "max_level")));
 			}
 		}
 		else
@@ -532,22 +550,8 @@ public final class AiJourney
 					});
 				}
 			}
-			if (out.isEmpty())
-			{
-				// Underground teleporters (Tiramisa at z -5952): the nodes near are entered without the slope check, like AiRoutes.
-				for (AiRoutes.Node n : nodes)
-				{
-					final double d = (n == null) ? Double.MAX_VALUE : Math.hypot(n.x() - k.x(), n.y() - k.y());
-					if (d <= AiRoutes.RELAXED_ENTRY_RADIUS)
-					{
-						out.add(new double[]
-						{
-							n.id(),
-							d * AiRoutes.RELAXED_OFFROAD
-						});
-					}
-				}
-			}
+			// ADR-0120 (run 25.12: 144 bots walked over the Cruma Tower to the Cubic 3 100 below them): no entry "without the slope check" -
+			// the four teleporters that had one (Cecile, Mariell, Merian, the Cubic) stand on a floor only another teleport leads to.
 			return out.toArray(new double[0][]);
 		});
 	}
@@ -694,6 +698,10 @@ public final class AiJourney
 			}
 			done[u] = true;
 			final Teleporter tp = tps.get(u);
+			if ((start.band >= 0) && !tp.takes(AiRoutes.bandLevel(start.band)))
+			{
+				continue;
+			}
 			for (Dest d : tp.dests())
 			{
 				if (((long) fee[u] + d.fee()) > budget)
@@ -1219,6 +1227,14 @@ public final class AiJourney
 		if (npc == null)
 		{
 			return fail(bot, "на месте нет телепортиста " + tp.name());
+		}
+		if (otherFloor(me.getZ(), gz))
+		{
+			return fail(bot, tp.name() + " стоит на другом этаже (" + tp.where() + ")");
+		}
+		if (!tp.takes(me.getLevel()))
+		{
+			return fail(bot, tp.name() + " не пускает выше " + tp.maxLevel() + " уровня");
 		}
 		if (me.getAdena() < dest.fee())
 		{
