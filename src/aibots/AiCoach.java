@@ -250,7 +250,11 @@ final class AiCoach
 		// Core 07.11 (07.11 night: Elos died 3 times in 3 minutes at the Crokian Lads, 2 100 adena of teleport each time; 2 976 deaths in
 		// 10 h): a hunting place where the bot died twice is given up at the 2nd death; a quest place keeps the 3rd chance.
 		final int giveUpAt = r.quest() ? 3 : 2;
-		if ((stage == 2) && (giveUpAt > 2))
+		if (r.quest() && AiQuestMates.onFailure(_bot, r.escaped()))
+		{
+			did.append("; квест на профессию не откладываю"); // ADR-0122 (user 25.12): 3-4 deaths alone, then it calls for companions - no pause, no giving up.
+		}
+		else if ((stage == 2) && (giveUpAt > 2))
 		{
 			retreat(r, causes, did);
 			analyse(r);
@@ -290,6 +294,10 @@ final class AiCoach
 		if (r.escaped() || !r.quest() || (questId <= 0) || ((r.killerLevel() - r.level()) < DEADLY_LEVELS))
 		{
 			return;
+		}
+		if (AiQuestMates.covers(questId))
+		{
+			return; // ADR-0122: a quest of the 2nd profession is never closed for others.
 		}
 		final long now = r.at();
 		final Deadly d = DEADLY.computeIfAbsent(questId, k -> new Deadly());

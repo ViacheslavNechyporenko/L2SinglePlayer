@@ -637,7 +637,7 @@ public final class AiJourney
 	 */
 	static boolean roundTrip(int fromX, int fromY, int fromZ, int toX, int toY, int toZ)
 	{
-		return (Math.hypot(toX - fromX, toY - fromY) <= ROUND_TRIP) && (Math.abs(toZ - fromZ) <= ROUND_TRIP_HEIGHT);
+		return (Math.hypot(toX - fromX, toY - fromY) <= ROUND_TRIP) && (Math.abs(toZ - fromZ) <= ROUND_TRIP_HEIGHT) && (AiRoutes.closedFloor(fromX, fromY, fromZ) == AiRoutes.closedFloor(toX, toY, toZ)); // ADR-0120: a lift of the Ivory Tower is a way.
 	}
 
 	public static Reach reach(AiRoutes.Field start, long budget, int[] soe)
@@ -936,7 +936,7 @@ public final class AiJourney
 				});
 			}
 		}
-		if (out.isEmpty())
+		if (out.isEmpty() && (AiRoutes.closedFloor(x, y, z) == 0))
 		{
 			for (AiRoutes.Node n : nodes)
 			{

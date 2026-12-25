@@ -45,8 +45,8 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
  * most expensive offer, and at most once in {@value #AD_GAP_MIN} min one «WTB» line - only what it needs most (the goal's item, then what
  * the goal lacks), «- na rynke (Alt+B)», at most {@value #CHAT_MAX} characters (plus the trade channel slot of AiBuffs: one line in 15 s
  * server-wide).</li>
- * <li><b>A player bargains in whispers</b> about a lot («#12 za 15k?», an item name and a number): the bot's floor is 85 % of its price
- * (less for a friend); agreed - «1) a private lot (15 min, Alt+B) or 2) a trade when we meet?». 1 - the goods move to a lot for him
+ * <li><b>A player bargains in whispers</b> about a lot («#12 za 15k?», an item name and a number): the bot's floor is 80-90 % of its price
+ * by greed (a friend - 75 %); agreed - «1) a private lot (15 min, Alt+B) or 2) a trade when we meet?». 1 - the goods move to a lot for him
  * only at the agreed price; 2 - one stack in the bag: «come to me and open a trade» (hook H4), else the private lot.</li>
  * <li><b>Core 16.11d - swaps</b> (user 16.11: "no money - a roughly equal swap: a Tallum part for my Dark Crystal; between themselves
  * too; a little less or a little more; the difference in resources, adena, enchant scrolls"): a lot with what the bot needs (its craft
@@ -1434,7 +1434,7 @@ final class AiBazaarBot
 		final int offer = AiBuffs.money(low);
 		final boolean yes = AiBuffs.agrees(text);
 		final int affinity = _bot.getPersona().affinity(player.getName());
-		final long floor = Math.round(ask * (affinity >= 30 ? 0.75 : 0.85 - (0.1 * greed()) + 0.05));
+		final long floor = Math.round(ask * floorPart(affinity, greed()));
 		if (yes && (offer <= 0))
 		{
 			agree(me, player, t, t.last);
@@ -1455,6 +1455,12 @@ final class AiBazaarBot
 		t.last = counter;
 		AiSocial.whisper(me, player, t.rounds >= 2 ? "последняя цена " + AiBazaar.fmt(counter) + ", дешевле не отдам" : "за " + AiBazaar.fmt(offer) + " нет. давай " + AiBazaar.fmt(counter));
 		return true;
+	}
+
+	/** Pure (harness): the least part of the lot's price the bot takes - a friend 75 %, else 80-90 %: the greedier, the more (ADR-0123: it was the other way round). */
+	static double floorPart(int affinity, double greed)
+	{
+		return affinity >= 30 ? 0.75 : 0.8 + (0.1 * greed);
 	}
 
 	/** The bundle price of a SELL lot in adena (barter counted at value), 0 for a per-unit lot. */

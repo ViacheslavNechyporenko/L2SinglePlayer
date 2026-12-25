@@ -1251,7 +1251,7 @@ final class AiHunt
 		}
 		for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, PRESS_RANGE))
 		{
-			if (m.isAlikeDead() || m.isRaid() || m.isRaidMinion() || !m.isTargetable() || m.isInsideZone(ZoneId.PEACE) || _pressIgnore.containsKey(m.getObjectId()) || (pressTier(me, AiBot.victimOf(m), ownOnly) < 0) || !m.isAutoAttackable(me))
+			if (m.isAlikeDead() || m.isRaid() || m.isRaidMinion() || !m.isTargetable() || m.isInsideZone(ZoneId.PEACE) || _pressIgnore.containsKey(m.getObjectId()) || (pressTier(me, AiBot.victimOf(m), ownOnly) < 0) || !m.isAutoAttackable(me) || AiQuestMates.handsOff(me, m)) // ADR-0122: a quest monster of a mate is his.
 			{
 				continue;
 			}
@@ -1390,7 +1390,8 @@ final class AiHunt
 		{
 			return null; // Owner report 11.12 (quiz 11.12): no new target while the bot sweeps a spoiled corpse (the core walked to the next monster).
 		}
-		final Creature picked = assistPick(me, core);
+		final Creature chosen = AiQuestMates.ownTargets(me) ? core : assistPick(me, core); // ADR-0122: in a quest pack everybody takes his own.
+		final Creature picked = AiQuestMates.handsOff(me, chosen) ? null : chosen;
 		if ((picked != null) && !picked.isMonster())
 		{
 			return picked;
@@ -4266,7 +4267,7 @@ final class AiHunt
 		final int maxLevel = capLevel(level, partyLevels, leadsParty) + levelAbove(player) + _bot.getGroup().levelBonus();
 		final Set<Integer> questMobs = (zone != null) && (zone == _questZone) ? _questMobs : Set.of();
 		final Set<Integer> farmMobs = (zone != null) && (zone == _farmZone) ? _farmMobs : Set.of(); // 14.12: grey ones too, like the quest monsters.
-		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, range, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) &&!m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && freeOrMine(m, player) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400))));
+		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, range, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) &&!m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && freeOrMine(m, player) && !AiQuestMates.handsOff(player, m) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400))));
 		// R4-fix P3: one at a time - a monster standing in a pack counts farther (30.10: deaths to packs of werewolves).
 		final Map<Monster, Integer> crowd = new java.util.HashMap<>();
 		for (Monster m : found)

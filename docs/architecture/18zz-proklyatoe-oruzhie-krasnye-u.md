@@ -142,3 +142,10 @@ AiMeet (`end` → `onReturnEnd`), AiPet, AiQuest (`choose`, `proofPick`), `tools
   `PressTest` + розетка (поле static volatile, тип `BiFunction`, пусто до старта, `plugAutoPlayTarget`, не бот — выбор ядра) — ALL OK, 28; без крючка в ядре харнесс
   пишет «the core has no AutoPlayTaskManager.AIBOTS_TARGET»; `FeudTest` — ALL OK, 86.
 - Файлы: `setup\09_build_bots.ps1` (H17 → вынуть первый, H17a, H17b), AiBotManager (`plugAutoPlayTarget`, `init`), `tools\press_test\PressTest.java`, CLAUDE.md (4.5).
+
+### Банка HP при выключенном автобое (25.12, ADR-0121)
+
+`AiReflex.potionOnFoot` зовёт `AiBot.pump` (0,6 с) раньше своих выходов. Условия: автобой выключен, бот бежит / отрывается от мобов / читает
+свиток / идёт, не мирная зона, HP ниже `AiLimits.potionPercent`, `AiAct.canUseItems`. Выбор банки общий с автобоем — `AiReflex.hpPotion`. Где
+правило молчит — `AiReflex.ownPotionRules`. Перезарядка — отметки ядра (предмет и скилл), поэтому с автобоем банка не удваивается.
+Лог — `POTION`. Проверка без игры — `tools\flee_potion_test\run.ps1`.

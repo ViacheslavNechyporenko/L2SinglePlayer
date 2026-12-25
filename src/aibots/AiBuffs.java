@@ -2138,6 +2138,7 @@ final class AiBuffs
 	enum State
 	{
 		TALK,
+		APPROACH,
 		WALK,
 		PAY,
 		CAST,
@@ -2160,6 +2161,8 @@ final class AiBuffs
 		long stateAt = System.currentTimeMillis();
 		long nextLine = System.currentTimeMillis();
 		int line;
+		/** ADR-0123: the buyer came up to the seller - the rest of the talk. */
+		boolean near;
 		int paid;
 		int cast;
 		int failed;
@@ -2485,10 +2488,29 @@ final class AiBuffs
 			}
 			switch (d.state)
 			{
+				case APPROACH:
+				{
+					// ADR-0123 (user 25.12): the first line from where he stands, the haggle itself - side by side.
+					if ((b.calculateDistance3D(s) <= AiBotManager.TALK_RANGE) || walkToSeller(d, b, s, now, AiBotManager.TALK_RANGE - 30))
+					{
+						d.buyer.halt();
+						d.near = true;
+						d.state = State.TALK;
+						d.stateAt = now;
+						d.nextLine = now + Rnd.get(800, 1800);
+					}
+					return;
+				}
 				case TALK:
 				{
 					if (now < d.nextLine)
 					{
+						return;
+					}
+					if ((d.line == 1) && !d.near)
+					{
+						d.state = State.APPROACH;
+						d.stateAt = now;
 						return;
 					}
 					if (d.line < d.lines.size())
@@ -2517,16 +2539,7 @@ final class AiBuffs
 						d.stateAt = now;
 						return;
 					}
-					if ((now - d.stateAt) > (d.ad ? AD_WALK_MAX_MS : WALK_MAX_MS))
-					{
-						end(d, State.FAILED, "не дошёл до продавца");
-						return;
-					}
-					final AiMove.Result r = d.buyer.go(s.getX(), s.getY(), s.getZ(), TRADE_DISTANCE - 30, "идёт за бафами к " + s.getName());
-					if (r == AiMove.Result.BLOCKED)
-					{
-						end(d, State.FAILED, "не нашёл дорогу к продавцу");
-					}
+					walkToSeller(d, b, s, now, TRADE_DISTANCE - 30);
 					return;
 				}
 				case PAY:
@@ -2635,6 +2648,22 @@ final class AiBuffs
 				}
 			}
 		}
+	}
+
+	/** One step of the buyer's walk to the seller; ends the deal when it takes too long or there is no way. @return {@code true} when he is there */
+	private boolean walkToSeller(Deal d, Player b, Player s, long now, int arrive)
+	{
+		if ((now - d.stateAt) > (d.ad ? AD_WALK_MAX_MS : WALK_MAX_MS))
+		{
+			end(d, State.FAILED, "не дошёл до продавца");
+			return false;
+		}
+		final AiMove.Result r = d.buyer.go(s.getX(), s.getY(), s.getZ(), arrive, "идёт за бафами к " + s.getName());
+		if (r == AiMove.Result.BLOCKED)
+		{
+			end(d, State.FAILED, "не нашёл дорогу к продавцу");
+		}
+		return r == AiMove.Result.ARRIVED; // By the ground: on a slope the 3D distance may stay a little over the range.
 	}
 
 	private static void say(Player who, Player to, String text)

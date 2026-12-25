@@ -424,6 +424,37 @@ final class AiQuest
 		_partyAsked = null;
 	}
 
+	/** ADR-0122: the step the bot is at; {@code collected} - the items of the hunt are in the bag. */
+	record StepNow(AiQuestPlan.Plan plan, int cond, boolean hunt, boolean collected, String title)
+	{
+	}
+
+	/** ADR-0122: the quest and the step now, {@code null} - no quest under way (read by other bots too: from the core's quest state). */
+	StepNow stepNow()
+	{
+		final AiQuestPlan.Plan plan = _active;
+		final Player player = _bot.getPlayer();
+		final QuestState qs = (plan == null) || (player == null) ? null : player.getQuestState(plan.script());
+		if ((qs == null) || !qs.isStarted())
+		{
+			return null;
+		}
+		final AiQuestPlan.Step step = plan.step(qs.getCond());
+		final boolean hunt = (step != null) && ("hunt".equals(step.kind()) || "kill".equals(step.kind()));
+		return new StepNow(plan, qs.getCond(), hunt, hunt && collected(player, step), step == null ? "" : step.title());
+	}
+
+	/** ADR-0122: the call for companions, heard by live players too (AiBot.helpTick shouts it); {@code null} - the call is over. */
+	void callMates(String what)
+	{
+		_helpNeed = what;
+		_helpNeedAt = System.currentTimeMillis();
+		_helpTarget = null;
+		_helpTargetName = null;
+		_helpFee = 0;
+		_helpGuide = false;
+	}
+
 	boolean isPartyQuest()
 	{
 		return _partyQuest;
@@ -518,6 +549,18 @@ final class AiQuest
 			}
 			if (profession(player))
 			{
+				return true;
+			}
+			if (AiQuestMates.holds(_bot, player))
+			{
+				// ADR-0122 (user 25.12): died 3-4 times alone at the quest of the 2nd profession - calls for companions in town, the timers wait.
+				_activeSince += dt;
+				_condSince += dt;
+				_activity = "квест «" + _active.name() + "»: ищешь спутников, один не прошёл";
+				if (player.isAutoPlaying())
+				{
+					_bot.setHunting(false);
+				}
 				return true;
 			}
 			if ((_active != null) && _bot.getRescue().holds())
@@ -933,7 +976,7 @@ final class AiQuest
 	}
 
 	/** Spots {x, y, z, count} of the monsters by their spawns, the nearest to {@code anchor} first, every kind covered. */
-	private static int[][] spotsOf(Set<Integer> mobs, int[] anchor)
+	static int[][] spotsOf(Set<Integer> mobs, int[] anchor)
 	{
 		final List<int[][]> byMob = new ArrayList<>();
 		for (int id : mobs)
@@ -1164,6 +1207,12 @@ final class AiQuest
 			}
 		}
 		AiQuestWork.noteHunting(plan.id(), _bot.getName(), System.currentTimeMillis());
+		final AiData.Zone together = AiQuestMates.place(player, plan, step);
+		if (together != null)
+		{
+			_bot.getHunt().setQuestTarget(together, AiQuestMates.mobs(player), false); // ADR-0122: one place for the whole pack.
+			return false;
+		}
 		final int[] c = spots[0];
 		_bot.getHunt().setQuestTarget(new AiData.Zone(zoneId, "квест «" + plan.name() + "» (" + step.title() + ")", c[0], c[1], c[2], 2000, Math.max(1, player.getLevel() - 5), player.getLevel() + 5, player.getLevel(), 0, 0, "", spots), mobs, false);
 		return false;

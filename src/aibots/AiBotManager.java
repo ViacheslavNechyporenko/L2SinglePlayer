@@ -52,6 +52,8 @@ public class AiBotManager
 	private static final long CONVERSATION_TIMEOUT_MS = 180_000; // A conversation ends after 3 minutes of silence.
 	private static final int MAX_BOT_CHAIN = 3; // Max bot-to-bot replies triggered by one player line.
 	private static final int AMBIENT_RANGE = 700; // Bots this close may start talking on their own (AiLife).
+	/** ADR-0123 (user 25.12: "who talks to whom is unclear"): a bot comes up to another one this close before it answers. */
+	static final int TALK_RANGE = 300;
 	private static final int TRANSCRIPT_LINES = 10;
 	
 	private final Map<String, AiBot> _bots = new ConcurrentHashMap<>(); // key: lower-case name
@@ -2214,7 +2216,7 @@ public class AiBotManager
 					final Player pp = partner.getPlayer();
 					if ((pp != null) && partner.isSpawned() && !pp.isDead() && (pp.calculateDistance3D(bp) <= HEAR_RANGE))
 					{
-						ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(partner, bp, channel, () -> ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 					return;
 				}
@@ -2239,7 +2241,7 @@ public class AiBotManager
 					if (canHear)
 					{
 						room.join(other.getName());
-						ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(other, bp, channel, () -> ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 				}
 			}, typingDelay);
@@ -2566,6 +2568,23 @@ public class AiBotManager
 		return startTalk(bestA, bestB);
 	}
 
+	/** ADR-0123: in the general chat a bot first comes up to the bot it answers; one that cannot come keeps quiet. */
+	private static void answerNear(AiBot bot, Player to, ChatType channel, Runnable answer)
+	{
+		if (channel != ChatType.GENERAL)
+		{
+			answer.run();
+			return;
+		}
+		AiApproach.start(bot, to, TALK_RANGE, true, near ->
+		{
+			if (near)
+			{
+				answer.run();
+			}
+		});
+	}
+
 	private String startTalk(AiBot a, AiBot b)
 	{
 		final Player ap = a.getPlayer();
@@ -2598,7 +2617,7 @@ public class AiBotManager
 					AiDebugLog.log(a.getName(), "CHAT", "OUT GENERAL (ambient to " + b.getName() + "): " + say);
 				}
 				AiSocial.sayModel(ap, ChatType.GENERAL, say);
-				ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null);
+				answerNear(b, ap, ChatType.GENERAL, () -> ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null));
 			}, 800 + (say.length() * 50L));
 		});
 		return asked ? a.getName() + " starts talking to " + b.getName() + " (" + turns + " turns)" : "LLM is down or the queue is full";

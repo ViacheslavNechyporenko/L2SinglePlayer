@@ -10,12 +10,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
+import java.util.function.IntPredicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.config.custom.AutoPlayConfig;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
@@ -25,10 +28,16 @@ import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
+import org.l2jmobius.gameserver.entity.item.ItemTemplate;
 import org.l2jmobius.gameserver.entity.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.entity.zone.ZoneId;
 import org.l2jmobius.gameserver.handler.BypassHandler;
 import org.l2jmobius.gameserver.handler.IBypassHandler;
+import org.l2jmobius.gameserver.handler.IItemHandler;
+import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.mechanics.skill.Skill;
+import org.l2jmobius.gameserver.mechanics.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.mechanics.skill.targets.TargetType;
 
 /**
@@ -39,6 +48,8 @@ import org.l2jmobius.gameserver.mechanics.skill.targets.TargetType;
  * every spoiled corpse of the bot, whoever killed it, until it is swept or gone ({@link #onSpoiledCorpse}, {@link #sweepStep}; owner
  * report 11.12);</li>
  * <li>newbie buffs from the Newbie Guide of the starting village (level 8-25) before going out ({@link #newbieBuffs});</li>
+ * <li>an HP potion while the autoplay is off - running away, clearing the monsters, reading an escape, walking ({@link #potionOnFoot},
+ * ADR-0121);</li>
  * <li>level-up: skills without books, the paid profession at 20 / 40, auto skills and self-buffs ({@link #onLevelUp}).</li>
  * </ul>
  */
@@ -100,6 +111,118 @@ final class AiReflex
 		AiDebugLog.log(_bot.getName(), category, message);
 	}
 	
+	// ---------------------------------------------------------------- ADR-0121: the HP potion with the autoplay off
+
+	/** The HP potions, the best first (Core 17.11: Greater ~750 HP over 15 s, Healing ~360, Lesser ~120). */
+	private static final int[] HP_POTIONS =
+	{
+		1539,
+		1061,
+		1060
+	};
+
+	/** The best HP potion of the bag, 0 - none; one choice for the autoplay ({@link AiBot#refreshSupplies}) and {@link #potionOnFoot}. */
+	static int hpPotion(IntPredicate has)
+	{
+		for (int id : HP_POTIONS)
+		{
+			if (has.test(id))
+			{
+				return id;
+			}
+		}
+		return 0;
+	}
+
+	/** What the bot is doing on its feet, for {@link #potionDue}: running away, the escape (clearing the monsters or reading), a walk. */
+	static String onFoot(boolean fleesMonsters, boolean fleesPlayer, boolean escaping, boolean moving)
+	{
+		return fleesMonsters ? "runs from monsters" : fleesPlayer ? "runs from a player" : escaping ? "escape" : moving ? "on the road" : null;
+	}
+
+	/**
+	 * The rule (harness): the core's auto potion with the autoplay off. {@code doing} - {@link #onFoot}, {@code null} - it stands (a rest,
+	 * a talk): no potion. {@code ownRules} - {@link #ownPotionRules}. The percent is compared like the core does (AutoUseTaskManager).
+	 */
+	static boolean potionDue(boolean autoplay, String doing, boolean peace, boolean ownRules, int hpPercent, int limit)
+	{
+		return !autoplay && (doing != null) && !peace && !ownRules && (hpPercent < limit);
+	}
+
+	/**
+	 * Where this rule is silent: the Olympiad, a duel, an event, a raid, a siege, the festival have their own; the guard run goes to die
+	 * (AiHunt.guardTick) - a potion would only make it longer; a fight of AiCombat (it starts the auto use itself).
+	 */
+	private static boolean ownPotionRules(AiBot bot, Player p)
+	{
+		return p.isInOlympiadMode() || p.isInDuel() || p.isOnEvent() || p.isInsideZone(ZoneId.SIEGE) || bot.getHunt().guardRun() //
+			|| (bot.getCombat().isFighting() && !bot.getCombat().isFleeing()) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiFestival.busy(bot);
+	}
+
+	/**
+	 * ADR-0121 (log 25.12: 2 760 of 4 164 runs from monsters ended in death, most with 10+ HP potions in the bag): stopping the autoplay
+	 * stops the core's auto use too, and nothing else drank. Every pump of the bot (0.6 s): below the usual percent it drinks the potion the
+	 * autoplay would. The auto use itself stays off - its buffs would stop the runner. The potion is a simultaneous cast of no time: it stops
+	 * neither the run nor the reading (AiBot counts the reading itself).
+	 */
+	static void potionOnFoot(AiBot bot, Player p)
+	{
+		if (p.isAutoPlaying() || !AutoPlayConfig.ENABLE_AUTO_POTION || p.isSitting() || p.isMounted() || p.isTeleporting() || !AiAct.canUseItems(p))
+		{
+			return;
+		}
+		final int limit = AiLimits.potionPercent(p, AiBot.AUTO_POTION_PCT);
+		final int hp = p.getCurrentHpPercent();
+		if (hp >= limit)
+		{
+			return; // The cheap question first: 800 bots ask every 0.6 s.
+		}
+		final String doing = onFoot(bot.getHunt().isFleeing(), bot.getCombat().isFleeing(), bot.isEscaping(), p.isMoving());
+		if (!potionDue(false, doing, p.isInsideZone(ZoneId.PEACE), ownPotionRules(bot, p), hp, limit) || potionReuse(p))
+		{
+			return;
+		}
+		final Item potion = p.getInventory().getItemByItemId(hpPotion(id -> p.getInventory().getItemByItemId(id) != null));
+		if ((potion == null) || (p.getItemRemainingReuseTime(potion.getObjectId()) > 0))
+		{
+			return;
+		}
+		final IItemHandler handler = ItemHandler.getInstance().getHandler(potion.getEtcItem());
+		if ((handler == null) || !handler.onItemUse(p, potion, false))
+		{
+			return;
+		}
+		if (potion.getReuseDelay() > 0)
+		{
+			p.addTimeStampItem(potion, potion.getReuseDelay()); // As the core's auto use does: it asks this stamp when the autoplay is back.
+		}
+		if (AiDebugLog.on(bot.getName()))
+		{
+			AiDebugLog.log(bot.getName(), "POTION", "HP potion " + potion.getName() + " (" + doing + "): HP " + (int) p.getCurrentHp() + "/" + p.getMaxHp() + ", limit " + limit + "%, left " + potion.getCount());
+		}
+	}
+
+	/** An HP potion of any kind was drunk within its reuse (by this rule or by the core): the last Greater one is not followed by a Healing one at once. */
+	private static boolean potionReuse(Player p)
+	{
+		for (int id : HP_POTIONS)
+		{
+			final ItemTemplate template = ItemData.getInstance().getTemplate(id);
+			if ((template == null) || (template.getSkills() == null))
+			{
+				continue;
+			}
+			for (SkillHolder holder : template.getSkills())
+			{
+				if (p.getSkillRemainingReuseTime(holder.getSkill().getReuseHashCode()) > 0)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	/** Starts the spoil reflex (with the autoplay). */
 	synchronized void start()
 	{

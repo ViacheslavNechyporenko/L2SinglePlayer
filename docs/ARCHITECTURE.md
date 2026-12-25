@@ -140,4 +140,5 @@
 | 18zzzs | [18zzzs-devotion-vsem-magam-do-d.md](architecture/18zzzs-devotion-vsem-magam-do-d.md) | Devotion всем магам до D-сета (25.12, ADR-0112) |
 | 18zzzr | [18zzzr-populyarnye-mesta-ohoty.md](architecture/18zzzr-populyarnye-mesta-ohoty.md) | Популярные места охоты (24.12, ADR-0109) |
 | 18zzzt | [18zzzt-sostav-pati-na-spotah.md](architecture/18zzzt-sostav-pati-na-spotah.md) | Состав пати на спотах и её данные (25.12, ADR-0114) |
+| 18zzzu | [18zzzu-sputniki-na-kvest-professii.md](architecture/18zzzu-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
 <!-- dev-docs:toc end -->

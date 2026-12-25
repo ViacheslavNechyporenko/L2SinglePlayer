@@ -1,0 +1,150 @@
+package org.l2jmobius.gameserver.aibots;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/** ADR-0122: companions for the quests of the second profession - pure rules, the real quest plan, the wiring by text with its spoilt copies. */
+public class QuestMatesTest
+{
+	private static int _ok;
+	private static int _bad;
+
+	private static void check(String what, boolean good)
+	{
+		if (good)
+		{
+			_ok++;
+			return;
+		}
+		_bad++;
+		System.out.println("FAIL: " + what);
+	}
+
+	/** The text is there exactly once per expected count, and a copy without it is caught. */
+	private static void wired(String file, String src, String part)
+	{
+		check(file + " has: " + part, src.contains(part));
+		check(file + " spoilt copy is caught: " + part, !src.replace(part, "").contains(part));
+	}
+
+	public static void main(String[] args) throws Exception
+	{
+		try
+		{
+			rules();
+			plan();
+			wiring(Path.of(args[0]));
+		}
+		catch (Throwable t)
+		{
+			t.printStackTrace();
+			_bad++;
+		}
+		System.out.println(_bad == 0 ? "QUEST MATES TEST ALL OK (" + _ok + ")" : "QUEST MATES TEST FAILED: " + _bad + " of " + (_ok + _bad));
+		System.exit(_bad == 0 ? 0 : 1);
+	}
+
+	private static void rules()
+	{
+		boolean three = false;
+		boolean four = false;
+		for (int i = 0; i < 100; i++)
+		{
+			final int l = AiQuestMates.limit(i);
+			check("3-4 deaths alone, roll " + i, (l == 3) || (l == 4));
+			three |= l == 3;
+			four |= l == 4;
+		}
+		check("both 3 and 4 happen", three && four);
+		// The order: the same step, the clan, a stranger.
+		check("same step at once", AiQuestMates.asks(AiQuestMates.Circle.SAME_STEP, 0));
+		check("clan not at once", !AiQuestMates.asks(AiQuestMates.Circle.CLAN, 0));
+		check("clan before strangers", AiQuestMates.asks(AiQuestMates.Circle.CLAN, AiQuestMates.CLAN_AFTER_MS) && !AiQuestMates.asks(AiQuestMates.Circle.STRANGER, AiQuestMates.CLAN_AFTER_MS));
+		check("strangers within the call", AiQuestMates.asks(AiQuestMates.Circle.STRANGER, AiQuestMates.SEEK_MS));
+		check("helper 3 below", AiQuestMates.strongEnough(37, 40));
+		check("helper 4 below", !AiQuestMates.strongEnough(36, 40));
+		// User 25.12: 15 minutes in town; the watchdog (8 min alone, 10 in a group) lets it wait - see wiring().
+		check("the call is 15 min", AiQuestMates.SEEK_MS == 900_000L);
+		check("the gathering is longer than the longest way", AiQuestMates.GATHER_MS > (AiGroup.JOIN_ETA_MAX_S * 1000L));
+		check("the far ones are asked again within the call", (AiQuestMates.FAR_AGAIN_MS * 3) < AiQuestMates.SEEK_MS);
+		// Roles.
+		final AiQuestMates.Phase g = AiQuestMates.Phase.GATHER;
+		final AiQuestMates.Phase go = AiQuestMates.Phase.GO;
+		final AiQuestMates.Phase h = AiQuestMates.Phase.HUNT;
+		check("leader waits at the gathering", AiQuestMates.roleOf(g, true, true, true, false) == AiQuestMates.Role.WAIT);
+		check("others come to him", AiQuestMates.roleOf(g, false, true, true, false) == AiQuestMates.Role.FOLLOW);
+		check("leader leads", AiQuestMates.roleOf(go, true, true, true, false) == AiQuestMates.Role.OWN);
+		check("leader waits for stragglers", AiQuestMates.roleOf(go, true, true, true, true) == AiQuestMates.Role.WAIT);
+		check("on the road all follow", AiQuestMates.roleOf(go, false, true, true, false) == AiQuestMates.Role.FOLLOW);
+		check("at the place everybody his own", AiQuestMates.roleOf(h, false, true, true, false) == AiQuestMates.Role.OWN);
+		check("a helper follows", AiQuestMates.roleOf(h, false, false, true, false) == AiQuestMates.Role.FOLLOW);
+		check("no stops at the place", AiQuestMates.roleOf(h, true, true, true, true) == AiQuestMates.Role.OWN);
+		check("an NPC step - behind the leader", AiQuestMates.roleOf(go, false, true, false, false) == AiQuestMates.Role.FOLLOW);
+		// Whose monster.
+		check("a free monster - the one who needs it", !AiQuestMates.leaves(false, -1, false, true));
+		check("a free monster - not a helper", AiQuestMates.leaves(false, -1, false, false));
+		check("on me - mine, also a helper's", !AiQuestMates.leaves(true, -1, true, false));
+		check("on a healthy mate - his", AiQuestMates.leaves(false, 0.9, false, true));
+		check("on a dying mate - everybody's", !AiQuestMates.leaves(false, 0.2, true, false));
+		check("in a mate's target - his", AiQuestMates.leaves(false, -1, true, true));
+		// Zone ids: apart from the quest places AiCoach knows and from each other.
+		final int a = AiQuestMates.zoneId(214, new int[] {86092, 76960, -3574});
+		final int b = AiQuestMates.zoneId(214, new int[] {88256, 81820, -3448});
+		check("another spot - another id", a != b);
+		check("not a common quest place", (AiCoach.questOf(a) == 0) && (a < -1_000_000));
+	}
+
+	private static void plan()
+	{
+		AiData.loadKb();
+		int covered = 0;
+		for (AiQuestPlan.Plan p : AiQuestPlan.all())
+		{
+			check("covers #" + p.id(), AiQuestMates.covers(p.id()) == p.kinds().contains("prof2"));
+			covered += AiQuestMates.covers(p.id()) ? 1 : 0;
+		}
+		check("quests of the 2nd profession are in the plan: " + covered, covered >= 10);
+		for (int id : List.of(211, 212, 213, 214, 215, 218, 220))
+		{
+			check("the closed quest of 25.12 is covered: " + id, AiQuestMates.covers(id));
+		}
+		check("660 is not", !AiQuestMates.covers(660));
+		check("no quest", !AiQuestMates.covers(0));
+		// 25.12: Blood Queen Lv 60 / Cadeine Lv 50 closed 213 / 214 for everybody; another quest keeps the rule.
+		final long now = System.currentTimeMillis();
+		for (String bot : List.of("A", "B", "C"))
+		{
+			AiCoach.noteDeadly(report(now, 213, 60), bot);
+			AiCoach.noteDeadly(report(now, 660, 60), bot);
+		}
+		check("213 stays open to all", AiCoach.deadlyLevel(213) == 0);
+		check("660 closes as before", AiCoach.deadlyLevel(660) == 58);
+	}
+
+	private static AiCoach.Report report(long now, int quest, int killer)
+	{
+		return new AiCoach.Report(now, false, "place", -1000 - quest, true, 38, "Killer", killer, 1, 10, 100, false, false, false, 0, 1000, 1000);
+	}
+
+	private static void wiring(Path src) throws Exception
+	{
+		final String quest = Files.readString(src.resolve("AiQuest.java"));
+		wired("AiQuest", quest, "if (AiQuestMates.holds(_bot, player))");
+		wired("AiQuest", quest, "AiQuestMates.place(player, plan, step)");
+		final String group = Files.readString(src.resolve("AiGroup.java"));
+		wired("AiGroup", group, "if (AiQuestMates.seek(_bot, p, now))");
+		wired("AiGroup", group, "if (AiQuestMates.inPack(p))");
+		wired("AiGroup", group, "AiQuestMates.role(_bot, p)");
+		wired("AiGroup", group, "AiQuestMates.left(_bot);");
+		check("the call goes before «profession first»", group.indexOf("AiQuestMates.seek(") < group.indexOf("if (_bot.getQuest().professionFocus())"));
+		check("the pack goes before «time for the profession quest»", group.indexOf("AiQuestMates.packTick(") < group.indexOf("пора делать квест на профессию"));
+		final String hunt = Files.readString(src.resolve("AiHunt.java"));
+		wired("AiHunt", hunt, "AiQuestMates.ownTargets(me) ? core");
+		check("AiHunt asks «whose monster» in three places", hunt.split("AiQuestMates\\.handsOff\\(", -1).length == 4);
+		final String bot = Files.readString(src.resolve("AiBot.java"));
+		wired("AiBot", bot, "!AiQuestMates.waits(this, p)");
+		check("AiBot asks «whose monster» in three places", bot.split("AiQuestMates\\.handsOff\\(", -1).length == 4);
+		wired("AiCoach", Files.readString(src.resolve("AiCoach.java")), "r.quest() && AiQuestMates.onFailure(_bot, r.escaped())");
+	}
+}

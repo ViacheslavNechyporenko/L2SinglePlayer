@@ -957,6 +957,36 @@ final class AiGroup
 			_status = "занят командой игрока";
 			return false; // A player's command goes first (ASSIST on a real player too).
 		}
+		final AiQuestMates.Role role = AiQuestMates.role(_bot, p);
+		if (role != AiQuestMates.Role.NONE)
+		{
+			_bot.getQuest().setPartyQuest(role == AiQuestMates.Role.OWN);
+			if ((role != AiQuestMates.Role.FOLLOW) && (mode == AiGoals.Mode.ASSIST))
+			{
+				goals.setMode(AiGoals.Mode.HUNT, null);
+			}
+			if (role == AiQuestMates.Role.OWN)
+			{
+				_chase = null;
+				_waitSince = 0;
+				_status = "квест вместе с группой";
+				return false; // Its own quest engine and hunt, next to the others.
+			}
+			if (role == AiQuestMates.Role.WAIT)
+			{
+				_status = "ждёт спутников для квеста";
+				if (_bot.isUnderAttack())
+				{
+					return false;
+				}
+				_bot.setHunting(false);
+				if (p.isMoving())
+				{
+					_bot.halt();
+				}
+				return true;
+			}
+		}
 		if (leader == p)
 		{
 			_status = "лидер, " + party.getMemberCount() + " в группе";
@@ -982,7 +1012,7 @@ final class AiGroup
 			_status = (supportOnly() ? "бафаю/лечу " : "ассист ") + leader.getName();
 			return _bot.getHunt().followLeader(p, leader); // 11.12 (walk quiz): out of a fight - its place of the fan behind the leader.
 		}
-		if (leader.isInsideZone(ZoneId.PEACE) || leader.isTeleporting())
+		if ((leader.isInsideZone(ZoneId.PEACE) && (role == AiQuestMates.Role.NONE)) || leader.isTeleporting()) // ADR-0122: a quest pack gathers in town.
 		{
 			return waitLeader(p, "лидер в городе - жду на споте");
 		}
@@ -1123,6 +1153,11 @@ final class AiGroup
 		}
 		if (p.isInParty() || (p.getLevel() < MIN_LEVEL) || !available(p))
 		{
+			return;
+		}
+		if (AiQuestMates.seek(_bot, p, now))
+		{
+			BOARD.remove(key(_bot.getName())); // ADR-0122: calls for companions to its quest of the 2nd profession.
 			return;
 		}
 		if (_bot.getQuest().professionFocus())
@@ -1428,6 +1463,38 @@ final class AiGroup
 		return true;
 	}
 
+	/** ADR-0122: free to be called to a quest of the 2nd profession. */
+	boolean freeForQuestPack(Player p)
+	{
+		return !_managed && available(p);
+	}
+
+	/** ADR-0122: this bot goes with the caller to his quest of the 2nd profession (AiQuestMates chose it). The caller leads. */
+	boolean joinQuestPack(Player p, AiBot caller, Player cp, long now, AiQuestMates.Circle circle)
+	{
+		synchronized (LOCK)
+		{
+			if (p.isInParty() || !available(p) || cp.isDead() || (cp.isInParty() && ((cp.getParty().getLeader() != cp) || !AiQuestMates.inPack(cp))))
+			{
+				return false;
+			}
+			final String result = AiSocial.acceptPartyInvite(p, cp);
+			if (!p.isInParty() || (p.getParty() != cp.getParty()))
+			{
+				note("не смог пойти на квест с " + caller.getName() + ": " + result);
+				return false;
+			}
+			AiQuestMates.joined(caller, cp, _bot, now);
+			caller.getGroup().startContract(cp, now);
+			startContract(p, now);
+		}
+		note("иду с " + caller.getName() + " на его квест" + (circle == AiQuestMates.Circle.SAME_STEP ? " - у меня тот же шаг" : circle == AiQuestMates.Circle.CLAN ? " - помогу соклану" : " - помогу"));
+		caller.getGroup().note(_bot.getName() + " (" + className(p) + " " + p.getLevel() + ") идёт со мной на квест");
+		_bot.getPersona().adjust(caller.getName(), 2, 1, null);
+		AiSocial.say(p, ChatType.PARTY, circle == AiQuestMates.Circle.SAME_STEP ? pick("у меня тот же квест, пойдём вместе", "и я там застрял, давай вдвоём", "мне туда же, жди, иду") : pick("помогу, иду к тебе", "+ помогу с квестом", "жди, сейчас подойду"));
+		return true;
+	}
+
 	/** This bot is now in a managed party: a contract of 60-90 minutes (longer for the sociable). */
 	void startContract(Player p, long now)
 	{
@@ -1598,6 +1665,16 @@ final class AiGroup
 	private void contract(Player p, long now)
 	{
 		final String urgent = urgentAffairs(p);
+		if (AiQuestMates.inPack(p))
+		{
+			// ADR-0122: a pack for a quest of the 2nd profession - no pay, no benefit, no table: it parts when everybody has passed the step.
+			final String over = urgent != null ? urgent : AiQuestMates.packTick(_bot, p, now);
+			if (over != null)
+			{
+				leave(over, false);
+			}
+			return;
+		}
 		if (urgent != null)
 		{
 			leave(urgent, true);
@@ -2115,15 +2192,32 @@ final class AiGroup
 		leave("не договорились о продлении с " + who + " (" + talk + ")", false);
 	}
 
-	/** The haggle said aloud near a real player, line by line. */
-	private static void speak(Player asker, Player payer, List<String[]> lines)
+	/** The haggle near a real player: the first line from where they stand, then the asker comes up and they talk on (ADR-0123). */
+	private void speak(Player asker, Player payer, List<String[]> lines)
 	{
-		long delay = 1000;
+		AiSocial.sayNear("S".equals(lines.get(0)[0]) ? asker : payer, lines.get(0)[1]);
+		AiApproach.start(_bot, payer, AiBotManager.TALK_RANGE, true, near -> speakOn(asker, payer, lines.subList(1, lines.size())));
+	}
+
+	/** The rest of the haggle, line by line: aloud side by side, in the party chat when they did not come together. */
+	private static void speakOn(Player asker, Player payer, List<String[]> lines)
+	{
+		long delay = 1500;
 		for (String[] l : lines)
 		{
 			final Player who = "S".equals(l[0]) ? asker : payer;
 			final String text = l[1];
-			ThreadPool.schedule(() -> AiSocial.sayNear(who, text), delay);
+			ThreadPool.schedule(() ->
+			{
+				if (asker.calculateDistance3D(payer) <= AiBotManager.TALK_RANGE)
+				{
+					AiSocial.sayNear(who, text);
+				}
+				else if (who.isInParty())
+				{
+					AiSocial.say(who, ChatType.PARTY, text);
+				}
+			}, delay);
 			delay += Rnd.get(2500, 4500);
 		}
 	}
@@ -2151,7 +2245,7 @@ final class AiGroup
 			_rejoin = leader;
 			_rejoinUntil = System.currentTimeMillis() + 1_800_000; // Core 05.12: 30 min - SoE, the shops and the road back.
 		}
-		if ((party != null) && (party.getMemberCount() > 1))
+		if ((party != null) && (party.getMemberCount() > 1) && !AiQuestMates.packParty(party)) // ADR-0122: a quest pack is led by the one who needs the step.
 		{
 			fixLeader(party);
 		}
@@ -2170,6 +2264,11 @@ final class AiGroup
 			return;
 		}
 		_managed = false;
+		if (AiQuestMates.wasInPack(_bot))
+		{
+			AiQuestMates.left(_bot);
+			_bot.getQuest().setPartyQuest(false);
+		}
 		final long now = System.currentTimeMillis();
 		_noLfgUntil = now + AFTER_PARTY_MS;
 		_noJoinUntil = now + 600_000;
@@ -2208,6 +2307,7 @@ final class AiGroup
 
 	void onDespawn()
 	{
+		AiQuestMates.forget(_bot);
 		BOARD.remove(key(_bot.getName()));
 		_segment.close(_bot.getName(), System.currentTimeMillis());
 		if (_managed)

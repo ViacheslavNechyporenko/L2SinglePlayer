@@ -132,6 +132,31 @@ public class Run1225Test
 		}
 		check((inside > 0) && (mozellaWays == inside), "every zone inside the tower is entered by Mozella: " + mozellaWays + " of " + inside);
 
+		System.out.println("--- 5a. the closed floors of the Ivory Tower (proved by the geodata: only the lobby leads outside)");
+		final int[] base = {84915, 15969, -4289};
+		final int[] lobby = {85399, 16197, -3674};
+		final int[] second = {85399, 16197, -2804};
+		final int[] orb = {87681, 12715, -5250};
+		check((AiRoutes.closedFloor(84915, 15969, -4289) == 1) && (AiRoutes.closedFloor(85399, 16197, -2804) == 2) && (AiRoutes.closedFloor(85399, 16197, -2288) == 3) && (AiRoutes.closedFloor(85399, 16197, -1771) == 4), "the basement and three guild floors are closed");
+		check((AiRoutes.closedFloor(85399, 16197, -3674) == 0) && (AiRoutes.closedFloor(87681, 12715, -5250) == 0) && (AiRoutes.closedFloor(82480, 148600, -3459) == 0), "the lobby, the ground outside, Giran - open");
+		check(!AiRoutes.offroad(85399, 16197, -2804, 85336, 16194, -3664, 3500), "no walk through the floor to Verona");
+		for (int[] from : new int[][] {base, second})
+		{
+			final AiJourney.Reach r = AiJourney.reach(AiRoutes.field(from[0], from[1], from[2], 46), 100_000, null);
+			final AiJourney.Plan p = AiJourney.toPoint(r, orb[0], orb[1], orb[2]);
+			check(p.exists() && !p.legs().isEmpty() && (p.legs().get(p.legs().size() - 1).dest().z() < -3600) && (p.legs().get(p.legs().size() - 1).dest().z() > -3700), "from " + from[2] + " to the Nebulite Orb: a lift to the lobby, then a walk - " + p.describe());
+			check(AiJourney.toPoint(AiJourney.reach(AiRoutes.field(from[0], from[1], from[2], 46), -1, null), orb[0], orb[1], orb[2]).cost() == Double.MAX_VALUE, "  without a teleport - no way");
+			check(AiClosedPlace.offFloor(from[0], from[1], from[2], orb[0], orb[1], orb[2]), "  a blind walk out - leaves by the scroll");
+		}
+		check(AiJourney.toPoint(AiJourney.reach(AiRoutes.field(lobby[0], lobby[1], lobby[2], 46), -1, null), orb[0], orb[1], orb[2]).exists(), "from the lobby - on foot");
+		check(!AiClosedPlace.offFloor(base[0], base[1], base[2], 84814, 15886, -4291) && !AiClosedPlace.offFloor(lobby[0], lobby[1], lobby[2], orb[0], orb[1], orb[2]), "to Karin in the basement, out of the lobby - an ordinary walk");
+		// 5b. The closed decks near Heine (points of the log).
+		check(AiClosedPlace.offDeck(113912, 222648, -3624, 83562, 207905, -3402) && AiClosedPlace.offDeck(114099, 222567, -3544, 111386, 219413, -3536) && AiClosedPlace.offDeck(113992, 217365, -3624, 83562, 207905, -3402), "on a closed deck, the goal outside - leaves by the scroll");
+		check(!AiClosedPlace.offDeck(113881, 223336, -3797, 83562, 207905, -3402) && !AiClosedPlace.offDeck(111386, 219413, -3536, 83562, 207905, -3402) && !AiClosedPlace.offDeck(112632, 218984, -3536, 83562, 207905, -3402) && !AiClosedPlace.offDeck(113912, 222648, -3624, 113851, 223159, -3624), "in the water below, in the town, along the same deck - an ordinary walk");
+		check(AiRoutes.plan(base[0], base[1], base[2], 82992, 53171, -1492, Set.of(), 46, false) == null, "no road from the basement to Oren");
+		final AiJourney.Plan shop = AiJourney.toPoint(AiJourney.reach(AiRoutes.field(82971, 53207, -1488, 46), 100_000, null), 85005, 15638, -4271);
+		check(shop.exists() && !shop.legs().isEmpty() && (shop.legs().get(shop.legs().size() - 1).dest().z() < -4200), "from Oren to Marty in the basement: by a lift - " + shop.describe());
+
 		System.out.println("--- 6. every teleporter a road leads to is still reached");
 		int reached = 0;
 		final StringBuilder lost = new StringBuilder();

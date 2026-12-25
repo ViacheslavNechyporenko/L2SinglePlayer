@@ -926,7 +926,21 @@ public final class AiRoutes
 			return false;
 		}
 		final double d = Math.hypot(tx - x, ty - y);
-		return (d <= maxDistance) && (Math.abs(tz - z) <= Math.max(OFFROAD_MIN_DZ, d * OFFROAD_SLOPE));
+		return (d <= maxDistance) && (Math.abs(tz - z) <= Math.max(OFFROAD_MIN_DZ, d * OFFROAD_SLOPE)) && (closedFloor(x, y, z) == closedFloor(tx, ty, tz));
+	}
+
+	/**
+	 * ADR-0120 (run 25.12: bots in the basement of the Ivory Tower planned "walk 5 551" to monsters outside and turned about the hall): the
+	 * floors no walk leads into or out of, by the geodata - only the tower's teleporters do. Its lobby (z -3 674) is open: a road node.
+	 * @return 1 - the basement, 2-4 - the guild floors, 0 - anywhere else
+	 */
+	static int closedFloor(int x, int y, int z)
+	{
+		if ((Math.abs(x - 85300) > 1100) || (Math.abs(y - 16200) > 1100) || (z < -4500) || (z > -1400))
+		{
+			return 0;
+		}
+		return z < -4000 ? 1 : z < -3000 ? 0 : z < -2550 ? 2 : z < -2030 ? 3 : 4;
 	}
 	
 	/** Walking costs from one point to every road node (Dijkstra), plus the point itself for short straight ways. */
@@ -1014,7 +1028,7 @@ public final class AiRoutes
 						best = Math.min(best, dist[i] + (Math.hypot(nodes[i].x() - tx, nodes[i].y() - ty) * OFFROAD));
 					}
 				}
-				if (!exit)
+				if (!exit && (closedFloor(tx, ty, tz) == 0))
 				{
 					for (int i = 0; i < nodes.length; i++)
 					{
@@ -1136,7 +1150,7 @@ public final class AiRoutes
 				});
 			}
 		}
-		if (pq.isEmpty())
+		if (pq.isEmpty() && (closedFloor(x, y, z) == 0))
 		{
 			relaxedEntries(nodes, x, y, null, dist, pq);
 		}
@@ -1443,7 +1457,7 @@ public final class AiRoutes
 		final Graph g = _graph;
 		final Node[] nodes = g.nodes();
 		final Set<Integer> banned = avoidTowns ? townNodes() : Set.of();
-		if ((nodes.length == 0) || offroad(x, y, z, gx, gy, gz, NEAR_WALK))
+		if ((nodes.length == 0) || offroad(x, y, z, gx, gy, gz, NEAR_WALK) || (closedFloor(x, y, z) != 0) || (closedFloor(gx, gy, gz) != 0))
 		{
 			return null;
 		}

@@ -260,6 +260,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    **Дорога и застой** (25.12, ADR-0120): сидящего поднимает сам `AiMove.go` — «водителю» вставать не нужно; «бот на месте охоты» —
    только `AiHunt.atSpot` (точка, признанная пустой, местом не считается); группу сторож только распускает (`AiBot.watchStep`), перепланы и
    побег — одиночке. Телепортист скрипта датапака — в `SCRIPT_LISTS` `kb_teleports.py`; «сквозь этаж» к телепортисту не ходить (`AiJourney.otherFloor`).
+   Этаж, с которого пешком не выйти (Башня Слоновой Кости), — `AiRoutes.closedFloor`; новый такой этаж — туда же, после проверки геодатой.
    **Побег «в город»** (SoE / `/unstuck` ради города, не аварийный) читается только за `AiBot.escapeLandsInTown()` — ядро возвращает
    по `RespawnZone`, на стартовых полянах — на них же; иначе бот сначала идёт к городу пешком. Автоплей во время чтения не
    стартует (`AiHunt.mayStart` в `setHunting`; `startHunting` мимо `setHunting` не звать). Споры за место — только с
@@ -274,7 +275,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    сброс не вводить. Три застрявших на шаге за 6 ч без единого прохода — только строка журнала `TROUBLE` для разработчика
    (`AiQuestWork.noteStuck` / `troubleSignal`), на поведение ботов она не влияет. Отказ стартового NPC (`REFUSED`) и
    переполненный квест (слово журнала `CROWDED`) — отдельные правила, со сломанными не смешивать. «Смертельный уровень»
-   `AiCoach.deadlyLevel` (Core 16.11) — тоже личное правило бота по его собственным смертям, не общий запрет.
+   `AiCoach.deadlyLevel` (Core 16.11) — в коде закрывает квест всем ботам ниже уровня на 6 ч
+   (вопрос владельцу открыт с 14.12); квесты второй профессии — никогда (ADR-0122).
    `QuestItemDropAmountMultiplier` — 1 (шаг 10): множитель ядра умножает и выдачу из рук NPC, значение больше 1 ломает квесты с
    точным счётом. Умение идёт в ротацию только за `AiTactics.fitsWeapon` (условие оружия самого скилла); отход от моба — только
    за `AiTactics.hasRanged`. Мистик с живым боевым петом нового моба берёт через `AiHunt.petFirst` (розетка H17). Односторонний
@@ -618,6 +620,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    **Список по умолчанию** (24.12, слово владельца) — `kb\crystals_default.json` (выбор владельца, 512 вещей): с него сервер
    пишет `crystals.json`, которого ещё нет, и его ставит кнопка страницы «По умолчанию»; существующий `crystals.json` он не
    перезаписывает никогда. Меняется по слову владельца: список из его `crystals.json` переносится в этот файл.
+   Банка HP вне автобоя (25.12, ADR-0121, ARCHITECTURE 18zz; новых файлов нет): пьёт только `AiReflex.potionOnFoot` из `AiBot.pump`; новый побег или
+   дорога своей банки не вставляет, `AutoUseTaskManager` на бегу не включает (бафы останавливают). Режим со своими правилами — в `ownPotionRules`.
    Страница списка кристаллизации — `http://127.0.0.1:8787/crystals.html` (ADR-0103): GET ничего не меняет, список и сохранение —
    POST `/api/ai/crystals/list` и `/save`. Проверка без игры: `tools\crystal_test\run.ps1` (24.12: CRYSTAL TEST ALL OK (215); под Node —
    `tools\map_page_test\crystals_check.js`, CRYSTALS CHECK ALL OK (43)); гонять после правок `AiCrystal*`, `AiConsole` (пути
@@ -645,6 +649,12 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    терпением или удачей внутри `judge`, не путём мимо него. **ШЕ (Shillien Oracle / Elder 20+) одна не качается** — `AiGroup.waitsForParty`; новый
    «водитель» охоты спрашивает его. Припасы — до пати, `AiGroup.affairs`. Prophet — хил только на охоте (`AiGroup.heals`), в
    рейде и осаде — `isHealer`. Рейды, осады, вары и подземелья таблицу не зовут. Данные на поведение не влияют: поправка по ним — отдельное решение.
+   Спутники на квест второй профессии (25.12, ADR-0122, ARCHITECTURE 18zzzu): `AiQuestMates.java` — логика, ядро не вызывает. **Квест второй профессии**
+   (`AiQuestMates.covers`) смертями не закрывается, не откладывается и не бросается; 3–4 смерти на шаге бот пробует сам, потом до 15 минут зовёт в городе (сторож застоя его пропускает — `waits`; тот же шаг →
+   сокланы → прохожие). Квестовый предмет получает добивший: новый путь выбора цели спрашивает `AiQuestMates.handsOff`. Отряд — единственная пати, куда
+   занятый профессией бот вступает; таблица составов и `fixLeader` на него не действуют.
+   Бот подходит, чтобы ответить (25.12, ADR-0123): `AiApproach.java` — логика, ядро не вызывает. Первая реплика боту — с любого прежнего расстояния, ответ вслух —
+   только через `AiApproach.start` (`AiBotManager.TALK_RANGE` 300; на угрозу `AiRival.ANSWER_RANGE` 600): новый диалог бот–бот идёт через него. Дуэли — нет.
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
 5. Не выдумывать содержимое файла, который не открывался в этой сессии.
 
@@ -1323,8 +1333,9 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   `hunt_fixes_test`, `gear_deal_test`. Вставание и чтение в мире — только в игре.
 - Проверка правок по прогону 25.12 без игры (ADR-0120): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run1225_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — сторож групп, гид и пати фестиваля, вставание, пустые места охоты, план в Круму на настоящей
-  базе, врезки с порчами; 25.12: RUN 1225 TEST ALL OK (48). Гонять после правок `AiBot.progressWatch`, `AiFestival.dissolve`, `AiMove.go`,
+  базе, врезки с порчами; 25.12: RUN 1225 TEST ALL OK (63). Гонять после правок `AiBot.progressWatch`, `AiFestival.dissolve`, `AiMove.go`,
   `AiHunt.hunt / emptyZone`, `AiJourney`, `kb\teleports.json`; вместе с ним — `walk_test`, `route_links_test`, `closed_place_test`.
+  Два прогона рядом (простой, опыт, известные беды на 100 бото-часов) — `python tools\run_watch\watch.py collect / compare`, логи только читает.
 - Проверка «лекарь бьёт рукой» без игры (25.12, ADR-0117): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\healer_hand_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — умения «только по нежити» на настоящем датапаке, рука и каст по расе цели, врезки; 25.12:
   HEALER HAND TEST ALL OK (21). Гонять после правок `AiMana` (`cheapestCast`, `armed`, `hand`), `AiTactics.fitsRace / fitsWeapon`, `AiTacticsFight.pveTick`.
@@ -1333,6 +1344,15 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   `AiPartyMix`, `AiPartyStats`, `AiGroup`, `AiBuffs.shopEmpower`, `AiHunt.waitForParty`; вместе с ним — `popular_places_test`, `group_clan_test`,
   `signs_crew_test`. После прогона — `python tools\party_mix_test\report.py [--log server\game\log\aibots\debug*.log]` (только читает; `--selftest`):
   какая пачка быстрее при равных вещах и цели прогона.
+- Проверка спутников на квест без игры (25.12, ADR-0122): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\quest_mates_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — счёт смертей, очередь зова, роли, «чей моб», квесты настоящей базы, врезки с порчами; 25.12: QUEST
+  MATES TEST ALL OK (401). Гонять после правок `AiQuestMates`, `AiCoach` (смерти), `AiQuest` (тик, `huntFor`), `AiGroup` (`tick`, `contract`), выбора цели в
+  `AiHunt` / `AiBot`; вместе с ним — `party_mix_test`, `group_clan_test`, `quest_work_test`. Зов, дорога и бой отряда — только в игре.
+- Проверка банки при побеге без игры (25.12, ADR-0121): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\flee_potion_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — правило, настоящие `AiBot` и `Player` с обработчиком предметов ядра, врезки с порчами; 25.12:
+  FLEE POTION TEST ALL OK (88). Гонять после правок `AiReflex` (банки), `AiBot.pump / refreshSupplies`, `AiLimits.potionPercent`, `AiAct.canUseItems`.
+- Проверка разговоров ботов без игры (25.12, ADR-0123): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\bot_talk_test\run.ps1` — минимум торга о
+  лоте, шаг подхода, врезки с порчами; 25.12: BOT TALK TEST ALL OK (35). Гонять после правок `AiApproach`, `AiBuffs.drive`, `AiRival` (угрозы), `AiGroup.speak`, болтовни в `AiBotManager`.
 - **Шаг 09 при работающем Java-харнессе падает на выкладке** (20.12): харнесс держит `server\libs\GameServer.jar` открытым
   (`server\libs\*` в его classpath) — `SETUP 09 FAILED: … GameServer.jar … is being used by another process`. Сборку запускать,
   когда ни один харнесс не идёт (и фоновый тоже).

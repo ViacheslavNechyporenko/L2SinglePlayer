@@ -708,6 +708,7 @@ public class AiBot
 				return;
 			}
 			syncLook(p);
+			AiReflex.potionOnFoot(this, p); // ADR-0121: before every return below - running away, clearing the monsters, reading, walking.
 			if (isEscaping())
 			{
 				escapeTick(p);
@@ -724,6 +725,11 @@ public class AiBot
 			if (_buffs.pump(p))
 			{
 				_move.pump(p); // Phase 2: a buff deal (talk, walk, pay, casts) runs at the pump's pace.
+				return;
+			}
+			if (AiApproach.pump(this, p))
+			{
+				_move.pump(p); // ADR-0123: the walk up to the one it answers.
 				return;
 			}
 			_goals.behaviorPump(); // Core 06.11b: a behaviour skill reacts every 0.6 s.
@@ -966,6 +972,10 @@ public class AiBot
 			if ((p != null) && _buffs.tick(p))
 			{
 				return; // Phase 2: a buff deal holds the bot (the buyer's pump drives it).
+			}
+			if ((p != null) && !p.isDead() && AiApproach.tick(this, p))
+			{
+				return; // ADR-0123: comes up to the one it answers / waits for the one who answers it (the pump walks).
 			}
 			if ((p != null) && !p.isDead() && assistLoop(p))
 			{
@@ -1257,7 +1267,7 @@ public class AiBot
 		final long now = System.currentTimeMillis();
 		// Core 07.11: a party of bots and an assist of a bot are watched too (not a real player's party / command).
 		final boolean botLed = botsOnly(p);
-		final boolean watched = !_group.waitsForParty(p) && !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
+		final boolean watched = !_group.waitsForParty(p) && !AiQuestMates.waits(this, p) && !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
 		final long exp = p.getExp();
 		final double away = Math.hypot(p.getX() - _wdX, p.getY() - _wdY);
 		// Core 08.11 (08.11 06:52: Kaleth joined Seran and left the same millisecond - "stands 6 min without exp", the window of his
@@ -1985,11 +1995,11 @@ public class AiBot
 		}
 		// ADR-0089 (owner quiz 20.12): the monster a LIVE leader only holds in target is his business until he says «ассист» / «бей»
 		// (AiAssist: the mode); a bot leader's target - as before.
-		if ((AiAssist.monster(player, leader) instanceof Creature target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
+		if ((AiAssist.monster(player, leader) instanceof Creature target) && !AiQuestMates.handsOff(player, target) && target.isMonster() && !target.isAlikeDead() && target.isAutoAttackable(player))
 		{
 			return target;
 		}
-		return World.getNearestVisibleObjectInRange(player, Monster.class, THREAT_RANGE, m -> onMe(m, leader) || onMe(m, player));
+		return World.getNearestVisibleObjectInRange(player, Monster.class, THREAT_RANGE, m -> (onMe(m, leader) && !AiQuestMates.handsOff(player, m)) || onMe(m, player));
 	}
 
 	/**
@@ -2009,7 +2019,7 @@ public class AiBot
 		}
 		final int max = player.getLevel() + 3;
 		final int min = player.getLevel() - 12;
-		return World.getNearestVisibleObjectInRange(player, Monster.class, THREAT_RANGE, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= max) && (m.getLevel() >= min) && (Math.abs(m.getZ() - player.getZ()) < 400) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && (m.calculateDistance3D(leader) <= leash) && freeFor(m, player));
+		return World.getNearestVisibleObjectInRange(player, Monster.class, THREAT_RANGE, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= max) && (m.getLevel() >= min) && (Math.abs(m.getZ() - player.getZ()) < 400) && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && (m.calculateDistance3D(leader) <= leash) && freeFor(m, player) && !AiQuestMates.handsOff(player, m));
 	}
 
 	/** Core 18.11: nobody fights the monster, or the bot / its party member does. */
@@ -2820,7 +2830,7 @@ public class AiBot
 			}
 		}
 		// Core 17.11: Greater Healing Potion first (~750 HP over 15 s against ~360 of a Healing Potion) - it was never put on auto use.
-		final int potion = player.getInventory().getItemByItemId(1539) != null ? 1539 : player.getInventory().getItemByItemId(1061) != null ? 1061 : player.getInventory().getItemByItemId(1060) != null ? 1060 : 0;
+		final int potion = AiReflex.hpPotion(id -> player.getInventory().getItemByItemId(id) != null); // ADR-0121: the same choice with the autoplay off.
 		player.getAutoUseSettings().setAutoPotionItem(potion);
 		final AiBrain.Profile profile = AiSocial.profile(player);
 		final int grade = AiSocial.handGrade(player); // ADR-0107: the shots of the weapon in the hand.
