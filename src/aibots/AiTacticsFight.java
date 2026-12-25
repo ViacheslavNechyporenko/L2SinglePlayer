@@ -825,7 +825,8 @@ final class AiTacticsFight
 					return true;
 				}
 			}
-			if (melee(on) && !held(on) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER) || AiFrail.is(me)))
+			// ADR-0124: a mystic with nothing to cast at this monster hits it by hand - it does not step away from it; a vulnerable support in a party kites all the same (ADR-0117, owner of the copy 25.12).
+			if (melee(on) && !held(on) && (!AiGroup.isMystic(me) || AiMana.armed(me, on) || (AiFrail.is(me) && me.isInParty())) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER) || AiFrail.is(me)))
 			{
 				final Step kite = AiTacticsKite.kite(bot, me, role, on, null);
 				if (kite != null)

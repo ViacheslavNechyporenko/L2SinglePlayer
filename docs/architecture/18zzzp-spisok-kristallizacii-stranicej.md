@@ -44,7 +44,7 @@
 ### Иконки
 
 `python kb\tools\gen_item_icons.py --kb kb --datapack kb\source\datapack.zip --client client --out src\aibots\web\icons` —
-последняя строка `ITEM ICONS DONE items=N with_icon=N files=N problems=0` (24.12: 1572 / 1572 / 820 / 0). Имя иконки вещи берётся
+последняя строка `ITEM ICONS DONE items=N with_icon=N files=N problems=0` (24.12: 1572 / 1572 / 1961 / 0; с ADR-0110 файлы — для всех предметов, `index.json` — D–S). Имя иконки вещи берётся
 из датапака (`icon`), текстура — из `client\systextures\Icon.utx`: заголовок 28 байт, дальше XOR ключом `байт[28] ^ 0xC1`, таблицы
 имён и экспортов UE2, после свойств текстуры — 4 байта L2, число мипов, смещение, размер, данные; DXT1 / 3 / 5. Запускать только при
 смене клиента или появлении новых вещей в `kb\gear.json`; шаг 09 кладёт папку на сервер вместе со страницами (7b), клиент ему не

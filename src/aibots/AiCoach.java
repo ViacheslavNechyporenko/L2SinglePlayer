@@ -30,6 +30,8 @@ import org.l2jmobius.gameserver.entity.actor.Player;
  * (only a bot that struggles) - its fix and its lesson in words are applied too; 3rd - the place is given up
  * ({@link AiHunt#avoidPlace}: a hunting zone for {@value #GIVE_UP_MS} ms, a quest is dropped with a "need help").</li>
  * </ol>
+ * User 25.12: a death on the road has no place id - its step of the ladder is the number of deaths in that cell of the bot's own memory
+ * ({@link AiDeathMemory}): from the 2nd - weaker monsters and the analysis, nothing to give up.<br>
  * Fixes: NO_POTIONS / NO_SHOTS - a town trip becomes urgent ({@link AiHunt#markSupplyDeath}, user: only after dying without them);
  * PACK - one monster at a time ({@link AiHunt#pullOne}); TOO_STRONG - monsters not above the bot ({@link AiHunt#levelCap});
  * GEAR - a gear trip is urgent, without money - weaker monsters to earn it.
@@ -241,8 +243,13 @@ final class AiCoach
 				_placeId = r.placeId();
 				_stage = 0;
 			}
-			stage = r.placeId() == Integer.MIN_VALUE ? 1 : ++_stage; // On the road: fix only, no place to give up.
+			// User 25.12 (the run of 25.12: every death on the road was "failure #1"): on the road the deaths of this place count (AiDeathMemory).
+			stage = r.placeId() == Integer.MIN_VALUE ? (r.escaped() ? 1 : _bot.getDeaths().deathsHere()) : ++_stage;
 			_stageAt = now;
+		}
+		if (!r.escaped())
+		{
+			_bot.getDeaths().cause(String.join("+", causes.stream().map(Cause::name).toList()));
 		}
 		noteDeadly(r, _bot.getName()); // Core 16.11: other bots learn from this death too.
 		final StringBuilder did = new StringBuilder();
@@ -250,7 +257,23 @@ final class AiCoach
 		// Core 07.11 (07.11 night: Elos died 3 times in 3 minutes at the Crokian Lads, 2 100 adena of teleport each time; 2 976 deaths in
 		// 10 h): a hunting place where the bot died twice is given up at the 2nd death; a quest place keeps the 3rd chance.
 		final int giveUpAt = r.quest() ? 3 : 2;
-		if ((stage == 2) && (giveUpAt > 2))
+		if (r.quest() && AiQuestMates.onFailure(_bot, r.escaped()))
+		{
+			did.append("; квест на профессию не откладываю"); // ADR-0122 (user 25.12): 3-4 deaths alone, then it calls for companions - no pause, no giving up.
+		}
+		else if (r.placeId() == Integer.MIN_VALUE)
+		{
+			if (stage >= 2)
+			{
+				// User 25.12: dying again at one place of the road - weaker monsters for a while; there is no hunting place to give up.
+				retreat(r, causes, did);
+				if ((stage % 2) == 0)
+				{
+					analyse(r); // Not at every death: the model gets a new line of the memory each time.
+				}
+			}
+		}
+		else if ((stage == 2) && (giveUpAt > 2))
 		{
 			retreat(r, causes, did);
 			analyse(r);
@@ -290,6 +313,10 @@ final class AiCoach
 		if (r.escaped() || !r.quest() || (questId <= 0) || ((r.killerLevel() - r.level()) < DEADLY_LEVELS))
 		{
 			return;
+		}
+		if (AiQuestMates.covers(questId))
+		{
+			return; // ADR-0122: a quest of the 2nd profession is never closed for others.
 		}
 		final long now = r.at();
 		final Deadly d = DEADLY.computeIfAbsent(questId, k -> new Deadly());
@@ -333,6 +360,17 @@ final class AiCoach
 	{
 		final Deadly d = DEADLY.get(questId);
 		return d == null ? "" : d.killer + " " + d.killerLevel + " ур.";
+	}
+
+	/** User 25.12: "PACK+TOO_STRONG" of the memory of deaths in words; an unknown name stays as it is. */
+	static String words(String names)
+	{
+		final List<String> words = new ArrayList<>();
+		for (String name : names.split("\\+"))
+		{
+			words.add(java.util.Arrays.stream(Cause.values()).filter(c -> c.name().equals(name)).map(c -> c.words).findFirst().orElse(name));
+		}
+		return String.join(", ", words);
 	}
 
 	private static String causesText(Set<Cause> causes)
@@ -533,7 +571,7 @@ final class AiCoach
 			+ "Факты — правда из игры. Причины: банки HP кончились, заряды кончились, несколько мобов сразу, моб сильнее на 2+ уровня, плохой шмот (нет оружия/брони, оружие ниже грейда), невезение. "
 			+ "Исправления (fix): buy_potions (купить банки), buy_shots (купить заряды), pull_one (брать мобов по одному), weaker_mobs (качаться на мобах послабее), farm_gear (заработать и купить шмот), ask_party (просить пати), nothing. "
 			+ "Поле lesson — урок себе на будущее одной короткой фразой от первого лица, по-русски.";
-		final String user = "Персонаж " + _bot.getName() + ", " + last.level() + " ур., HP " + last.maxHp() + ".\nНеудачи (старые сверху):\n- " + String.join("\n- ", reports) + "\nКод уже сделал: исправил очевидное и отправил качаться на мобах послабее. Что главное?";
+		final String user = "Персонаж " + _bot.getName() + ", " + last.level() + " ур., HP " + last.maxHp() + ".\nНеудачи (старые сверху):\n- " + String.join("\n- ", reports) + "\n" + _bot.getDeaths().facts() + "\nКод уже сделал: исправил очевидное и отправил качаться на мобах послабее. Что главное?";
 		// ADR-0091 (owner quizzes 21.12): the cloud tutor only for what the code does not see or its fixes did not cure; else the local model.
 		if (AiTutor.death(_bot, user, last.placeId(), !causes(last).contains(Cause.UNLUCKY)))
 		{

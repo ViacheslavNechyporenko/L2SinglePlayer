@@ -22,7 +22,7 @@ import org.l2jmobius.gameserver.entity.actor.Player;
 
 /**
  * The gear steps of one bot's town trips: the GM shop takes what it sells at its price unless a merchant in reach sells it cheaper; a
- * merchant of the town takes the rest, the nearest list first; a piece nobody in reach sells is not planned again for
+ * merchant of the town takes the rest, the nearest list first; a piece nobody of a town sells is not planned again for
  * {@value #UNSOLD_PAUSE_MS} ms ({@link #unpaused}: the merchant may stand in another town - the bot does not fly there for gear).
  */
 final class AiTripGear
@@ -196,7 +196,8 @@ final class AiTripGear
 
 	/**
 	 * GEAR_SHOP: the cheapest merchant in reach of the next piece not done with; at him - every piece of the list he sells. A piece no
-	 * merchant in reach sells is left out of the trips for {@value #UNSOLD_PAUSE_MS} ms.
+	 * merchant in reach sells is left out of the trips for {@value #UNSOLD_PAUSE_MS} ms - only when the bot stands in a town (ADR-0119,
+	 * user report 25.12: a trip that never reached a town paused the first set of a mage for two hours).
 	 */
 	private boolean merchantStep(Player me, List<Integer> gear)
 	{
@@ -214,10 +215,14 @@ final class AiTripGear
 				break;
 			}
 			_done.add(itemId);
-			_unsold.put(itemId, System.currentTimeMillis() + UNSOLD_PAUSE_MS);
+			final boolean town = AiTrip.inTown(me.getX(), me.getY());
+			if (town)
+			{
+				_unsold.put(itemId, System.currentTimeMillis() + UNSOLD_PAUSE_MS);
+			}
 			if (_trip.dbg())
 			{
-				_trip.dbg("NPC", "GEAR_SHOP: nobody in reach of " + AiBot.pos(me) + " sells " + AiBrain.itemName(itemId) + " - not planned again for " + (UNSOLD_PAUSE_MS / 60_000) + " min");
+				_trip.dbg("NPC", "GEAR_SHOP: nobody in reach of " + AiBot.pos(me) + " sells " + AiBrain.itemName(itemId) + (town ? " - not planned again for " + (UNSOLD_PAUSE_MS / 60_000) + " min" : " - not in a town, stays in the plan"));
 			}
 		}
 		if (target == null)

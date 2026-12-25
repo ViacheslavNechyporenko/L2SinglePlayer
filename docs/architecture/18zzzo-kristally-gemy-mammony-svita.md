@@ -63,6 +63,11 @@
 ниже бойца не берётся (проклятие рейда, `Creature#giveRaidCurse`). Эпики и план «сначала босс» (`AiRaidReview.plan(...).bossFirst()`) правило
 не трогает.
 
+**Проклятие и начало боя (25.12, ADR-0118).** `Raid.curseLevel` — низший уровень босса и его свиты по шаблону (`AiRaidGuards.curseLevel`,
+список `Privates`; у эпика — сам босс): `AiRaid.fits` и приём живого игрока считают +8 от него, а не от босса. Кого бьёт босс, рейд
+спрашивает только у `AiBot.victimOf` — `getTarget()` моба ближнего боя пуст. Фаза `BUFF` ждёт `AiRaidReview.START_MANA` (90 %) маны
+лекарей, не дольше `MANA_WAIT_MS` сверх бафов; лекарь сидит, пока `AiRaidReview.rests`, и встаёт в `fight`.
+
 ### Харнессы
 
 `tools\crystal_test`, `tools\mammon_test`, `tools\raid_guards_test`, `tools\signs_crew_test` (каждый — `run.ps1`, `-DepsRoot`); вместе с ними —

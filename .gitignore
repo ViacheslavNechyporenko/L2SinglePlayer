@@ -44,6 +44,8 @@ geodata_src/*
 __pycache__/
 # Ставка старого генератора шрифтов (шаг 26 её больше не строит)
 tools/client_ru_font/out/
+tools/spot_watch/out/
+tools/flee_watch/out/
 tools/reach_test/out/
 tools/coverage_test/out/
 tools/coverage_test/build/

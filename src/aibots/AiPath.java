@@ -84,6 +84,8 @@ final class AiPath
 		final List<int[]> avoid;
 		/** Circles to keep out of: {x, y, radius, weight x 10} (aggressive monsters), may be empty. */
 		final List<int[]> danger;
+		/** User quiz 25.12: circles no cell of the path may lie in ({@link AiPath#enters}: monsters far above the bot), may be empty. */
+		final List<int[]> deadly;
 		final String who;
 		/** Core 26.11 (sieges): door ids this search walks through as if open (a planned breach), may be empty. */
 		final java.util.Set<Integer> pass;
@@ -100,10 +102,10 @@ final class AiPath
 
 		Ticket(int x, int y, int z, int tx, int ty, int tz, int arrive, int instanceId, List<int[]> avoid, List<int[]> danger, String who)
 		{
-			this(x, y, z, tx, ty, tz, arrive, instanceId, avoid, danger, who, java.util.Set.of(), false);
+			this(x, y, z, tx, ty, tz, arrive, instanceId, avoid, danger, List.of(), who, java.util.Set.of(), false);
 		}
 
-		Ticket(int x, int y, int z, int tx, int ty, int tz, int arrive, int instanceId, List<int[]> avoid, List<int[]> danger, String who, java.util.Set<Integer> pass, boolean plan)
+		Ticket(int x, int y, int z, int tx, int ty, int tz, int arrive, int instanceId, List<int[]> avoid, List<int[]> danger, List<int[]> deadly, String who, java.util.Set<Integer> pass, boolean plan)
 		{
 			this.pass = pass == null ? java.util.Set.of() : java.util.Set.copyOf(pass);
 			this.plan = plan;
@@ -117,6 +119,7 @@ final class AiPath
 			this.instanceId = instanceId;
 			this.avoid = avoid == null ? List.of() : List.copyOf(avoid);
 			this.danger = danger == null ? List.of() : List.copyOf(danger);
+			this.deadly = deadly == null ? List.of() : List.copyOf(deadly);
 			this.who = who;
 		}
 
@@ -313,6 +316,15 @@ final class AiPath
 	 */
 	static Ticket request(int x, int y, int z, int tx, int ty, int tz, int arrive, int instanceId, List<int[]> avoid, List<int[]> danger, String who)
 	{
+		return request(x, y, z, tx, ty, tz, arrive, instanceId, avoid, danger, List.of(), who);
+	}
+
+	/**
+	 * Same, never through a {@code deadly} circle ({x, y, radius, weight x 10, id, level, z}: a monster far above the bot; user quiz
+	 * 25.12: "they must go round carefully, not run through") - no price, a wall; a search that starts inside one may only leave it.
+	 */
+	static Ticket request(int x, int y, int z, int tx, int ty, int tz, int arrive, int instanceId, List<int[]> avoid, List<int[]> danger, List<int[]> deadly, String who)
+	{
 		if (Math.hypot(tx - x, ty - y) > MAX_SPAN)
 		{
 			return null;
@@ -322,8 +334,14 @@ final class AiPath
 		{
 			return null;
 		}
-		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, instanceId, avoid, danger, who);
-		if (t.avoid.isEmpty() && t.danger.isEmpty())
+		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, instanceId, avoid, danger, deadly, who, java.util.Set.of(), false);
+		if (unreachable(t))
+		{
+			t.why = "the goal is among deadly monsters";
+			t.done = true;
+			return t;
+		}
+		if (t.avoid.isEmpty() && t.danger.isEmpty() && t.deadly.isEmpty())
 		{
 			final Cached c = CACHE.get(key(t));
 			if ((c != null) && ((System.currentTimeMillis() - c.time()) < CACHE_MS) && (c.walls() == AiWalls.stamp()))
@@ -376,7 +394,7 @@ final class AiPath
 		{
 			return null;
 		}
-		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, 0, avoid, List.of(), who, pass, true);
+		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, 0, avoid, List.of(), List.of(), who, pass, true);
 		ensureWorker();
 		QUEUE.offerLast(t);
 		return t;
@@ -416,7 +434,7 @@ final class AiPath
 		{
 			return null;
 		}
-		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, 0, List.of(), List.of(), "batch", pass, false);
+		final Ticket t = new Ticket(x, y, z, tx, ty, tz, arrive, 0, List.of(), List.of(), List.of(), "batch", pass, false);
 		final Search search = BATCH.get();
 		search.limit = Math.max(1, limit);
 		search._shapeList = shapes == null ? List.of() : shapes;
@@ -597,7 +615,7 @@ final class AiPath
 				t.pts = pts;
 				_searches.incrementAndGet();
 				_totalMs.addAndGet(t.ms);
-				final boolean cacheable = t.avoid.isEmpty() && t.danger.isEmpty() && !t.plan && t.pass.isEmpty();
+				final boolean cacheable = t.avoid.isEmpty() && t.danger.isEmpty() && t.deadly.isEmpty() && !t.plan && t.pass.isEmpty();
 				if (pts != null)
 				{
 					_found.incrementAndGet();
@@ -826,6 +844,51 @@ final class AiPath
 		return Math.hypot(px - (ax + (t * dx)), py - (ay + (t * dy)));
 	}
 
+	/** A deadly circle counts for ground at most this far above or below its monster. */
+	static final int DEADLY_HEIGHT = 700;
+
+	/**
+	 * User quiz 25.12: the straight walk a -> b goes into the circle of a deadly monster ({x, y, radius, weight x 10, id, level, z}).
+	 * From outside - it touches the circle; from inside - it comes nearer to the monster than its start (only the way out is open).
+	 */
+	static boolean enters(int[] c, int ax, int ay, int az, int bx, int by, int bz)
+	{
+		if ((Math.max(az, bz) < (c[6] - DEADLY_HEIGHT)) || (Math.min(az, bz) > (c[6] + DEADLY_HEIGHT)))
+		{
+			return false;
+		}
+		final double near = Math.min(c[2], Math.hypot(ax - c[0], ay - c[1])) - 1;
+		return segmentDistance(c[0], c[1], ax, ay, bx, by) < near;
+	}
+
+	/** The first of the deadly circles the walk a -> b goes into, or {@code null}. */
+	static int[] entered(List<int[]> deadly, int ax, int ay, int az, int bx, int by, int bz)
+	{
+		for (int i = 0; i < deadly.size(); i++)
+		{
+			final int[] c = deadly.get(i);
+			if (enters(c, ax, ay, az, bx, by, bz))
+			{
+				return c;
+			}
+		}
+		return null;
+	}
+
+	/** The goal lies in a deadly circle deeper than its arrival distance, and the start is not in there: no search can find a way. */
+	private static boolean unreachable(Ticket t)
+	{
+		for (int[] c : t.deadly)
+		{
+			final double goal = Math.hypot(t.tx - c[0], t.ty - c[1]);
+			if ((Math.abs(t.tz - c[6]) < DEADLY_HEIGHT) && (goal < (Math.min(c[2], Math.hypot(t.x - c[0], t.y - c[1])) - Math.max(32, Math.min(200, t.arrive)))))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** One A* search (one instance per worker thread: big arrays reused). */
 	private static final class Search
 	{
@@ -844,6 +907,8 @@ final class AiPath
 		private GeoEngine _geo;
 		private List<Door> _doors;
 		private List<int[]> _avoid;
+		/** User quiz 25.12: the circles this search never goes into ({@link AiPath#enters}). */
+		private List<int[]> _deadly;
 		/** Danger bucket -> extra cost per cell (empty: no danger in this search). */
 		private final java.util.HashMap<Long, Float> _danger = new java.util.HashMap<>();
 		private int _sgx;
@@ -871,6 +936,7 @@ final class AiPath
 			_count = 0;
 			_open.clear();
 			_avoid = t.avoid;
+			_deadly = t.deadly;
 			buildDanger(t.danger);
 			// Closed doors in the search box (start..goal + margin).
 			_doors = closedDoors(t.x, t.y, t.tx, t.ty, t.instanceId, t.pass);
@@ -975,7 +1041,7 @@ final class AiPath
 				t.z
 			} : hops.get(hops.size() - 1);
 			final int gz = _geo.hasGeo(t.tx, t.ty) ? _geo.getHeight(t.tx, t.ty, t.tz) : t.tz;
-			if (((last[0] != t.tx) || (last[1] != t.ty)) && (Math.hypot(t.tx - last[0], t.ty - last[1]) <= HOP) && _geo.canMoveToTarget(last[0], last[1], last[2], t.tx, t.ty, gz, t.instanceId) && (!_walls || !AiWalls.crosses(last[0], last[1], last[2], t.tx, t.ty, gz)) && (_shapes.isEmpty() || !crossesShape(_shapes, t.pass, last[0], last[1], last[2], t.tx, t.ty, gz)) && ((_noGo == null) || (_noGo.on(last[0], last[1], last[2], t.tx, t.ty, gz) == null)))
+			if (((last[0] != t.tx) || (last[1] != t.ty)) && (Math.hypot(t.tx - last[0], t.ty - last[1]) <= HOP) && _geo.canMoveToTarget(last[0], last[1], last[2], t.tx, t.ty, gz, t.instanceId) && (!_walls || !AiWalls.crosses(last[0], last[1], last[2], t.tx, t.ty, gz)) && (_shapes.isEmpty() || !crossesShape(_shapes, t.pass, last[0], last[1], last[2], t.tx, t.ty, gz)) && ((_noGo == null) || (_noGo.on(last[0], last[1], last[2], t.tx, t.ty, gz) == null)) && (entered(_deadly, last[0], last[1], last[2], t.tx, t.ty, gz) == null))
 			{
 				hops.add(new int[]
 				{
@@ -1040,6 +1106,10 @@ final class AiPath
 			final int wx = GeoEngine.getWorldX(nx);
 			final int wy = GeoEngine.getWorldY(ny);
 			if (blocked(wx, wy, nz) && ((Math.abs(nx - _sgx) > 2) || (Math.abs(ny - _sgy) > 2)))
+			{
+				return Integer.MIN_VALUE;
+			}
+			if (!_deadly.isEmpty() && (entered(_deadly, GeoEngine.getWorldX(_gx[from]), GeoEngine.getWorldY(_gy[from]), cz, wx, wy, nz) != null))
 			{
 				return Integer.MIN_VALUE;
 			}
@@ -1224,6 +1294,10 @@ final class AiPath
 					if (!_danger.isEmpty() && (lineDanger(cur, c) > (cellsDanger(cells, i, j) + 0.5f)))
 					{
 						continue; // The straight hop would cut through a monster camp the cell path went round.
+					}
+					if (entered(_deadly, cur[0], cur[1], cur[2], c[0], c[1], c[2]) != null)
+					{
+						continue;
 					}
 					if (_geo.canMoveToTarget(cur[0], cur[1], cur[2], c[0], c[1], c[2], instanceId) && (!_walls || !AiWalls.crosses(cur[0], cur[1], cur[2], c[0], c[1], c[2])) && (_shapes.isEmpty() || !crossesShape(_shapes, java.util.Set.of(), cur[0], cur[1], cur[2], c[0], c[1], c[2])) && ((_noGo == null) || (_noGo.on(cur[0], cur[1], cur[2], c[0], c[1], c[2]) == null)))
 					{

@@ -327,6 +327,11 @@ final class AiSignsCrew
 	/** The sign itself: the dungeon of the bot's working level it may enter, the guide of its kind in this town - it stands there. */
 	private static boolean signUp(AiBot bot, Player me, long now, String how)
 	{
+		if (bot.getQuest().professionFocus())
+		{
+			dbg(bot.getName(), "CREW no sign-up (" + how + "): the profession quest first"); // User 25.12: its party contract would end within a minute.
+			return false;
+		}
 		final int work = bot.getHunt().workLevel(me);
 		final AiSignsParty.Pick pick = AiSignsParty.choose(AiSignsParty.candidates(), me.getLevel(), work, work, d -> AiSignsRules.canEnter(me, d.necro()), () -> 0);
 		final int guideId = pick == null ? 0 : pick.dungeon().necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE;
@@ -395,6 +400,11 @@ final class AiSignsCrew
 		{
 			return false;
 		}
+		if (!AiSignsDungeon.on())
+		{
+			drop(bot, me, AiSignsDungeon.OutingEnd.OFF.key); // Owner 25.12: life.ini SignsDungeons = false - no crew stands at the guide.
+			return false;
+		}
 		final String name = bot.getName();
 		if (me.isDead() || AiCompanion.serving(bot) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiClanDuty.busy(bot))
 		{
@@ -431,7 +441,7 @@ final class AiSignsCrew
 		}
 		if (Math.hypot(me.getX() - s.x, me.getY() - s.y) > GUIDE_NEAR)
 		{
-			bot.go(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
+			bot.getMove().goAct(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
 			return true;
 		}
 		bot.setHunting(false);

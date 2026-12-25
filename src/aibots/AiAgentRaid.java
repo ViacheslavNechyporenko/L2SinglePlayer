@@ -370,7 +370,7 @@ final class AiAgentRaid
 				_asked = true;
 				return "РЕЙД ОКОНЧЕН. " + _end + ". Заверши: done или failed с инструкцией в report и уроком в lesson.";
 			}
-			final StringBuilder sb = new StringBuilder("Фаза ").append(_raid.phase).append(", ").append((System.currentTimeMillis() - _raid.phaseAt) / 1000).append(" с. ").append(_raid.bossName).append(": HP ").append((int) _boss.getCurrentHpPercent()).append("%, бьёт ").append(name(_boss.getTarget() instanceof Creature c ? c : null)).append(". Тактика: ").append(AiAgentGuides.words(tactic(_raid, _boss))).append('\n');
+			final StringBuilder sb = new StringBuilder("Фаза ").append(_raid.phase).append(", ").append((System.currentTimeMillis() - _raid.phaseAt) / 1000).append(" с. ").append(_raid.bossName).append(": HP ").append((int) _boss.getCurrentHpPercent()).append("%, бьёт ").append(name(AiBot.victimOf(_boss))).append(". Тактика: ").append(AiAgentGuides.words(tactic(_raid, _boss))).append('\n');
 			int guards = 0;
 			for (Monster m : World.getVisibleObjectsInRange(_boss, Monster.class, 1500))
 			{

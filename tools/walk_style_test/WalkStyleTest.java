@@ -508,7 +508,7 @@ public class WalkStyleTest
 	{
 		final List<String> out = new ArrayList<>();
 		final String go = body(src, "private Result go(int x, int y, int z, int arrive, String why, Npc npc)");
-		if (!before(go, "if (stands(player, now, dist))", "if (frozen(player, now))") || !before(go, "if (dist <= arrive)", "if (stands(player, now, dist))"))
+		if (!before(go, "if (stands(player, now, dist))", "if (frozen(player, now))") || !before(go, "if (atGoal(dist, arrive, z - player.getZ()))", "if (stands(player, now, dist))"))
 		{
 			out.add("go: a stop is looked at after the arrival and before every watchdog");
 		}

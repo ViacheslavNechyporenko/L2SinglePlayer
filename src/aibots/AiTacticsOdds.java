@@ -162,6 +162,12 @@ final class AiTacticsOdds
 	 */
 	static boolean allowed(AiBot bot, Player me, Creature target, Skill s)
 	{
+		return allowed(bot, me, target, s, true);
+	}
+
+	/** {@link #allowed(AiBot, Player, Creature, Skill)}; {@code counted} false - whatever the tries (AiFrail: a support leaving a fight). */
+	static boolean allowed(AiBot bot, Player me, Creature target, Skill s, boolean counted)
+	{
 		if ((target == null) || (target == me) || !offensive(s))
 		{
 			return true;
@@ -196,7 +202,7 @@ final class AiTacticsOdds
 			return true; // A nuke with a rider (Frost Bolt's slow) - the damage is the point.
 		}
 		final int limit = control(s) ? (chance >= GREAT_LAND ? 3 : chance >= GOOD_LAND ? 2 : 1) : 2;
-		return tries(bot, target, s) < limit;
+		return !counted || (tries(bot, target, s) < limit);
 	}
 
 	/** Trance's targets: a player, his pet, or an NPC of a siege the bot fights in. */

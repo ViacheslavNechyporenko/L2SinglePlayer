@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.entity.item.type.EtcItemType;
 
 /**
  * The page "Rating" (ADR-0105) without the game: the race and the role of every class of the core, the JSON of the page, the clans, the
@@ -92,6 +93,21 @@ public class RankTest
 		check(!AiMapRank.unfinished(true, 1, 0) && !AiMapRank.unfinished(false, 1, 5) && !AiMapRank.unfinished(false, 2, 0), "a live player, a bot with adena, a bot of level 2 stay");
 	}
 
+	private static AiMapRank.Thing thing(int id, int enchant, long count, int mana, boolean worn)
+	{
+		return new AiMapRank.Thing(id, enchant, count, mana, worn);
+	}
+
+	private static void things()
+	{
+		final List<AiMapRank.Thing> lines = AiMapRank.merged(List.of(thing(1, 0, 1, -1, false), thing(2, 0, 3_000_000_000L, -1, false), thing(1, 0, 1, -1, false), thing(1, 3, 1, -1, false), thing(1, 0, 1, -1, true), thing(1, 0, 1, 40, false), thing(2, 0, 5, -60, false)));
+		check(lines.equals(List.of(thing(1, 0, 2, -1, false), thing(2, 0, 3_000_000_005L, -1, false), thing(1, 3, 1, -1, false), thing(1, 0, 1, -1, true), thing(1, 0, 1, 40, false))), "the same things - one line; enchanted, worn and Shadow ones - apart: " + lines);
+		check(AiMapRank.merged(List.of()).isEmpty(), "an empty bag");
+		check(AiMapRank.icon("icon.Weapon_Saber_i00").equals("weapon_saber_i00") && AiMapRank.icon("x").equals("x") && AiMapRank.icon(null).isEmpty(), "the file of an icon");
+		check(AiMapRank.kind(EtcItemType.NONE, "SOULSHOT").equals("supply") && AiMapRank.kind(EtcItemType.NONE, "SUMMON_SPIRITSHOT").equals("supply") && AiMapRank.kind(EtcItemType.ARROW, "EQUIP").equals("supply") && AiMapRank.kind(EtcItemType.POTION, "SKILL_REDUCE").equals("supply"), "shots, arrows, potions - supplies");
+		check(AiMapRank.kind(EtcItemType.MATERIAL, "NONE").equals("res") && AiMapRank.kind(EtcItemType.RECIPE, "RECIPE").equals("recipe") && AiMapRank.kind(EtcItemType.COUPON, "null").equals("other"), "materials, recipes, the rest");
+	}
+
 	private static void history(List<AiMapRank.Row> people) throws Exception
 	{
 		final Path file = Path.of("history", "rank_history.jsonl");
@@ -144,6 +160,7 @@ public class RankTest
 		roles();
 		final List<AiMapRank.Row> people = people();
 		page(people);
+		things();
 		history(people);
 		System.out.println(_failed == 0 ? "RANK TEST ALL OK (" + _count + ")" : "RANK TEST FAILED (" + _failed + " of " + _count + ")");
 		System.exit(_failed == 0 ? 0 : 1);

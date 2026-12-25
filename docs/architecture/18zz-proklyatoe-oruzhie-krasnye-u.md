@@ -35,7 +35,11 @@
 - Начало: спор за мобов (`AiRival.attack`: пришедший — сторона забравшего, `maxMs = feudMs(обе 70+ A / S)`) или `AiFeud.onBotKilled` (слушатель смерти
   `AiBotManager`, до мести клана и `AiConflict`): бот убит игроком в поле — сторона a = `sideOf(жертва)`, b = пати убийцы в `OFFENDER_RANGE` 1 500 + бившие жертву там же;
   пришедший — убийцы. Нет: уже во вражде (жертва или убийца), своя сторона, осада / РБ / фестиваль / олимпиада / ивент / дуэль, PvP- или осадная зона, вар в обе стороны,
-  держатель меча (любой из двух), красная жертва, лаборатория, пати живого, `AiConflict.yields`. Пати жертвы у места — сразу в бой (`rally` обеих сторон).
+  держатель меча (любой из двух), красная жертва, лаборатория, пати живого, `AiConflict.yields`. Два охотника за мечом (25.12, ADR-0111: `AiCursed.huntDeath` в слушателе
+  смерти `AiBotManager`; охота считается ещё `HUNT_AFTER_MS` 3 мин после конца, `endHunt` / `HUNT_ENDED`) — нет ни вражды, ни мести клана, ни
+  `AiConflict`; взаимный вар считается. Перемирие — `AiCursed.truce` (спрашивают `AiCombat`: `engage`, `onDamage`, `petAttackedBy`, `helpFriend`, `fightTick`,
+  `SWITCH`), `holderAlone` — друзья бота-держателя в стороне. Сбор — `AiCursed.charging` (раз в секунду на меч): ждут в `WAIT_RANGE` 3 800, атака от
+  `gatherNeed` (15 или 60 % живых), через `GATHER_MS` 90 с или когда держатель напал сам; меньше трети — снова сбор. Пати жертвы у места — сразу в бой (`rally` обеих сторон).
 - `watch` (из `AiRival.tick` любого бойца, не чаще раза в секунду, и после каждой смерти): `maxMs` вышло — `finish(0)`. Между раундами: обе стороны стоят у места
   (`standing`: жив, не в мирной зоне, в `FEUD_RANGE` 3 000) — `startRound` (`rally` обеих); одна стоит, другая не идёт (`coming`: нет сбора и павших) `LEFT_MS` 3 мин —
   `finish(ушедшая)`. В раунде — `roundLoser(стоятA, стоятB, смертиA, смертиB, ≥ ROUND_MS 5 мин)`: никого у одной — она; обе пусты — по смертям, поровну `GONE` (раунд ждёт);
@@ -138,3 +142,10 @@ AiMeet (`end` → `onReturnEnd`), AiPet, AiQuest (`choose`, `proofPick`), `tools
   `PressTest` + розетка (поле static volatile, тип `BiFunction`, пусто до старта, `plugAutoPlayTarget`, не бот — выбор ядра) — ALL OK, 28; без крючка в ядре харнесс
   пишет «the core has no AutoPlayTaskManager.AIBOTS_TARGET»; `FeudTest` — ALL OK, 86.
 - Файлы: `setup\09_build_bots.ps1` (H17 → вынуть первый, H17a, H17b), AiBotManager (`plugAutoPlayTarget`, `init`), `tools\press_test\PressTest.java`, CLAUDE.md (4.5).
+
+### Банка HP при выключенном автобое (25.12, ADR-0121)
+
+`AiReflex.potionOnFoot` зовёт `AiBot.pump` (0,6 с) раньше своих выходов. Условия: автобой выключен, бот бежит / отрывается от мобов / читает
+свиток / идёт, не мирная зона, HP ниже `AiLimits.potionPercent`, `AiAct.canUseItems`. Выбор банки общий с автобоем — `AiReflex.hpPotion`. Где
+правило молчит — `AiReflex.ownPotionRules`. Перезарядка — отметки ядра (предмет и скилл), поэтому с автобоем банка не удваивается.
+Лог — `POTION`. Проверка без игры — `tools\flee_potion_test\run.ps1`.

@@ -45,6 +45,10 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
 final class AiRival
 {
 	static final int SEE_RANGE = 1200;
+	/** ADR-0123 (user 25.12): the one threatened comes this close to the warner to answer. */
+	static final int ANSWER_RANGE = 600;
+	/** ADR-0123: an answer later than this is no answer. */
+	private static final long ANSWER_LATE_MS = 60_000;
 	static final int MOB_LEVEL_BAND = 6;
 	static final long STEAL_WINDOW_MS = 10 * 60_000L;
 	static final double CHANCE_BASE = 0.05;
@@ -515,8 +519,21 @@ final class AiRival
 		if (ab != null)
 		{
 			final Player warner = me;
-			ThreadPool.schedule(() -> ab.getRival().onWarned(warner, killer), 3000 + Rnd.get(3000));
+			ThreadPool.schedule(() -> ab.getRival().answerWarning(warner, killer), 3000 + Rnd.get(3000));
 		}
+	}
+
+	/** ADR-0123 (user 25.12): comes closer to the warner and answers there; one that cannot come answers from its place. */
+	private void answerWarning(Player warner, Player taker)
+	{
+		final long heard = System.currentTimeMillis();
+		AiApproach.start(_bot, warner, ANSWER_RANGE, false, near ->
+		{
+			if (near || ((System.currentTimeMillis() - heard) < ANSWER_LATE_MS))
+			{
+				onWarned(warner, taker);
+			}
+		});
 	}
 
 	/** This bot (or its party) was warned off the place: leave it for an hour, or refuse - then the warner attacks. */

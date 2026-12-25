@@ -105,8 +105,14 @@ final class AiGroup
 	static final int NEAR_LEADER = 2500;
 	/** Core 07.11 (user: "they are in a party but not together"; 109 left "could not reach the group"): only bots within 3 minutes join. */
 	static final int JOIN_ETA_MAX_S = 300;
+	/** ADR-0114: a Shillien Elder without a party goes farther (below {@link #CHASE_MAX_MS}). */
+	static final int JOIN_ETA_LONE_S = 400;
 	static final long SLOW_GAP_MS = 15_000;
 	static final long QUEST_HELP_MS = 2_100_000;
+	/** ADR-0130: longer than a pack waits for the one it called (AiQuestMates.EXPECT_MS). */
+	static final long QUEST_CALL_MS = 150_000;
+	/** ADR-0114: a leader calls the missing one again this soon. */
+	static final long NEED_GAP_MS = 120_000;
 	static final long RANDOM_URGE_GAP_MS = 1_200_000;
 	/** Core 17.11 (user quiz): "no exp" - below this % of a level per hour over the minutes the bot hunted with the party. */
 	static final double NO_EXP_PCT = 0.3;
@@ -175,7 +181,13 @@ final class AiGroup
 
 	static boolean hasHealer(Party party)
 	{
-		return count(party, AiGroup::isHealer) > 0;
+		return count(party, AiGroup::heals) > 0;
+	}
+
+	/** ADR-0114 (user 25.12: "a Prophet may count as a healer"): heals a hunting party - the healers and a Prophet; raids and sieges keep {@link #isHealer}. */
+	static boolean heals(Player p)
+	{
+		return isHealer(p) || (p.getPlayerClass().getId() == 17) || (p.getPlayerClass().getId() == 98);
 	}
 
 	/** Core 17.11: a live player in the party. */
@@ -296,6 +308,263 @@ final class AiGroup
 		return null;
 	}
 
+	/** ADR-0114: the owner's party (or the owner alone) hunts, or goes to hunt, where the monsters have x2 HP and more. */
+	private static boolean fatAt(Player owner)
+	{
+		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
+		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiData.Zone zone = bot == null ? null : bot.getHunt().currentZone();
+		return (zone != null) && AiPopular.fat(zone.id());
+	}
+
+	/** ADR-0114: the party levels by the table of {@link AiPartyMix}: everybody is 20+, no crew for a Seven Signs dungeon. */
+	private static boolean byTable(List<Player> members)
+	{
+		for (Player m : members)
+		{
+			if ((m.getLevel() < YOUNG_BELOW) || AiSignsCrew.signed(m.getName()))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** User 25.12 (ADR-0109): the popular place the owner's party gathers for, else the one it hunts in; {@code null} - none. */
+	private static AiPopular.Place placeAt(Player owner)
+	{
+		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
+		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiPopular.Place gather = bot == null ? null : bot.getGroup().gathering();
+		final AiData.Zone zone = (bot == null) || (gather != null) ? null : bot.getHunt().currentZone();
+		return gather != null ? gather : zone == null ? null : AiPopular.placeOf(zone.id());
+	}
+
+	/** User 25.12: the most members the place of the owner's party takes (Cruma Tower - 9, Sea of Spores - 3: two mages and mana help). */
+	private static int placeMax(Player owner)
+	{
+		final AiPopular.Place place = placeAt(owner);
+		return (place != null) && place.sized() ? place.max() : MAX_WITH_SUPPORT;
+	}
+
+	/** User 25.12: the popular place this bot's party (or this lone bot) gathers for, {@code null} - none; read by the other bots too. */
+	AiPopular.Place gathering()
+	{
+		return _gather;
+	}
+
+	/** ADR-0114: whom the owner's party lacks by the table, {@code null} - nobody or the place takes no more. */
+	private static String lacks(Player owner)
+	{
+		final List<Player> members = membersOf(owner);
+		return members.size() >= placeMax(owner) ? null : AiPartyMix.need(AiPartyMix.units(members), targetOf(owner));
+	}
+
+	/** ADR-0114: how many fighters this owner's party gathers; a place that gathers its party (Cruma Tower) - the big one. */
+	private static int targetOf(Player owner)
+	{
+		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
+		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiPopular.Place place = placeAt(owner);
+		if ((place != null) && place.gathers())
+		{
+			return AiPartyMix.MAX_FIGHTERS;
+		}
+		return AiPartyMix.target(bot == null ? 0 : bot.getGroup()._targetRoll, fatAt(owner));
+	}
+
+	/**
+	 * ADR-0114: may this bot join the owner's party and how good it is - by the table, a young party and a Seven Signs crew by their rules.
+	 * @param back it comes back to the party it left for supplies: no patience asked
+	 */
+	private AiPartyMix.Verdict verdictAt(Player p, Player owner, long now, boolean back)
+	{
+		final List<Player> members = membersOf(owner);
+		final List<Player> all = new ArrayList<>(members);
+		all.add(p);
+		final AiBot ob = AiBotManager.getInstance().getBot(owner.getName());
+		final boolean bond = back || bond(p, owner);
+		if (byTable(all))
+		{
+			if (members.size() >= placeMax(owner))
+			{
+				return new AiPartyMix.Verdict("группа полная", 0, AiPartyMix.Style.BAD);
+			}
+			final AiGroup theirs = ob == null ? null : ob.getGroup();
+			final boolean luck = back || (now < _luckUntil) || ((theirs != null) && (members.size() == 1) && (now < theirs._luckUntil));
+			return AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond, back ? Long.MAX_VALUE : waited(now), back ? Long.MAX_VALUE : theirs == null ? 0 : theirs.waited(now), luck, targetOf(owner));
+		}
+		final String refusal = fit(p, members);
+		if ((refusal == null) && !bond && (p.getLevel() >= YOUNG_BELOW) && !AiSignsCrew.signed(p.getName()) && AiPartyMix.unit(p).kind() == AiPartyMix.Kind.CHARGER && (waited(now) < AiPartyMix.SECOND_AFTER_MS))
+		{
+			return new AiPartyMix.Verdict("сначала ищет магов", 0, AiPartyMix.Style.BAD);
+		}
+		return new AiPartyMix.Verdict(refusal, fillsMissing(p, members) ? 60 : 40, AiPartyMix.Style.SECOND);
+	}
+
+	/** ADR-0114: a clanmate or a friend. */
+	private boolean bond(Player p, Player other)
+	{
+		return ((p.getClanId() > 0) && (p.getClanId() == other.getClanId())) || (_bot.getPersona().affinity(other.getName()) >= 30);
+	}
+
+	/** ADR-0114: how long the bot has been looking for a party, ms. */
+	private long waited(long now)
+	{
+		return _seekSince == 0 ? 0 : now - _seekSince;
+	}
+
+	/** ADR-0114: the bot looks for a party now: the clock of its patience, now and then a window of luck (an unusual party right away). */
+	private void seek(long now)
+	{
+		if ((_seekSince == 0) || ((now - _seekLast) > 300_000))
+		{
+			_seekSince = now;
+		}
+		_seekLast = now;
+		if (now >= _nextLuck)
+		{
+			_nextLuck = now + AiPartyMix.LUCK_ROLL_MS;
+			_luckUntil = Rnd.nextDouble() < AiPartyMix.LUCK ? _nextLuck : 0;
+		}
+	}
+
+	/**
+	 * ADR-0114 (user 25.12: "a Shillien Elder - never alone"): a Shillien Oracle / Elder of 20+ without a party does not hunt: she waits in
+	 * the nearest town, sells buffs and looks for mages. Alone she goes only for her profession and for supplies. User 25.12: any vulnerable
+	 * support goes to town the same way to call for fighters to a hunt of its profession quest (AiQuestMates.townBound), not to the hunt.
+	 * ADR-0130: alone she goes only where her profession really calls her ({@link #professionCalls}).
+	 */
+	boolean waitsForParty(Player p)
+	{
+		return (p != null) && !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (AiQuestMates.townBound(_bot, p) || (shillien(p) && !professionCalls(p))) && (p.getKarma() <= 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiSignsCrew.signed(_bot.getName()) && (_bot.getHunt().dungeonUntil() <= 0) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot);
+	}
+
+	private static boolean shillien(Player p)
+	{
+		return AiPartyMix.shillien(p.getPlayerClass().getId());
+	}
+
+	/**
+	 * The profession comes before any party now (user quiz 03.12). ADR-0130 (user 26.12: "levelling with mages first ... for the quest she DOES
+	 * leave the party"; 23 Shillien Oracles stood in towns at 35-38): for a Shillien Oracle / Elder - only what she does alone: an NPC of the quest,
+	 * the master. At a hunt of the quest, and while the quest is paused, she levels with others until a pack calls her ({@link #callToQuest}).
+	 */
+	private boolean professionCalls(Player p)
+	{
+		final AiQuest quest = _bot.getQuest();
+		if (!shillien(p))
+		{
+			return quest.professionFocus();
+		}
+		return quest.classDue() || (!quest.waitsPause(p) && !AiQuestMates.huntStep(_bot) && quest.professionFocus());
+	}
+
+	/** ADR-0130: a Shillien Oracle / Elder in a levelling party of the bots, at a hunt of her profession quest: a pack with fighters may call her. */
+	boolean levelsMeanwhile(Player p)
+	{
+		return _managed && shillien(p) && !p.isDead() && !AiQuestMates.inPack(p) && (humanIn(p.getParty()) == null) && AiQuestMates.huntStep(_bot);
+	}
+
+	/** ADR-0130, from the thread of the one who calls: she leaves her party on her own next slow tick and takes no other for a while. */
+	void callToQuest(long now)
+	{
+		_questCallUntil = now + QUEST_CALL_MS;
+	}
+
+	/**
+	 * ADR-0114 (the log of 24.12: 70 % of the parties were left within 2 minutes - for shots, a weapon or the profession quest): the bot's own
+	 * business before it looks for a party; checked once a minute, a trip for supplies starts at once. null - none.
+	 * User 25.12 ("a party - for an hour of farm without a stop"): less than {@value AiSupply#PARTY_STOCK_MIN} minutes of what the fight
+	 * depends on (AiSupply.shortOf) - to town first; no money for the hour - a loan of a clanmate (AiSupplyShare.borrow), nobody lends - it
+	 * farms alone and looks again. A Shillien Elder does not hunt alone: broke and without a lender, or back from a trip as short as before,
+	 * she goes with what she has.
+	 */
+	private String affairs(Player p, long now)
+	{
+		if (now >= _nextAffairs)
+		{
+			_nextAffairs = now + 60_000;
+			_affairs = null;
+			_stocking = false;
+			final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
+			final AiSupply.Rates rates = _bot.getSupply().rates();
+			final AiSupply.Line low = AiSupply.shortOf(s, rates, AiSupply.PARTY_STOCK_MIN);
+			final long lack = low == null ? 0 : AiSupply.lack(s, rates, AiSupply.PARTY_STOCK_MIN);
+			final String weapon = _bot.getGoals().weaponRunsOut(p); // ADR-0107
+			final boolean load = p.getCurrentLoad() > (p.getMaxLoad() * 0.85);
+			if (low != null)
+			{
+				AiSupplyShare.log(_bot, "no party yet: enough for " + low.minutesLeft() + " min of " + AiSupply.PARTY_STOCK_MIN + " - " + AiSupply.words(low) + (lack > 0 ? ", " + lack + " adena short of an hour" : ""));
+				if ((lack > 0) && AiSupplyShare.borrow(_bot, p, low, lack, now))
+				{
+					_affairs = "сначала займу у соклана на расходники: " + AiSupply.words(low);
+					_stocking = true;
+					note("пати потом - " + _affairs);
+					return _affairs;
+				}
+			}
+			final boolean pays = (low != null) && ((lack == 0) || (AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank()) != null));
+			final boolean trip = pays || (weapon != null) || load;
+			_affairs = low != null ? "сначала в город: " + AiSupply.words(low) : weapon != null ? "сначала в город: " + weapon : trip ? "сначала в город: перегруз" : null;
+			if (trip && (now >= _nextOwnTrip))
+			{
+				_nextOwnTrip = now + 600_000;
+				_stocking = true;
+				note("пати потом - " + _affairs);
+				_bot.getGoals().forceTrip();
+			}
+			else if ((low != null) && (weapon == null) && !load && waitsForParty(p))
+			{
+				_affairs = null;
+			}
+		}
+		return _affairs;
+	}
+
+	/**
+	 * User 25.12: a party this bot has signed up for or is called to (a Seven Signs crew, a quest of the 2nd profession) waits for its trip or
+	 * its loan ({@link #affairs}), started just now. One that cannot be helped - broke, nobody lends, or just back from town - goes as it is.
+	 */
+	boolean stocksUp(Player p, long now)
+	{
+		return !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (affairs(p, now) != null) && _stocking;
+	}
+
+	/**
+	 * User 25.12, asked by the one who calls for companions, on his thread: has this bot an hour of consumables for his quest. Not - it looks
+	 * at its affairs on its own next slow tick (to town, a loan) and is asked again; what it could not help it takes as it is for ten minutes.
+	 */
+	boolean packReady(Player p, long now)
+	{
+		if ((now < _asIsUntil) || (p.getLevel() < YOUNG_BELOW) || (AiSupply.shortOf(AiSocial.snapshot(p, 0, Set.of()), _bot.getSupply().rates(), AiSupply.PARTY_STOCK_MIN) == null))
+		{
+			return true;
+		}
+		_packCalled = true;
+		return false;
+	}
+
+	/** User 25.12: an invitation to a party of the bots - why not now ({@link #affairs}), {@code null} - it may go. */
+	String partyLater(Player p, long now)
+	{
+		return p.isInParty() || (p.getLevel() < YOUNG_BELOW) || !available(p) ? null : affairs(p, now);
+	}
+
+	/** User 25.12: into a live player's party it goes at once, and says there how long its consumables last; {@code null} - an hour or more. */
+	String stockWarning(Player p)
+	{
+		final AiSupply.Line low = p.getLevel() < YOUNG_BELOW ? null : AiSupply.shortOf(AiSocial.snapshot(p, 0, Set.of()), _bot.getSupply().rates(), AiSupply.PARTY_STOCK_MIN);
+		return low == null ? null : low.have() <= 0 ? "Учти: " + AiSupply.name(low.itemId()) + " у меня кончились." : "Учти: " + AiSupply.name(low.itemId()) + " у меня минут на " + Math.max(1, low.minutesLeft()) + ".";
+	}
+
+	/** User 25.12: the loan is in the bag - the next look at its affairs is now, its trip does not wait for the pause of the last one. */
+	void restock()
+	{
+		_nextOwnTrip = 0;
+		_nextAffairs = 0;
+	}
+
 	/** ADR-0087 (pure): a young party - the joiner or a member ({class id, level, mystic}) is below {@link #YOUNG_BELOW}. */
 	static boolean young(int level, List<int[]> members)
 	{
@@ -379,6 +648,8 @@ final class AiGroup
 	private final Map<String, Long> _declined = new ConcurrentHashMap<>();
 	// The party.
 	private volatile boolean _managed;
+	/** User 25.12: {@link #gathering}. */
+	private volatile AiPopular.Place _gather;
 	private long _joinedAt;
 	private long _until;
 	private int _extensions;
@@ -404,6 +675,28 @@ final class AiGroup
 	private String _status = "";
 	private String _last = "";
 	private int _parties;
+	// ADR-0114: the search by the table (AiPartyMix).
+	private volatile long _seekSince;
+	private long _seekLast;
+	private long _nextLuck;
+	private volatile long _luckUntil;
+	/** How big a party of fighters this bot gathers as its leader, 0-1 ({@link AiPartyMix#target}); a new one after every party. */
+	private volatile double _targetRoll = Rnd.nextDouble();
+	private volatile long _nextAffairs; // Volatile: restock() comes from the lender's thread.
+	private volatile long _nextOwnTrip;
+	private volatile String _affairs;
+	/** User 25.12: the last look at the affairs started a trip or a loan. */
+	private volatile boolean _stocking;
+	/** User 25.12: somebody called this bot to his quest while it was short ({@link #packReady}); until when it may go as it is, ms. */
+	private volatile boolean _packCalled;
+	/** ADR-0130: a pack of her profession quest waits for this Shillien Elder till then. */
+	private volatile long _questCallUntil;
+	private volatile long _asIsUntil;
+	private long _brokenSince;
+	/** ADR-0114: what the bot makes an hour now (AiPartyStats). */
+	private final AiPartyStats.Segment _segment = new AiPartyStats.Segment();
+	private long _foughtAt;
+	private long _statExp = -1;
 
 	/** Something a member gets to stay: walked to the payer, taken by a trade. */
 	private record Collect(String from, int itemId, int count, long since)
@@ -445,6 +738,7 @@ final class AiGroup
 			return;
 		}
 		final long now = System.currentTimeMillis();
+		measure(p, now);
 		final WorldObject t = p.getTarget();
 		if ((t instanceof Monster m) && !m.isDead() && (AiBot.onMe(m, p) || p.isAttackingNow() || p.isCastingNow()))
 		{
@@ -494,6 +788,29 @@ final class AiGroup
 		_lastExpAt = now;
 	}
 
+	/** ADR-0114: the hour of this bot for {@link AiPartyStats} - its hunt on a spot only: no town, raid, siege, player fight, live player. */
+	private void measure(Player p, long now)
+	{
+		final long exp = p.getExp();
+		final long gained = _statExp < 0 ? 0 : exp - _statExp;
+		_statExp = exp;
+		if (p.isInParty() ? fightingNear(p) : p.isInCombat())
+		{
+			_foughtAt = now;
+		}
+		final boolean hunts = !p.isDead() && (p.getLevel() >= MIN_LEVEL) && (((now - _foughtAt) < 90_000) || p.isSitting()) && !p.isInsideZone(ZoneId.PEACE) && !_bot.getCombat().isFighting() && !_bot.isEscaping() && !_bot.getGoals().isOnTrip() && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot) && (_bot.getHunt().dungeonUntil() <= 0) && (humanIn(p.getParty()) == null);
+		_segment.step(_bot.getName(), hunts ? terms(p) : null, p.isSitting(), gained, now);
+	}
+
+	private static AiPartyStats.Terms terms(Player p)
+	{
+		final List<Player> members = membersOf(p);
+		final org.l2jmobius.gameserver.entity.item.instance.Item weapon = p.getInventory().getPaperdollItem(org.l2jmobius.gameserver.entity.itemcontainer.Inventory.PAPERDOLL_RHAND);
+		final org.l2jmobius.gameserver.entity.item.instance.Item chest = p.getInventory().getPaperdollItem(org.l2jmobius.gameserver.entity.itemcontainer.Inventory.PAPERDOLL_CHEST);
+		final AiData.Gear armor = chest == null ? null : AiData.getGear(chest.getId());
+		return new AiPartyStats.Terms(AiPartyMix.key(AiPartyMix.units(members)), members.size(), p.getPlayerClass().getId(), p.getLevel(), AiSocial.weaponGrade(p), weapon == null ? 0 : weapon.getEnchantLevel(), armor == null ? 0 : armor.grade(), p.getEffectList().getBuffCount(), AiBotManager.xpRate());
+	}
+
 	/** Core 17.11: the bot or a member within {@value #PRESENT_RANGE} of it is in combat. */
 	private static boolean fightingNear(Player p)
 	{
@@ -530,6 +847,10 @@ final class AiGroup
 	/** AiBot.onKill: the kill time of the mob it fought (solo, a mob of its level or higher). */
 	void onKill(Attackable mob)
 	{
+		if (mob != null)
+		{
+			_segment.kill(mob.getLevel(), mob.getSkillLevel(4408)); // ADR-0114: "HP Increase" - the fat monsters.
+		}
 		final Player p = _bot.getPlayer();
 		if ((p == null) || (mob == null) || (mob.getObjectId() != _fightMob))
 		{
@@ -588,6 +909,7 @@ final class AiGroup
 		else
 		{
 			_deaths++;
+			_segment.death();
 		}
 		if (_managed && !escaped)
 		{
@@ -745,6 +1067,36 @@ final class AiGroup
 			_status = "занят командой игрока";
 			return false; // A player's command goes first (ASSIST on a real player too).
 		}
+		final AiQuestMates.Role role = AiQuestMates.role(_bot, p);
+		if (role != AiQuestMates.Role.NONE)
+		{
+			_bot.getQuest().setPartyQuest(role == AiQuestMates.Role.OWN);
+			if ((role != AiQuestMates.Role.FOLLOW) && (mode == AiGoals.Mode.ASSIST))
+			{
+				goals.setMode(AiGoals.Mode.HUNT, null);
+			}
+			if (role == AiQuestMates.Role.OWN)
+			{
+				_chase = null;
+				_waitSince = 0;
+				_status = "квест вместе с группой";
+				return false; // Its own quest engine and hunt, next to the others.
+			}
+			if (role == AiQuestMates.Role.WAIT)
+			{
+				_status = "ждёт спутников для квеста";
+				if (_bot.isUnderAttack())
+				{
+					return false;
+				}
+				_bot.setHunting(false);
+				if (p.isMoving())
+				{
+					_bot.halt();
+				}
+				return true;
+			}
+		}
 		if (leader == p)
 		{
 			_status = "лидер, " + party.getMemberCount() + " в группе";
@@ -770,7 +1122,7 @@ final class AiGroup
 			_status = (supportOnly() ? "бафаю/лечу " : "ассист ") + leader.getName();
 			return _bot.getHunt().followLeader(p, leader); // 11.12 (walk quiz): out of a fight - its place of the fan behind the leader.
 		}
-		if (leader.isInsideZone(ZoneId.PEACE) || leader.isTeleporting())
+		if ((leader.isInsideZone(ZoneId.PEACE) && (role == AiQuestMates.Role.NONE)) || leader.isTeleporting()) // ADR-0122: a quest pack gathers in town.
 		{
 			return waitLeader(p, "лидер в городе - жду на споте");
 		}
@@ -883,6 +1235,11 @@ final class AiGroup
 		}
 		_nextSlow = now + SLOW_GAP_MS;
 		cleanBoard(now);
+		_gather = !p.isInParty() || leadsHunt() ? _bot.getHunt().gatherPlace(p) : null;
+		if (AiSupplyShare.repayTick(_bot, p, now))
+		{
+			return; // User 25.12: goes to the clanmate it owes.
+		}
 		if (_managed)
 		{
 			contract(p, now);
@@ -912,6 +1269,34 @@ final class AiGroup
 		{
 			return;
 		}
+		if (_packCalled)
+		{
+			_packCalled = false;
+			if (stocksUp(p, now))
+			{
+				BOARD.remove(key(_bot.getName())); // User 25.12: called to a quest - an hour of consumables first, then it is asked again.
+				return;
+			}
+			_asIsUntil = now + 600_000;
+		}
+		if (now < _questCallUntil)
+		{
+			BOARD.remove(key(_bot.getName())); // ADR-0130: she has left her party for the pack that called her - it asks again now.
+			return;
+		}
+		final boolean levels = shillien(p) && AiQuestMates.huntStep(_bot); // ADR-0130: a party first, her own call below.
+		if (!levels && AiQuestMates.seek(_bot, p, now))
+		{
+			BOARD.remove(key(_bot.getName())); // ADR-0122: calls for companions to its quest of the 2nd profession.
+			return;
+		}
+		if (professionCalls(p))
+		{
+			// User 25.12: the profession quest comes first (user quiz 03.12) - so it neither calls others nor joins, a Seven Signs crew too: 542 of
+			// 635 parties in an hour lost such a bot within a minute (contract), and the group never grew.
+			BOARD.remove(key(_bot.getName()));
+			return;
+		}
 		final String crew = AiSignsCrew.wish(_bot, p); // ADR-0101: signed up for a Seven Signs crew - the crew post only, no roll of character.
 		if (crew != null)
 		{
@@ -921,6 +1306,15 @@ final class AiGroup
 		if ((own != null) && AiSignsCrew.WHY.equals(own.why()))
 		{
 			BOARD.remove(key(_bot.getName())); // Its crew is over: the crew post goes with it.
+		}
+		if (p.getLevel() >= YOUNG_BELOW)
+		{
+			if (affairs(p, now) != null)
+			{
+				BOARD.remove(key(_bot.getName())); // ADR-0114: its own business first - else it joins and leaves at once.
+				return;
+			}
+			seek(now);
 		}
 		if (now >= _nextUrgeRoll)
 		{
@@ -939,9 +1333,17 @@ final class AiGroup
 		{
 			return;
 		}
-		if ((why != null) && (now >= _noLfgUntil) && ((now - _postedAt) >= POST_GAP_MS))
+		if (levels)
 		{
-			post(p, now, why);
+			AiQuestMates.seek(_bot, p, now); // ADR-0130: nobody to level with this time - fighters for the quest; the post stays up.
+			if (p.isInParty())
+			{
+				return;
+			}
+		}
+		if ((why != null) && (now >= _noLfgUntil) && ((now - _postedAt) >= (p.getLevel() >= YOUNG_BELOW ? POST_TTL_MS : POST_GAP_MS)))
+		{ // ADR-0114: from 20 the post stays up while it looks.
+			post(p, now, _gather != null ? "собираю группу в " + _gather.name() : why);
 		}
 	}
 
@@ -988,6 +1390,11 @@ final class AiGroup
 	 */
 	private void crewTick(Player p, long now, String why)
 	{
+		if (stocksUp(p, now))
+		{
+			BOARD.remove(key(_bot.getName())); // User 25.12: an hour of consumables first - it stays signed up and comes back to the crew.
+			return;
+		}
 		for (Post post : BOARD.values())
 		{
 			if (!why.equals(post.why()) || post.owner().equalsIgnoreCase(_bot.getName()))
@@ -1056,7 +1463,8 @@ final class AiGroup
 	private boolean answer(Player p, long now, boolean struggling)
 	{
 		AiBot best = null;
-		double bestD = Double.MAX_VALUE;
+		double bestScore = -Double.MAX_VALUE;
+		AiPartyMix.Verdict verdict = null;
 		for (Post post : BOARD.values())
 		{
 			if (post.owner().equalsIgnoreCase(_bot.getName()) || AiSignsCrew.WHY.equals(post.why()))
@@ -1078,17 +1486,18 @@ final class AiGroup
 			{
 				continue; // In someone else's party (a player's) - not ours to fill.
 			}
-			final List<Player> members = membersOf(op);
-			if (fit(p, members) != null)
+			// ADR-0114: the best make-up first, a thousand of distance costs a point (Core 17.11: the missing role was "20 000 closer").
+			final AiPartyMix.Verdict v = verdictAt(p, op, now, false);
+			if (v.refusal() != null)
 			{
 				continue;
 			}
-			// Core 17.11 (user quiz): a party that lacks this bot's role (healer, buffer, tank) comes first - as if 20 000 closer.
-			final double d = p.calculateDistance2D(op) - (fillsMissing(p, members) ? 20_000 : 0);
-			if (d < bestD)
+			final double score = v.score() - (p.calculateDistance2D(op) / 1000);
+			if (score > bestScore)
 			{
 				best = owner;
-				bestD = d;
+				bestScore = score;
+				verdict = v;
 			}
 		}
 		if (best == null)
@@ -1121,7 +1530,7 @@ final class AiGroup
 		{
 			chance -= 0.15; // Core 08.11: was 0.25 - 2 505 refusals "свои дела (квест)" in a night, almost every bot has a quest.
 		}
-		if (_bot.getQuest().professionFocus())
+		if (professionCalls(p))
 		{
 			// Core 03.12 (user quiz 03.12): from the profession level -1 the profession quest comes before everything else.
 			note("не пошёл в группу к " + best.getName() + " - иду за профессией");
@@ -1134,13 +1543,13 @@ final class AiGroup
 			return false;
 		}
 		final List<Player> theirs = membersOf(op);
-		if (fillsMissing(p, theirs))
+		if (p.getLevel() < YOUNG_BELOW ? fillsMissing(p, theirs) : verdict.style() == AiPartyMix.Style.NORMAL)
 		{
-			chance += 0.35; // Core 17.11 (user quiz): the party needs exactly this role.
+			chance += 0.35; // Core 17.11 (user quiz): the party needs exactly this role. ADR-0114: from 20 - a party by the table.
 		}
-		else if (isMystic(p) && !isSupport(p) && !hasHealer(op.getParty()) && (count(op.getParty(), m -> isMystic(m) && !isSupport(m)) >= 2))
+		if (waitsForParty(p))
 		{
-			chance -= 0.3; // Core 17.11: a third nuker into a party with no healer - mixed parties first (17.11: three mages died at once).
+			chance += 0.6; // ADR-0114: a Shillien Elder does not hunt alone - she takes what there is.
 		}
 		chance = Math.max(0.05, Math.min(0.95, chance));
 		if (Rnd.nextDouble() > chance)
@@ -1149,7 +1558,7 @@ final class AiGroup
 			return false;
 		}
 		final int eta = AiBuffs.etaSeconds(p, op.getX(), op.getY(), op.getZ(), _bot.escapeArrival());
-		if ((eta < 0) || (eta > JOIN_ETA_MAX_S))
+		if ((eta < 0) || (eta > (waitsForParty(p) ? JOIN_ETA_LONE_S : JOIN_ETA_MAX_S)))
 		{
 			note("не пошёл в группу к " + best.getName() + " - далеко (" + (eta < 0 ? "нет дороги" : "~" + ((eta + 59) / 60) + " мин") + ")");
 			return false;
@@ -1161,9 +1570,13 @@ final class AiGroup
 	private boolean join(Player p, AiBot owner, long now)
 	{
 		final Player op = owner.getPlayer();
+		if (AiSignsCrew.wish(_bot, p) == null ? partyLater(p, now) != null : stocksUp(p, now))
+		{
+			return false; // User 25.12: whatever led here - no party without an hour of consumables.
+		}
 		synchronized (LOCK)
 		{
-			if ((op == null) || p.isInParty() || (fit(p, membersOf(op)) != null) || !available(p))
+			if ((op == null) || p.isInParty() || (verdictAt(p, op, now, false).refusal() != null) || !available(p))
 			{
 				return false;
 			}
@@ -1180,7 +1593,8 @@ final class AiGroup
 			}
 			owner.getGroup().startContract(op, now);
 			startContract(p, now);
-			if (op.getParty().getMemberCount() >= roomOf(op.getParty().getMembers())) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five.
+			final List<Player> joined = op.getParty().getMembers();
+			if (byTable(joined) ? lacks(op) == null : joined.size() >= roomOf(joined)) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five. ADR-0114: complete by the table.
 			{
 				BOARD.remove(key(owner.getName()));
 			}
@@ -1193,6 +1607,38 @@ final class AiGroup
 		// people around (the leader is often in another town).
 		final String grumble = AiChronicle.feudInParty(p, op.getParty().getMembers());
 		AiSocial.say(p, ChatType.PARTY, grumble != null ? grumble : pick("привет, я к вам", "+ иду", "го вместе"));
+		return true;
+	}
+
+	/** ADR-0122: free to be called to a quest of the 2nd profession. */
+	boolean freeForQuestPack(Player p)
+	{
+		return !_managed && available(p);
+	}
+
+	/** ADR-0122: this bot goes with the caller to his quest of the 2nd profession (AiQuestMates chose it). The caller leads. */
+	boolean joinQuestPack(Player p, AiBot caller, Player cp, long now, AiQuestMates.Circle circle)
+	{
+		synchronized (LOCK)
+		{
+			if (p.isInParty() || !available(p) || cp.isDead() || (cp.isInParty() && ((cp.getParty().getLeader() != cp) || !AiQuestMates.inPack(cp))))
+			{
+				return false;
+			}
+			final String result = AiSocial.acceptPartyInvite(p, cp);
+			if (!p.isInParty() || (p.getParty() != cp.getParty()))
+			{
+				note("не смог пойти на квест с " + caller.getName() + ": " + result);
+				return false;
+			}
+			AiQuestMates.joined(caller, cp, _bot, now);
+			caller.getGroup().startContract(cp, now);
+			startContract(p, now);
+		}
+		note("иду с " + caller.getName() + " на его квест" + (circle == AiQuestMates.Circle.SAME_STEP ? " - у меня тот же шаг" : circle == AiQuestMates.Circle.CLAN ? " - помогу соклану" : " - помогу"));
+		caller.getGroup().note(_bot.getName() + " (" + className(p) + " " + p.getLevel() + ") идёт со мной на квест");
+		_bot.getPersona().adjust(caller.getName(), 2, 1, null);
+		AiSocial.say(p, ChatType.PARTY, circle == AiQuestMates.Circle.SAME_STEP ? pick("у меня тот же квест, пойдём вместе", "и я там застрял, давай вдвоём", "мне туда же, жди, иду") : pick("помогу, иду к тебе", "+ помогу с квестом", "жди, сейчас подойду"));
 		return true;
 	}
 
@@ -1212,6 +1658,13 @@ final class AiGroup
 		_partyMs = 0;
 		_partyDeaths.clear();
 		_rejoin = null;
+		_seekSince = 0;
+		_questCallUntil = 0;
+		if (shillien(p) && !AiQuestMates.inPack(p))
+		{
+			AiQuestMates.callOver(_bot); // ADR-0130: she levels now; a new call for the quest starts afresh after the party.
+		}
+		_brokenSince = 0;
 		_parties++;
 		BOARD.remove(key(_bot.getName()));
 	}
@@ -1252,7 +1705,7 @@ final class AiGroup
 		final AiBot leader = AiBotManager.getInstance().getBot(_rejoin);
 		final Player lp = leader == null ? null : leader.getPlayer();
 		_rejoin = null;
-		if ((lp == null) || !lp.isInParty() || !leader.getGroup().leadsHunt() || (fit(p, membersOf(lp)) != null))
+		if ((lp == null) || !lp.isInParty() || !leader.getGroup().leadsHunt() || (verdictAt(p, lp, now, true).refusal() != null))
 		{
 			return false;
 		}
@@ -1275,28 +1728,31 @@ final class AiGroup
 
 	/**
 	 * What makes the bot leave now whatever the benefit (null = nothing). Core 05.12 (user quiz 05.12, round 2): short of a consumable
-	 * that may start a trip (AiSupply.needed - shots / arrows, HP potions, the pet's supplies, attack reagents below their trip threshold)
-	 * it asks the party and the clan to sell it at the reference price or give it; nobody - it goes to town by SoE when the party is not in
-	 * serious danger (a decision point: the code goes; in danger - it stays for now), and comes back (the ticket of {@link #leave}).
+	 * the fight depends on (shots / arrows, HP potions, the pet's supplies, attack reagents - below {@value AiSupply#PARTY_ASK_MIN} minutes, user
+	 * 25.12) it asks the party and the clan to sell it at the reference price or give it; nobody, and less than
+	 * {@value AiSupply#PARTY_LEAVE_MIN} minutes left (AiSupply.leavesFor; was an eighth of the stock - up to 90 minutes) - it goes to town by
+	 * SoE when the party is not in serious danger (a decision point: the code goes; in danger - it stays for now), and comes back (the
+	 * ticket of {@link #leave}).
 	 */
 	private String urgentAffairs(Player p)
 	{
 		final AiSupply.Rates rates = _bot.getSupply().rates();
 		AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-		AiSupply.Line low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
-		if (low != null)
+		final AiSupply.Line ask = AiSupply.shortOf(s, rates, AiSupply.PARTY_ASK_MIN);
+		if (ask != null)
 		{
 			final long now = System.currentTimeMillis();
 			if ((now - _supplyAskedAt) >= ASK_SUPPLY_MS)
 			{
 				_supplyAskedAt = now;
-				if (AiSupplyShare.askShare(_bot, p, low) > 0)
+				AiSupplyShare.log(_bot, "in a party: enough for " + ask.minutesLeft() + " min - asks its own: " + AiSupply.words(ask));
+				if (AiSupplyShare.askShare(_bot, p, ask) > 0)
 				{
 					s = AiSocial.snapshot(p, 0, Set.of());
-					low = AiSupply.needed(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
 				}
 			}
 		}
+		final AiSupply.Line low = AiSupply.leavesFor(s, rates, Math.max(0, s.adena() - s.travelReserve()), s.bank());
 		if ((low != null) && p.isInParty() && (humanIn(p.getParty()) == null)) // Core 05.12: with a live player (it helps him) - asking only.
 		{
 			final boolean danger = AiSupplyShare.partyInDanger(_bot, p);
@@ -1306,6 +1762,13 @@ final class AiGroup
 				_supplyRun = true;
 				return "кончаются " + AiSupply.name(low.itemId()) + " - сбегаю в город и вернусь";
 			}
+		}
+		// ADR-0107 (owner of this copy 24.12): the last Shadow weapon below 20 minutes - to town for the coupon, by the rules of a supply run.
+		final String weapon = p.isInParty() && (humanIn(p.getParty()) == null) && !AiSupplyShare.partyInDanger(_bot, p) ? _bot.getGoals().weaponRunsOut(p) : null;
+		if (weapon != null)
+		{
+			_supplyRun = true;
+			return "оружие кончается - сбегаю в город за новым и вернусь";
 		}
 		if (p.getCurrentLoad() > (p.getMaxLoad() * 0.85))
 		{
@@ -1326,7 +1789,7 @@ final class AiGroup
 			return;
 		}
 		final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-		final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
+		final AiSupply.Line low = AiSupply.shortOf(s, _bot.getSupply().rates(), AiSupply.PARTY_ASK_MIN);
 		if (low != null)
 		{
 			_supplyAskedAt = now;
@@ -1357,9 +1820,24 @@ final class AiGroup
 	private void contract(Player p, long now)
 	{
 		final String urgent = urgentAffairs(p);
+		if (AiQuestMates.inPack(p))
+		{
+			// ADR-0122: a pack for a quest of the 2nd profession - no pay, no benefit, no table: it parts when everybody has passed the step.
+			final String over = urgent != null ? urgent : AiQuestMates.packTick(_bot, p, now);
+			if (over != null)
+			{
+				leave(over, false);
+			}
+			return;
+		}
 		if (urgent != null)
 		{
 			leave(urgent, true);
+			return;
+		}
+		if (now < _questCallUntil)
+		{
+			leave("собрался отряд на мой квест профессии - иду туда", false); // ADR-0130.
 			return;
 		}
 		int deaths;
@@ -1398,12 +1876,33 @@ final class AiGroup
 		if ((_questHelpUntil == 0) && (now >= _nextProfCheck))
 		{
 			_nextProfCheck = now + 60_000;
-			if (_bot.getQuest().professionFocus())
+			if (professionCalls(p))
 			{
 				// Core 03.12 (user quiz 03.12): from the profession level -1 everything else waits - the party too (unless it helps).
 				leave("пора делать квест на профессию", false);
 				return;
 			}
+		}
+		final List<Player> mates = membersOf(p);
+		if (byTable(mates) && !AiRaid.busy(_bot) && (humanIn(p.getParty()) == null) && AiPartyMix.misplaced(AiPartyMix.unit(p), AiPartyMix.units(mates)))
+		{
+			leave("с одними магами мне делать нечего - поищу бойцов", false); // ADR-0130.
+			_noLfgUntil = _noJoinUntil = now + 60_000;
+			return;
+		}
+		final String broken = byTable(mates) && !AiRaid.busy(_bot) ? AiPartyMix.broken(AiPartyMix.units(mates)) : null;
+		if (broken == null)
+		{
+			_brokenSince = 0;
+		}
+		else if (_brokenSince == 0)
+		{
+			_brokenSince = now;
+		}
+		else if ((now - _brokenSince) > AiPartyMix.BROKEN_MS)
+		{
+			leave(broken, false); // ADR-0114: nobody came for the one who left.
+			return;
 		}
 		if (now < _until)
 		{
@@ -1465,7 +1964,7 @@ final class AiGroup
 	 */
 	static boolean needed(Player p, Party party)
 	{
-		if (isHealer(p) && (count(party, AiGroup::isHealer) == 1))
+		if (heals(p) && (count(party, AiGroup::heals) == 1))
 		{
 			return true;
 		}
@@ -1662,7 +2161,7 @@ final class AiGroup
 	 */
 	private void inviteHuman(Player p, long now)
 	{
-		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= MAX_WITH_SUPPORT))))
+		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= placeMax(p)))))
 		{
 			return;
 		}
@@ -1698,6 +2197,20 @@ final class AiGroup
 			if (leadsHunt() && !BOARD.containsKey(key(_bot.getName())))
 			{
 				post(p, now, AiSignsCrew.WHY); // ADR-0101: the crew post stays up while the crew gathers (AiSignsCrew.readiness).
+			}
+			return;
+		}
+		if (leadsHunt() && byTable(membersOf(p)))
+		{
+			// ADR-0114: the table says whom the party lacks; asked again soon - the mana help and the healers are few.
+			final String wants = lacks(p);
+			if ((wants != null) && ((now - _postedAt) >= NEED_GAP_MS) && !BOARD.containsKey(key(_bot.getName())))
+			{
+				post(p, now, (_gather != null ? "собираю группу в " + _gather.name() + ", " : "в группу ") + "нужен: " + wants);
+			}
+			else if (wants == null)
+			{
+				BOARD.remove(key(_bot.getName()));
 			}
 			return;
 		}
@@ -1845,15 +2358,32 @@ final class AiGroup
 		leave("не договорились о продлении с " + who + " (" + talk + ")", false);
 	}
 
-	/** The haggle said aloud near a real player, line by line. */
-	private static void speak(Player asker, Player payer, List<String[]> lines)
+	/** The haggle near a real player: the first line from where they stand, then the asker comes up and they talk on (ADR-0123). */
+	private void speak(Player asker, Player payer, List<String[]> lines)
 	{
-		long delay = 1000;
+		AiSocial.sayNear("S".equals(lines.get(0)[0]) ? asker : payer, lines.get(0)[1]);
+		AiApproach.start(_bot, payer, AiBotManager.TALK_RANGE, true, near -> speakOn(asker, payer, lines.subList(1, lines.size())));
+	}
+
+	/** The rest of the haggle, line by line: aloud side by side, in the party chat when they did not come together. */
+	private static void speakOn(Player asker, Player payer, List<String[]> lines)
+	{
+		long delay = 1500;
 		for (String[] l : lines)
 		{
 			final Player who = "S".equals(l[0]) ? asker : payer;
 			final String text = l[1];
-			ThreadPool.schedule(() -> AiSocial.sayNear(who, text), delay);
+			ThreadPool.schedule(() ->
+			{
+				if (asker.calculateDistance3D(payer) <= AiBotManager.TALK_RANGE)
+				{
+					AiSocial.sayNear(who, text);
+				}
+				else if (who.isInParty())
+				{
+					AiSocial.say(who, ChatType.PARTY, text);
+				}
+			}, delay);
 			delay += Rnd.get(2500, 4500);
 		}
 	}
@@ -1881,7 +2411,7 @@ final class AiGroup
 			_rejoin = leader;
 			_rejoinUntil = System.currentTimeMillis() + 1_800_000; // Core 05.12: 30 min - SoE, the shops and the road back.
 		}
-		if ((party != null) && (party.getMemberCount() > 1))
+		if ((party != null) && (party.getMemberCount() > 1) && !AiQuestMates.packParty(party)) // ADR-0122: a quest pack is led by the one who needs the step.
 		{
 			fixLeader(party);
 		}
@@ -1900,9 +2430,21 @@ final class AiGroup
 			return;
 		}
 		_managed = false;
+		if (AiQuestMates.wasInPack(_bot))
+		{
+			AiQuestMates.left(_bot);
+			_bot.getQuest().setPartyQuest(false);
+		}
 		final long now = System.currentTimeMillis();
 		_noLfgUntil = now + AFTER_PARTY_MS;
 		_noJoinUntil = now + 600_000;
+		final Player me = _bot.getPlayer();
+		if ((me != null) && (me.getLevel() >= YOUNG_BELOW) && (dissolved || shillien(me)))
+		{
+			_noLfgUntil = _noJoinUntil = now + 60_000; // ADR-0114: not its own wish to be alone - it looks again soon.
+		}
+		_seekSince = 0;
+		_targetRoll = Rnd.nextDouble();
 		_chase = null;
 		_waitSince = 0;
 		_collect = null;
@@ -1931,7 +2473,9 @@ final class AiGroup
 
 	void onDespawn()
 	{
+		AiQuestMates.forget(_bot);
 		BOARD.remove(key(_bot.getName()));
+		_segment.close(_bot.getName(), System.currentTimeMillis());
 		if (_managed)
 		{
 			leave("ушёл из игры", false);

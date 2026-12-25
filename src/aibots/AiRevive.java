@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
 
 import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
+import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
@@ -316,6 +317,55 @@ final class AiRevive
 		return false;
 	}
 
+	/** ADR-0126: how far from a body the monsters that would be on it are looked for; "RES WAITS" is written once per body this often. */
+	static final int BODY_RANGE = 1500;
+	private static final long BODY_LOG_MS = 30_000;
+	private static final Map<Integer, Long> BODY_LOGGED = new ConcurrentHashMap<>();
+
+	/**
+	 * Pure (user 25.12: "let them not raise under the blows of monsters"): the monster would be on the raised one - it fights the body already,
+	 * or it is aggressive, fights nobody and the body lies in its aggro range.
+	 * @param onBody its victim is the dead one
+	 * @param busy its victim is somebody else, alive
+	 */
+	static boolean onRaised(boolean onBody, boolean busy, boolean aggressive, int aggroRange, double distance)
+	{
+		return onBody || (!busy && aggressive && (aggroRange > 0) && (distance <= (aggroRange + AiFrail.AGGRO_MARGIN)));
+	}
+
+	/**
+	 * ADR-0126 (run of 25.12: 8 of 14 bots raised in a party with a monster on them died again within 5 minutes): a dead bot is not raised while
+	 * a monster would be on it at once; it waits its {@value #RES_WAIT_MS} ms. Not in a raid, a siege and the festival (the monsters there
+	 * never end), not for a live player (it chooses itself when to get up).
+	 */
+	private static boolean underMonsters(AiBot bot, Player dead, long now)
+	{
+		if (!AiBotManager.getInstance().isBot(dead) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiFestival.busy(bot))
+		{
+			return false;
+		}
+		for (Monster m : World.getVisibleObjectsInRange(dead, Monster.class, BODY_RANGE))
+		{
+			if (m.isAlikeDead())
+			{
+				continue;
+			}
+			final Creature victim = AiBot.victimOf(m);
+			if (onRaised(victim == dead, (victim != null) && (victim != dead) && !victim.isDead(), m.isAggressive(), m.getAggroRange(), dead.calculateDistance2D(m)))
+			{
+				final Long told = BODY_LOGGED.get(dead.getObjectId());
+				if ((told == null) || ((now - told) > BODY_LOG_MS))
+				{
+					BODY_LOGGED.values().removeIf(t -> (now - t) > BODY_LOG_MS);
+					BODY_LOGGED.put(dead.getObjectId(), now);
+					AiDebugLog.log(bot.getName(), "DEATH", "RES WAITS: " + dead.getName() + " is not raised under " + m.getName() + " Lv" + m.getLevel() + ", " + (int) dead.calculateDistance2D(m) + " from the body");
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Resurrect a dead party / clan member near (AiCombat.support, every second): no enemy on the bot within 600, the skill or a scroll
 	 * (Blessed first). The healer of a fight resurrects first, the others only out of a fight. Core 06.12 (user quiz 06.12): one reviver
@@ -367,7 +417,7 @@ final class AiRevive
 				continue; // It went to town already.
 			}
 			seen(dead.getObjectId(), now);
-			if (!bookedByOther(dead.getObjectId(), me.getName(), now) && !beingRaised(dead, me))
+			if (!bookedByOther(dead.getObjectId(), me.getName(), now) && !beingRaised(dead, me) && (desperate || !underMonsters(bot, dead, now)))
 			{
 				bodies.add(dead);
 			}

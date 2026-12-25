@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.aibots;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -7,6 +8,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -266,7 +269,7 @@ public class SignsPartyTest
 				s.phase = AiSignsParty.Phase.INSIDE;
 			}
 			final List<String> e = AiSignsParty.endsOf("Lead3", end);
-			final boolean all = (end == AiSignsDungeon.OutingEnd.TIME) || (end == AiSignsDungeon.OutingEnd.EMPTY) || (end == AiSignsDungeon.OutingEnd.OUTGREW) || (end == AiSignsDungeon.OutingEnd.CLOSED);
+			final boolean all = (end == AiSignsDungeon.OutingEnd.TIME) || (end == AiSignsDungeon.OutingEnd.EMPTY) || (end == AiSignsDungeon.OutingEnd.OUTGREW) || (end == AiSignsDungeon.OutingEnd.CLOSED) || (end == AiSignsDungeon.OutingEnd.OFF);
 			check(AiSignsParty.endsAll(end) == all, "endsAll(" + end + ") = " + all);
 			if (all)
 			{
@@ -284,6 +287,184 @@ public class SignsPartyTest
 		final AiSignsParty.Order o4 = AiSignsParty.place("Lead4", List.of("Lead4", "Mema"), d, zoneOf(4, d), T0 + 1);
 		check(AiSignsParty.orderOf("Mema") == o4, "a newer order takes the member's seat");
 		check(AiSignsParty.endsOf("Nobody", AiSignsDungeon.OutingEnd.TIME).isEmpty(), "a bot without a seat - nothing");
+	}
+
+	// ---------------------------------------------------------------- owner 25.12: life.ini SignsDungeons, Festival
+
+	/** AiRoutes' stamp of the costs: grows with every costsChanged. */
+	static int costsStamp() throws Exception
+	{
+		final Field f = AiRoutes.class.getDeclaredField("COSTS_STAMP");
+		f.setAccessible(true);
+		return ((AtomicInteger) f.get(null)).get();
+	}
+
+	/** The keys in life.ini of the empty work folder: default, true, false, a broken value, a missing key; what follows the first one at once. */
+	static void switches() throws Exception
+	{
+		final Path ini = Path.of("data", "aibots", "life.ini");
+		check(AiSignsDungeon.on() && AiFestival.on(), "before life.ini is read both are on");
+		check(AiLife.setValue("GmShop", "true"), "life.ini is written and read");
+		final String fresh = Files.readString(ini, StandardCharsets.UTF_8);
+		for (String key : new String[]
+		{
+			"SignsDungeons",
+			"Festival"
+		})
+		{
+			final boolean dungeons = key.equals("SignsDungeons");
+			final BooleanSupplier on = dungeons ? AiSignsDungeon::on : AiFestival::on;
+			final BooleanSupplier other = dungeons ? AiFestival::on : AiSignsDungeon::on;
+			check(fresh.contains("\r\n" + key + " = true\r\n") && on.getAsBoolean(), key + ": a new life.ini says true, on");
+			check(AiLife.setValue(key, "false") && !on.getAsBoolean() && other.getAsBoolean(), key + " = false: off, the other key stays on");
+			check(AiLife.setValue(key, "FALSE") && !on.getAsBoolean(), key + " = FALSE: off (any case)");
+			check(AiLife.setValue(key, "true") && on.getAsBoolean(), key + " = true: on");
+			for (String broken : new String[]
+			{
+				"maybe",
+				"0",
+				"no",
+				""
+			})
+			{
+				check(AiLife.setValue(key, "false") && !on.getAsBoolean() && AiLife.setValue(key, broken) && on.getAsBoolean(), key + " = \"" + broken + "\": on (only the word false switches off)");
+			}
+			// An old life.ini without the key: on, the key is appended with its comment.
+			check(AiLife.setValue(key, "false") && !on.getAsBoolean(), key + ": off before the key is lost");
+			Files.writeString(ini, "GmShop = true\r\n", StandardCharsets.UTF_8);
+			check(AiLife.setValue("GmShop", "true") && on.getAsBoolean() && other.getAsBoolean(), key + " missing in an old life.ini: on");
+			final String grown = Files.readString(ini, StandardCharsets.UTF_8);
+			check(grown.contains(key + " = true") && grown.contains("# Owner 25.12: the bots' outings of the Seven Signs"), key + ": appended to the old file with the comment");
+		}
+		// The journeys: no entrance through a guide while the dungeons are off, for the planner and for a bot alike; the caches dropped once a change.
+		final AiJourney.Link entrance = AiJourney.builtInLinks().get(0);
+		check(AiJourney.open(entrance, null), "SignsDungeons = true: the entrance of " + entrance.label() + " is open for the planner");
+		int stamp = costsStamp();
+		check(AiLife.setValue("SignsDungeons", "false") && (costsStamp() > stamp), "SignsDungeons true -> false: the cached roads are dropped");
+		int open = 0;
+		for (AiJourney.Link l : AiJourney.builtInLinks())
+		{
+			open += AiJourney.open(l, null) ? 1 : 0;
+		}
+		check(open == 0, "SignsDungeons = false: none of the " + AiJourney.builtInLinks().size() + " entrances is open");
+		stamp = costsStamp();
+		check(AiLife.setValue("SignsDungeons", "false") && AiLife.setValue("Festival", "false") && (costsStamp() == stamp), "the same value again, the festival's key - the caches stay");
+		check(AiLife.setValue("SignsDungeons", "true") && (costsStamp() > stamp) && AiJourney.open(entrance, null), "SignsDungeons false -> true: the caches dropped, the entrance is open again");
+		check(AiLife.setValue("Festival", "true") && AiFestival.on(), "both on again");
+		// Which team is let go.
+		check(!AiFestival.released(true, false, false, false) && !AiFestival.released(true, true, true, true), "the festival on - no team is let go");
+		check(AiFestival.released(false, false, false, false), "off: a team on its way to the priest or in the hall - let go");
+		check(AiFestival.released(false, false, true, false), "off: signed up, the festival not begun - let go");
+		check(!AiFestival.released(false, false, true, true), "off: signed up and the festival has begun - it is played");
+		check(!AiFestival.released(false, true, false, true) && !AiFestival.released(false, true, false, false), "off: played or being played - to the end, with the score");
+	}
+
+	/** The rules of the two keys in the sources (name - text); empty = every rule holds. */
+	static List<String> switchWiring(Map<String, String> src)
+	{
+		final List<String> fails = new ArrayList<>();
+		final String dungeon = src.get("AiSignsDungeon.java");
+		final String party = src.get("AiSignsParty.java");
+		final String crew = src.get("AiSignsCrew.java");
+		final String fest = src.get("AiFestival.java");
+		final String life = src.get("AiLife.java");
+		// O1: the first question of the choice, before the pause is set: no way out of the three starts.
+		final String pick = body(dungeon, "static AiSigns.Job pick(AiBot bot, Player me)");
+		final int ask = pick.indexOf("if (!on() || ");
+		if ((ask < 0) || (ask > pick.indexOf("o.nextOuting = now + OUTING_GAP_MS")) || (ask > pick.indexOf("AiSignsCrew.joins(")))
+		{
+			fails.add("O1 AiSignsDungeon.pick: off - nothing starts, the pause is not touched");
+		}
+		// O2: the other doors: the entrances of the journeys, the guest's window, the button of a job already on its way, the buffs before it.
+		if (!dungeon.contains("COND_SEVEN_SIGNS, (player, link) -> on() && ("))
+		{
+			fails.add("O2 the condition of the ENTER legs");
+		}
+		if (!body(dungeon, "private static AiJourney.EnterStep guestEnter(").contains("on() ? AiSignsRules.whyNot(me, d.necro()) : OutingEnd.OFF.words"))
+		{
+			fails.add("O2b guestEnter");
+		}
+		if (!body(dungeon, "static AiSigns.Job guideJob(").contains("!on() ? OutingEnd.OFF.words : enter("))
+		{
+			fails.add("O2c guideJob: the button");
+		}
+		if (!body(dungeon, "static boolean busy(AiBot bot)").contains("if (!on() || "))
+		{
+			fails.add("O2d busy: the buffs before an outing are dropped");
+		}
+		// O3: the bots inside leave by the ordinary end; the end itself does not ask the key.
+		if (!body(dungeon, "private static void outingTick(").contains("!on() ? OutingEnd.OFF : outingEnd("))
+		{
+			fails.add("O3 outingTick: off ends the outing");
+		}
+		if (!body(dungeon, "private static void guestWatch(").contains("if (on() && AiSignsRules.canEnter("))
+		{
+			fails.add("O3b guestWatch: off sends the guest out");
+		}
+		if (Pattern.compile("\\bon\\(\\)").matcher(body(dungeon, "static void endOuting(")).find())
+		{
+			fails.add("O3c endOuting asks the key");
+		}
+		// O4: a party's order on the way is off; the seats inside and walking out are served before the question.
+		final String tick = body(party, "static boolean tick(AiBot bot, Player me)");
+		final int off = tick.indexOf("final boolean off = !AiSignsDungeon.on();");
+		if ((off < 0) || !tick.contains("if (off || me.isDead()") || (off < tick.indexOf("return leaveTick(bot, me, o);")) || (off < tick.indexOf("if (s.phase == Phase.INSIDE)")))
+		{
+			fails.add("O4 AiSignsParty.tick: the order is off, the members inside are led out first");
+		}
+		// O5: a crew at the guide breaks up before anything else of its tick.
+		final String crewTick = body(crew, "static boolean tick(AiBot bot, Player me)");
+		final int broken = crewTick.indexOf("if (!AiSignsDungeon.on())\n\t\t{\n\t\t\tdrop(bot, me, AiSignsDungeon.OutingEnd.OFF.key);");
+		if ((broken < 0) || (broken > crewTick.indexOf("AiCompanion.serving(bot)")))
+		{
+			fails.add("O5 AiSignsCrew.tick: the crew breaks up");
+		}
+		// O6: the festival: the teams let go by one rule in both ticks, none formed; the pause of the coordinator is not touched.
+		final String coordinate = body(fest, "static void coordinate()");
+		final int none = coordinate.indexOf("if (!on() || !ss.isCompetitionPeriod()");
+		if ((none < 0) || (none > coordinate.indexOf("_lastCycle = ")) || (none > coordinate.indexOf("form(ss);")))
+		{
+			fails.add("O6 AiFestival.coordinate: no team is formed");
+		}
+		final String rule = "released(on(), t.started, t.stage == Stage.SIGNED, fest.isFestivalInitialized())";
+		final int free = coordinate.indexOf(rule);
+		if ((free < 0) || (free > none))
+		{
+			fails.add("O6b AiFestival.coordinate: the teams are let go");
+		}
+		final String festTick = body(fest, "static boolean tick(AiBot bot, Player me)");
+		if ((festTick.indexOf(rule) < festTick.indexOf("return scoreTick(")) || (festTick.indexOf(rule) > festTick.indexOf("switch (t.stage)")))
+		{
+			fails.add("O6c AiFestival.tick: let go after the arena and the score, before the road");
+		}
+		// O7: the way out of the Oracle's hall and the town business know nothing of the keys.
+		for (String f : new String[]
+		{
+			"AiClosedPlace.java",
+			"AiSigns.java",
+			"AiSignsTrade.java",
+			"AiSignsMammon.java",
+			"AiManor.java",
+			"AiManorTown.java"
+		})
+		{
+			final String text = src.get(f);
+			if (text.contains("AiSignsDungeon.on()") || text.contains("AiFestival.on()") || text.contains("AiLife.signsDungeons()") || text.contains("AiLife.festival()"))
+			{
+				fails.add("O7 " + f + " asks the keys of the outings");
+			}
+		}
+		// O8: life.ini: a local while the file is read, the field written once after it, then the cached roads.
+		final String read = body(life, "private static void readConfig()");
+		if ((count(read, "_signsDungeons = ") != 1) || (count(read, "_festival = ") != 1) || (read.indexOf("_signsDungeons = signsDungeons;") < read.indexOf("Files.readAllLines(")) || (read.indexOf("_festival = festival;") < read.indexOf("Files.readAllLines(")))
+		{
+			fails.add("O8 AiLife.readConfig: each field is written once, after the file");
+		}
+		if ((read.indexOf("dungeonRoads();") < read.indexOf("_signsDungeons = signsDungeons;")) || !body(life, "private static void dungeonRoads()").contains("AiRoutes.costsChanged();"))
+		{
+			fails.add("O8b AiLife.readConfig: the cached roads are dropped after the field is written");
+		}
+		return fails;
 	}
 
 	// ---------------------------------------------------------------- wiring by the text of the sources
@@ -453,6 +634,7 @@ public class SignsPartyTest
 		{
 			fails.add("W12 AiSignsDungeon.java has " + lines + " lines (849 before)");
 		}
+		fails.addAll(switchWiring(src));
 		return fails;
 	}
 
@@ -486,7 +668,15 @@ public class SignsPartyTest
 			"AiSignsParty.java",
 			"AiSignsDungeon.java",
 			"AiSigns.java",
-			"AiSignsRules.java"
+			"AiSignsRules.java",
+			"AiSignsCrew.java",
+			"AiSignsTrade.java",
+			"AiSignsMammon.java",
+			"AiFestival.java",
+			"AiClosedPlace.java",
+			"AiManor.java",
+			"AiManorTown.java",
+			"AiLife.java"
 		})
 		{
 			src.put(f, Files.readString(srcDir.resolve(f), StandardCharsets.UTF_8).replace("\r\n", "\n"));
@@ -504,7 +694,23 @@ public class SignsPartyTest
 			{ "AiSignsDungeon.java", "return AiSignsParty.tick(bot, me);", "return false;", "W5" },
 			{ "AiSignsDungeon.java", "(!o.buffsDue || me.isInParty()) && (Rnd.get(3) != 0)", "!o.buffsDue && (Rnd.get(3) != 0)", "W4b" },
 			{ "AiSignsParty.java", "m.getKarma(), near", "0, near", "W11b" },
-			{ "AiSignsRules.java", "// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.\n", "", "W10b" }
+			{ "AiSignsRules.java", "// TEMPORARY (owner quiz 06.12): remove when the Dimensional Rift is implemented.\n", "", "W10b" },
+			{ "AiSignsDungeon.java", "if (!on() || (now < o.nextOuting)", "if ((now < o.nextOuting)", "O1" },
+			{ "AiSignsDungeon.java", "(player, link) -> on() && (", "(player, link) -> (", "O2" },
+			{ "AiSignsDungeon.java", "on() ? AiSignsRules.whyNot(me, d.necro()) : OutingEnd.OFF.words", "AiSignsRules.whyNot(me, d.necro())", "O2b" },
+			{ "AiSignsDungeon.java", "!on() ? OutingEnd.OFF.words : enter(", "enter(", "O2c" },
+			{ "AiSignsDungeon.java", "if (!on() || ((System", "if (((System", "O2d" },
+			{ "AiSignsDungeon.java", "!on() ? OutingEnd.OFF : outingEnd(", "outingEnd(", "O3" },
+			{ "AiSignsDungeon.java", "if (on() && AiSignsRules.canEnter(", "if (AiSignsRules.canEnter(", "O3b" },
+			{ "AiSignsDungeon.java", "me.setIn7sDungeon(false);\n\t\t}\n\t\tfinal String name", "me.setIn7sDungeon(!on());\n\t\t}\n\t\tfinal String name", "O3c" },
+			{ "AiSignsParty.java", "if (off || me.isDead()", "if (me.isDead()", "O4" },
+			{ "AiSignsCrew.java", "if (!AiSignsDungeon.on())", "if (false)", "O5" },
+			{ "AiFestival.java", "if (!on() || !ss.isCompetitionPeriod()", "if (!ss.isCompetitionPeriod()", "O6" },
+			{ "AiFestival.java", "else if (released(on(), t.started, t.stage == Stage.SIGNED, fest.isFestivalInitialized()))", "else if (false)", "O6b" },
+			{ "AiFestival.java", "\t\tif (released(on(), t.started, t.stage == Stage.SIGNED, fest.isFestivalInitialized()))\n\t\t{\n\t\t\tdissolve(t, OFF); // In", "\t\tif (false)\n\t\t{\n\t\t\tdissolve(t, OFF); // In", "O6c" },
+			{ "AiClosedPlace.java", "AiFestival.busy(bot) || ", "!AiFestival.on() || AiFestival.busy(bot) || ", "O7" },
+			{ "AiLife.java", "boolean festival = FESTIVAL_DEFAULT;", "boolean festival = FESTIVAL_DEFAULT;\n\t\t\t_festival = FESTIVAL_DEFAULT;", "O8" },
+			{ "AiLife.java", "\t\t\tAiRoutes.costsChanged();", "", "O8b" }
 		};
 		for (Object[] s : spoils)
 		{
@@ -524,6 +730,7 @@ public class SignsPartyTest
 			noRift();
 			refusals();
 			orderClock();
+			switches();
 			wiringChecks(Path.of(args.length > 0 ? args[0] : "src/aibots"));
 			code = bad == 0 ? 0 : 1;
 		}

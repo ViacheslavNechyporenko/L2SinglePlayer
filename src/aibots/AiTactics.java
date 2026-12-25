@@ -345,6 +345,8 @@ final class AiTactics
 
 	/** Skill id and level -> the weapon / armor type conditions of the skill (the datapack's {@code <using kind="...">}). */
 	private static final Map<Long, org.l2jmobius.gameserver.mechanics.conditions.Condition[]> USING = new ConcurrentHashMap<>();
+	/** ADR-0124: the same for the target race conditions ({@code <target race="...">}). */
+	private static final Map<Long, org.l2jmobius.gameserver.mechanics.conditions.Condition[]> RACE = new ConcurrentHashMap<>();
 	private static final org.l2jmobius.gameserver.mechanics.conditions.Condition[] NO_USING = new org.l2jmobius.gameserver.mechanics.conditions.Condition[0];
 	private static volatile java.lang.reflect.Field _preConditionField;
 	private static volatile boolean _preConditionFailed;
@@ -371,10 +373,37 @@ final class AiTactics
 		return true;
 	}
 
+	/**
+	 * ADR-0124 (user 25.12: "Aeldor stands, a Breka Orc Warrior hits it, it only heals itself"): the skill works on the race of this target -
+	 * only the {@code <target race>} conditions are asked (Disrupt Undead, Might of Heaven: the undead). A skill without one works on
+	 * everybody; one with it does not count while there is no target.
+	 */
+	static boolean fitsRace(Skill s, Creature target)
+	{
+		if (s == null)
+		{
+			return false;
+		}
+		for (org.l2jmobius.gameserver.mechanics.conditions.Condition c : conditions(s, RACE, org.l2jmobius.gameserver.mechanics.conditions.ConditionTargetRace.class))
+		{
+			if ((target == null) || !c.testImpl(null, target, s, null))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private static org.l2jmobius.gameserver.mechanics.conditions.Condition[] usingConditions(Skill s)
 	{
+		return conditions(s, USING, org.l2jmobius.gameserver.mechanics.conditions.ConditionUsingItemType.class);
+	}
+
+	/** The conditions of this kind the skill has, read once per skill and level into {@code cache}. */
+	private static org.l2jmobius.gameserver.mechanics.conditions.Condition[] conditions(Skill s, Map<Long, org.l2jmobius.gameserver.mechanics.conditions.Condition[]> cache, Class<? extends org.l2jmobius.gameserver.mechanics.conditions.Condition> kind)
+	{
 		final long key = ((long) s.getId() << 16) | (s.getLevel() & 0xFFFF);
-		final org.l2jmobius.gameserver.mechanics.conditions.Condition[] known = USING.get(key);
+		final org.l2jmobius.gameserver.mechanics.conditions.Condition[] known = cache.get(key);
 		if (known != null)
 		{
 			return known;
@@ -397,32 +426,32 @@ final class AiTactics
 					final List<org.l2jmobius.gameserver.mechanics.conditions.Condition> found = new ArrayList<>();
 					for (Object o : conditions)
 					{
-						collectUsing(o, found);
+						collect(o, kind, found);
 					}
 					out = found.toArray(NO_USING);
 				}
 			}
 			catch (ReflectiveOperationException | RuntimeException e)
 			{
-				_preConditionFailed = true; // The core changed: every skill fits, as before ADR-0056.
-				LOGGER.warning("AiTactics: the skill conditions cannot be read (" + e + ") - the weapon of a skill is not checked.");
+				_preConditionFailed = true; // The core changed: every skill fits, as before ADR-0056 / ADR-0124.
+				LOGGER.warning("AiTactics: the skill conditions cannot be read (" + e + ") - the weapon and the target race of a skill are not checked.");
 			}
 		}
-		USING.put(key, out);
+		cache.put(key, out);
 		return out;
 	}
 
-	private static void collectUsing(Object o, List<org.l2jmobius.gameserver.mechanics.conditions.Condition> found)
+	private static void collect(Object o, Class<? extends org.l2jmobius.gameserver.mechanics.conditions.Condition> kind, List<org.l2jmobius.gameserver.mechanics.conditions.Condition> found)
 	{
-		if (o instanceof org.l2jmobius.gameserver.mechanics.conditions.ConditionUsingItemType using)
+		if (kind.isInstance(o))
 		{
-			found.add(using);
+			found.add(kind.cast(o));
 		}
 		else if (o instanceof org.l2jmobius.gameserver.mechanics.conditions.ConditionLogicAnd and)
 		{
 			for (org.l2jmobius.gameserver.mechanics.conditions.Condition c : and.conditions)
 			{
-				collectUsing(c, found);
+				collect(c, kind, found);
 			}
 		}
 	}
@@ -466,6 +495,7 @@ final class AiTactics
 	static void forgetUsing()
 	{
 		USING.clear();
+		RACE.clear();
 	}
 
 	/**

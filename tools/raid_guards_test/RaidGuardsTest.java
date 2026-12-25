@@ -83,6 +83,14 @@ public final class RaidGuardsTest
 		check("order: no guards - nothing", AiRaidGuards.order(new ArrayList<AiRaidGuards.Guard<String>>()).isEmpty());
 		check("curse: 42 at a guard of 33 - petrified (the run 22.12)", AiRaidGuards.curses(42, 33));
 		check("curse: 41 at 33 - no", !AiRaidGuards.curses(41, 33));
+		// ADR-0118 (run 25.12): the roster by the lowest guard, not by the boss.
+		check("roster: Soul Scavenger 25 with guards of 24 - counted from 24", AiRaidGuards.curseLevel(25, List.of(24, 24)) == 24);
+		check("roster: Faedor 33 (603 casts, 3 with mana) does not go to it", AiRaidGuards.curses(33, AiRaidGuards.curseLevel(25, List.of(24, 24))));
+		check("roster: a 32 goes", !AiRaidGuards.curses(32, AiRaidGuards.curseLevel(25, List.of(24, 24))));
+		check("roster: Fenril 38 does not go to the Basilisk 30 (guards 29)", AiRaidGuards.curses(38, AiRaidGuards.curseLevel(30, List.of(29))));
+		check("roster: no guards - the boss's own level", AiRaidGuards.curseLevel(28, List.of()) == 28);
+		check("roster: stronger guards do not raise it", AiRaidGuards.curseLevel(28, List.of(30)) == 28);
+		check("mana: a healer of 89 % sits, of 90 % does not, in a fight never", AiRaidReview.rests(89, 100, false) && !AiRaidReview.rests(90, 100, false) && !AiRaidReview.rests(10, 100, true));
 		check("curse: 42 at the boss of 34 - no (boss + 8 is the roster's limit)", !AiRaidGuards.curses(42, 34));
 		check("curse: the gap is the raid's own", AiRaid.CURSE_GAP == 8);
 	}
@@ -293,6 +301,7 @@ public final class RaidGuardsTest
 				check("datapack: " + m.getAttribute("name") + " (" + id + ") is " + b.getValue().get(id) + " (got " + kind + ", danger " + Math.round(danger) + ")", kind == b.getValue().get(id));
 				guards.add(new AiRaidGuards.Guard<>(id, kind, danger, Double.parseDouble(first(m, "vitals").getAttribute("hp")), false));
 				final int guardLevel = Integer.parseInt(m.getAttribute("level"));
+				check("datapack: a member at the roster's limit is not cursed by " + m.getAttribute("name"), !AiRaidGuards.curses(AiRaidGuards.curseLevel(bossLevel, List.of(guardLevel)) + AiRaid.CURSE_GAP, guardLevel));
 				check("datapack: a member at the boss's limit (" + (bossLevel + AiRaid.CURSE_GAP) + ") is cursed by " + m.getAttribute("name") + " Lv" + guardLevel + " exactly when 9+ below", AiRaidGuards.curses(bossLevel + AiRaid.CURSE_GAP, guardLevel) == ((bossLevel + AiRaid.CURSE_GAP) > (guardLevel + 8)));
 			}
 			final List<Integer> order = AiRaidGuards.order(guards);
@@ -455,10 +464,20 @@ public final class RaidGuardsTest
 			final String b = body(t, "static void guardsUp(Raid r, Npc boss)");
 			return b.contains("(r.phase != Phase.FIGHT) || (r.epicId != 0)") && b.contains("(e.getValue() != Role.DD) && (e.getValue() != Role.DESTROYER)") && b.contains("(b.getCombat().enemy() != boss)") && b.contains("AiRaidGuards.turn(b.getName(), true, false,");
 		});
+		// ADR-0118.
+		raidRules.put("fits: the curse by the lowest guard", t -> body(t, "static boolean fits(Player p, Role role, int bossLevel, int curseLevel)").contains("!AiRaidGuards.curses(p.getLevel(), curseLevel)") && t.contains("this.curseLevel = epicId > 0 ? boss.getLevel() : AiRaidGuards.curseLevel(boss);") && (t.split("compose\\((rest|mixed), boss\\.getLevel\\(\\), r\\.curseLevel, ", -1).length == 3));
+		raidRules.put("tank and healer: whom the boss hits - only by victimOf", t -> body(t, "private static void tank(").contains("bossTarget = AiBot.victimOf(boss);") && body(t, "private static void heal(").contains("onMe = AiBot.victimOf(boss) == me;") && !t.contains("boss.getTarget()"));
+		raidRules.put("heal: a healer that is whole heals the others", t -> body(t, "private static void heal(").contains("if (!meFirst)") && body(t, "private static void heal(").contains("Player worst = meFirst ? me : null;"));
+		raidRules.put("the healers sit in BUFF and stand up in the fight", t -> body(t, "static boolean botTick(").contains("AiRaidReview.rests(me.getCurrentMp(), me.getMaxMp(), me.isInCombat())") && body(t, "private static void fight(AiBot bot, Player me, Raid r, Role role)").contains("if (me.isSitting())"));
 		raidRules.put("the agent's two stepOut calls stay (agent_test)", t -> t.split("AiAgentRaid\\.stepOut\\(", -1).length == 3);
 		final Map<String, String> raidCorruptions = new LinkedHashMap<>();
 		raidCorruptions.put("AiRaidGuards.pick(me, guards)", "null");
 		raidCorruptions.put("AiRaidGuards.watch(r, boss);", "");
+		raidCorruptions.put("!AiRaidGuards.curses(p.getLevel(), curseLevel)", "(p.getLevel() <= (bossLevel + CURSE_GAP))");
+		raidCorruptions.put("bossTarget = AiBot.victimOf(boss);", "bossTarget = boss.getTarget() instanceof Creature c ? c : null;");
+		raidCorruptions.put("onMe = AiBot.victimOf(boss) == me;", "onMe = boss.getTarget() == me;");
+		raidCorruptions.put("if (!meFirst)", "if (!onMe)");
+		raidCorruptions.put("if (me.isSitting())", "if (false)");
 		raidCorruptions.put("final Creature target = raidTarget(bot, me, boss, r, role);", "final Creature target = firstTarget(bot, me, boss, r, role);");
 		raidCorruptions.put("!AiRaidGuards.curses(me, named)", "true");
 		raidCorruptions.put("keepTarget(bot, me, r, boss, role); // ADR-0101", "// ADR-0101");
