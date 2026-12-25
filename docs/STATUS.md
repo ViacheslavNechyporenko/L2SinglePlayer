@@ -359,6 +359,8 @@
 
 ## Проверенные API
 Формат: `Класс#метод(параметры) — файл — назначение`. Пути от `java/org/l2jmobius/`. Проверено по коммиту a4c31517.
+- ADR-0127 (25.12), квесты при входе: `Quest#playerEnter(Player)` (static) — gameserver/mechanics/script/Quest.java:1262; ядро зовёт его только
+  в gameserver/network/clientpackets/EnterWorld.java:363. Предел начатых квестов — больше 25 (dist/game/data/scripts/handlers/bypass/npc/ScriptLink.java:189).
 - ADR-0120 (25.12), вход в Круму: `CrumaTower` (событие ENTER, `MAX_LEVEL` 55, `TELEPORT_LOC1` 17776, 113968, −11671) — dist/game/data/scripts/ai/areas/CrumaTower/CrumaTower.java:38–56; Mozella 30483.
 - ADR-0119 (25.12), сидящий бот (`AiBot.startEscape / riseTick`): `Player#isSitting()` — entity/actor/Player.java:2907, `Player#standUp()` — :2969.
   Факт: сидящий игрок `isParalyzed()` (`SitDownTask`), стоя — через 2,5 с после `standUp()` (`StandUpTask`); пока он садится или встаёт, `standUp()`
@@ -3868,6 +3870,13 @@ ADR-0086 (20.12). Новых файлов модуля, крючков и фай
   телепортистов); покупка до визита к складу (`AiGearDeal.pickBuys`); `AiHunt.loot` поднимает обычный дроп без оценки мобов; дорогу
   через клетку повторных смертей память не закрывает; полный прогон `perf_test` и `money_order_test` при остановленном сервере.
   Devotion; лекари и Root + Sleep магов; подбор выпавшего; расходники, заём и отряд лекаря. Затем — «после поднятия и память смертей».
+
+**Квесты при входе и зал Cruma Tower (25.12, ADR-0127, ARCHITECTURE 18zzzy; слово пользователя участника «сделай оба исправления в новой ветке»).**
+- [~] Ветка `fix/quests-on-login-cruma-loop` от `feature/joined-with-dev`: `AiBot.spawn` загружает квесты; `AiJourney.reach` не выходит из зала,
+  чтобы вернуться. Проверено без игры, шагом 09 не собрано.
+- [ ] В игре: ложных `DONE` после `RELOG` нет; боты поднимаются на второй этаж Cruma Tower; настоящие сдачи квестов второй профессии.
+- [ ] `perf_test` при остановленном сервере (правлен `AiJourney.reach`).
+- [ ] Мана в минус после Фестиваля Тьмы (ADR-0126 — выключен ключом) не исправлена.
 
 ## Следующая сессия
 0000000000000000000. [~] **Общая ветка с `dev` (ADR-0125) — шаг 09, игра, один PR.** Ветка `feature/joined-with-dev`; раздел «Общая ветка с `dev`» выше.
