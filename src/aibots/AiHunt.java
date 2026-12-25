@@ -4391,6 +4391,163 @@ final class AiHunt
 		}
 	}
 
+	// ---------------------------------------------------------------- ADR-0131: the queue for the only monster of a quest (AiQuestQueue)
+
+	private AiQuestQueue.Line _queue;
+	/** The last tick in the queue. */
+	private volatile long _queueAt;
+	private int _queueLogged = -1;
+	/** The first one of the queue has the monster in sight since, 0 - no monster. */
+	private long _queueMobSince;
+	private int _queueStuck;
+
+	/** The bot stands in the queue: the quest's timers, the watchdog and the step out of a heap leave it alone. */
+	boolean inQueue()
+	{
+		return (System.currentTimeMillis() - _queueAt) <= AiQuestQueue.ACTIVE_MS;
+	}
+
+	/** @return the bot's place in the queue (0 - its turn), -1 - no queue here */
+	private int queuePlace(Player player, AiData.Zone zone)
+	{
+		final AiQuestQueue.Line line = (zone == null) || (zone != _questZone) || AiQuestLab.is(_bot.getName()) ? null : AiQuestQueue.of(_questMobs);
+		if (_queue != line)
+		{
+			if (_queue != null)
+			{
+				_queue.leave(player.getName());
+			}
+			_queue = line;
+			_queueLogged = -1;
+			_queueMobSince = 0;
+			_queueStuck = 0;
+		}
+		if (line == null)
+		{
+			_queueAt = 0;
+			return -1;
+		}
+		final long now = System.currentTimeMillis();
+		_queueAt = now;
+		final int place = line.touch(player.getName(), now);
+		if (place != _queueLogged)
+		{
+			if (_queueLogged < 0)
+			{
+				_bot.event("quest", "у моба квеста очередь - стою в ней, моя очередь " + (place + 1) + "-я");
+			}
+			_queueLogged = place;
+			if (dbg())
+			{
+				dbg("QUEST", "QUEUE " + zone.name() + ": place " + (place + 1) + " of " + line.active(now).size());
+			}
+		}
+		return place;
+	}
+
+	/** Out of the queue: the monster is not there, or the bot cannot get to it. */
+	private void leaveQueue(Player player)
+	{
+		if (_queue != null)
+		{
+			_queue.leave(player.getName());
+		}
+		_queue = null;
+		_queueAt = 0;
+	}
+
+	/** @return {@code true} - this tick is done; {@code false} - the usual hunt goes on */
+	private boolean queue(Player player, AiData.Zone zone, int place)
+	{
+		final long now = System.currentTimeMillis();
+		if ((player.getTarget() instanceof Monster held) && AiQuestMates.handsOff(player, held))
+		{
+			letGo(player, held);
+		}
+		final List<Monster> press = pressing(player);
+		if (!press.isEmpty())
+		{
+			setHunting(true);
+			focusPress(player, press);
+			return true;
+		}
+		final Monster mob = World.getNearestVisibleObjectInRange(player, Monster.class, SEEK_RANGE, m -> !m.isAlikeDead() && _questMobs.contains(m.getId()));
+		if (mob != null)
+		{
+			_queue.sawMob(now);
+			if (killedMe(player, mob))
+			{
+				leaveQueue(player);
+				return false; // It killed this bot twice: the usual rule sets the quest aside.
+			}
+			final Creature victim = AiBot.victimOf(mob);
+			final Player fought = victim == null ? null : victim.asPlayer();
+			if ((place == 0) && ((fought == null) || AiBotManager.getInstance().isBot(fought))) // A living player's monster is his.
+			{
+				if (_queueMobSince == 0)
+				{
+					_queueMobSince = now;
+				}
+				if ((now - _queueMobSince) > AiQuestQueue.STUCK_MS)
+				{
+					_queueMobSince = 0;
+					if (dbg())
+					{
+						dbg("QUEST", "QUEUE " + zone.name() + ": does not get to " + mob.getName() + " - to the end of the queue");
+					}
+					if (++_queueStuck > 1)
+					{
+						leaveQueue(player);
+						emptyZone(player, zone);
+						return true;
+					}
+					_queue.toEnd(player.getName(), now);
+					return true;
+				}
+				setHunting(true);
+				if (player.getTarget() != mob)
+				{
+					engage(player, mob);
+				}
+				return true;
+			}
+		}
+		_queueMobSince = 0;
+		if (_queue.noMob(now))
+		{
+			leaveQueue(player);
+			emptyZone(player, zone);
+			return true;
+		}
+		_lastPrey = now; // Waits for the respawn: the place is not empty.
+		_idleTicks = 0;
+		if (loot(player))
+		{
+			return true;
+		}
+		setHunting(false); // The monsters around are not its prey now; one that attacks it is fought above.
+		final int[] spot = nearestSpot(zone, Set.of(), player.getX(), player.getY());
+		final int[] slot = AiQuestQueue.slot(_queue, spot, place, new AiQuestQueue.Ground()
+		{
+			@Override
+			public int z(int x, int y, int z)
+			{
+				return AiMove.groundZ(x, y, z);
+			}
+
+			@Override
+			public boolean walks(int x, int y, int z, int tx, int ty, int tz)
+			{
+				return AiMove.walkStraight(GeoEngine.getInstance(), x, y, z, tx, ty, tz, 0);
+			}
+		});
+		if ((slot != null) && (Math.hypot(slot[0] - player.getX(), slot[1] - player.getY()) > 25))
+		{
+			_bot.getMove().goAct(slot[0], slot[1], slot[2], 20, "становится в очередь к мобу квеста");
+		}
+		return true;
+	}
+
 	/** Inside the zone: keep a fitting target, let the autoplay fight; walk to monsters / wander inside the zone when idle. */
 	private void hunt(Player player, AiData.Zone zone)
 	{
@@ -4403,9 +4560,14 @@ final class AiHunt
 			_idleTicks = 0;
 			return; // Owner 12.12 (quiz 12.12): the drop of a far ranged kill before resting - a mage sits for MP and the drop rots.
 		}
+		final int place = queuePlace(player, zone);
 		if (rest(player, false))
 		{
 			return;
+		}
+		if ((place >= 0) && queue(player, zone, place))
+		{
+			return; // ADR-0131: waits for its turn at the only monster of the quest.
 		}
 		setHunting(true);
 		if (noExpHere(player, zone))

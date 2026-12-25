@@ -358,7 +358,7 @@ final class AiRival
 
 	private static boolean quarrel(Player me, Player other)
 	{
-		return quarrelHere(me.isInsideZone(ZoneId.PEACE), other.isInsideZone(ZoneId.PEACE)) && dividesPlace(me.getLevel(), other.getLevel());
+		return !AiQuestQueue.together(me, other) && quarrelHere(me.isInsideZone(ZoneId.PEACE), other.isInsideZone(ZoneId.PEACE)) && dividesPlace(me.getLevel(), other.getLevel());
 	}
 
 	private void onSteal(Player killer, Attackable mob)
@@ -368,9 +368,9 @@ final class AiRival
 		{
 			return;
 		}
-		if (!dividesPlace(me.getLevel(), killer.getLevel()))
+		if (!dividesPlace(me.getLevel(), killer.getLevel()) || AiQuestQueue.together(me, killer))
 		{
-			return; // ADR-0055: newcomers share their ground.
+			return; // ADR-0055: newcomers share their ground. ADR-0131: so does the queue for a quest monster.
 		}
 		if ((Math.abs(mob.getLevel() - me.getLevel()) > MOB_LEVEL_BAND) || ((killer.getLevel() - me.getLevel()) >= LEVEL_GAP) || killer.isInsideZone(ZoneId.PEACE))
 		{

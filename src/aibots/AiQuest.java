@@ -543,6 +543,11 @@ final class AiQuest
 		}
 		try
 		{
+			if ((_active != null) && _bot.getHunt().inQueue())
+			{
+				_activeSince += dt; // ADR-0131: the queue for the only monster of the step is not a stuck quest.
+				_condSince += dt;
+			}
 			if (_bot.isUnderAttack())
 			{
 				return false; // Fight first (AiHunt).

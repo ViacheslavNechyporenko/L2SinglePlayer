@@ -501,6 +501,10 @@ final class AiCursed
 	 */
 	static boolean truce(Player me, Player foe)
 	{
+		if (AiQuestQueue.together(me, foe) && !me.isCursedWeaponEquipped() && !foe.isCursedWeaponEquipped())
+		{
+			return true; // ADR-0131 (user 26.12): no fights inside the queue for a quest monster.
+		}
 		if ((me == null) || (foe == null) || (me == foe) || me.isCursedWeaponEquipped() || foe.isCursedWeaponEquipped() || (ORDERS.isEmpty() && HUNT_ENDED.isEmpty()))
 		{
 			return false;
