@@ -265,7 +265,7 @@ final class AiHunt
 		_loot = new AiLoot(bot);
 	}
 
-	/** ADR-0128 (user quiz 25.12): the drop and the next monster without waiting for a tick. */
+	/** ADR-0129 (user quiz 25.12): the drop and the next monster without waiting for a tick. */
 	private final AiLoot _loot;
 	/** The zone of the last hunt tick ({@link #seekNow}). */
 	private volatile AiData.Zone _huntZone;
@@ -278,7 +278,7 @@ final class AiHunt
 	}
 
 	/**
-	 * ADR-0128: the nearest monster the bot may take now, as the core's autoplay chooses it, with the bot's own refusals; the geodata only for
+	 * ADR-0129: the nearest monster the bot may take now, as the core's autoplay chooses it, with the bot's own refusals; the geodata only for
 	 * the two nearest. {@code null} - none (the wider search is {@link #seekNow}).
 	 */
 	Monster nearestFree(Player me, int range)
@@ -307,7 +307,7 @@ final class AiHunt
 	}
 
 	/**
-	 * ADR-0128: the target at once instead of at the autoplay's next check - through the same choice ({@link #autoPlayTarget}), so the rules of
+	 * ADR-0129: the target at once instead of at the autoplay's next check - through the same choice ({@link #autoPlayTarget}), so the rules of
 	 * the party, the pairs, the pet and the claims stay the only ones.
 	 * @return {@code true} - the bot has a live target now
 	 */
@@ -333,7 +333,7 @@ final class AiHunt
 		return true;
 	}
 
-	/** ADR-0128: the drop is done - the next monster: the nearest free one, else the hunt's own search at once. */
+	/** ADR-0129: the drop is done - the next monster: the nearest free one, else the hunt's own search at once. */
 	void takeNext(Player me)
 	{
 		if (!AiLoot.on() || me.isDead() || me.isSitting() || !me.isAutoPlaying() || ((me.getTarget() instanceof Creature c) && !c.isAlikeDead()))
@@ -356,7 +356,7 @@ final class AiHunt
 		}
 	}
 
-	/** ADR-0128: the search of {@link #hunt} without waiting for its tick; under the monitor of the goals (AiGoals.seekSoon). */
+	/** ADR-0129: the search of {@link #hunt} without waiting for its tick; under the monitor of the goals (AiGoals.seekSoon). */
 	void seekNow(Player me)
 	{
 		final long now = System.currentTimeMillis();
@@ -386,7 +386,7 @@ final class AiHunt
 		}
 	}
 
-	/** ADR-0128: the walk ordered by {@link #engage} still goes to this monster. */
+	/** ADR-0129: the walk ordered by {@link #engage} still goes to this monster. */
 	boolean walksTo(Monster m)
 	{
 		final Pick pick = _pick;
@@ -1686,7 +1686,7 @@ final class AiHunt
 		}
 		if (_loot.leads() && me.isInParty() && AiLoot.support(me) && !_bot.isUnderAttack())
 		{
-			return null; // ADR-0128 (user quiz 25.12): the healer / recharger collects for the party - the fighters hold the monsters.
+			return null; // ADR-0129 (user quiz 25.12): the healer / recharger collects for the party - the fighters hold the monsters.
 		}
 		final List<Monster> press = unshared(me, pressing(me)); // ADR-0108 (round 3): the monsters of the pairs press nobody else.
 		if (press.isEmpty())
@@ -1811,7 +1811,7 @@ final class AiHunt
 		if (_loot.leads())
 		{
 			_fanWalking = false;
-			return true; // ADR-0128: collects the drop - its place behind the leader after it.
+			return true; // ADR-0129: collects the drop - its place behind the leader after it.
 		}
 		final boolean far = me.calculateDistance3D(leader) > AiGroup.NEAR_LEADER;
 		if (far)
@@ -2659,7 +2659,7 @@ final class AiHunt
 		}
 		final AutoPlaySettingsHolder settings = player.getAutoPlaySettings();
 		settings.setNextTargetMode(TARGET_MODE_MONSTERS);
-		settings.setPickup(!_loot.minds(player)); // ADR-0128: the fast hunt collects itself.
+		settings.setPickup(!_loot.minds(player)); // ADR-0129: the fast hunt collects itself.
 		settings.setShortRange(false); // Core 28.11 (user: "they run a few metres and hit a couple of monsters, the spot is full"): the long search range.
 		settings.setRespectfulHunting(true);
 
@@ -4542,7 +4542,7 @@ final class AiHunt
 			_huntAt = System.currentTimeMillis();
 			_lastPrey = _huntAt;
 			_idleTicks = 0;
-			return; // ADR-0128 (user quiz 25.12): the drop goes by its own timer (AiLoot).
+			return; // ADR-0129 (user quiz 25.12): the drop goes by its own timer (AiLoot).
 		}
 		if (farLoot(player))
 		{
@@ -5092,7 +5092,7 @@ final class AiHunt
 	{
 		if (_loot.leads())
 		{
-			return true; // ADR-0128: collects by its own timer.
+			return true; // ADR-0129: collects by its own timer.
 		}
 		// Core 03.12 (user quiz 03.12): fewer than AiBag.RESERVE free slots - no pick-up (the autoplay's neither); the trip unloads the bag.
 		final boolean low = AiBag.lowRoom(player);
@@ -5152,7 +5152,7 @@ final class AiHunt
 		}
 		if (_loot.minds(player))
 		{
-			return; // ADR-0128: AiLoot has the corpse already.
+			return; // ADR-0129: AiLoot has the corpse already.
 		}
 		if (AiBag.lowRoom(player) || !player.isInventoryUnder90(false))
 		{
@@ -5311,7 +5311,7 @@ final class AiHunt
 			}
 			return;
 		}
-		_loot.approach(monster); // ADR-0128: the path and the first sight of it without waiting for the next tick.
+		_loot.approach(monster); // ADR-0129: the path and the first sight of it without waiting for the next tick.
 	}
 
 	/** ADR-0126: a monster behind deadly ones with no way round - its neighbours this near are behind them too (ms, game units, height). */

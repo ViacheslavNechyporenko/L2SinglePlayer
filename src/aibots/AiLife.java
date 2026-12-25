@@ -207,7 +207,7 @@ final class AiLife
 		"# ADR-0108 (owner quiz 24.12): the bots walk as people do - each one off the road by its own drifting shift, short pauses and", //
 		"# short runs in towns, a rare stop in the field (true / false, default true); false - the fixed lanes without pauses, as before.", //
 		"HumanWalk = true", //
-		"# ADR-0128 (user quiz 25.12): the fast hunt - from a dead monster to its drop and to the next monster without standing (true / false,", //
+		"# ADR-0129 (user quiz 25.12): the fast hunt - from a dead monster to its drop and to the next monster without standing (true / false,", //
 		"# default true); in a party the healer / recharger collects. false - by the core's autoplay (every 0.7 s) and the 3 s tick, as before.", //
 		"# Works at once after the settings page or //aibot reload.", //
 		"FastHunt = true", //
@@ -394,7 +394,7 @@ final class AiLife
 		return _humanTargets;
 	}
 
-	/** @return life.ini FastHunt (true / false, default true; ADR-0128): the consumer is AiLoot.on */
+	/** @return life.ini FastHunt (true / false, default true; ADR-0129): the consumer is AiLoot.on */
 	static boolean fastHunt()
 	{
 		return _fastHunt;

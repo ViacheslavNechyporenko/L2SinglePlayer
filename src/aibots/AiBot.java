@@ -877,7 +877,7 @@ public class AiBot
 			}
 			if (_hunt.looting().leads())
 			{
-				return; // ADR-0128: collects the drop by its own timer.
+				return; // ADR-0129: collects the drop by its own timer.
 			}
 			_goals.behaviorPump(); // Core 06.11b: a behaviour skill reacts every 0.6 s.
 			if (AiTacticsPos.huntSpread(this, p))

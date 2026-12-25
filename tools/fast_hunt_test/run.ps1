@@ -1,4 +1,4 @@
-# Fast hunt harness (ADR-0128, user quiz 25.12: from a dead monster to its drop and to the next one without standing). Checks without the
+# Fast hunt harness (ADR-0129, user quiz 25.12: from a dead monster to its drop and to the next one without standing). Checks without the
 # game: the pure rules of AiLootRules (a mage alone kills first, who of a party takes what, the hand) and the answer of the living leader
 # (AiLoot.answer), the ids of the herbs against the datapack source, the wiring by the text, and spoiled copies the checks must catch.
 # Compiles the module (src\aibots) and FastHuntTest.java with JDK 27 against server\libs into tools\fast_hunt_test\build\classes and runs

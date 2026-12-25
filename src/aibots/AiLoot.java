@@ -1,6 +1,6 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
- * ADR-0128 (user quiz 25.12): the fast hunt - from a dead monster to its drop and to the next monster without waiting for a tick. Body: core
+ * ADR-0129 (user quiz 25.12): the fast hunt - from a dead monster to its drop and to the next monster without waiting for a tick. Body: core
  * calls allowed (World, Item, the AI's move and pick-up orders, GeoEngine, ThreadPool). The rules - AiLootRules; the choice of monsters - AiHunt.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -31,7 +31,7 @@ import org.l2jmobius.gameserver.mechanics.skill.Skill;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 
 /**
- * ADR-0128 (user 25.12: "killed, stood 1 s, ran to the drop, stood 1 s, picked it up, stood 1 s"): the core's autoplay does one thing every
+ * ADR-0129 (user 25.12: "killed, stood 1 s, ran to the drop, stood 1 s, picked it up, stood 1 s"): the core's autoplay does one thing every
  * 700 ms and the bot's own tick comes every 3 s, so a bot stood between any two actions. Here every action starts the next one: a kill
  * ({@link #killed}) sets one timer, a run sets one for the moment it ends (way / speed), a click is the core's own pick-up order. No check runs
  * more often than before: a bot without a corpse to collect has no timer at all.<br>
@@ -81,7 +81,7 @@ final class AiLoot
 		_bot = bot;
 	}
 
-	/** life.ini FastHunt; {@code false} - the pick-up and the next target by the core's autoplay and the 3 s tick, as before ADR-0128. */
+	/** life.ini FastHunt; {@code false} - the pick-up and the next target by the core's autoplay and the 3 s tick, as before ADR-0129. */
 	static boolean on()
 	{
 		return AiLife.fastHunt();
@@ -489,7 +489,7 @@ final class AiLoot
 		return AiGroup.isSupport(p) || (p.getKnownSkill(AiMana.RECHARGE) != null);
 	}
 
-	/** ADR-0128: may this bot take the item - alone everything, in a party by {@link AiLootRules#mine}. */
+	/** ADR-0129: may this bot take the item - alone everything, in a party by {@link AiLootRules#mine}. */
 	static boolean takes(Player me, Item item)
 	{
 		final Party party = me.getParty();

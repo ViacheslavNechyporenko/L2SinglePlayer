@@ -1,6 +1,6 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
- * ADR-0128 (user quiz 25.12): the rules of the fast hunt - what a bot does the moment its monster is dead: the next monster or the drop, who of
+ * ADR-0129 (user quiz 25.12): the rules of the fast hunt - what a bot does the moment its monster is dead: the next monster or the drop, who of
  * a party picks up what, how a hand steers to an item. Pure functions and records: the JDK only. AiLoot applies them.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.function.ToDoubleFunction;
 
 /**
- * ADR-0128 (user 25.12: "a fast player, almost no pauses, but a human and not a machine that runs straight at the adena"):
+ * ADR-0129 (user 25.12: "a fast player, almost no pauses, but a human and not a machine that runs straight at the adena"):
  * <ul>
  * <li>{@link #killFirst}: a mage alone kills the next monster in reach first, up to {@value #MAX_CORPSES} corpses, then collects all of it;</li>
  * <li>{@link #mine}: in a party the healer / recharger collects, the others only what lies at their feet; every herb goes to who needs it;</li>

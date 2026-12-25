@@ -479,7 +479,7 @@ final class AiMove
 		return go(x, y, z, arrive, why, null);
 	}
 
-	/** ADR-0128 (user quiz 25.12): the hunt walks to a monster it has chosen and the autoplay has none - it stood at every hop until the next tick. */
+	/** ADR-0129 (user quiz 25.12): the hunt walks to a monster it has chosen and the autoplay has none - it stood at every hop until the next tick. */
 	private boolean toMob(Player player)
 	{
 		final String why = _why;
@@ -491,7 +491,7 @@ final class AiMove
 	 * point early stood until the next tick (stop-go). If the bot stands, is not busy and somebody still wants this goal, the next
 	 * hop / road point is ordered now.
 	 */
-	synchronized void pump(Player player) // ADR-0128: with the autoplay on - only the walk to a chosen monster (toMob).
+	synchronized void pump(Player player) // ADR-0129: with the autoplay on - only the walk to a chosen monster (toMob).
 	{
 		if (!_hasGoal || ((System.currentTimeMillis() - _lastCallerCall) > PUMP_WINDOW_MS) || (player == null) || player.isDead() || player.isTeleporting())
 		{

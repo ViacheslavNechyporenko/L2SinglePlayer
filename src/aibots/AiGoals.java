@@ -265,7 +265,7 @@ public final class AiGoals
 		return _trip.debugTrip();
 	}
 
-	/** ADR-0128: the hunt's search for the next monster right after the drop (AiHunt.takeNext), not at the next tick. */
+	/** ADR-0129: the hunt's search for the next monster right after the drop (AiHunt.takeNext), not at the next tick. */
 	synchronized void seekSoon()
 	{
 		final Player me = _bot.getPlayer();
@@ -917,7 +917,7 @@ public final class AiGoals
 			}
 			if (_bot.getHunt().looting().leads())
 			{
-				return; // ADR-0128 (user quiz 25.12): collects the drop of the party by its own timer; the monsters on it - above.
+				return; // ADR-0129 (user quiz 25.12): collects the drop of the party by its own timer; the monsters on it - above.
 			}
 			if (idleHunt(me, leader, false))
 			{
