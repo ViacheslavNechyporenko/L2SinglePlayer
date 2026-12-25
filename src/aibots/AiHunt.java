@@ -180,6 +180,8 @@ final class AiHunt
 	private int _chosenWork;
 	private int _chosenFloor;
 	private long _chosenAt;
+	/** User 25.12: the last choice made because a party for a popular place was gathered. */
+	private long _gatheredAt;
 	/** ADR-0075 (owner quiz 16.12): the hunting time without exp in the zone by level. */
 	private final NoExp _noExp = new NoExp();
 	// R3 quests (AiQuest): a hunting place of quest monsters, or only a place to travel to (an NPC far away).
@@ -277,10 +279,32 @@ final class AiHunt
 	 */
 	private AiPopular.Call popular(Player player)
 	{
-		if (!AiPopular.any())
-		{
-			return AiPopular.Call.NONE;
-		}
+		return AiPopular.any() ? AiPopular.call(heads(player), hunter(player), currentId()) : AiPopular.Call.NONE;
+	}
+
+	/** User 25.12 (Cruma Tower): the place this bot (with its party) gathers a party for, {@code null} - none ({@link AiPopular#gather}). */
+	AiPopular.Place gatherPlace(Player player)
+	{
+		final int level = workLevel(player);
+		return AiPopular.gathersAt(level) ? AiPopular.gather(heads(player), hunter(player), currentId(), level) : null;
+	}
+
+	private int currentId()
+	{
+		final AiData.Zone now = currentZone();
+		return now == null ? 0 : now.id();
+	}
+
+	/** The bot with its party: how many and how many fighters. */
+	private static AiPopular.Hunter hunter(Player player)
+	{
+		final List<Player> with = player.getParty() == null ? List.of(player) : new ArrayList<>(player.getParty().getMembers()); // A copy: a member may leave meanwhile.
+		return new AiPopular.Hunter(Math.max(1, with.size()), (int) with.stream().filter(m -> !AiGroup.isMystic(m)).count());
+	}
+
+	/** Zone id -> other bots (not its party's) whose party's leader hunts there. */
+	private Map<Integer, Integer> heads(Player player)
+	{
 		final org.l2jmobius.gameserver.entity.groups.Party mine = player.getParty();
 		final Map<Integer, Integer> heads = new java.util.HashMap<>();
 		for (AiBot other : AiBotManager.getInstance().getBots())
@@ -299,9 +323,7 @@ final class AiHunt
 				heads.merge(z.id(), 1, Integer::sum);
 			}
 		}
-		final AiData.Zone now = currentZone();
-		final List<Player> with = mine == null ? List.of(player) : new ArrayList<>(mine.getMembers()); // A copy: a member may leave meanwhile.
-		return AiPopular.call(heads, new AiPopular.Hunter(Math.max(1, with.size()), (int) with.stream().filter(m -> !AiGroup.isMystic(m)).count()), now == null ? 0 : now.id());
+		return heads;
 	}
 
 	/** Core 07.11b: zone id -> other bots hunting there now (party mates hunt together and are not counted), for AiRoutes.chooseZone. */
@@ -2527,6 +2549,22 @@ final class AiHunt
 		return lag;
 	}
 
+	/** User 25.12 (Cruma Tower): the party gathered for a place is big enough and hunts elsewhere - it goes there; asked once per {@link #ZONE_KEEP_MS}. */
+	private boolean gathered(Player player, AiData.Zone zone)
+	{
+		final AiPopular.Place place = _bot.getGroup().gathering();
+		if ((place == null) || (zone == null) || !player.isInParty() || (player.getParty().getMemberCount() < place.min()) || place.zones().contains(zone.id()) || ((System.currentTimeMillis() - _gatheredAt) < ZONE_KEEP_MS))
+		{
+			return false;
+		}
+		_gatheredAt = System.currentTimeMillis();
+		if (dbg())
+		{
+			dbg("ZONE", "a party of " + player.getParty().getMemberCount() + " is gathered for " + place.name() + " - choosing a zone");
+		}
+		return true;
+	}
+
 	/** Manual spot first (dropped when outgrown), else a zone for the level that the bot has not failed to reach lately. */
 	private AiData.Zone chooseZone(Player player)
 	{
@@ -2599,7 +2637,7 @@ final class AiHunt
 		}
 		final int floor = zoneFloor(levelBase(player)); // ADR-0075 (owner quiz 16.12): no zone whose monsters give no exp.
 		final boolean aggro = (zone != null) && (aggroLevels > 0) && (zone.aggroShare() > NO_HEALER_MAX_AGGRO) && !_noHealerZoneTried.contains(zone.id());
-		if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor, (zone != null) && AiRoutes.fits(zone, biased), biased != _chosenWork, System.currentTimeMillis() - _chosenAt))
+		if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor, (zone != null) && AiRoutes.fits(zone, biased), biased != _chosenWork, System.currentTimeMillis() - _chosenAt) || gathered(player, zone))
 		{
 			if ((zone != null) && (aggroLevels > 0))
 			{

@@ -44,10 +44,35 @@ final class AiPopular
 	 * A popular place: its hunting zones and how many bots it wants - it calls new ones below {@code from}; a party may fill it up to
 	 * {@code to}, and those already there stay up to {@code to}. {@code priority} (by hand, 0 - usual) - levels the place pulls stronger, and
 	 * that many levels above its window it still calls (never a bot below its window: the monsters would be too strong). {@code mystics} (user
-	 * 25.12: Field of Silence, monsters with half of the HP) - it calls only lone mystics and parties of mostly mystics.
+	 * 25.12: Field of Silence, monsters with half of the HP) - it calls only lone mystics and parties of mostly mystics. {@code min} and
+	 * {@code max} (user 25.12: Cruma Tower - fighters, 6-9 together; Sea of Spores - at most two mages and mana help; max 0 - any) - the size of a party it calls.
 	 */
-	record Place(String name, Set<Integer> zones, int from, int to, int priority, boolean mystics)
+	record Place(String name, Set<Integer> zones, int from, int to, int priority, boolean mystics, int min, int max)
 	{
+		boolean sized()
+		{
+			return max > 0;
+		}
+
+		/** Bots gather a party for it first: it does not call a lone one. */
+		boolean gathers()
+		{
+			return sized() && (min > 1);
+		}
+
+		/** Does it call these bots into its zone: the size it names, mystics or (a place that gathers) mostly fighters; else - the rule of the fat zones. */
+		boolean suits(Hunter who, int zone)
+		{
+			if (mystics && !who.mostlyMystics())
+			{
+				return false;
+			}
+			if (sized())
+			{
+				return (who.size() >= min) && (who.size() <= max) && (mystics || who.mostlyFighters());
+			}
+			return !fat(zone) || who.forFat();
+		}
 	}
 
 	/** Who chooses a zone: the bots with it (1 - alone) and how many of them hit with a weapon (no mystics). */
@@ -69,9 +94,14 @@ final class AiPopular
 			return (fighters * 2) < size;
 		}
 
+		boolean mostlyFighters()
+		{
+			return (fighters * 2) > size;
+		}
+
 		boolean pack()
 		{
-			return (size > 1) && (size <= PACK_MAX) && ((fighters * 2) > size);
+			return (size > 1) && (size <= PACK_MAX) && mostlyFighters();
 		}
 	}
 
@@ -155,7 +185,15 @@ final class AiPopular
 				continue;
 			}
 			final int priority = Math.max(0, AiData.getInt(p, "priority"));
-			places.add(new Place(name, Set.copyOf(zones), from, to, priority, "mystics".equals(AiData.getString(p, "for", ""))));
+			final List<?> group = AiData.getList(p, "group");
+			final int min = (group.size() == 2) && (group.get(0) instanceof Number n) ? n.intValue() : 1;
+			final int max = (group.size() == 2) && (group.get(1) instanceof Number n) ? n.intValue() : 0;
+			final boolean sized = (min >= 1) && (max >= min) && (max <= AiGroup.MAX_MEMBERS);
+			if (!sized && !group.isEmpty())
+			{
+				LOGGER.warning("AiPopular: " + name + " - a wrong group " + group + ", any party is called.");
+			}
+			places.add(new Place(name, Set.copyOf(zones), from, to, priority, "mystics".equals(AiData.getString(p, "for", "")), sized ? min : 1, sized ? max : 0));
 			if (priority > 0)
 			{
 				zones.forEach(z -> priorities.put(z, priority));
@@ -217,6 +255,50 @@ final class AiPopular
 		return who.size() == 1 ? (aggroShare * FAT_LONE_AGGRO) - FAT_LIKE : who.pack() ? (who.fighters() > AiPartyMix.SMALL_FIGHTERS ? -FAT_LIKE_BIG : -FAT_LIKE) : 0; // A group without a healer is kept off the aggressive ones by AiHunt.
 	}
 
+	/** The popular place of the zone, {@code null} - none. */
+	static Place placeOf(int zone)
+	{
+		for (Place place : _places)
+		{
+			if (place.zones().contains(zone))
+			{
+				return place;
+			}
+		}
+		return null;
+	}
+
+	/** Does any place that gathers a party ({@link Place#gathers}) call this level: asked before the bots are counted. */
+	static boolean gathersAt(int level)
+	{
+		return _places.stream().anyMatch(p -> p.gathers() && callsAny(p, level));
+	}
+
+	private static boolean callsAny(Place place, int level)
+	{
+		return place.zones().stream().map(AiData::getZone).anyMatch(z -> (z != null) && calls(z, level));
+	}
+
+	/**
+	 * User 25.12 (Cruma Tower: fighters, 6-9 together): the place these bots gather a party for where they are - it calls their level and has
+	 * room for the smallest party it takes; {@code null} - none. {@code heads}, {@code who}, {@code now} as in {@link #call}.
+	 */
+	static Place gather(Map<Integer, Integer> heads, Hunter who, int now, int level)
+	{
+		for (Place place : _places)
+		{
+			if (place.gathers() && who.mostlyFighters() && (who.size() <= place.max()) && callsAny(place, level))
+			{
+				final int here = place.zones().stream().mapToInt(z -> heads.getOrDefault(z, 0)).sum();
+				if (takes(place, here, Math.max(place.min(), who.size()), place.zones().contains(now)))
+				{
+					return place;
+				}
+			}
+		}
+		return null;
+	}
+
 	/** Pure (harness), {@link #call}: zone id -> levels of mismatch taken off, below 0 - added. */
 	static Map<Integer, Double> pull(Map<Integer, Integer> heads, Hunter who, int now)
 	{
@@ -236,7 +318,7 @@ final class AiPopular
 				{
 					out.put(zone, -FULL);
 				}
-				else if ((!fat(zone) || who.forFat()) && (!place.mystics() || who.mostlyMystics()))
+				else if (place.suits(who, zone))
 				{
 					out.put(zone, Math.max(0, (PULL + place.priority()) - ((heads.getOrDefault(zone, 0) * SPREAD) / Math.max(1, _mobs.getOrDefault(zone, USUAL_MOBS)))));
 				}

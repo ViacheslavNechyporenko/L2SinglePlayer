@@ -1,4 +1,4 @@
-{"format":1,"note":"ADR-0109: popular hunting places, written by hand. zones - ids of hunting_zones.json (a zone in one place only); from - the place calls bots until it has so many, to - the most it takes with a party; priority (may be left out) - levels it pulls stronger and calls bots that have outgrown it; for:\"mystics\" (may be left out) - calls only lone mystics and parties of mostly mystics. //aibot reload","places":[
+{"format":1,"note":"ADR-0109: popular hunting places, written by hand. zones - ids of hunting_zones.json (a zone in one place only); from - the place calls bots until it has so many, to - the most it takes with a party; priority (may be left out) - levels it pulls stronger and calls bots that have outgrown it; for:\"mystics\" (may be left out) - calls only lone mystics and parties of mostly mystics; group:[min,max] (may be left out) - the size of a party it calls; min above 1 - fighters gather such a party for it first. //aibot reload","places":[
 {"name":"Abandoned Camp","zones":[196,222,197,242],"from":25,"to":30},
 {"name":"Orc Barracks","zones":[268,283,284,285,286,309,310],"from":50,"to":60,"priority":2},
 {"name":"Partisan's Hideaway","zones":[279,280,295,303,304,305],"from":50,"to":60,"priority":2},
@@ -12,8 +12,8 @@
 {"name":"Plains of the Lizardmen","zones":[364,371,379,412,413,414,421,422],"from":25,"to":30},
 {"name":"Field of Silence","zones":[394,395,397,423,425,428,429],"from":25,"to":30,"priority":3,"for":"mystics"},
 {"name":"Alligator Island","zones":[426,430,432,442,453],"from":25,"to":30},
-{"name":"Cruma Tower","zones":[431,457,540,541],"from":25,"to":30},
-{"name":"Sea of Spores","zones":[435,443],"from":25,"to":30},
+{"name":"Cruma Tower","zones":[431,441,457,471,540,541],"from":25,"to":30,"priority":4,"group":[6,9]},
+{"name":"Sea of Spores","zones":[434,435,443,458,459,486,496],"from":25,"to":30,"priority":3,"for":"mystics","group":[1,3]},
 {"name":"Devil's Isle","zones":[488,462,503],"from":25,"to":30},
 {"name":"Dragon Valley","zones":[480,504,526,558],"from":25,"to":30},
 {"name":"The Cemetery","zones":[495,569,570],"from":25,"to":30},

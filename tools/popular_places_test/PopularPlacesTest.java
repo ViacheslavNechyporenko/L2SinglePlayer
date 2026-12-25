@@ -46,7 +46,8 @@ public class PopularPlacesTest
 			file();
 			rules();
 			fat();
-				// The levels of the run 24.12 (772 bots), then a grown server.
+			sized();
+			// The levels of the run 24.12 (772 bots), then a grown server.
 			fill("run 24.12", new int[][]{{25, 15}, {26, 26}, {27, 36}, {28, 81}, {29, 85}, {30, 123}, {31, 104}, {32, 77}, {33, 50}, {34, 65}, {35, 61}, {36, 24}, {37, 14}}, List.of("Plains of the Lizardmen", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds", "The Ant Nest", "Wasteland", "Breka's Stronghold", "Bee Hive", "Cruma Marshlands"));
 			fill("Lv 40-60", new int[][]{{41, 60}, {43, 80}, {45, 100}, {48, 100}, {51, 100}, {54, 100}, {56, 80}, {58, 60}}, List.of("Cruma Tower", "Sea of Spores", "Devil's Isle", "Dragon Valley", "The Cemetery", "Forsaken Plains"));
 			fill("run 25.12 and a little later", new int[][]{{28, 60}, {29, 60}, {30, 80}, {31, 60}, {32, 60}, {33, 60}, {34, 60}, {35, 70}, {36, 60}, {38, 60}, {40, 60}, {42, 60}, {44, 40}}, List.of("Maille Lizardmen Barracks", "Plains of the Lizardmen", "Field of Silence", "Alligator Island", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds"));
@@ -65,6 +66,8 @@ public class PopularPlacesTest
 		Runtime.getRuntime().halt(bad == 0 ? 0 : 1);
 	}
 
+	static final Map<String, Integer> PRIORITY = Map.of("Orc Barracks", 2, "Partisan's Hideaway", 2, "Field of Silence", 3, "Cruma Tower", 4, "Sea of Spores", 3);
+
 	static void file()
 	{
 		System.out.println("--- kb/popular_places.json");
@@ -74,7 +77,7 @@ public class PopularPlacesTest
 		{
 			zones += p.zones().size();
 			final boolean big = Set.of("Orc Barracks", "Partisan's Hideaway").contains(p.name());
-			check((p.from() == (big ? 50 : 25)) && (p.to() == (big ? 60 : 30)) && (p.priority() == (big ? 2 : p.mystics() ? 3 : 0)) && (p.mystics() == "Field of Silence".equals(p.name())), p.name() + ": " + p.from() + "-" + p.to() + " bots, priority " + p.priority());
+			check((p.from() == (big ? 50 : 25)) && (p.to() == (big ? 60 : 30)) && (p.priority() == PRIORITY.getOrDefault(p.name(), 0)) && (p.mystics() == Set.of("Field of Silence", "Sea of Spores").contains(p.name())), p.name() + ": " + p.from() + "-" + p.to() + " bots, priority " + p.priority());
 			check(p.zones().stream().allMatch(z -> (AiData.getZone(z) != null) && (AiData.dungeonOf(z) == null) && (AiData.getZone(z).spots().length > 0)), p.name() + ": every zone is known, open and has spots " + p.zones());
 		}
 		check(zones == AiData.getList(AiData.readKb("popular_places.json"), "places").stream().mapToInt(p -> AiData.getList(p, "zones").size()).sum(), "no zone of the file was skipped: " + zones);
@@ -83,7 +86,7 @@ public class PopularPlacesTest
 	static void rules()
 	{
 		System.out.println("--- the rules");
-		final AiPopular.Place p = new AiPopular.Place("x", Set.of(1), 25, 30, 0, false);
+		final AiPopular.Place p = new AiPopular.Place("x", Set.of(1), 25, 30, 0, false, 1, 0);
 		check(AiPopular.takes(p, 24, 1, false) && !AiPopular.takes(p, 25, 1, false), "a lone bot is called up to 25");
 		check(AiPopular.takes(p, 24, 6, false) && !AiPopular.takes(p, 24, 7, false), "a party fills the place up to 30, not above");
 		check(AiPopular.takes(p, 29, 1, true) && !AiPopular.takes(p, 30, 1, true), "a bot that hunts there stays up to 30");
@@ -122,6 +125,50 @@ public class PopularPlacesTest
 		check((AiPopular.pull(Map.of(), ONE, 0).get(428) == null) && (AiPopular.pull(Map.of(), who(4, 2), 0).get(428) == null), "... not a lone fighter, not a mixed party");
 		check(AiPopular.calls(AiData.getZone(428), 45) && !AiPopular.calls(AiData.getZone(428), 46), "... up to level 45");
 	}
+
+	/** User 25.12: Cruma Tower - fighters, 6-9 together, only inside; Sea of Spores - mystics, at most two mages and mana help. */
+	static void sized()
+	{
+		System.out.println("--- the places with a size of the party");
+		final AiPopular.Place cruma = AiPopular.placeOf(431);
+		final AiPopular.Place spores = AiPopular.placeOf(435);
+		check(cruma.gathers() && (cruma.min() == 6) && (cruma.max() == 9) && !spores.gathers() && (spores.min() == 1) && (spores.max() == 3), "6-9 and 1-3");
+		check(cruma.zones().stream().allMatch(z -> AiData.getZone(z).z() < -8000), "every zone of Cruma Tower is inside the tower");
+		check(AiPopular.placeOf(1) == null, "a usual zone has no place");
+		for (int n = 1; n <= 9; n++)
+		{
+			check((AiPopular.pull(Map.of(), who(n, n), 0).get(457) != null) == (n >= 6), "Cruma Tower, " + n + " fighters: " + (n >= 6 ? "called" : "not called"));
+			check((AiPopular.pull(Map.of(), who(n, 0), 0).get(435) != null) == (n <= 3), "Sea of Spores, " + n + " mystics: " + (n <= 3 ? "called" : "not called"));
+		}
+		check((AiPopular.pull(Map.of(), who(6, 3), 0).get(457) == null) && (AiPopular.pull(Map.of(), who(6, 4), 0).get(457) > 0), "more than half must be fighters");
+		check(AiPopular.pull(Map.of(), ONE, 0).get(435) == null, "no lone fighter in Sea of Spores");
+		check(AiPopular.gather(Map.of(), ONE, 0, 42) == cruma, "a lone fighter of 42 gathers a party for the tower");
+		check((AiPopular.gather(Map.of(), MAGE, 0, 42) == null) && (AiPopular.gather(Map.of(), ONE, 0, 30) == null) && (AiPopular.gather(Map.of(), ONE, 0, 70) == null), "not a mystic, not a bot of 30 or 70");
+		check(AiPopular.gathersAt(42) && !AiPopular.gathersAt(30), "the level is asked first");
+		check((AiPopular.gather(Map.of(431, 24), ONE, 0, 42) == cruma) && (AiPopular.gather(Map.of(431, 25), ONE, 0, 42) == null), "a full tower: nobody gathers");
+		check(AiPopular.gather(Map.of(431, 24), who(6, 6), 431, 42) == cruma, "the party inside stays gathered");
+		for (int level = 40; level <= 45; level++)
+		{
+			for (AiData.Town t : AiData.getTowns())
+			{
+				final AiData.Zone z = AiRoutes.chooseZone(level, t.x(), t.y(), t.z(), Set.of(), Set.of(), 300_000, Map.of(), 0, AiHunt.zoneFloor(level), AiPopular.call(Map.of(), who(7, 6), 0));
+				final AiData.Zone m = AiRoutes.chooseZone(level, t.x(), t.y(), t.z(), Set.of(), Set.of(), 300_000, Map.of(), 0, AiHunt.zoneFloor(level), AiPopular.call(Map.of(394, 25), who(3, 0), 0));
+				if ((z == null) || !cruma.zones().contains(z.id()))
+				{
+					TOWER.merge(level + ": " + (z == null ? "none" : z.name()), 1, Integer::sum);
+				}
+				if ((m == null) || !spores.zones().contains(m.id()))
+				{
+					SPORES.merge(level + ": " + (m == null ? "none" : m.name()), 1, Integer::sum);
+				}
+			}
+		}
+		check(TOWER.isEmpty(), "a party of 7 fighters of 40-45 goes to the tower from every town, else " + TOWER);
+		check(SPORES.isEmpty(), "three mystics of 40-45 go to Sea of Spores (Field of Silence is full), else " + SPORES);
+	}
+
+	static final Map<String, Integer> TOWER = new java.util.TreeMap<>();
+	static final Map<String, Integer> SPORES = new java.util.TreeMap<>();
 
 	/** zone id -> fighters there after the last {@link #run}; the parties of 3-6 there. */
 	static final Map<Integer, Integer> FIGHTERS = new HashMap<>();
@@ -238,6 +285,15 @@ public class PopularPlacesTest
 			final String copy = hunt.replace(s[0], s[1]);
 			check(!copy.equals(hunt) && (broken(copy) > 0), "spoiled (" + s[1] + ") - caught");
 		}
+		final String group = Files.readString(src.resolve("AiGroup.java")).replace("\r\n", "\n");
+		for (String s : new String[]{"if (members.size() >= placeMax(owner))", "getMemberCount() >= placeMax(p))", "if ((place != null) && place.gathers())", "lacks(op) == null", "final String wants = lacks(p);", "_gather = !p.isInParty() || leadsHunt() ? _bot.getHunt().gatherPlace(p) : null;"})
+		{
+			check(group.contains(s), "AiGroup: " + s);
+		}
+		final int gate = group.indexOf("if (_bot.getQuest().professionFocus())");
+		check((gate > 0) && (gate < group.indexOf("AiSignsCrew.wish(_bot, p)")) && group.substring(gate, gate + 500).contains("BOARD.remove(key(_bot.getName()));"), "a bot busy with its profession neither calls nor joins, a crew too");
+		check(Files.readString(src.resolve("AiSignsCrew.java")).replace("\r\n", "\n").contains("long now, String how)\n	{\n		if (bot.getQuest().professionFocus())"), "... and signs up for no crew");
+		check(hunt.contains("System.currentTimeMillis() - _chosenAt) || gathered(player, zone))"), "a gathered party chooses its place");
 		check(Files.readString(src.resolve("AiMove.java")).contains("<= ROAD_ADVANCE) && passes("), "AiMove.roadStep asks passes");
 	}
 

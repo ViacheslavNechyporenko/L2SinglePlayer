@@ -20,8 +20,8 @@
   - Чья пачка быстрее, никто не считал → `data\aibots\party_stats.jsonl`, строка `PARTYMIX` раз в час, отчёт `report.py`.
 - **Файлы:** `src/aibots/AiPartyMix.java`, `AiPartyStats.java`, `tools/party_mix_test/` (новые), `AiGroup.java`, `AiBuffs.java`, `AiHunt.java`, `AiQuest.java`, `AiBot.java`,
   `AiBotManager.java`, `AiPopular.java`, `setup/23_world.ps1`, `tools/setup_test/WorldTest.ps1`, `tools/popular_places_test`, документы.
-- **Проверки (25.12):** ГОТОВО — PARTY MIX TEST ALL OK (65), расчёт на классах лога 24.12: по таблице 91 % времени пати, 2+ мага без заливки 16 %, маги с физами
-  5 %; физов с хилом — только 25 % пати: хилов в мире мало. PARTY REPORT SELFTEST 7, POPULAR PLACES 131, GROUP CLAN 101, SIGNS CREW 83, SIGNS PARTY 98, SignsWindow 70, CLAN NEEDS 171,
+- **Проверки (25.12):** ГОТОВО — PARTY MIX TEST ALL OK (65), расчёт на классах лога 24.12: по таблице 90 % времени пати, 2+ мага без заливки 14 %, маги с физами
+  5 %; физов с хилом — только 25 % пати: хилов в мире мало. PARTY REPORT SELFTEST 7, POPULAR PLACES 171, GROUP CLAN 101, SIGNS CREW 83, SIGNS PARTY 98, SignsWindow 70, CLAN NEEDS 171,
   WALK 112, HUNT ZONE 85, HUNT FIXES 296, QUEST WORK 173, THRESHOLD 36, PartyProf 20, ManaRest 82, Supply 147, WorldTest 91. Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем сервера.
 - **Проверить второму участнику:** два вопроса владельцу в ADR-0114; в игре — составы пачек, ждут ли Shillien Elder в городе, строки `PARTYMIX`, `PERF`.
 
@@ -36,14 +36,17 @@
     (Field of Silence).
   - Бот не знал о мобах с HP ×2 и о своём классе → такие места зовут физов и группы 3–6, маги — только в группе; до трёх одинаковых
     физов в такой группе (обычные пати — по-старому).
+  - Cruma Tower звала кого угодно → физов по 6–9, группа собирается заранее; Sea of Spores → до двух магов с заливкой (поле `group`).
+  - Бот, занятый квестом на профессию, звал и вступал в группы и уходил через минуту (542 раза за час) → не зовёт и не вступает.
   - Бот, которому «отсюда дороги нет», закрывал зону всем на 3 часа (24.12 — около 150 зон из 802) → общий запрет только после
     неудачной ходьбы; режим «только пешком» больше не считает бесплатные телепорты.
   - В горах бот сворачивал за 350 единиц до точки дороги и вставал → идёт до точки, пока следующий отрезок не открыт.
-- **Файлы:** `src/aibots/AiPopular.java`, `kb/popular_places.json`, `kb/fat_zones.json`, `kb/tools/kb_fat_zones.py`, `tools/popular_places_test/` (новые), `AiHunt.java`, `AiGroup.java`, `AiRoutes.java`,
+- **Файлы:** `src/aibots/AiPopular.java`, `kb/popular_places.json`, `kb/fat_zones.json`, `kb/tools/kb_fat_zones.py`, `tools/popular_places_test/`, `tools/spot_watch/watch.py` (новые), `AiHunt.java`, `AiGroup.java`, `AiRoutes.java`,
   `AiJourney.java`, `AiMove.java`, `AiData.java`, `tools/hunt_zone_test`, `tools/goal_roads_plan_test` (текст врезок), документы.
-- **Проверки (25.12):** ГОТОВО — POPULAR PLACES TEST ALL OK (147), GROUP CLAN 101, SIGNS CREW 83, RUN FIXES 97, PartyProfTest 20, HUNT ZONE 85, WALK 112, MOVE STUCK 75, GOAL ROADS PLAN 67,
-  FARM 119, ROUTE LINKS 73, QUEST WORK 173, THRESHOLD 36, PERF 525. HUNT FIXES 296 (архив датапака собран из исходников Mobius: в копии участника его нет). Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем сервера.
-- **Проверить второму участнику:** три вопроса владельцу в ADR-0109; в игре — число ботов в местах через час после старта, споры за мобов в
+- **Проверки (25.12):** ГОТОВО — POPULAR PLACES TEST ALL OK (171), GROUP CLAN 101, SIGNS CREW 83, RUN FIXES 97, PartyProfTest 20, HUNT ZONE 85, WALK 112, MOVE STUCK 75, GOAL ROADS PLAN 67,
+  FARM 119, ROUTE LINKS 73, QUEST WORK 173, THRESHOLD 36, PERF 525. HUNT FIXES 296 (архив датапака собран из исходников Mobius: в копии участника его нет). Запуск: первый час на сервере — цифры в ADR-0109; Cruma Tower, Sea of Spores, Field of Silence, Plains of the Lizardmen,
+  Alligator Island, Maille и правка групп — НЕ ПРОВЕРЕНО.
+- **Проверить второму участнику:** четыре вопроса владельцу в ADR-0109; в игре — число ботов в местах через час после старта, споры за мобов в
   людных местах, проход дороги от Tanor Canyon, строки `is unreachable` в java0.log (должны быть редкими).
 
 ---

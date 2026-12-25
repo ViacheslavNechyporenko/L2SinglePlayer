@@ -328,11 +328,46 @@ final class AiGroup
 		return true;
 	}
 
-	/** ADR-0114: how many fighters this owner's party gathers. */
+	/** User 25.12 (ADR-0109): the popular place the owner's party gathers for, else the one it hunts in; {@code null} - none. */
+	private static AiPopular.Place placeAt(Player owner)
+	{
+		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
+		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiPopular.Place gather = bot == null ? null : bot.getGroup().gathering();
+		final AiData.Zone zone = (bot == null) || (gather != null) ? null : bot.getHunt().currentZone();
+		return gather != null ? gather : zone == null ? null : AiPopular.placeOf(zone.id());
+	}
+
+	/** User 25.12: the most members the place of the owner's party takes (Cruma Tower - 9, Sea of Spores - 3: two mages and mana help). */
+	private static int placeMax(Player owner)
+	{
+		final AiPopular.Place place = placeAt(owner);
+		return (place != null) && place.sized() ? place.max() : MAX_WITH_SUPPORT;
+	}
+
+	/** User 25.12: the popular place this bot's party (or this lone bot) gathers for, {@code null} - none; read by the other bots too. */
+	AiPopular.Place gathering()
+	{
+		return _gather;
+	}
+
+	/** ADR-0114: whom the owner's party lacks by the table, {@code null} - nobody or the place takes no more. */
+	private static String lacks(Player owner)
+	{
+		final List<Player> members = membersOf(owner);
+		return members.size() >= placeMax(owner) ? null : AiPartyMix.need(AiPartyMix.units(members), targetOf(owner));
+	}
+
+	/** ADR-0114: how many fighters this owner's party gathers; a place that gathers its party (Cruma Tower) - the big one. */
 	private static int targetOf(Player owner)
 	{
 		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
 		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiPopular.Place place = placeAt(owner);
+		if ((place != null) && place.gathers())
+		{
+			return AiPartyMix.MAX_FIGHTERS;
+		}
 		return AiPartyMix.target(bot == null ? 0 : bot.getGroup()._targetRoll, fatAt(owner));
 	}
 
@@ -349,6 +384,10 @@ final class AiGroup
 		final boolean bond = back || bond(p, owner);
 		if (byTable(all))
 		{
+			if (members.size() >= placeMax(owner))
+			{
+				return new AiPartyMix.Verdict("группа полная", 0, AiPartyMix.Style.BAD);
+			}
 			final AiGroup theirs = ob == null ? null : ob.getGroup();
 			final boolean luck = back || (now < _luckUntil) || ((theirs != null) && (members.size() == 1) && (now < theirs._luckUntil));
 			return AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond, back ? Long.MAX_VALUE : waited(now), back ? Long.MAX_VALUE : theirs == null ? 0 : theirs.waited(now), luck, targetOf(owner));
@@ -408,17 +447,10 @@ final class AiGroup
 			_nextAffairs = now + 60_000;
 			_affairs = null;
 			boolean trip = false;
-			if (_bot.getQuest().professionFocus())
-			{
-				_affairs = "сначала профессия";
-			}
-			else
-			{
-				final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
-				final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
-				trip = (low != null) || (p.getCurrentLoad() > (p.getMaxLoad() * 0.85));
-				_affairs = low != null ? "сначала в город: " + AiSupply.words(low) : trip ? "сначала в город: перегруз" : null;
-			}
+			final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
+			final AiSupply.Line low = AiSupply.needed(s, _bot.getSupply().rates(), Math.max(0, s.adena() - s.travelReserve()), s.bank());
+			trip = (low != null) || (p.getCurrentLoad() > (p.getMaxLoad() * 0.85));
+			_affairs = low != null ? "сначала в город: " + AiSupply.words(low) : trip ? "сначала в город: перегруз" : null;
 			if (trip && (now >= _nextOwnTrip))
 			{
 				_nextOwnTrip = now + 600_000;
@@ -512,6 +544,8 @@ final class AiGroup
 	private final Map<String, Long> _declined = new ConcurrentHashMap<>();
 	// The party.
 	private volatile boolean _managed;
+	/** User 25.12: {@link #gathering}. */
+	private volatile AiPopular.Place _gather;
 	private long _joinedAt;
 	private long _until;
 	private int _extensions;
@@ -1061,6 +1095,7 @@ final class AiGroup
 		}
 		_nextSlow = now + SLOW_GAP_MS;
 		cleanBoard(now);
+		_gather = !p.isInParty() || leadsHunt() ? _bot.getHunt().gatherPlace(p) : null;
 		if (_managed)
 		{
 			contract(p, now);
@@ -1088,6 +1123,13 @@ final class AiGroup
 		}
 		if (p.isInParty() || (p.getLevel() < MIN_LEVEL) || !available(p))
 		{
+			return;
+		}
+		if (_bot.getQuest().professionFocus())
+		{
+			// User 25.12: the profession quest comes first (user quiz 03.12) - so it neither calls others nor joins, a Seven Signs crew too: 542 of
+			// 635 parties in an hour lost such a bot within a minute (contract), and the group never grew.
+			BOARD.remove(key(_bot.getName()));
 			return;
 		}
 		final String crew = AiSignsCrew.wish(_bot, p); // ADR-0101: signed up for a Seven Signs crew - the crew post only, no roll of character.
@@ -1128,7 +1170,7 @@ final class AiGroup
 		}
 		if ((why != null) && (now >= _noLfgUntil) && ((now - _postedAt) >= (p.getLevel() >= YOUNG_BELOW ? POST_TTL_MS : POST_GAP_MS)))
 		{ // ADR-0114: from 20 the post stays up while it looks.
-			post(p, now, why);
+			post(p, now, _gather != null ? "собираю группу в " + _gather.name() : why);
 		}
 	}
 
@@ -1370,7 +1412,7 @@ final class AiGroup
 			owner.getGroup().startContract(op, now);
 			startContract(p, now);
 			final List<Player> joined = op.getParty().getMembers();
-			if (byTable(joined) ? AiPartyMix.need(AiPartyMix.units(joined), targetOf(op)) == null : joined.size() >= roomOf(joined)) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five. ADR-0114: complete by the table.
+			if (byTable(joined) ? lacks(op) == null : joined.size() >= roomOf(joined)) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five. ADR-0114: complete by the table.
 			{
 				BOARD.remove(key(owner.getName()));
 			}
@@ -1869,7 +1911,7 @@ final class AiGroup
 	 */
 	private void inviteHuman(Player p, long now)
 	{
-		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= MAX_WITH_SUPPORT))))
+		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= placeMax(p)))))
 		{
 			return;
 		}
@@ -1911,10 +1953,10 @@ final class AiGroup
 		if (leadsHunt() && byTable(membersOf(p)))
 		{
 			// ADR-0114: the table says whom the party lacks; asked again soon - the mana help and the healers are few.
-			final String wants = AiPartyMix.need(AiPartyMix.units(membersOf(p)), targetOf(p));
+			final String wants = lacks(p);
 			if ((wants != null) && ((now - _postedAt) >= NEED_GAP_MS) && !BOARD.containsKey(key(_bot.getName())))
 			{
-				post(p, now, "в группу нужен: " + wants);
+				post(p, now, (_gather != null ? "собираю группу в " + _gather.name() + ", " : "в группу ") + "нужен: " + wants);
 			}
 			else if (wants == null)
 			{

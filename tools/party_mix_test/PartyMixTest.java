@@ -355,7 +355,7 @@ public final class PartyMixTest
 	private static void wiring(Path src) throws Exception
 	{
 		final Map<String, List<String>> parts = new LinkedHashMap<>();
-		parts.put("AiGroup.java", List.of("AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond,", "if (affairs(p, now) != null)", "(verdictAt(p, op, now, false).refusal() != null) || !available(p)", "verdictAt(p, lp, now, true).refusal() != null", "AiPartyMix.need(AiPartyMix.units(membersOf(p)), targetOf(p))", "leave(broken, false);", "_segment.kill(mob.getLevel(), mob.getSkillLevel(4408));", "measure(p, now);", "_segment.close(_bot.getName(), System.currentTimeMillis());", "AiSignsCrew.signed(m.getName())"));
+		parts.put("AiGroup.java", List.of("AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond,", "if (affairs(p, now) != null)", "(verdictAt(p, op, now, false).refusal() != null) || !available(p)", "verdictAt(p, lp, now, true).refusal() != null", "AiPartyMix.need(AiPartyMix.units(members), targetOf(owner))", "leave(broken, false);", "_segment.kill(mob.getLevel(), mob.getSkillLevel(4408));", "measure(p, now);", "_segment.close(_bot.getName(), System.currentTimeMillis());", "AiSignsCrew.signed(m.getName())"));
 		parts.put("AiHunt.java", List.of("if (!_manualByPlayer && _bot.getGroup().waitsForParty(player))"));
 		parts.put("AiQuest.java", List.of("!strictOn(_active) && _bot.getGroup().waitsForParty(player)"));
 		parts.put("AiBot.java", List.of("final boolean watched = !_group.waitsForParty(p) &&"));
