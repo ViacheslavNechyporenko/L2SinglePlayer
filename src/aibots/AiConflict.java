@@ -29,9 +29,14 @@ import org.l2jmobius.gameserver.entity.clan.Clan;
  * <li><b>Fights over a place</b> (AiRival, AiFeud - Core 04.12) - rounds; the feud decides who leaves, a death in it does not make the
  * bot give way by itself ({@link #onKilled}).</li>
  * <li><b>Clan wars</b> (AiClanWar) - a war enemy is attacked on sight only with the upper hand ({@link #superior}) and at most once in
- * {@value #WAR_ENGAGE_GAP_MS} ms per enemy; a revenge squad of a weak clan ({@link #weakClan}) at most once in
- * {@value #SQUAD_GAP_MS} ms.</li>
+ * {@value #WAR_ENGAGE_GAP_MS} ms per enemy (an enemy already fighting our people - without both, ADR-0108); a revenge squad of a weak
+ * clan ({@link #weakClan}) at most once in {@value #SQUAD_GAP_MS} ms.</li>
  * </ul>
+ * ADR-0108 (owner quiz 24.12, round 3, item 4: "a living player as an enemy - like any bot enemy, no indulgence"): a death from an enemy
+ * of a mutual clan war no longer follows the rule of the quizzes 30.11 / 03.12 "one death - an hour without touching that side". The bot
+ * (every bot of its party) only leaves the hunting place for {@value #AWAY_MS} ms, the count of the conflict starts anew
+ * ({@link Track#settle}) and no truce is signed ({@link #warDeath}) - the war goes on, against bots and living players alike. A place that
+ * cannot be left (a manual spot, none) keeps the truce. Deaths outside a mutual war follow the old rule.
  */
 final class AiConflict
 {
@@ -99,6 +104,17 @@ final class AiConflict
 		synchronized void truce(long now)
 		{
 			_truceUntil = now + AWAY_MS;
+			_first = 0;
+			_last = 0;
+			_deaths.clear();
+		}
+
+		/**
+		 * ADR-0108 (owner quiz 24.12, round 3): the bot answered a war death by leaving the place - the count and the clock start anew
+		 * without a truce (else AiRival.onSteal finds the side {@link #tired} and signs it). A truce signed earlier runs on.
+		 */
+		synchronized void settle()
+		{
 			_first = 0;
 			_last = 0;
 			_deaths.clear();
@@ -357,7 +373,7 @@ final class AiConflict
 	{
 		close(bot, other);
 		final AiHunt hunt = bot.getHunt();
-		if ((zone != null) && (zone.id() >= 0))
+		if (leavable(zone))
 		{
 			hunt.avoidPlace(zone.id(), System.currentTimeMillis() + AWAY_MS, why); // A manual spot or a quest place (id below 0) is kept.
 		}
@@ -365,6 +381,49 @@ final class AiConflict
 		if (AiDebugLog.on(bot.getName()))
 		{
 			AiDebugLog.log(bot.getName(), "PVP", "GIVES WAY to the side of " + other.getName() + (zone == null ? "" : ", leaves " + zone.name()) + ": " + why);
+		}
+	}
+
+	/** A hunting zone can be left for a while; a manual spot or a quest place (id below 0) and no zone at all cannot. */
+	static boolean leavable(AiData.Zone zone)
+	{
+		return (zone != null) && (zone.id() >= 0);
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12, round 3): a death from an enemy of a mutual clan war. The bot and every bot of its party leave the place
+	 * for {@value #AWAY_MS} ms without a truce: the war goes on wherever they meet. The place of a party is its leader's zone (the members
+	 * choose none, they follow him). A place that cannot be left - the truce as before, else the bot comes back into the same fight.
+	 */
+	private static void warDeath(AiBot victim, Player me, Player killer)
+	{
+		final AiClanDuty.Duty duty = AiClanDuty.of(victim);
+		if ((duty != null) && duty.target.equalsIgnoreCase(killer.getName()))
+		{
+			AiClanDuty.end(victim, "погиб от цели по вару - второй раз за ней не идёт"); // Else it goes for him again right after the revival.
+		}
+		final AiBot leader = me.isInParty() ? botOf(me.getParty().getLeader()) : null;
+		final AiData.Zone zone = (leader == null ? victim : leader).getHunt().currentZone();
+		final String why = victim.getName() + victim.getPersona().g(" погиб", " погибла") + " по вару от " + killer.getName();
+		if (!leavable(zone))
+		{
+			giveWaySide(me, killer, why);
+			return;
+		}
+		final long until = System.currentTimeMillis() + AWAY_MS;
+		for (AiBot b : botsOf(me))
+		{
+			for (Track t : tracks(b, killer, false))
+			{
+				t.settle();
+			}
+			b.getHunt().endRevenge(); // A revenge holds its place as a manual one - it would keep the bot there.
+			b.getHunt().avoidPlace(zone.id(), until, why);
+			b.event("pvp", why + " - ухожу качаться в другое место на час, но война продолжается");
+			if (AiDebugLog.on(b.getName()))
+			{
+				AiDebugLog.log(b.getName(), "PVP", "WAR DEATH from " + killer.getName() + ": leaves " + zone.name() + " for " + (AWAY_MS / 60_000) + " min, no truce: " + why);
+			}
 		}
 	}
 
@@ -408,7 +467,10 @@ final class AiConflict
 
 	// ---------------------------------------------------------------- events
 
-	/** A bot was killed by a player (AiBotManager.onCreatureDeath): the death goes to the ledger; too many - the bot gives way. */
+	/**
+	 * A bot was killed by a player (AiBotManager.onCreatureDeath): the death goes to the ledger; too many - the bot gives way (killed by an
+	 * enemy of a mutual clan war - only leaves the place, {@link #warDeath}).
+	 */
 	static void onKilled(AiBot victim, Player killer)
 	{
 		final Player me = victim.getPlayer();
@@ -434,6 +496,11 @@ final class AiConflict
 		if (me.isInParty() && (botOf(me.getParty().getLeader()) == null))
 		{
 			return; // In a live player's party he decides where to hunt.
+		}
+		if (AiClanCore.warFoes(me, killer))
+		{
+			warDeath(victim, me, killer); // ADR-0108 (owner quiz 24.12, round 3): a war death - away from the place, no truce with the enemy.
+			return;
 		}
 		giveWaySide(me, killer, "снова " + victim.getPersona().g("погиб", "погибла") + " от " + killer.getName() + " - эта вражда не стоит потерянного времени");
 	}

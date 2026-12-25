@@ -345,7 +345,7 @@ final class AiTactics
 
 	/** Skill id and level -> the weapon / armor type conditions of the skill (the datapack's {@code <using kind="...">}). */
 	private static final Map<Long, org.l2jmobius.gameserver.mechanics.conditions.Condition[]> USING = new ConcurrentHashMap<>();
-	/** ADR-0117: the same for the target race conditions ({@code <target race="...">}). */
+	/** ADR-0124: the same for the target race conditions ({@code <target race="...">}). */
 	private static final Map<Long, org.l2jmobius.gameserver.mechanics.conditions.Condition[]> RACE = new ConcurrentHashMap<>();
 	private static final org.l2jmobius.gameserver.mechanics.conditions.Condition[] NO_USING = new org.l2jmobius.gameserver.mechanics.conditions.Condition[0];
 	private static volatile java.lang.reflect.Field _preConditionField;
@@ -374,7 +374,7 @@ final class AiTactics
 	}
 
 	/**
-	 * ADR-0117 (user 25.12: "Aeldor stands, a Breka Orc Warrior hits it, it only heals itself"): the skill works on the race of this target -
+	 * ADR-0124 (user 25.12: "Aeldor stands, a Breka Orc Warrior hits it, it only heals itself"): the skill works on the race of this target -
 	 * only the {@code <target race>} conditions are asked (Disrupt Undead, Might of Heaven: the undead). A skill without one works on
 	 * everybody; one with it does not count while there is no target.
 	 */
@@ -433,7 +433,7 @@ final class AiTactics
 			}
 			catch (ReflectiveOperationException | RuntimeException e)
 			{
-				_preConditionFailed = true; // The core changed: every skill fits, as before ADR-0056 / ADR-0117.
+				_preConditionFailed = true; // The core changed: every skill fits, as before ADR-0056 / ADR-0124.
 				LOGGER.warning("AiTactics: the skill conditions cannot be read (" + e + ") - the weapon and the target race of a skill are not checked.");
 			}
 		}
@@ -737,7 +737,7 @@ final class AiTactics
 			final int x = (int) (me.getX() + (Math.cos(a) * step));
 			final int y = (int) (me.getY() + (Math.sin(a) * step));
 			final int z = GeoEngine.getInstance().getHeight(x, y, me.getZ());
-			if ((Math.abs(z - me.getZ()) < 150) && canWalk(me, x, y, z) && (Math.hypot(x - enemy.getX(), y - enemy.getY()) > me.calculateDistance2D(enemy)))
+			if ((Math.abs(z - me.getZ()) < 150) && AiMove.edgeSafe(me.getX(), me.getY(), x, y) && canWalk(me, x, y, z) && (Math.hypot(x - enemy.getX(), y - enemy.getY()) > me.calculateDistance2D(enemy)))
 			{
 				return new Location(x, y, z);
 			}

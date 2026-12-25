@@ -19,6 +19,8 @@ import org.l2jmobius.gameserver.geoengine.GeoEngine;
  * skipped; the skipped part is never longer than {@code CUT_MAX_SKIPPED};</li>
  * <li>lanes ({@code AiMove.laneSlot / laneShift / lanes}): the slots -2..+2 give five different lines across the way, the end point is kept,
  * a lane point behind a wall is dropped (the road point itself);</li>
+ * <li>ADR-0108 (owner quiz 24.12): the own line ({@code AiMove.styleShift}) on open ground and at a wall, the corner cut by a habit (the
+ * numbers of the gait itself - tools\walk_style_test);</li>
  * <li>the fan behind a party leader ({@code AiMove.FAN / fanOffset / fanCourse / fanPoint / fanRepoint / fanWalk}): behind him, 200+ apart,
  * within the ASSIST leash, the hysteresis; a slot behind a wall - a spot walked to straight from him;</li>
  * <li>the step aside ({@code AiMove.sideStep}): another player on the spot - a spot 100-200 away, walked to straight, 80+ from everyone;
@@ -445,6 +447,18 @@ public class WalkTest
 		check(AiMove.laneShift(road.get(0), road.get(0), road.get(1), road.get(2), 0, 0) == road.get(1), "lane slot 0 - the road line itself");
 		check(AiMove.laneShift(road.get(0), road.get(0), road.get(1), null, 2, 0) == road.get(1), "no next point (the end) - never moved");
 
+		// ADR-0108 (owner quiz 24.12): the own line - any shift across and along, both sides, by the same geodata rule.
+		for (int[] s : new int[][] { { 320, 0 }, { -320, 0 }, { 210, 70 }, { -145, -60 } })
+		{
+			ownShift(road.get(1), road.get(1), road.get(2), road.get(3), s[0], s[1], "open ground");
+		}
+		check(AiMove.styleShift(road.get(1), road.get(1), road.get(2), null, 300, 0, 0) == road.get(2), "own line: no next point (the end) - never moved");
+		check(AiMove.styleShift(road.get(1), road.get(1), road.get(2), road.get(3), 0, 0, 0) == road.get(2), "own line: no shift - the road point itself");
+		// ADR-0108: the habit of the corner cut.
+		check(AiMove.cutAhead(bot[0], bot[1], bot[2], zig, AiMove.CUT_LOOKAHEAD, AiMove.CUT_MAX_SKIPPED, 0) == AiMove.cutAhead(bot[0], bot[1], bot[2], zig, 0), "a corner cut with the fixed numbers is the old one");
+		check(AiMove.cutAhead(bot[0], bot[1], bot[2], zig, 2, 1200, 0) == (walk(bot, zig.get(2)) ? 2 : walk(bot, zig.get(1)) ? 1 : 0), "a timid bot looks two points ahead - skips at most two");
+		check(AiMove.cutAhead(bot[0], bot[1], bot[2], zig, 3, 500, 0) == 0, "the skipped part would be 506 of 500 allowed - no cut");
+
 		// The fan on open ground: exactly the places, arrive 50.
 		boolean exact = true;
 		for (int s = 0; s < AiMove.FAN.length; s++)
@@ -588,8 +602,41 @@ public class WalkTest
 		return null;
 	}
 
+	/**
+	 * ADR-0108: {@code AiMove.styleShift} against the rule told again here: the full shift walked to and from straight; the way to it closed
+	 * (or a ledge) - half of it by the same rule; the way on from it closed - the road point itself.
+	 */
+	static int[] ownShift(int[] prev, int[] roadPrev, int[] p, int[] next, int across, int along, String where)
+	{
+		final double dx = next[0] - roadPrev[0];
+		final double dy = next[1] - roadPrev[1];
+		final double len = Math.hypot(dx, dy);
+		int[] want = p;
+		String part = "the road point itself";
+		for (int half = 1; half <= 2; half++)
+		{
+			final int[] q = pt(p[0] + (int) Math.round(((-dy * across) + (dx * along)) / len / half), p[1] + (int) Math.round(((dx * across) + (dy * along)) / len / half), p[2]);
+			if ((Math.abs(q[2] - p[2]) <= AiMove.LANE_DZ) && walk(prev, q))
+			{
+				if (walk(q, next))
+				{
+					want = q;
+					part = half == 1 ? "the full shift" : "half of the shift";
+				}
+				break;
+			}
+		}
+		final int[] got = AiMove.styleShift(prev, roadPrev, p, next, across, along, 0);
+		check((got[0] == want[0]) && (got[1] == want[1]) && (got[2] == want[2]) && ((want != p) || (got == p)), "own line, " + where + ", " + across + " across " + along + " along: " + part);
+		return got;
+	}
+
 	static void laneAtWall(int[][] w)
 	{
+		// ADR-0108: the own line at the same wall - never behind it, walked to and from straight.
+		final int[] own = ownShift(w[0], w[0], w[1], w[2], 2 * AiMove.LANE_STEP, 0, "the wall side");
+		check((own == w[1]) || (walk(w[0], own) && walk(own, w[2]) && (Math.hypot(own[0] - w[1][0], own[1] - w[1][1]) < (2 * AiMove.LANE_STEP))), "own line at a wall - nearer to the road or on it, walked straight");
+		ownShift(w[0], w[0], w[1], w[2], -2 * AiMove.LANE_STEP, 0, "the open side");
 		final int[] prev = w[0];
 		final int[] p = w[1];
 		final int[] next = w[2];

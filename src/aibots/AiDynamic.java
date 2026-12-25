@@ -27,8 +27,9 @@ import java.util.logging.Logger;
  * within {@code hours}, the batches at least {@code step} minutes apart. Example {@code 400 12 48 15 62}: 62 bots now, 400 more in batches
  * of 1-12 over 48 hours, 462 in all.
  * <ul>
- * <li>The callings go round robin over {@link AiCareer#ROSTER}; the counter is never reset - not between the batches, not by a restart
- * (it is in the file); the bots of "now" take from the same counter.</li>
+ * <li>The counter goes round {@link AiCareer#ROSTER} and is never reset - not between the batches, not by a restart (it is in the file);
+ * the bots of "now" take from the same counter. ADR-0108 (owner quiz 24.12): the calling itself is chosen by the shares of life.ini Mix*
+ * (AiBotManager.newBotByMix), the counter only decides between equal ones.</li>
  * <li>The plan lives in {@code data/aibots/dynamic.json} ({@code "format": 1}) and goes on after a restart. Batches whose time passed
  * while the server was down are caught up one step apart ("now, now + step, ..."), the later ones are shifted to keep the step - the
  * plan may end after its planned end (the status says so).</li>

@@ -1671,13 +1671,22 @@ public final class AiRoutes
 	 */
 	static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian, AiPopular.Call call)
 	{
+		return chooseZone(level, x, y, z, preferred, excluded, adena, crowd, aggroLevels, minMedian, minMedian, call);
+	}
+
+	/**
+	 * @param listMedian user of the copy 25.12 ("as we planned in our own changes"): the floor for a zone of the lists - a popular place, a fat zone,
+	 *            a place of x2-x4 monsters the hunter wants; a party goes there by the floor of a lone bot, not by the one of ADR-0108
+	 */
+	static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian, int listMedian, AiPopular.Call call)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach reach = AiJourney.reach(from, AiJourney.budget(adena), null);
 		Zone best = null;
 		double bestScore = Double.MAX_VALUE;
 		for (Zone zone : AiData.getZones())
 		{
-			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || (zone.lvlMedian() < minMedian) || (AiData.dungeonOf(zone.id()) != null))
+			if (excluded.contains(zone.id()) || (zone.lvlMin() > (level + 4)) || ((zone.lvlMedian() < minMedian) && ((zone.lvlMedian() < listMedian) || !(AiPopular.listed(zone.id()) || ((call.who() != null) && (AiFatMobs.want(call.who(), zone.id(), level) != null))))) || (AiData.dungeonOf(zone.id()) != null))
 			{
 				continue; // Avoided, or too dangerous; ADR-0075 (owner quiz 16.12): or below the floor; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
 			}

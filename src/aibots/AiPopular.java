@@ -321,6 +321,12 @@ final class AiPopular
 		return who.size() == 1 ? (aggroShare * FAT_LONE_AGGRO) - FAT_LIKE : who.pack() ? (who.fighters() > AiPartyMix.SMALL_FIGHTERS ? -FAT_LIKE_BIG : -FAT_LIKE) : 0; // A group without a healer is kept off the aggressive ones by AiHunt.
 	}
 
+	/** User 25.12: a zone of the lists - a popular place or a fat zone; a party the bots made keeps the floor of a lone bot for it (AiHunt.zoneFloor). */
+	static boolean listed(int zone)
+	{
+		return fat(zone) || (placeOf(zone) != null);
+	}
+
 	/** The popular place of the zone, {@code null} - none. */
 	static Place placeOf(int zone)
 	{

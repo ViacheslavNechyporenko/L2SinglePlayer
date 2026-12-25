@@ -1,4 +1,4 @@
-# Healer hand harness (ADR-0117, user 25.12: "Aeldor stands, a Breka Orc Warrior hits it, it only heals itself"): a healer whose only
+# Healer hand harness (ADR-0124, user 25.12: "Aeldor stands, a Breka Orc Warrior hits it, it only heals itself"): a healer whose only
 # attack skill works on the undead hits every other monster by hand. The real skills of server\game\data (only read), players without
 # the database, the wiring by the text of the sources.
 # Compiles the module (src\aibots) and HealerHandTest.java with JDK 27 against server\libs into tools\healer_hand_test\build. Writes

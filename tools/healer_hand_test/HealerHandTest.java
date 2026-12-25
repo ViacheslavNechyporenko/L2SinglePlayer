@@ -22,7 +22,7 @@ import org.l2jmobius.gameserver.mechanics.skill.Skill;
 import org.l2jmobius.gameserver.util.StatSet;
 
 /**
- * ADR-0117 harness (user 25.12): a healer whose only attack skill works on the undead hits everything else by hand. The real skills of the
+ * ADR-0124 harness (user 25.12): a healer whose only attack skill works on the undead hits everything else by hand. The real skills of the
  * datapack, a Player made without the database, monsters of two races; then the wiring by the text of the sources.
  * Arguments: the folder with data\stats (a copy made by run.ps1), src\aibots.
  */
@@ -160,7 +160,7 @@ public class HealerHandTest
 		final String f = text(src, "AiTacticsFight.java");
 		final String h = text(src, "AiHunt.java");
 		wired(m, "(s == null) || !AiTactics.fitsRace(s, target)", "AiMana.cheapestCast asks the race");
-		wired(f, "melee(on) && !held(on) && (!AiGroup.isMystic(me) || AiMana.armed(me, on)) &&", "the hunting tick does not step away from a monster hit by hand");
+		wired(f, "melee(on) && !held(on) && (!AiGroup.isMystic(me) || AiMana.armed(me, on) || (AiFrail.is(me) && me.isInParty())) &&", "the hunting tick does not step away from a monster hit by hand");
 		wired(h, "_bot.getMana().hand(player, AiMana.armed(player))", "AiHunt.handAllowed - one rule");
 		wired(h, ".mage() && !AiMana.armed(player, null) &&", "a healer with a spell for the undead only takes no monsters above its level");
 	}

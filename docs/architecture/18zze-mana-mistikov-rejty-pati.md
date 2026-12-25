@@ -12,7 +12,7 @@
 магом (`AutoPlayTaskManager.isMageCaster`) — подводит на дальность и рукой не бьёт; зовётся в `startHunting` и на каждом `setHunting(true)` (`manaFight`). (б) `AiBot.attack`:
 мистик под автоплеем ставит мобу только цель, без `setIntentionAttack`. Без автоплея (команда игрока, `AiAct`) и против игрока — как раньше; PvP-ветки `AiCombat` не менялись.
 
-**Умение «только по нежити» (25.12, ADR-0117).** `AiMana.cheapestCast / armed` считают умение, только если оно действует на расу цели
+**Умение «только по нежити» (25.12, ADR-0124).** `AiMana.cheapestCast / armed` считают умение, только если оно действует на расу цели
 (`AiTactics.fitsRace` — условие `<target race>` умения; без цели такое не считается). Лекарь с одним Disrupt Undead / Might of Heaven по нежити
 кастует, остальных бьёт рукой и не отходит от моба на нём (`AiTacticsFight.pveTick`). Проверка — `tools\healer_hand_test`.
 

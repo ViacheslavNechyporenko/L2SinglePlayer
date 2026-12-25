@@ -48,6 +48,7 @@ public class PopularPlacesTest
 			fat();
 			fatMobs(Path.of(args[0]));
 			sized();
+			listedFloor();
 			scale();
 			// The levels of the run 24.12 (772 bots), then a grown server.
 			fill("run 24.12", new int[][]{{25, 15}, {26, 26}, {27, 36}, {28, 81}, {29, 85}, {30, 123}, {31, 104}, {32, 77}, {33, 50}, {34, 65}, {35, 61}, {36, 24}, {37, 14}}, List.of("Plains of the Lizardmen", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds", "The Ant Nest", "Wasteland", "Breka's Stronghold", "Bee Hive", "Cruma Marshlands"));
@@ -243,6 +244,57 @@ public class PopularPlacesTest
 	}
 
 	/** User 25.12: Cruma Tower - fighters, 6-9 together, only inside; Sea of Spores - mystics, at most two mages and mana help. */
+	/** User 25.12 (the joining with ADR-0108): a party keeps the floor "senior - 5" everywhere but in a place of the lists - there the floor of a lone bot. */
+	static void listedFloor()
+	{
+		check(AiPopular.listed(283) && AiPopular.listed(428), "Orc Barracks and Field of Silence are places of the lists");
+		int plain = 0;
+		for (AiData.Zone z : AiData.getZones())
+		{
+			plain += AiPopular.listed(z.id()) ? 0 : 1;
+		}
+		check(plain > 0, "... and there are zones of no list (" + plain + ")");
+		int belowList = 0;
+		int belowParty = 0;
+		int opened = 0;
+		int oldBelow = 0;
+		int chosen = 0;
+		final StringBuilder sample = new StringBuilder();
+		for (int level = 25; level <= 70; level += 3)
+		{
+			final int party = AiHunt.partyZoneFloor(level);
+			final int lone = AiHunt.zoneFloor(level);
+			for (AiData.Town t : AiData.getTowns())
+			{
+				for (AiPopular.Hunter who : new AiPopular.Hunter[]{who(6, 6), who(7, 6), who(4, 2)})
+				{
+					final AiData.Zone z = AiRoutes.chooseZone(level - AiHunt.PARTY_BELOW_MAX, t.x(), t.y(), t.z(), Set.of(), Set.of(), 300_000, Map.of(), 0, party, lone, AiPopular.call(Map.of(), who, 0)); // The weakest pack: its working level is the senior's - 3.
+					final AiData.Zone strict = AiRoutes.chooseZone(level - AiHunt.PARTY_BELOW_MAX, t.x(), t.y(), t.z(), Set.of(), Set.of(), 300_000, Map.of(), 0, party, AiPopular.call(Map.of(), who, 0));
+					oldBelow += (strict != null) && (strict.lvlMedian() < party) ? 1 : 0;
+					if (z == null)
+					{
+						continue;
+					}
+					chosen++;
+					belowList += z.lvlMedian() < lone ? 1 : 0;
+					final boolean listed = AiPopular.listed(z.id()) || (AiFatMobs.want(who, z.id(), level - AiHunt.PARTY_BELOW_MAX) != null);
+					belowParty += (z.lvlMedian() < party) && !listed ? 1 : 0;
+					if ((z.lvlMedian() < party) && listed)
+					{
+						if (opened++ == 0)
+						{
+							sample.append("level ").append(level).append(", ").append(z.name()).append(" (median ").append(z.lvlMedian()).append(", the party floor ").append(party).append(")");
+						}
+					}
+				}
+			}
+		}
+		check((chosen > 0) && (belowList == 0), "no zone below the floor of a lone bot, listed or not (" + chosen + " choices)");
+		check(belowParty == 0, "no zone of no list below the party floor");
+		check(oldBelow == 0, "the call without the second floor keeps one floor for every zone");
+		check(opened > 0, "a place of the lists below the party floor is chosen (" + opened + "): " + sample);
+	}
+
 	static void sized()
 	{
 		System.out.println("--- the places with a size of the party");
@@ -400,7 +452,7 @@ public class PopularPlacesTest
 		final String hunt = Files.readString(src.resolve("AiHunt.java")).replace("\r\n", "\n");
 		check(broken(hunt) == 0, "AiHunt: the rules hold");
 		check(hunt.contains("AiPopular.population(bots.size());"), "AiHunt tells how many bots there are");
-		for (String[] s : new String[][]{{"if (tried && !walksOnly(player)", "if (!walksOnly(player)"}, {"spot of the zone has a way from here\", !_failedSpots.isEmpty()", "spot of the zone has a way from here\", true"}, {"aggroLevels, floor, popular(player));", "aggroLevels, floor);"}, {"? AiJourney.NO_TELEPORT :", "? 0 :"}})
+		for (String[] s : new String[][]{{"if (tried && !walksOnly(player)", "if (!walksOnly(player)"}, {"spot of the zone has a way from here\", !_failedSpots.isEmpty()", "spot of the zone has a way from here\", true"}, {"aggroLevels, floor, listFloor, popular(player));", "aggroLevels, floor);"}, {"? AiJourney.NO_TELEPORT :", "? 0 :"}})
 		{
 			final String copy = hunt.replace(s[0], s[1]);
 			check(!copy.equals(hunt) && (broken(copy) > 0), "spoiled (" + s[1] + ") - caught");
@@ -420,7 +472,7 @@ public class PopularPlacesTest
 	static int broken(String hunt)
 	{
 		int out = 0;
-		for (String s : new String[]{"if (tried && !walksOnly(player) && !AiGoalRoads.hasAny(zone.spots()))", "\"no spot of the zone has a way from here\", !_failedSpots.isEmpty());", "travelAdena(player), crowd(player), aggroLevels, floor, popular(player));", "return walksOnly(player) ? AiJourney.NO_TELEPORT : player.getAdena();", "excluded, inTown, floor, !walksOnly(player));", "travelAdena(player), this::excludedZones", "return (player.getKarma() > 0) || (System.currentTimeMillis() < _noGkUntil);"})
+		for (String s : new String[]{"if (tried && !walksOnly(player) && !AiGoalRoads.hasAny(zone.spots()))", "\"no spot of the zone has a way from here\", !_failedSpots.isEmpty());", "travelAdena(player), crowd(player), aggroLevels, floor, listFloor, popular(player));", "return walksOnly(player) ? AiJourney.NO_TELEPORT : player.getAdena();", "excluded, inTown, floor, !walksOnly(player));", "travelAdena(player), this::excludedZones", "return (player.getKarma() > 0) || (System.currentTimeMillis() < _noGkUntil);"})
 		{
 			out += hunt.contains(s) ? 0 : 1;
 		}

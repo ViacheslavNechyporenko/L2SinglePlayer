@@ -137,8 +137,10 @@
 | 18zzzo | [18zzzo-kristally-gemy-mammony-svita.md](architecture/18zzzo-kristally-gemy-mammony-svita.md) | Кристаллы и гемы, Маммоны, катакомбы пачкой, бижа, свита боссов (23.12, ADR-0101) |
 | 18zzzp | [18zzzp-spisok-kristallizacii-stranicej.md](architecture/18zzzp-spisok-kristallizacii-stranicej.md) | Список кристаллизации страницей, иконки вещей (24.12, ADR-0103) |
 | 18zzzq | [18zzzq-stranica-rejting.md](architecture/18zzzq-stranica-rejting.md) | Страница «Рейтинг»: топы, статистика, история (24.12, ADR-0105, ADR-0110) |
+| 18zzzu | [18zzzu-pati-po-sile-vybor-moba-hodba.md](architecture/18zzzu-pati-po-sile-vybor-moba-hodba.md) | Пати по силе, выбор моба и ходьба «как у людей», Семь Печатей всегда открыты, спойл только гномам, доли классов (24.12, ADR-0108) |
+| 18zzzv | [18zzzv-kraj-mira-otagr-i-sapporty.md](architecture/18zzzv-kraj-mira-otagr-i-sapporty.md) | Край мира, отагр монстра и уязвимые саппорты (25.12, ADR-0117) |
 | 18zzzs | [18zzzs-devotion-vsem-magam-do-d.md](architecture/18zzzs-devotion-vsem-magam-do-d.md) | Devotion всем магам до D-сета (25.12, ADR-0112) |
 | 18zzzr | [18zzzr-populyarnye-mesta-ohoty.md](architecture/18zzzr-populyarnye-mesta-ohoty.md) | Популярные места охоты (24.12, ADR-0109) |
 | 18zzzt | [18zzzt-sostav-pati-na-spotah.md](architecture/18zzzt-sostav-pati-na-spotah.md) | Состав пати на спотах и её данные (25.12, ADR-0114) |
-| 18zzzu | [18zzzu-sputniki-na-kvest-professii.md](architecture/18zzzu-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
+| 18zzzw | [18zzzw-sputniki-na-kvest-professii.md](architecture/18zzzw-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
 <!-- dev-docs:toc end -->

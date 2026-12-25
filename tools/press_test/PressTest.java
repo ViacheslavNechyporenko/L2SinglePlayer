@@ -9,7 +9,8 @@ import java.util.function.BiFunction;
  * the nearest on a tie) and when a target out of reach is let go (AiHunt.pressStuck: 30 s with no HP lost - 2 min not counted). Core 04.12c
  * (user quiz 05.12): the socket of core hook H17 - the field AutoPlayTaskManager.AIBOTS_TARGET exists (the core built with setup 09's hooks),
  * is empty before the module plugs itself in, and a non-bot keeps the core's choice. Owner 10.12 (quiz 10.12: "the bots level too
- * slowly"): a party's working level by its senior member (AiHunt.partyBase / partyLag), the zone aimed two levels above (AiRoutes.fits /
+ * slowly"): the bounds of a party's working level by its senior member (AiHunt.partyBase), ADR-0108 (owner quiz 24.12) the level itself by the
+ * strength of the pack (AiHunt.partyWork / partyAverage; its bounds - tools\\hunt_zone_test and hunt_pick_test), the zone aimed two levels above (AiRoutes.fits /
  * levelMismatch), the targets not below the bot's level first (AiHunt.notBelow / higherFirst / dropsForBetter). No game, no database, no KB.
  * <p>
  * Run: {@code javac -d <out> -cp <module classes>;<core classes> PressTest.java}, {@code java -cp <out>;<module classes>;<core classes>
@@ -81,11 +82,11 @@ public class PressTest
 		check(AiHunt.partyBase(new int[] { 40, 35 }, 2) == 42, "the senior 40, a BOLD career (+2) - 42");
 		check(AiHunt.partyBase(new int[] { 20 }, 0) == 20, "one member - its own level");
 		check(AiHunt.partyBase(new int[] { 1, 1 }, -2) == 1, "never below 1");
-		check(AiHunt.partyLag(new int[] { 40, 40 }, new int[] { 5, 0 }) == 5, "the senior's own gear 5 levels behind - the party 5 lower");
-		check(AiHunt.partyLag(new int[] { 40, 38 }, new int[] { 0, 5 }) == 5, "a member 2 below the senior with gear 5 behind - the full 5 (no discounts, owner kept the penalties)");
-		check(AiHunt.partyLag(new int[] { 40, 30 }, new int[] { 0, 5 }) == 5, "a member 10 below the senior with gear 5 behind - still the full 5");
-		check(AiHunt.partyLag(new int[] { 40, 38, 36 }, new int[] { 1, 4, 9 }) == 9, "the worst of the members counts in full - 9");
-		check(AiHunt.partyLag(new int[0], new int[0]) == 0, "no members - no penalty");
+		// ADR-0108 (owner quiz 24.12): the gear lag of a party - the average of the members, not the worst one's (partyLag before).
+		check(AiHunt.partyAverage(new int[] { 5, 0 }) == 3, "one of two with gear 5 levels behind - the party 3 lower (was 5)");
+		check(AiHunt.partyAverage(new int[] { 0, 5, 0, 0, 0 }) == 1, "one of five with gear 5 behind - 1 lower (was 5)");
+		check(AiHunt.partyAverage(new int[] { 1, 4, 9 }) == 5, "gear 1 / 4 / 9 behind - 5 lower (was 9)");
+		check(AiHunt.partyAverage(new int[0]) == 0, "no members - no penalty");
 
 		// ---- Owner 10.12: the zone aimed two levels above the working level; fits moved one level up.
 		check(AiRoutes.ZONE_LEVEL_ABOVE == 2, "the aim of the zone - two levels above (was one)");
@@ -116,9 +117,9 @@ public class PressTest
 		check(!AiHunt.dropsForBetter(40, 42, 40), "Lv 40: the autoplay took a 40 - keeps it");
 		check(AiHunt.dropsForBetter(34, 36, 40), "Lv 40: a grey 34 - any better one, as before");
 
-		// ---- Owner 10.12 (reviewer): the cap of the candidates of a party leader counts from the senior member; a solo bot - its own level.
-		check(AiHunt.capLevel(30, new int[] { 30, 40, 35 }, true) == 40, "a leader 30 in a party with a 40 - the cap counts from 40 (the zone is the senior's)");
-		check(AiHunt.capLevel(45, new int[] { 45, 40 }, true) == 45, "the leader is the senior one - its own 45");
+		// ---- Owner 10.12 (reviewer): the cap of the candidates of a party leader counts from the party (ADR-0108: its strength, as the zone); a solo bot - its own level.
+		check(AiHunt.capLevel(30, new int[] { 30, 40, 35 }, true) == 37, "a leader 30 in a party of 30 / 40 / 35 - the cap counts from 37: the average 35, three members +2 (was 40)");
+		check(AiHunt.capLevel(45, new int[] { 45, 40 }, true) == 43, "the leader 45 with a 40 - 43, the average, two members give nothing (was 45)");
 		check(AiHunt.capLevel(30, new int[0], false) == 30, "a solo bot - its own level");
 		check(AiHunt.capLevel(30, new int[] { 30, 40 }, false) == 30, "not leading the hunt - its own level");
 

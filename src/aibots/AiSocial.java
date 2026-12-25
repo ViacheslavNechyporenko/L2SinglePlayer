@@ -862,11 +862,25 @@ public final class AiSocial
 	 */
 	static int giveItem(Player donor, Player receiver, int itemId, int count)
 	{
+		return giveItem(donor, receiver, itemId, count, false);
+	}
+
+	/**
+	 * ADR-0117 (owner 25.12: "the dead lying on the ground can hand their scrolls to the survivors"): {@link #giveItem} from a dead
+	 * donor - the same trade, the same guards. Only AiRevive.handOver asks, only for resurrection scrolls.
+	 */
+	static int giveFromDead(Player donor, Player receiver, int itemId, int count)
+	{
+		return giveItem(donor, receiver, itemId, count, true);
+	}
+
+	private static int giveItem(Player donor, Player receiver, int itemId, int count, boolean deadDonor)
+	{
 		if (AiCompanion.keeps(donor, itemId))
 		{
 			return 0; // ADR-0089 (owner quiz 20.12): a thing of the companion's kit is never traded away.
 		}
-		if ((donor == null) || (receiver == null) || (count <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName()))) // ADR-0059: the quest lab's items do not leave its bots, nor come to them.
+		if ((donor == null) || (receiver == null) || (count <= 0) || (donor.isDead() != deadDonor) || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName()))) // ADR-0059: the quest lab's items do not leave its bots, nor come to them.
 		{
 			return 0;
 		}
