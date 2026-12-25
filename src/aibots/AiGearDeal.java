@@ -743,9 +743,11 @@ final class AiGearDeal
 			// ADR-0084: the C goal a bot of 45+ has over an armor / weapon slot still below D (D is no goal any more) does not close the slot -
 			// the cheap D piece in between is still bought (ADR-0074: "No grade in the hand - a cheap D is a step").
 			final boolean overNoGrade = (si >= 0) && !AiBrain.isJewel(t.slot()) && AiCraftGrade.overNoGrade(s.level(), g.grade(), s.worn()[si]);
+			// ADR-0113: below 45 a D goal over an armor slot in No grade does not close it either.
+			final boolean meanwhile = (si >= 0) && AiCraftGrade.armorMeanwhile(s.level(), g.grade(), t.slot(), s.worn()[si]);
 			// ADR-0074: a hard piece is no goal - bought then. ADR-0084: a goal ahead of the level (a C piece at 32) does not close the slot -
 			// the bot still buys what it can wear today.
-			if ((g != null) && (g.grade() < AiCraft.GRADE_B) && !overNoGrade && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard() && !s.spares().contains(t.item()))
+			if ((g != null) && (g.grade() < AiCraft.GRADE_B) && !overNoGrade && !meanwhile && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard() && !s.spares().contains(t.item()))
 			{
 				out.add(t.slot());
 			}
