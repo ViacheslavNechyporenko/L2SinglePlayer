@@ -666,7 +666,7 @@ final class AiMove
 				return state;
 			}
 		}
-		if (dist <= arrive)
+		if (atGoal(dist, arrive, z - player.getZ()))
 		{
 			if (dbg() && ((now - _goalSince) > 3000))
 			{
@@ -2325,6 +2325,15 @@ final class AiMove
 		return best;
 	}
 	
+	/**
+	 * Pure (ADR-0126, run of 25.12: 24 of 25 bots stood on the ground 1 500 above the monsters of the Ivory Tower basement - near the goal by
+	 * the map, "arrived"): the walk is over only on the floor of the goal, the same gap as "in the hunting place" ({@link AiHunt#atSpot}).
+	 */
+	static boolean atGoal(double dist, int arrive, int dz)
+	{
+		return (dist <= arrive) && (Math.abs(dz) <= AiData.Zone.FLOOR_GAP);
+	}
+
 	/** Way left to the goal: along the road (next point + rest of the road + exit to goal), else straight. */
 	private double remaining(Player player, double dist)
 	{

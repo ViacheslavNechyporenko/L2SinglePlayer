@@ -563,13 +563,34 @@ final class AiLearned
 	}
 
 	/**
-	 * The one rule "this route is a way to the goal" (wayTo, entryTo, taughtBy, hasRouteTo): it ends within {@value #END_NEAR} of it and, when
+	 * The one rule "this route is a way to the goal" (wayTo, entryTo, taughtBy, hasRouteTo): it ends within {@value #END_NEAR} of it, on its floor and, when
 	 * the user drew walls ({@code walls} = {@link AiWalls#any()}, read once per search), no walked leg crosses one. ADR-0059: a route through a
 	 * wall is kept (junk WALL in the editor) but never counts as a way.
 	 */
 	private static boolean leadsTo(Route r, int gx, int gy, boolean walls)
 	{
-		return (Math.hypot(r.x() - gx, r.y() - gy) <= END_NEAR) && (!walls || !throughWall(r));
+		return (Math.hypot(r.x() - gx, r.y() - gy) <= END_NEAR) && !endsAbove(r) && (!walls || !throughWall(r));
+	}
+
+	/**
+	 * ADR-0126 (25.12): a trail of a bot that "arrived" on another floor - its walk ends more than {@link AiData.Zone#FLOOR_GAP} above or below
+	 * the goal, the last leg is a drop nobody walks. Kept in the file, but not a way.
+	 */
+	static boolean endsAbove(Route r)
+	{
+		final int n = r.pts().size();
+		if (n == 0)
+		{
+			return false;
+		}
+		final int[] last = r.pts().get(n - 1);
+		if (Math.abs(last[2] - r.z()) > AiData.Zone.FLOOR_GAP)
+		{
+			return true;
+		}
+		final int[] prev = r.pts().get(Math.max(0, n - 2));
+		final int dz = Math.abs(last[2] - prev[2]);
+		return (dz > AiData.Zone.FLOOR_GAP) && (dz > Math.hypot(last[0] - prev[0], last[1] - prev[1]));
 	}
 
 	/** A jump between two trail points longer than this is a teleport (gatekeeper, SoE, a teleporting NPC). */

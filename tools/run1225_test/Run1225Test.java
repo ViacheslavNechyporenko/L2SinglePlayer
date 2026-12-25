@@ -93,6 +93,10 @@ public class Run1225Test
 		final int[] b = two.spots()[1];
 		check(AiHunt.atSpot(two, all, b[0], b[1], b[2], 1800), "at a good spot - arrived");
 		check(!AiHunt.atSpot(two, all, b[0], b[1], b[2] + 900, 1800), "at a good spot, another floor - not arrived");
+		// ADR-0126: the arrival of a walk - on the floor of the goal only (the basement of the Ivory Tower, 25.12).
+		check(!AiMove.atGoal(490, 600, -5260 + 3762), "above the basement - not arrived");
+		check(AiMove.atGoal(490, 600, 0) && AiMove.atGoal(600, 600, 800) && AiMove.atGoal(600, 600, -800), "the same floor, a slope up to 800 - arrived");
+		check(!AiMove.atGoal(601, 600, 0) && !AiMove.atGoal(0, 600, 801), "too far / another floor - not arrived");
 		check(AiHunt.walksOn(false, false, 1760), "Breka's Stronghold, 1 760 from the middle - walks on");
 		check(!AiHunt.walksOn(false, false, 250) && !AiHunt.walksOn(true, false, 1760) && !AiHunt.walksOn(false, true, 1760), "in the middle / a dungeon / an empty spot - does not");
 
@@ -182,6 +186,7 @@ public class Run1225Test
 		wire(src, "AiHunt", "private void hunt(Player player, AiData.Zone zone)", "walkToSpot(player, zone)");
 		wire(src, "AiHunt", "private void hunt(Player player, AiData.Zone zone)", "_toSpot = here;");
 		wire(src, "AiHunt", "private void emptyZone(Player player, AiData.Zone zone)", "nearestSpot(zone, _failedSpots,");
+		check(Files.readString(src.resolve("AiMove.java")).contains("if (atGoal(dist, arrive, z - player.getZ()))"), "AiMove.go asks atGoal");
 		check(Files.readString(src.resolve("AiHunt.java")).contains("!atSpot(zone, zone == _dungeonZone ? Set.of() : _failedSpots,"), "AiHunt: the tick asks atSpot");
 		check(!method(src, "AiJourney", "private static Stand entries(Teleporter t)").contains("RELAXED"), "AiJourney.entries: no entry without the slope check");
 		final String journey = Files.readString(src.resolve("AiJourney.java"));
