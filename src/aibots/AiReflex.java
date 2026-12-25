@@ -282,6 +282,10 @@ final class AiReflex
 			final Player player = _bot.getPlayer();
 			if ((player == null) || player.isDead() || !player.isAutoPlaying() || player.isCastingNow() || (player.getQueuedSkill() != null))
 			{
+				if ((player != null) && !player.isDead() && player.isAutoPlaying() && player.isCastingNow() && !sweeping())
+				{
+					AiHuntSkills.whileCasting(_bot, player); // ADR-0132: the over-hit nuke right after the one in the hands.
+				}
 				return;
 			}
 			if (sweeping())
@@ -373,7 +377,7 @@ final class AiReflex
 		{
 			final int levelGap = player.getLevel() - mob.getLevel();
 			final String context = (levelGap >= 11) ? _bot.getHunt().lowLevelKillContext(mob.getId()) + ", levelGap=" + levelGap + ", npcId=" + mob.getId() : "";
-			dbg("KILL", "killed " + mob.getName() + "#" + mob.getObjectId() + " Lv" + mob.getLevel() + " at " + AiBot.pos(mob) + (mob.isSpoiled() ? ", spoiled by " + (mob.getSpoilerObjectId() == player.getObjectId() ? "me" : "someone else") : ", not spoiled" + (mob.getObjectId() == _spoilTarget ? " (" + _spoilTries + " Spoil cast(s), " + _spoilOrders + " order(s))" : " (no Spoil cast)")) + ", my HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", adena " + player.getAdena() + ", spoiled kills " + (_spoiledKills + (mob.isSpoiled() && (mob.getSpoilerObjectId() == player.getObjectId()) ? 1 : 0)) + "/" + (_allKills + 1) + context);
+			dbg("KILL", "killed " + mob.getName() + "#" + mob.getObjectId() + " Lv" + mob.getLevel() + " at " + AiBot.pos(mob) + (mob.isSpoiled() ? ", spoiled by " + (mob.getSpoilerObjectId() == player.getObjectId() ? "me" : "someone else") : ", not spoiled" + (mob.getObjectId() == _spoilTarget ? " (" + _spoilTries + " Spoil cast(s), " + _spoilOrders + " order(s))" : " (no Spoil cast)")) + ", my HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", adena " + player.getAdena() + ", spoiled kills " + (_spoiledKills + (mob.isSpoiled() && (mob.getSpoilerObjectId() == player.getObjectId()) ? 1 : 0)) + "/" + (_allKills + 1) + context + AiHuntSkills.killed(mob));
 		}
 		_kills++;
 		_allKills++;

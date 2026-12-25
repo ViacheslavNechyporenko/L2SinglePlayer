@@ -359,6 +359,12 @@
 
 ## Проверенные API
 Формат: `Класс#метод(параметры) — файл — назначение`. Пути от `java/org/l2jmobius/`. Проверено по коммиту a4c31517.
+- ADR-0132 (26.12; умения охоты), путь `java/org/l2jmobius/gameserver/`: `Skill#isOverhit()`, `Skill#hasEffectType(EffectType, EffectType...)`,
+  `Skill#getPower(Creature, Creature, boolean, boolean)` — `mechanics/skill/Skill.java`; `Formulas#calcPhysDam(Creature, Creature, Skill, byte, boolean, boolean)`,
+  `Formulas#calcAtkSpd(Creature, Skill, double)` — `mechanics/stats/Formulas.java`; `Attackable#isOverhit() / getOverhitAttacker() / getOverhitDamage()` —
+  `entity/actor/Attackable.java`; `Player#getCurrentSkill()`, `Player#getAutoSoulShot()`, `Player#getCharges()`, `Player#useMagic(Skill, boolean, boolean)` (во время
+  каста — очередь) — `entity/actor/Player.java`; `Creature#getSkillRemainingReuseTime(int)` — `entity/actor/Creature.java`; `OnCreatureSkillUse#getSkill() / getTarget()` —
+  `mechanics/events/holders/actor/creature/OnCreatureSkillUse.java`.
 - ADR-0117 (25.12; отагр монстра, уязвимые саппорты): `NpcConfig.AGGRO_DISTANCE_CHECK_ENABLED / _RANGE / _RESTORE_LIFE` —
   gameserver/config/NpcConfig.java:58, :59, :63 (чтение `:104–105`; `NPC.ini` False / 2000 / True; у рейдов свои `_RAIDS / _RAID_RANGE`);
   правило — `AttackableAI#thinkAttack` → `hasStrayedFromSpawn(Attackable, Spawn)` — gameserver/ai/AttackableAI.java:829, :865
@@ -1149,6 +1155,8 @@
 <!-- dev-docs:status end -->
 
 ## Журнал решений
+- 2026-12-26 — На охоте физы только бьют, маги — основной нюк, оверхит на добивание по расчёту, в пати один добивающий (пользователь участника;
+  ADR-0132; лишние касты съедали ману).
 - 2026-12-25 — Монстр гонится не дальше 10 000 от спавна (`MobChaseRange`, поля ядра, без крючка), лечится на возврате;
   поводок отхода бота убран (слово владельца 25.12 «плохая реализация» и второй квиз: «убрать поводок», «восстанавливать»;
   ADR-0117).
@@ -3657,6 +3665,8 @@ ADR-0086 (20.12). Новых файлов модуля, крючков и фай
 - Замечено: `tools\map_api_test\run.ps1` берёт JDK только из `tools\jdk-27+35`; при другой сборке JDK 27 (`jdk-27.0.1.1+4`) не запускается.
 
 ## Следующая сессия
+000000000000000000. [~] **Умения на охоте и оверхит (ADR-0132, ARCHITECTURE 18zzzzc) — игра.** Ветка `fix/hunt-skills-overhit`. Проверить по логу:
+   MP физов на охоте, `KILL … casts, overhit`. Ждёт владельца: крючок ядра для оверхита в пати.
 00000000000000000. [~] **Край мира, отагр монстра, уязвимые саппорты (ADR-0117, ARCHITECTURE 18zzzv) — гейты, шаг 09, игра.** Ветка `fix/world-edge`, PR #70 в `dev`.
    25.12 при работающем сервере прошли: `frail_test`, `edge_test`, `console_test` и соседние (числа — `docs\CHANGELOG.md`, 25.12).
    Не гонялись: `supply_test`, `mana_test` (запуск из `server\game`), `money_order_test`, `perf_test`, шаг 09. В игре: отагр на
