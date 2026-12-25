@@ -9,7 +9,7 @@ import org.l2jmobius.gameserver.entity.actor.Player;
 
 /**
  * ADR-0123 (user 25.12: "the first line as before, but once they answer each other - let them come up to 300, so that one sees who talks
- * to whom"): a bot walks up to the one it is about to answer; the bot it answers waits for it. Logic only: getters of Player, the walk is
+ * to whom"; after the first run: "300 is much, make it 100"): a bot walks up to the one it is about to answer; the bot it answers waits for it. Logic only: getters of Player, the walk is
  * {@link AiBot#go}. In memory; a walk takes at most {@value #LIMIT_MS} ms.
  * <p>
  * {@link #tick} (every 3 s) lets the walk have the body only when nothing more important took the tick (a fight, an escape, a clan duty, a

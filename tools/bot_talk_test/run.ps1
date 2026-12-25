@@ -1,4 +1,4 @@
-# ADR-0123 harness: the floor of a lot bargain by greed, the bots talk aloud within 300 of each other.
+# ADR-0123 harness: the floor of a lot bargain by greed, the bots talk aloud within 100 of each other.
 # Compiles the module with JDK 27 into tools\bot_talk_test\build and runs there; no game, no database. Last line: "BOT TALK TEST ALL OK (N)".
 # -DepsRoot <folder>: where tools\jdk-27* and server\ are (a git worktree has none); without it - this project.
 param([string]$DepsRoot = '')

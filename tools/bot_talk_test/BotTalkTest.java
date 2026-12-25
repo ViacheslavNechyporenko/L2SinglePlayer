@@ -58,7 +58,7 @@ public class BotTalkTest
 			grows &= AiBazaarBot.floorPart(0, g / 10.0) > AiBazaarBot.floorPart(0, (g - 1) / 10.0);
 		}
 		check(grows, "the greedier, the higher the floor");
-		check(AiBotManager.TALK_RANGE == 300, "a bot answers another one within 300");
+		check(AiBotManager.TALK_RANGE == 100, "a bot answers another one within 100");
 		check(AiRival.ANSWER_RANGE == 600, "the one threatened answers within 600");
 		check(AiPvp.TALK_RANGE == 600, "a duel is offered within 600, as before");
 		check(AiApproach.step(300, 300, false, false) == AiApproach.Step.THERE, "near enough - speaks at once");

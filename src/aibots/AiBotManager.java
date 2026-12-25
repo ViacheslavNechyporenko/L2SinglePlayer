@@ -54,7 +54,7 @@ public class AiBotManager
 	private static final int MAX_BOT_CHAIN = 3; // Max bot-to-bot replies triggered by one player line.
 	private static final int AMBIENT_RANGE = 700; // Bots this close may start talking on their own (AiLife).
 	/** ADR-0123 (user 25.12: "who talks to whom is unclear"): a bot comes up to another one this close before it answers. */
-	static final int TALK_RANGE = 300;
+	static final int TALK_RANGE = 100;
 	private static final int TRANSCRIPT_LINES = 10;
 	
 	private final Map<String, AiBot> _bots = new ConcurrentHashMap<>(); // key: lower-case name
