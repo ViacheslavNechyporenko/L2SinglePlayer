@@ -428,7 +428,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    (`AiGearDeal.craftSlots`). **«Сет собран»** (квиз 19.12, третий раунд) — только `AiCraftGrade.armorGrade`: слоты, которые
    называет сет таблицы класса (`setSlots`); перчатки и сапоги вне сета цель следующего грейда не держат; новый подсчёт «бот одет
    в грейд» идёт через него, а не по всем слотам брони (`setGrade` — только копилка на профессию). С 45 цель C не закрывает для
-   покупки слот, где пусто или No grade (`overNoGrade`): дешёвый D «на сейчас» покупается. Гонять после правок:
+   покупки слот, где пусто или No grade (`overNoGrade`): дешёвый D «на сейчас» покупается; до 45 так же не
+   закрывает слот брони и щита цель D (`armorMeanwhile`, ADR-0113; оружие и бижутерия — как были). Гонять после правок:
    `tools\gear_deal_test`, `gear_fix_test`, `outfit_test`, `money_order_test`.
    **Строка `ECONOMY`** (19.12, ADR-0085, ARCHITECTURE 18zzzb): `AiEconomy.java` — логика, ядро не вызывает (геттер
    `Player#getLevel`, читатели `AiSocial`, правила `AiCraftGrade`); мерка экономики раз в 10 минут в debug.log, поведение ботов не
@@ -1474,6 +1475,9 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
 - Проверка банки при побеге без игры (25.12, ADR-0121): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\flee_potion_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — правило, настоящие `AiBot` и `Player` с обработчиком предметов ядра, врезки с порчами; 25.12:
   FLEE POTION TEST ALL OK (88). Гонять после правок `AiReflex` (банки), `AiBot.pump / refreshSupplies`, `AiLimits.potionPercent`, `AiAct.canUseItems`.
+  После прогона — `python tools\flee_watch\watch.py collect --logs server\game\log\aibots --out <файл.json> --from "ГГГГ-ММ-ДД ЧЧ:ММ"`, затем `report
+  <до.json> <после.json>` (логи только читает; `--selftest`): побеги, смерти одиночек по уровням, расход банок. Логи по умолчанию живут 3–4 часа
+  (`debug.ini` `MaxFiles`); `watch.py clean --logs <папка> --hours 48` удаляет `debug.N.log` старше срока.
 - Проверка разговоров ботов без игры (25.12, ADR-0123): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\bot_talk_test\run.ps1` — минимум торга о
   лоте, шаг подхода, врезки с порчами; 25.12: BOT TALK TEST ALL OK (35). Гонять после правок `AiApproach`, `AiBuffs.drive`, `AiRival` (угрозы), `AiGroup.speak`, болтовни в `AiBotManager`.
 - **Шаг 09 при работающем Java-харнессе падает на выкладке** (20.12): харнесс держит `server\libs\GameServer.jar` открытым
