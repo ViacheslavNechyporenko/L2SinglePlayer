@@ -962,6 +962,18 @@ public final class AiGoals
 	 */
 	private boolean idleHunt(Player me, Player leader, boolean pick)
 	{
+		if (AiHunt.pairMob(me, leader) != null)
+		{
+			// ADR-0108 (owner quiz 24.12, round 3): its pair has a monster - no other one, and the target stays (a mystic with a live pet waits for
+			// the autoplay's socket to give it); a tired one still sits down.
+			_idlePrey = null;
+			if (pick || _assistResting || (_bot.getHunt().manaStep(me) == AiMana.Step.SIT))
+			{
+				return false;
+			}
+			_bot.setHunting(true);
+			return true;
+		}
 		if (_bot.getGroup().supportOnly() || !AiBotManager.getInstance().isBot(leader) || AiHunt.partyTired(me))
 		{
 			_idlePrey = null;

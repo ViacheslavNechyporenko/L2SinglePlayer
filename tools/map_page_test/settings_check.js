@@ -3,10 +3,12 @@
  * 14.12 (owner): self-check of the page "server settings" (src\aibots\web\settings.js) under Node - the syntax of settings.js and ai.js
  * (node --check), then the pure part of settings.js on made-up rows of /api/ai/state: the keys of a tab, the switch value of life.ini,
  * the Russian words of GmShop, the tab of an address hash, the body of the save POST. ADR-0086 (owner quiz 19.12): the line and the
- * button of the Seven Signs block, the words of the two karma keys. No browser, no server.
+ * button of the Seven Signs block, the words of the two karma keys. ADR-0108 (owner quiz 24.12): the button "next period" (off while
+ * SignsAlwaysOpen is on), the words of the new keys, the block of the class shares. No browser, no server.
  * Run from the project root: node tools\map_page_test\settings_check.js (tools\console_test\run.ps1 runs it too).
  * The last line is "SETTINGS CHECK ALL OK (N)" or "SETTINGS CHECK FAILED (k of N)"; the exit code 0 / 1.
  */
+const fs = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
 
@@ -43,7 +45,7 @@ try {
 }
 
 // ---------------------------------------------------------------- exports
-for (const name of ['forTab', 'boolOf', 'labelOf', 'paneOf', 'shapeOf', 'bodyOf', 'money', 'headOf', 'rateOf', 'goodCells', 'priceHint', 'traderBody', 'tradersShape', 'spanOf', 'signsLine', 'signsButton']) {
+for (const name of ['forTab', 'forList', 'boolOf', 'labelOf', 'paneOf', 'shapeOf', 'bodyOf', 'money', 'headOf', 'rateOf', 'goodCells', 'priceHint', 'traderBody', 'tradersShape', 'spanOf', 'signsLine', 'signsButton', 'signsNextButton', 'signsNextAsk']) {
 	check(typeof S[name] === 'function', 'exported function ' + name);
 }
 eq(S.PANES, ['server', 'traders', 'bots', 'phantoms'], 'the panes of settings.html in the order of the tab strip (Traders second)');
@@ -51,6 +53,7 @@ eq(S.SETTINGS_PATH, '/api/ai/settings', 'the save path is the one of ai.js');
 eq(S.STATE_PATH, '/api/ai/state', 'the state path is the one of ai.js');
 eq(S.TRADERS_PATH, '/api/ai/traders', 'the path of the goods (T2)');
 eq(S.SIGNS_OPEN_PATH, '/api/ai/signs/open', 'the path of the button "open the Seven Signs registration" (ADR-0086)');
+eq(S.SIGNS_NEXT_PATH, '/api/ai/signs/next', 'the path of the button "next period" (ADR-0108)');
 
 // ---------------------------------------------------------------- the keys of a tab
 const rows = [
@@ -170,6 +173,42 @@ for (const key of ['KarmaWashRate', 'KarmaDeathLossPercent']) {
 	const label = S.labelOf({ key: key, note: 'the comment of life.ini' });
 	check(label.title !== key && label.title.length > 10 && label.hint.includes('как в ядре') && label.hint.includes('Для ботов и игроков'), key + ': Russian words with the value of the core and "for bots and players"');
 }
+
+// ---------------------------------------------------------------- ADR-0108: the button "next period"
+eq(S.signsNextButton(Object.assign({ keeper: false }, competition)), { disabled: false, note: '' }, 'next: the keeper is off - it may be pressed, no note');
+eq(S.signsNextButton(validation), { disabled: false, note: '' }, 'next: no "keeper" in the state (an older server) - it may be pressed');
+const kept = S.signsNextButton(Object.assign({}, competition, { keeper: true }));
+check(kept.disabled === true && kept.note.includes('Запись Семи Печатей открыта всегда') && !kept.note.includes('\n'), 'next: the keeper is on - off, one line says why: ' + JSON.stringify(kept));
+eq(S.signsNextButton({ period: 1, keeper: 'true' }).disabled, false, 'next: the keeper only for true');
+eq(S.signsNextButton(null), { disabled: true, note: '' }, 'next: no state - off (nothing is switched blind)');
+eq(S.signsNextAsk(competition), 'Перевести Семь Печатей в следующий период сейчас? Будет: Подсчёт итогов — запись закрыта.', 'ask: the competition -> the results');
+eq(S.signsNextAsk(validation), 'Перевести Семь Печатей в следующий период сейчас? Будет: Набор перед состязанием — запись ещё закрыта. Стороны, печати и счёт прошлой недели обнулятся.', 'ask: the Seal Validation -> the recruiting, what is reset');
+eq([null, { period: 7 }, { name: 'x' }].map(S.signsNextAsk), Array(3).fill('Перевести Семь Печатей в следующий период сейчас?'), 'ask: a period the page does not know - the bare question');
+
+const page = fs.readFileSync(path.join(web, 'settings.html'), 'utf8');
+const script = fs.readFileSync(path.join(web, 'settings.js'), 'utf8');
+check(/<button[^>]*id="signsNextBtn"[^>]*\bdisabled\b[^>]*>Следующий период<\/button>/.test(page) && page.includes('id="signsNextNote"'), 'settings.html: the button "next period", off until the state comes, and its note');
+check(script.includes('next.disabled = signsBusy || n.disabled;') && script.includes("text($('signsNextNote'), n.note);") && script.includes('post(SIGNS_NEXT_PATH, {})'), 'settings.js: the page draws the button and the note by signsNextButton, the press is a POST');
+
+// ---------------------------------------------------------------- ADR-0108: the words of the new keys, the block of the class shares
+const words = { SignsAlwaysOpen: 'Запись Семи Печатей открыта всегда', SpoilDwarvesOnly: 'Spoil и Sweeper только у гномов', HumanTargets: 'Выбор моба как у человека', HuntSearchRange: 'Радиус поиска моба, игровых единиц', HumanWalk: 'Человечная ходьба', PartyPairs: 'Пати ботов охотится парами', ShowMobLevel: 'Уровень над именем монстра', ShowMobAggro: 'Значки [A] и [G] над именем монстра', MobDropInfo: 'Дроп и спойл по Shift+клику' };
+for (const key of Object.keys(words)) {
+	const label = S.labelOf({ key: key, note: 'the comment of life.ini' });
+	check(label.title === words[key] && label.hint.length > 20 && label.hint !== 'the comment of life.ini', key + ': the Russian title and explanation');
+}
+const groups = ['Spoilers', 'Crafters', 'Nukers', 'Archers', 'Fighters', 'Buffers', 'Healers', 'Daggers', 'Tanks', 'Summoners'];
+eq(Object.keys(S.MIX_GROUPS), groups, 'the ten groups of the class shares in the order of life.ini');
+for (const group of groups) {
+	const label = S.labelOf({ key: 'Mix' + group, note: '' });
+	check(label.title === 'Доля новых ботов: ' + S.MIX_GROUPS[group][0] && label.hint.startsWith(S.MIX_GROUPS[group][1] + '. Вес: доля группы = вес / сумма весов') && label.hint.includes('//aibot roster') && label.hint.includes('//aibot dynamic'), 'Mix' + group + ': the group, its classes, the weight');
+}
+eq(groups.reduce((n, g) => n + S.MIX_GROUPS[g][1].split(', ').length, 0), 31, 'the ten groups name the 31 second professions');
+const mixed = [{ key: 'GoalRoads', tab: 'bots' }, { key: 'MixTanks', tab: 'bots' }, { key: 'HumanWalk', tab: 'bots' }, { key: 'MixSpoilers', tab: 'bots' }, { key: 'GmShop', tab: 'server' }, { key: 'MixOdd', tab: 'ai' }];
+eq(S.forList(mixed, 'bots').map((s) => s.key), ['GoalRoads', 'HumanWalk'], 'list bots: without the class shares');
+eq(S.forList(mixed, 'mix').map((s) => s.key), ['MixTanks', 'MixSpoilers'], 'list mix: only the class shares of the tab bots, in the order of the answer');
+eq(S.forList(mixed, 'server').map((s) => s.key), ['GmShop'], 'list server: the tab server as before');
+eq(S.forList(null, 'mix'), [], 'list mix: no settings - nothing');
+check(page.includes('id="mixList"') && page.includes('Доли классов новых ботов') && script.includes("renderTab('mix', s.settings)"), 'the block "shares of the classes" is on the page and drawn');
 
 console.log(failed ? 'SETTINGS CHECK FAILED (' + failed + ' of ' + total + ')' : 'SETTINGS CHECK ALL OK (' + total + ')');
 process.exit(failed ? 1 : 0);

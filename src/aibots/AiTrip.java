@@ -440,7 +440,7 @@ final class AiTrip
 			_nextTripCheck = now + TRIP_CHECK_MS;
 			_bot.equipBestNow(); // Loot worth wearing needs no trip.
 			final AiBrain.Wish wish = AiBrain.wishlist(AiSocial.snapshot(me, minutesSinceMarket(), Set.of()), _bot.getName(), _bot.getSupply().rates().income()); // Core 06.12c: the jewels by the means.
-			final Set<Integer> zones = AiBrain.wishZones(wish);
+			final Set<Integer> zones = AiBrain.wishZones(wish, AiSpoilRule.canSpoil(me)); // ADR-0108: a place where it is only spoiled - for who knows Spoil.
 			if (!zones.equals(_wishZones))
 			{
 				_wishZones = zones;

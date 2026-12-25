@@ -267,7 +267,8 @@ final class AiReflex
 
 
 	/**
-	 * Spoil like a spoiler (rule C1: everybody has Spoil), every {@value #REFLEX_MS} ms while the autoplay hunts: Spoil is the
+	 * Spoil like a spoiler (whoever knows Spoil: the dwarves, everybody with life.ini SpoilDwarvesOnly = false - {@link AiSpoilRule}),
+	 * every {@value #REFLEX_MS} ms while the autoplay hunts: Spoil is the
 	 * first action on a new live monster target and is cast again when the 10 s reuse is over and the monster still has more than
 	 * {@value #SPOIL_MIN_HP}% HP - up to {@value #SPOIL_MAX_TRIES} real casts. A cast is counted when Spoil goes into its reuse
 	 * after our order (R3: 22:15 log - 4 orders in 1.2 s while the bot still ran to the monster, MP unchanged, no cast, then the
@@ -898,6 +899,7 @@ final class AiReflex
 			if (buyProfession(player, current, player.getLevel(), fee))
 			{
 				player.giveAvailableSkills(false, true, true);
+				AiSpoilRule.apply(player); // ADR-0108 (owner quiz 24.12): the core gives Spoil / Sweeper to every class - only a dwarf keeps them.
 				refreshAutoSkills(player);
 				refreshAutoBuffs(player);
 				_bot.equipBestNow();
@@ -995,6 +997,7 @@ final class AiReflex
 			player.setBaseClass(chosen);
 			player.rewardSkills();
 			player.giveAvailableSkills(false, true, true);
+			AiSpoilRule.apply(player); // ADR-0108 (owner quiz 24.12)
 			refreshAutoSkills(player);
 			refreshAutoBuffs(player);
 			player.storeMe();
@@ -1057,6 +1060,7 @@ final class AiReflex
 				buyProfession(player, current, level, fee);
 			}
 			final int learned = player.giveAvailableSkills(false, true, true); // Server rule: no spellbooks (AutoLearnSkillsWithoutItems).
+			AiSpoilRule.apply(player); // ADR-0108 (owner quiz 24.12)
 			if (learned > 0)
 			{
 				LOGGER.info("AiBot: " + _bot.getName() + " learned " + learned + " new skill(s) at Lv " + level + ".");

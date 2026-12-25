@@ -15,6 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.l2jmobius.gameserver.config.NpcConfig;
+
 /**
  * ADR-0037 (the settings page "AI and companions"): harness of AiConsole and of the page files.
  * <ul>
@@ -32,6 +34,9 @@ import java.util.stream.Stream;
  * <li>T2 (owner 14.12, the tab "Traders"): five tabs in order, Traders the second (settings.html and ai.html); the block "traders" of the
  * state (AiTraders.state); POST /api/ai/traders only by POST; every action done and refused (below the reference price, 0, garbage, an
  * unknown id, added twice); traders.json only in the run folder; the key of the cloud not in any answer; AiConsoleTraders by its text.</li>
+ * <li>ADR-0108 (owner quiz 24.12): POST /api/ai/signs/next (the button "next period"), refused while SignsAlwaysOpen is on without a call
+ * of the body; "keeper" of the part "signs"; the pure rules of the keeper (AiSigns.keeperActs / keeperLogs / coreChangeDue).
+ * Round 3: PartyPairs, ShowMobLevel, ShowMobAggro, MobDropInfo - written, read, put over the core's values by AiMobInfo.</li>
  * </ul>
  * Run from an empty folder (it writes data\aibots and log\aibots there; data\aibots\kb - a copy of kb\*.json put by run.ps1): args =
  * src\aibots folder.
@@ -157,12 +162,12 @@ public class ConsoleTest
 		check(js.contains("'/api/ai/state'"), "ai.js: reads /api/ai/state");
 		for (String path : AiConsole.PATHS)
 		{
-			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH) && !path.equals(AiConsole.CRYSTALS_LIST_PATH) && !path.equals(AiConsole.CRYSTALS_SAVE_PATH)) // ADR-0101: the reload button is settings.js's; ADR-0103: the list and the save are crystals.js's
+			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.SIGNS_NEXT_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH) && !path.equals(AiConsole.CRYSTALS_LIST_PATH) && !path.equals(AiConsole.CRYSTALS_SAVE_PATH)) // ADR-0101: the reload button is settings.js's; ADR-0103: the list and the save are crystals.js's
 			{
 				check(js.contains("'" + path + "'"), "ai.js: knows " + path);
 			}
 		}
-		check(!js.contains("'" + AiConsole.SIGNS_OPEN_PATH + "'"), "ai.js: the Seven Signs button is not its own (the tab server of settings.js)");
+		check(!js.contains("'" + AiConsole.SIGNS_OPEN_PATH + "'") && !js.contains("'" + AiConsole.SIGNS_NEXT_PATH + "'"), "ai.js: the Seven Signs buttons are not its own (the tab server of settings.js)");
 		check(!js.contains("'" + AiConsole.TRADERS_PATH + "'"), "ai.js: the goods path is not its own (the tab Traders is settings.js)");
 		traderSources(src, console);
 
@@ -334,9 +339,10 @@ public class ConsoleTest
 		{
 			used.add(apis.group(1));
 		}
-		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH, AiConsole.SIGNS_OPEN_PATH, AiConsole.CRYSTALS_RELOAD_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + ", " + AiConsole.TRADERS_PATH + ", " + AiConsole.SIGNS_OPEN_PATH + " and " + AiConsole.CRYSTALS_RELOAD_PATH + " (" + used + ")");
+		check(used.equals(Set.of(AiConsole.SETTINGS_PATH, AiConsole.STATE, AiConsole.TRADERS_PATH, AiConsole.SIGNS_OPEN_PATH, AiConsole.SIGNS_NEXT_PATH, AiConsole.CRYSTALS_RELOAD_PATH)), "settings.js: only " + AiConsole.STATE + ", " + AiConsole.SETTINGS_PATH + ", " + AiConsole.TRADERS_PATH + ", " + AiConsole.SIGNS_OPEN_PATH + ", " + AiConsole.SIGNS_NEXT_PATH + " and " + AiConsole.CRYSTALS_RELOAD_PATH + " (" + used + ")");
 		check(js.contains("post(CRYSTALS_RELOAD_PATH") && !js.contains("fetch(CRYSTALS_RELOAD_PATH"), "settings.js: the crystals reload only through the POST helper (ADR-0101)");
 		check(js.contains("post(SIGNS_OPEN_PATH, ") && !js.contains("fetch(SIGNS_OPEN_PATH"), "settings.js: the Seven Signs registration is opened only through the POST helper");
+		check(js.contains("post(SIGNS_NEXT_PATH, ") && !js.contains("fetch(SIGNS_NEXT_PATH"), "settings.js: the next Seven Signs period only through the POST helper (ADR-0108)");
 		check(js.contains("post(SETTINGS_PATH, ") && !js.contains("fetch(SETTINGS_PATH"), "settings.js: a setting is written only through the POST helper");
 		check(js.contains("post(TRADERS_PATH, ") && !js.contains("fetch(TRADERS_PATH"), "settings.js: a good is changed only through the POST helper");
 		check(js.contains("renderTraders(s.traders)") && js.contains("result(res, false, 'отказ: ' + errText(e))"), "settings.js: the tab Traders draws the block traders, a refusal of the server is shown by its own text");
@@ -349,6 +355,15 @@ public class ConsoleTest
 		check(js.contains("'сохранено") && js.contains("'ошибка: '"), "settings.js: the result is shown - saved / error");
 		check(js.contains("title: 'ГМ-шоп включён'") && js.contains("hint: 'Выключено: торговец ГМ-шопа убран из мира для всех — ботов и игроков; боты добывают и крафтят вещи сами.'"), "settings.js: the Russian words of GmShop");
 		check(js.contains("renderTab('server', s.settings)") && js.contains("renderTab('bots', s.settings)") && js.contains("s.tab === tab"), "settings.js: the tabs server and bots draw the settings of their tab");
+		check(js.contains("renderTab('mix', s.settings)") && html.contains("id=\"mixList\"") && html.contains("id=\"mixErr\"") && html.contains("Доли классов новых ботов") && (html.indexOf("id=\"mixList\"") > html.indexOf("data-pane=\"bots\"")) && (html.indexOf("id=\"mixList\"") < html.indexOf("data-pane=\"phantoms\"")), "settings page: the shares of the classes are a block of their own on the tab bots (ADR-0108)");
+		for (String group : AiLife.MIX_GROUPS)
+		{
+			check(js.contains("\t\t" + group + ": ['"), "settings.js: the Russian words of Mix" + group);
+		}
+		for (String key : List.of("SignsAlwaysOpen", "SpoilDwarvesOnly", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
+		{
+			check(js.contains("\t\t" + key + ": {"), "settings.js: the Russian words of " + key);
+		}
 		final String css = Files.readString(web.resolve("ai.css"), StandardCharsets.UTF_8);
 		check(css.contains(".pagetabs") && css.contains(".switch"), "ai.css: the tab strip and the switch");
 	}
@@ -451,8 +466,9 @@ public class ConsoleTest
 		check(AiConsole.SETTINGS.get(GM_SHOP) == AiConsole.Kind.BOOL && "server".equals(AiConsole.TABS.get(GM_SHOP)), "tabs: GmShop is a BOOL of the tab server");
 		check("bots".equals(AiConsole.TABS.get("GoalRoads")), "tabs: GoalRoads - bots");
 		check("ai".equals(AiConsole.TABS.get("ChatTranslitToLatin")), "tabs: ChatTranslitToLatin - ai");
-		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce");
-		final List<String> bots = List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads");
+		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange");
+		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs"));
+		AiLife.MIX_GROUPS.forEach(g -> bots.add("Mix" + g)); // ADR-0108: the shares of the classes of the new bots.
 		boolean layout = true;
 		for (Map.Entry<String, String> e : AiConsole.TABS.entrySet())
 		{
@@ -596,6 +612,7 @@ public class ConsoleTest
 		bodies.put(AiConsole.SETTINGS_PATH, obj("key", "AmbientTalkMinutes", "value", "9"));
 		bodies.put(AiConsole.TRADERS_PATH, obj("op", "off", "id", (double) AiTraders.DEFAULT_IDS[0]));
 		bodies.put(AiConsole.SIGNS_OPEN_PATH, obj());
+		bodies.put(AiConsole.SIGNS_NEXT_PATH, obj()); // ADR-0108: the button "next period".
 		bodies.put(AiConsole.CRYSTALS_RELOAD_PATH, obj()); // ADR-0101: rereads data\aibots\crystals.json.
 		bodies.put(AiConsole.CRYSTALS_LIST_PATH, obj()); // ADR-0103: the rows of the page crystals.html.
 		bodies.put(AiConsole.CRYSTALS_SAVE_PATH, obj()); // ADR-0103: a body without a list changes nothing.
@@ -603,6 +620,7 @@ public class ConsoleTest
 		bodies.put(AiConsole.AGENT_PATH, obj("act", "approve", "kind", "quest", "id", 212.0));
 		bodies.put(AiConsole.BOTS_SET, obj("name", "Nobody", "cloud", true));
 		final int opensBefore = SIGNS.opens;
+		final int nextsBefore = SIGNS.nexts;
 		check(bodies.keySet().size() == (AiConsole.PATHS.size() - 1), "only POST: every path but the state is tried (" + bodies.size() + ")");
 		final String before = world();
 		for (String path : AiConsole.PATHS)
@@ -616,7 +634,7 @@ public class ConsoleTest
 		}
 		check(before.equals(world()), "only POST: nothing changed (state, life.ini, journal, companion.json, usage, key folder)");
 		check(!AiCompanion.powers(), "only POST: the mode stayed off");
-		check(SIGNS.opens == opensBefore, "only POST: the Seven Signs period was not touched by a GET");
+		check((SIGNS.opens == opensBefore) && (SIGNS.nexts == nextsBefore), "only POST: the Seven Signs period was not touched by a GET");
 	}
 
 	// ---------------------------------------------------------------- ADR-0086: the Seven Signs block of the tab "server"
@@ -626,6 +644,7 @@ public class ConsoleTest
 	{
 		int period = 3; // Seal Validation
 		int opens;
+		int nexts;
 		String by;
 		String refuse;
 		Throwable stateFails;
@@ -657,6 +676,20 @@ public class ConsoleTest
 				return refuse;
 			}
 			period = 1;
+			return null;
+		}
+
+		@Override
+		public String next(String who)
+		{
+			raise(openFails);
+			nexts++;
+			by = who;
+			if (refuse != null)
+			{
+				return refuse;
+			}
+			period = (period + 1) % 4;
 			return null;
 		}
 
@@ -720,14 +753,17 @@ public class ConsoleTest
 		check(refused(answer, null) && !answer.contains("boom"), "signs: an exception of the body - the server's error line, not its text: " + answer);
 		SIGNS.openFails = null;
 		SIGNS.period = 3;
+		signsNext();
+		signsKeeper(src);
 
 		// The texts: the path, the part, no core in the logic file, the block of the page.
 		final String console = Files.readString(src.resolve("AiConsole.java"), StandardCharsets.UTF_8);
-		check(console.contains("case SIGNS_OPEN_PATH -> AiConsoleSigns.open();") && console.contains("m.put(\"signs\", section(\"signs\", AiConsoleSigns::state));"), "AiConsole.java: the path goes to AiConsoleSigns.open, the state part is AiConsoleSigns.state");
+		check(console.contains("case SIGNS_OPEN_PATH -> AiConsoleSigns.open();") && console.contains("case SIGNS_NEXT_PATH -> AiConsoleSigns.next();") && console.contains("m.put(\"signs\", section(\"signs\", AiConsoleSigns::state));"), "AiConsole.java: the paths go to AiConsoleSigns.open / next, the state part is AiConsoleSigns.state");
 		check("/api/ai/signs/open".equals(AiConsole.SIGNS_OPEN_PATH) && AiConsole.PATHS.contains(AiConsole.SIGNS_OPEN_PATH), "AiConsole: the path /api/ai/signs/open is one of the console's");
+		check("/api/ai/signs/next".equals(AiConsole.SIGNS_NEXT_PATH) && AiConsole.PATHS.contains(AiConsole.SIGNS_NEXT_PATH), "AiConsole: the path /api/ai/signs/next is one of the console's");
 		final String logic = Files.readString(src.resolve("AiConsoleSigns.java"), StandardCharsets.UTF_8);
 		check(!Pattern.compile("(?m)^\\s*import\\s+(static\\s+)?org\\.l2jmobius").matcher(logic).find() && !logic.contains("SevenSigns.getInstance"), "AiConsoleSigns.java: no import of org.l2jmobius.*, no call of the core");
-		check(logic.contains("return AiSigns.pageState();") && logic.contains("return AiSigns.openRegistration(by);"), "AiConsoleSigns.java: the week and the button are the body's (AiSigns)");
+		check(logic.contains("return AiSigns.pageState();") && logic.contains("return AiSigns.openRegistration(by);") && logic.contains("return AiSigns.nextPeriod(by);"), "AiConsoleSigns.java: the week and the buttons are the body's (AiSigns)");
 		final String body = Files.readString(src.resolve("AiSigns.java"), StandardCharsets.UTF_8).replace("\r\n", "\n");
 		final int from = body.indexOf("static String openRegistration(String by)");
 		check((from > 0) && body.substring(from).contains("getMethod(\"aibotsForcePeriodChange\")") && body.substring(from).contains("if (ss.getCurrentPeriod() == was)"), "AiSigns.openRegistration: the changes go through hook H9, a change that did not happen stops the row");
@@ -735,10 +771,69 @@ public class ConsoleTest
 		final String serverPane = html.substring(html.indexOf("data-pane=\"server\""), html.indexOf("data-pane=\"traders\""));
 		check(serverPane.contains("id=\"signsLine\"") && serverPane.contains("id=\"signsOpenBtn\"") && serverPane.contains("id=\"signsRes\"") && serverPane.contains("Семь Печатей"), "settings.html: the Seven Signs block (line, button, result) is on the tab server");
 		check(Pattern.compile("<button[^>]*id=\"signsOpenBtn\"[^>]*\\bdisabled\\b").matcher(serverPane).find(), "settings.html: the button is off until the state comes");
+		check(Pattern.compile("<button[^>]*id=\"signsNextBtn\"[^>]*\\bdisabled\\b[^>]*>Следующий период</button>").matcher(serverPane).find() && serverPane.contains("id=\"signsNextNote\""), "settings.html: the button \"next period\" (off until the state comes) and the line why it is off");
 		final String js = Files.readString(src.resolve("web").resolve("settings.js"), StandardCharsets.UTF_8);
 		check(js.contains("renderSigns(s.signs)") && js.contains("window.confirm("), "settings.js: the block is drawn from the part signs; the press asks first");
 		final String manager = Files.readString(src.resolve("AiBotManager.java"), StandardCharsets.UTF_8);
 		check(manager.contains("AiSigns.openRegistration(\"GM \" + gm.getName())") && manager.contains("AiSigns.forcePeriodChange(gm)"), "AiBotManager: //aibot ssq open is the same body call, //aibot ssq next is kept");
+	}
+
+	/** ADR-0108: POST /api/ai/signs/next and "keeper" of the part "signs". */
+	static void signsNext()
+	{
+		check(accepted(setting("SignsAlwaysOpen", "false")) && !AiLife.signsAlwaysOpen(), "signs next: SignsAlwaysOpen = false written and read");
+		check(Boolean.FALSE.equals(AiData.get(AiData.get(parse(stateText()), "signs"), "keeper")), "signs next: the state says keeper false");
+		SIGNS.period = 1;
+		final int opens = SIGNS.opens;
+		int nexts = SIGNS.nexts;
+		String answer = post(AiConsole.SIGNS_NEXT_PATH, obj());
+		Object s = AiData.get(parse(answer), "signs");
+		check(accepted(answer) && (SIGNS.nexts == (nexts + 1)) && (SIGNS.opens == opens) && AiConsole.BY.equals(SIGNS.by), "signs next: POST changes the period once, by \"" + AiConsole.BY + "\": " + answer);
+		check(Double.valueOf(2).equals(AiData.get(s, "period")) && Boolean.FALSE.equals(AiData.get(s, "keeper")) && ((Map<?, ?>) parse(answer)).containsKey("error") && (AiData.get(parse(answer), "error") == null), "signs next: the answer carries ok, error null and the new week with keeper");
+		check(accepted(post(AiConsole.SIGNS_NEXT_PATH, null)) && accepted(post(AiConsole.SIGNS_NEXT_PATH, "text")), "signs next: the button has no arguments - any body is fine");
+		SIGNS.refuse = "The core has no hook H9";
+		answer = post(AiConsole.SIGNS_NEXT_PATH, obj());
+		check(refused(answer, "The core has no hook H9") && !((Map<?, ?>) parse(answer)).containsKey("signs"), "signs next: the body's refusal by its own words, no week in the answer: " + answer);
+		SIGNS.refuse = null;
+		SIGNS.openFails = new NoClassDefFoundError("SevenSigns");
+		answer = post(AiConsole.SIGNS_NEXT_PATH, obj());
+		check(refused(answer, null) && String.valueOf(AiData.get(parse(answer), "error")).contains("not loaded"), "signs next: the core's class is not loaded - refused in words: " + answer);
+		SIGNS.openFails = null;
+
+		// The keeper on: refused before the body, nothing called.
+		check(accepted(setting("SignsAlwaysOpen", "true")) && AiLife.signsAlwaysOpen(), "signs next: SignsAlwaysOpen = true written and read");
+		check(Boolean.TRUE.equals(AiData.get(AiData.get(parse(stateText()), "signs"), "keeper")), "signs next: the state says keeper true");
+		SIGNS.period = 1;
+		nexts = SIGNS.nexts;
+		answer = post(AiConsole.SIGNS_NEXT_PATH, obj());
+		check(refused(answer, AiSigns.KEPT_OPEN) && AiSigns.KEPT_OPEN.contains("SignsAlwaysOpen") && !((Map<?, ?>) parse(answer)).containsKey("signs"), "signs next: the keeper is on - refused, the key is named: " + answer);
+		check((SIGNS.nexts == nexts) && (SIGNS.opens == opens) && (SIGNS.period == 1), "signs next: the keeper is on - the body was not called, the period stays");
+		check(AiSigns.KEPT_OPEN.equals(AiSigns.nextPeriod("test")), "signs next: the body itself refuses too (before the core is touched)");
+		check(accepted(setting("SignsAlwaysOpen", "false")) && !AiLife.signsAlwaysOpen(), "signs next: the key off again");
+		SIGNS.period = 3;
+	}
+
+	/** ADR-0108: the pure rules of the keeper and its place in the sources. */
+	static void signsKeeper(Path src) throws Exception
+	{
+		check(!AiSigns.keeperActs(1), "keeper: the competition - nothing to do");
+		check(AiSigns.keeperActs(0) && AiSigns.keeperActs(2) && AiSigns.keeperActs(3), "keeper: the recruiting, the results, the Seal Validation - it acts");
+		check(AiSigns.keeperActs(4) && AiSigns.keeperActs(-1), "keeper: not a period of the core - it asks and the reason goes to the log");
+		final long now = 1_000_000_000_000L;
+		check(AiSigns.KEEPER_LOG_MS == 300_000L, "keeper: a failure line at most once in 5 minutes");
+		check(AiSigns.keeperLogs(now, 0), "keeper: the first failure is logged");
+		check(!AiSigns.keeperLogs(now + 15_000, now) && !AiSigns.keeperLogs((now + AiSigns.KEEPER_LOG_MS) - 1, now), "keeper: the next ticks' failures are silent for 5 minutes");
+		check(AiSigns.keeperLogs(now + AiSigns.KEEPER_LOG_MS, now), "keeper: after 5 minutes - logged again");
+		check(AiSigns.coreChangeDue(0) && AiSigns.coreChangeDue(-5000) && AiSigns.coreChangeDue(AiSigns.CORE_CHANGE_MS - 1), "keeper: the core's own change is running or due within a minute - the module changes nothing");
+		check(!AiSigns.coreChangeDue(AiSigns.CORE_CHANGE_MS) && !AiSigns.coreChangeDue(900_000), "keeper: the quarter of an hour of the results - free to act");
+
+		final String body = Files.readString(src.resolve("AiSigns.java"), StandardCharsets.UTF_8).replace("\r\n", "\n");
+		final int keep = body.indexOf("static void keepOpen()");
+		check((keep > 0) && body.substring(keep).contains("why = openRegistration(KEEPER);") && body.substring(keep).contains("catch (RuntimeException | LinkageError e)"), "AiSigns.keepOpen: only through openRegistration, throws nothing");
+		check(Pattern.compile("getMethod\\(\"aibotsForcePeriodChange\"\\)").matcher(body).results().count() == 1, "AiSigns: one place calls hook H9");
+		check(Pattern.compile("synchronized \\(PERIOD_LOCK\\)").matcher(body).results().count() == 2, "AiSigns: both callers of the change hold the lock");
+		final String life = Files.readString(src.resolve("AiLife.java"), StandardCharsets.UTF_8);
+		check(life.contains("AiSigns.keepOpen();") && life.contains("if (!_signsAlwaysOpen)"), "AiLife: the keeper runs only while the key is on");
 	}
 
 	// ---------------------------------------------------------------- the key
@@ -829,8 +924,58 @@ public class ConsoleTest
 		}
 		check(refused(setting(GM_SHOP, "maybe"), null), "settings: GmShop \"maybe\" -> refused");
 		adr0038();
+		mobInfo();
 		final String after = Files.readString(AiConsole.LIFE_INI, StandardCharsets.UTF_8);
 		check(Pattern.compile("(?m)^MapPort = 8787\\r?$").matcher(after).find(), "settings: MapPort stays 8787 in life.ini");
+	}
+
+	/** The three values of the core AiMobInfo writes: {level, marks, window}. */
+	static List<Boolean> coreMobInfo()
+	{
+		return List.of(NpcConfig.SHOW_NPC_LEVEL, NpcConfig.SHOW_NPC_AGGRESSION, NpcConfig.ALT_GAME_VIEWNPC);
+	}
+
+	/** ADR-0108 (owner quiz 24.12, round 3): PartyPairs, ShowMobLevel, ShowMobAggro, MobDropInfo - on by default, applied at once, false = the core's own value. */
+	static void mobInfo() throws Exception
+	{
+		for (String key : List.of("PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
+		{
+			check((AiConsole.SETTINGS.get(key) == AiConsole.Kind.BOOL) && String.valueOf(stateValue(key)).startsWith("true\u0000"), "ADR-0108 round 3: " + key + " is a BOOL key, true by default");
+			check(refused(setting(key, "maybe"), null), "ADR-0108 round 3: " + key + " \"maybe\" -> refused");
+		}
+		check(AiLife.partyPairs() && AiLife.showMobLevel() && AiLife.showMobAggro() && AiLife.mobDropInfo(), "ADR-0108 round 3: the four keys are read as true");
+		check(coreMobInfo().equals(List.of(true, true, true)), "ADR-0108 round 3: the core shows the level, the marks and the window: " + coreMobInfo());
+		check(accepted(setting("PartyPairs", "false")) && !AiLife.partyPairs() && coreMobInfo().equals(List.of(true, true, true)), "ADR-0108 round 3: PartyPairs = false - read, the core's values stay");
+		check(accepted(setting("ShowMobLevel", "false")) && !AiLife.showMobLevel() && coreMobInfo().equals(List.of(false, true, true)), "ADR-0108 round 3: ShowMobLevel = false - only the level goes: " + coreMobInfo());
+		check(accepted(setting("ShowMobAggro", "false")) && !AiLife.showMobAggro() && coreMobInfo().equals(List.of(false, false, true)), "ADR-0108 round 3: ShowMobAggro = false - the marks go: " + coreMobInfo());
+		check(accepted(setting("MobDropInfo", "false")) && !AiLife.mobDropInfo() && coreMobInfo().equals(List.of(false, false, false)), "ADR-0108 round 3: MobDropInfo = false - the window goes: " + coreMobInfo());
+		// NPC.ini of the core with True: a key that is false leaves the core's own value.
+		final Field core = AiMobInfo.class.getDeclaredField("_core");
+		core.setAccessible(true);
+		final Object was = core.get(null);
+		core.set(null, new boolean[]
+		{
+			true,
+			false,
+			true
+		});
+		AiMobInfo.plug(false, false, false);
+		check(coreMobInfo().equals(List.of(true, false, true)), "ADR-0108 round 3: false = as NPC.ini of the core says: " + coreMobInfo());
+		core.set(null, was);
+		for (String key : List.of("PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
+		{
+			check(accepted(setting(key, "true")), "ADR-0108 round 3: " + key + " = true again");
+		}
+		check(AiLife.partyPairs() && coreMobInfo().equals(List.of(true, true, true)), "ADR-0108 round 3: everything on again: " + coreMobInfo());
+		// ADR-0117 (owner 25.12): MobChaseRange - 10000 by default, put over the core's own chase check at once; 0 - as NPC.ini says.
+		check((AiConsole.SETTINGS.get("MobChaseRange") == AiConsole.Kind.NUMBER) && String.valueOf(stateValue("MobChaseRange")).startsWith("10000\u0000"), "ADR-0117: MobChaseRange is a NUMBER key, 10000 by default");
+		check((AiLife.mobChaseRange() == 10_000) && NpcConfig.AGGRO_DISTANCE_CHECK_ENABLED && (NpcConfig.AGGRO_DISTANCE_CHECK_RANGE == 10_000) && NpcConfig.AGGRO_DISTANCE_CHECK_RESTORE_LIFE, "ADR-0117: the core's check is on at 10000 with the heal");
+		check(accepted(setting("MobChaseRange", "6000")) && (AiLife.mobChaseRange() == 6000) && (NpcConfig.AGGRO_DISTANCE_CHECK_RANGE == 6000), "ADR-0117: MobChaseRange = 6000 - applied at once");
+		final Field chase = AiMobInfo.class.getDeclaredField("_coreChase");
+		chase.setAccessible(true);
+		final int[] own = (int[]) chase.get(null);
+		check(accepted(setting("MobChaseRange", "0")) && (AiLife.mobChaseRange() == 0) && (NpcConfig.AGGRO_DISTANCE_CHECK_ENABLED == (own[0] == 1)) && (NpcConfig.AGGRO_DISTANCE_CHECK_RANGE == own[1]), "ADR-0117: MobChaseRange = 0 - the core's own values are back");
+		check(accepted(setting("MobChaseRange", "10000")) && (NpcConfig.AGGRO_DISTANCE_CHECK_RANGE == 10_000) && NpcConfig.AGGRO_DISTANCE_CHECK_ENABLED, "ADR-0117: MobChaseRange = 10000 again");
 	}
 
 	/** ADR-0038: the four keys - in the template with units, appended to an old life.ini, applied at once, 0 / false are values. */

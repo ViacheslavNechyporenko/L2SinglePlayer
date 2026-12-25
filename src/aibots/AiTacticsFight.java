@@ -825,7 +825,7 @@ final class AiTacticsFight
 					return true;
 				}
 			}
-			if (melee(on) && !held(on) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER)))
+			if (melee(on) && !held(on) && (!me.isInParty() || (guardian(me, 900) != null) || (role == Role.ARCHER) || AiFrail.is(me)))
 			{
 				final Step kite = AiTacticsKite.kite(bot, me, role, on, null);
 				if (kite != null)

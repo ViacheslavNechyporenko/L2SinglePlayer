@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * by a plan that survives a restart. Checks the pure plan {@link AiDynamic} on its own clock: the batch sizes and their sum, the gaps of
  * at least one step, everything inside the window, the same plan from the same seed, the refusal with the hours needed, the path of
  * dissolving batches, the catch-up after a downtime, the round of the 31 callings going on between batches and after a "restart" (a new
- * plan from the file), the file (write / read / broken / other format), stop; and by the source text of AiBotManager: the case, the
+ * plan from the file; since ADR-0108 the round only decides between equal shares - the shares are checked by tools\class_mix_test), the file (write / read / broken / other format), stop; and by the source text of AiBotManager: the case, the
  * usage, the help line, the tick and the load at the start (with spoiled copies that must fail). No game, no database, no KB.
  * <p>
  * Run: {@code tools\dynamic_test\run.ps1} (compiles the module with JDK 27 against server\libs). Argument: the project folder.
@@ -548,9 +548,14 @@ public class DynamicTest
 			fails.add("loadFile");
 		}
 		final String step = method(mgr, "private void dynamicStep(AiDynamic plan)");
-		if (!step.contains("plan.takeOne(System.currentTimeMillis(), AiCareer.ROSTER.length)") || !step.contains("newBotOf(AiCareer.ROSTER[index], 0, null);") || !step.contains("plan.save(AiDynamic.FILE);") || !step.contains("AiDynamic.remove(AiDynamic.FILE);") || !step.contains("DYNAMIC_GAP_MS"))
+		if (!step.contains("plan.takeOne(System.currentTimeMillis(), AiCareer.ROSTER.length)") || !step.contains("newBotByMix(index);") || step.contains("newBotOf(") || !step.contains("plan.save(AiDynamic.FILE);") || !step.contains("AiDynamic.remove(AiDynamic.FILE);") || !step.contains("DYNAMIC_GAP_MS"))
 		{
 			fails.add("step");
+		}
+		// ADR-0108 (owner quiz 24.12): the calling is by the shares of life.ini Mix*, the round of the plan only decides between equal ones.
+		if (!method(mgr, "private void newBotByMix(int index)").contains("newBotOf(AiClassMix.next(callings(), AiClassMix.shares(AiLife.classMix()), index), 0, null);"))
+		{
+			fails.add("mix");
 		}
 		final String cmd = method(mgr, "private boolean dynamicCommand(List<String> words, Player gm)");
 		if (!cmd.contains("stop it first") || !cmd.contains("first.equals(\"status\")") || !cmd.contains("first.equals(\"stop\")") || !cmd.contains("AiDynamic.checkArgs(") || !cmd.contains("AiDynamic.remove(AiDynamic.FILE);"))
@@ -580,12 +585,13 @@ public class DynamicTest
 		final String dyn = read(project, "AiDynamic.java");
 		final String career = read(project, "AiCareer.java");
 		final List<String> fails = wiringFails(mgr, dyn, career);
-		check(fails.isEmpty(), "the wiring by the source text: case, usage, help line, command list, load and tick in init, step, command, file, purity, roster of 31" + (fails.isEmpty() ? "" : " - failed: " + fails));
+		check(fails.isEmpty(), "the wiring by the source text: case, usage, help line, command list, load and tick in init, step, the calling by the shares, command, file, purity, roster of 31" + (fails.isEmpty() ? "" : " - failed: " + fails));
 		spoiled("init without dynamicLoad", wiringFails(mgr.replaceFirst("\n\t\tdynamicLoad\\(\\);[^\n]*", ""), dyn, career), "load");
 		spoiled("the case renamed", wiringFails(mgr.replace("case \"dynamic\":", "case \"dynamik\":"), dyn, career), "case");
 		spoiled("the tick calls another method", wiringFails(mgr.replace("dynamicTick(); // Owner", "greetTick(); // Owner"), dyn, career), "tick");
 		spoiled("AiDynamic imports the core", wiringFails(mgr, dyn.replace("import java.nio.charset.StandardCharsets;", "import org.l2jmobius.commons.threads.ThreadPool;\nimport java.nio.charset.StandardCharsets;"), career), "pure");
-		spoiled("the step always takes the first calling", wiringFails(mgr.replace("newBotOf(AiCareer.ROSTER[index], 0, null);", "newBotOf(AiCareer.ROSTER[0], 0, null);"), dyn, career), "step");
+		spoiled("the step takes the calling by the round again (before ADR-0108)", wiringFails(mgr.replace("newBotByMix(index);", "newBotOf(AiCareer.ROSTER[index], 0, null);"), dyn, career), "step");
+		spoiled("the bot of the step forgets the round of the plan", wiringFails(mgr.replace("AiClassMix.shares(AiLife.classMix()), index), 0, null);", "AiClassMix.shares(AiLife.classMix()), 0), 0, null);"), dyn, career), "mix");
 		spoiled("the help line lost dynamic", wiringFails(mgr.replace("| dynamic status | dynamic stop\");", "\");"), dyn, career), "help");
 	}
 

@@ -78,15 +78,48 @@ public class HuntZoneTest
 		check(AiHunt.boundedWork(40, -2, 0, 1) == 37, "Lv 40, SAFE, level cap - 37: as before");
 		check(AiHunt.boundedWork(60, 2, 5, 0) == 57, "Lv 60, BOLD, lag 5 - 57: the sum, as before");
 		check((AiHunt.boundedWork(3, -2, 12, 9) == 1) && (AiHunt.boundedWork(1, 0, 0, 0) == 1), "a newbie - 1, never less");
-		// The party 60 + 50: by the senior member.
-		final int base = AiHunt.partyBase(new int[]
+		// The party 60 + 50 (ADR-0108, owner quiz 24.12: by the strength of the pack, the bounds - from the senior member).
+		final int[] pair =
 		{
 			50,
 			60
-		}, 0);
-		check(base == 60, "the party 60 + 50 - the base is the senior member");
-		check(AiHunt.zoneFloor(base) == 52, "the party 60 + 50 - the median 52 at least");
-		check(AiHunt.boundedWork(base, -2, 12, 2) == 54, "the party 60 + 50, the worst gear - works at 54");
+		};
+		final int base = AiHunt.partyBase(pair, 0);
+		check(base == 60, "the party 60 + 50 - the bounds count from the senior member");
+		check(AiHunt.partyZoneFloor(base) == 55, "the party 60 + 50 - the median 55 at least (was 52)");
+		check(AiHunt.partyZoneFloor(3) == 1, "a newbie party - 1, never less");
+		check(AiHunt.partyWork(pair, new int[]
+		{
+			0,
+			12
+		}, -2, 2) == 57, "the party 60 + 50, the worst gear, every penalty - works at 57, 3 below the senior one (was 54)");
+		boolean partyWindow = true;
+		boolean partyInWindow = true;
+		for (int top = 1; top <= 80; top++)
+		{
+			for (int gap = 0; gap <= 12; gap += 3)
+			{
+				for (int lag = 0; lag <= 12; lag += 3)
+				{
+					for (int size = 2; size <= 9; size++)
+					{
+						final int[] levels = new int[size];
+						final int[] lags = new int[size];
+						java.util.Arrays.fill(levels, Math.max(1, top - gap));
+						java.util.Arrays.fill(lags, lag);
+						levels[0] = top;
+						final int work = AiHunt.partyWork(levels, lags, 0, 0);
+						partyWindow &= (work >= Math.max(1, top - 3)) && (work <= (top + 4));
+						for (int median = 1; median <= 90; median++)
+						{
+							partyInWindow &= !AiRoutes.fits(median, median, work) || (median >= AiHunt.partyZoneFloor(top));
+						}
+					}
+				}
+			}
+		}
+		check(partyWindow, "parties of 2-9, the senior one Lv 1-80: the working level in [senior - 3, senior + 4]");
+		check(partyInWindow, "parties of 2-9: a zone that fits the working level is never below the party's floor (no zone re-chosen every tick)");
 		boolean window = true;
 		boolean inWindow = true;
 		for (int level = 1; level <= 80; level++)
@@ -394,13 +427,14 @@ public class HuntZoneTest
 	{
 		final List<String> out = new ArrayList<>();
 		final String choose = body(hunt, "private AiData.Zone chooseZone(Player player)");
-		rule(out, "chooseZone: the floor from the base level", choose.contains("final int floor = zoneFloor(levelBase(player));"));
+		rule(out, "chooseZone: the floor from the base level", choose.contains("final int floor = player.isInParty() && _bot.getGroup().leadsHunt() ? partyZoneFloor(levelBase(player)) : zoneFloor(levelBase(player));"));
 		rule(out, "chooseZone: the rule choosesZone decides", choose.contains("if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor,"));
 		rule(out, "chooseZone: AiRoutes.chooseZone with the floor", choose.contains("crowd(player), aggroLevels, floor);"));
 		rule(out, "chooseZone: an easier zone with the floor first, then without", ordered(choose, "excluded, inTown, floor);", "if (lifted)", "excluded, inTown);"));
 		rule(out, "chooseZone: the lifted floor is written", choose.contains("\" LIFTED)\""));
 		rule(out, "chooseZone: the choice is remembered, the same zone returns before the reset", ordered(choose, "_chosenWork = biased;", "_chosenFloor = floor;", "_chosenAt = System.currentTimeMillis();", "if ((picked != null) && (picked == zone))", "return zone;", "_zone = zone = picked;", "_inZone = false;", "_spot = null;", "_failedSpots.clear();"));
 		rule(out, "workLevel: through boundedWork", body(hunt, "int workLevel(Player player)").contains("return boundedWork(base, career, lag, penalty);"));
+		rule(out, "workLevel: a party by its strength", body(hunt, "int workLevel(Player player)").contains("return partyWork(levels, lags, career, penalty);")); // ADR-0108.
 		rule(out, "levelBase: the senior member without the career", body(hunt, "private int levelBase(Player player)").contains("return partyBase(levels, 0);"));
 		final String tick = body(hunt, "private void hunt(Player player, AiData.Zone zone)");
 		rule(out, "hunt: the counter after the rest and the autoplay start, before the targets", ordered(tick, "if (rest(player, false))", "setHunting(true);", "if (noExpHere(player, zone))", "return;", "player.getTarget()"));
@@ -438,6 +472,8 @@ public class HuntZoneTest
 		spoil(hunt, routes, "if ((picked != null) && (picked == zone))", "if (false)", "the same zone returns before the reset");
 		spoil(hunt, routes, "if (noExpHere(player, zone))", "if (false)", "the counter after the rest");
 		spoil(hunt, routes, "return boundedWork(base, career, lag, penalty);", "return Math.max(1, (base + career) - lag - penalty);", "through boundedWork");
+		spoil(hunt, routes, "return partyWork(levels, lags, career, penalty);", "return boundedWork(partyBase(levels, 0), career, 0, penalty);", "a party by its strength");
+		spoil(hunt, routes, "? partyZoneFloor(levelBase(player)) :", "? zoneFloor(levelBase(player)) :", "the floor from the base level");
 		spoil(hunt, routes, "excluded, inTown, floor);", "excluded, inTown, 0);", "an easier zone with the floor first");
 		spoil(hunt, routes, "|| withLivingPlayer(player))", ")", "no living player");
 		spoil(hunt, routes, "|| (_manualZone != null) || (_farmZone != null) || (zone == _questZone) ||", "|| (zone != currentZone()) ||", "no manual / revenge, farm or quest place");

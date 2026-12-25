@@ -84,6 +84,23 @@ public class ConflictTest
 		check(!t.stale(T0 + (30 * MIN)), "a track in truce is kept");
 		check(t.stale(T0 + (200 * MIN)), "long after the truce the track may be dropped");
 
+		// ---- ADR-0108 (owner quiz 24.12, round 3): a death from an enemy of a mutual war - the count is settled, no truce.
+		t = new AiConflict.Track();
+		t.death(T0);
+		check(t.tired(T0), "a war death counts like any other until it is answered");
+		t.settle();
+		check(!t.tired(T0) && !t.tired(T0 + (20 * MIN)), "settled: not tired - AiRival.onSteal does not sign the truce by another door");
+		check(!t.inTruce(T0) && !t.inTruce(T0 + MIN), "settled: no truce, the war goes on");
+		check(t.deaths(T0) == 0, "settled: the count is empty");
+		t.contact(T0 + (5 * MIN));
+		check(!t.tired(T0 + (14 * MIN)) && t.tired(T0 + (16 * MIN)), "the next meeting starts its own 10 minutes");
+		t.death(T0 + (16 * MIN));
+		check(t.deaths(T0 + (16 * MIN)) == 1, "the next death is counted anew");
+		t = new AiConflict.Track();
+		t.truce(T0);
+		t.settle();
+		check(t.inTruce(T0 + MIN), "a truce signed earlier is not broken by a war death");
+
 		// ---- the upper hand in a clan war (ours = the bot + its mates around).
 		check(!AiConflict.superior(1, 1, 0), "1 on 1, the same level - no upper hand");
 		check(AiConflict.superior(2, 1, 0), "2 on 1 - the upper hand");

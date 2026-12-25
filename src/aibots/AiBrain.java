@@ -1244,8 +1244,11 @@ public final class AiBrain
 		return new Wish(missing, targets);
 	}
 	
-	/** Zones where the wished items drop or are spoiled (bonus in AiRoutes.chooseZone). */
-	public static java.util.Set<Integer> wishZones(Wish wish)
+	/**
+	 * Zones where the wished items drop or are spoiled (bonus in AiRoutes.chooseZone).
+	 * @param canSpoil ADR-0108 (owner quiz 24.12): the bot knows Spoil - without it a zone where the item is only spoiled is no place for it
+	 */
+	public static java.util.Set<Integer> wishZones(Wish wish, boolean canSpoil)
 	{
 		final java.util.Set<Integer> zones = new java.util.HashSet<>();
 		for (int itemId : wish.missing().keySet()) // Core 14.11: what the goal lacks, not what it keeps.
@@ -1255,11 +1258,32 @@ public final class AiBrain
 			{
 				for (int[] z : good.zones())
 				{
-					zones.add(z[0]);
+					if (canSpoil || !onlySpoiled(itemId, z[0]))
+					{
+						zones.add(z[0]);
+					}
 				}
 			}
 		}
 		return zones;
+	}
+
+	/** ADR-0108: every monster the KB names for the item in this zone gives it to Spoil only (no monster named there - not known, {@code false}). */
+	private static boolean onlySpoiled(int itemId, int zoneId)
+	{
+		boolean spoiled = false;
+		for (AiData.FarmMob m : AiData.getFarmMobs(itemId))
+		{
+			if (m.zoneId() == zoneId)
+			{
+				if (!m.spoil())
+				{
+					return false;
+				}
+				spoiled = true;
+			}
+		}
+		return spoiled;
 	}
 	
 	// ---------------------------------------------------------------- the trip
@@ -1360,9 +1384,13 @@ public final class AiBrain
 		}
 		budget = AiShotKit.plan(s, rates, buy, budget, why); // S (owner quiz 14.12): the GM shop closed - the shots nobody sells by a kit, at its cost.
 		budget = want(buy, s.bag(), SOE, 4, budget, why); // R4-fix2: 4 (bought below 2) - the escape scroll saves lives now (AiHunt.panic).
-		if (s.level() >= 20)
+		if (s.level() >= AiGroup.MIN_LEVEL)
 		{
-			budget = want(buy, s.bag(), AiRevive.RES_SCROLL, 5, budget, why); // Core 19.11 (user 19.11): resurrection scrolls with them.
+			// ADR-0117 (owner 25.12: "everyone always has resurrection scrolls; fewer than 20 - topped up to 20 on a town trip"); was 5,
+			// bought below 3, from level 20 (Core 19.11). The count is looked at only here, on a trip - it starts none (tripNeed).
+			// At most half of the money left: the scroll costs as much as six escape scrolls, and the penalty scrolls come next.
+			final int part = budget / 2;
+			budget = (budget - part) + want(buy, s.bag(), AiRevive.RES_SCROLL, AiRevive.RES_CARRY - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);
 		}
 		// Core 15.11 (user 15.11: "buy Scroll: Recovery of your level and take the death penalty off"; 15.11 night: 1 050 deaths, the
 		// penalty at a death was 7-10 on average - P. Atk x0.41-0.47, P. Def x0.53-0.59, 410 trips "штраф смерти" bought 10 scrolls in

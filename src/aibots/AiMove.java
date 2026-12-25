@@ -146,6 +146,37 @@ final class AiMove
 	private int[][] _lane;
 	private int _laneSlot;
 	private boolean _laneOn;
+	/** ADR-0108 (owner quiz 24.12): the road is walked by the bot's own gait (AiWalkStyle) instead of the fixed lane slot. */
+	private boolean _styled;
+	/** ADR-0108: the road point a goal road begins at (its anchor) - it is not moved; -1 - none on this road. */
+	private int _keepIdx = -1;
+	/** ADR-0108: the seed of the bot (0 - not asked yet), of the trip (0 - none), the goal of the trip and when it was wanted last. */
+	private long _walker;
+	private long _trip;
+	private int _tripX;
+	private int _tripY;
+	private long _tripAt;
+	/** ADR-0108: the goal is another player or a creature that moves (a leader, an owner, a partner, a monster) - no stops and no dashes on the way. */
+	private boolean _liveGoal;
+	/** ADR-0108: the last go() in a fight. */
+	private long _fightAt;
+	/** ADR-0108: the bot stands until then (0 - it does not), and up to when the watchdogs have been moved on over the stand. */
+	private long _pauseUntil;
+	private long _pauseSeen;
+	/** ADR-0108: the walk since the last stop (game units), where it was counted last, the number of the next stop, the end of the last one. */
+	private double _walked;
+	private int _walkX;
+	private int _walkY;
+	private int _stopNo;
+	private long _stoppedAt;
+	private boolean _walkInTown;
+	/** ADR-0108: the leg walked in dashes - its end, its number in the trip, the dashes left after the next one. */
+	private int _dashX;
+	private int _dashY;
+	private int _dashNo;
+	private int _dashLeft;
+	/** ADR-0108: {x, y, z, goal x, goal y} where the bot stops beside the NPC it goes to; the goal itself in x, y - as before; {@code null} - not chosen yet. */
+	private int[] _spot;
 	/** 11.12: the geodata path being walked keeps out of no aggressive monster (its points may be moved to a lane and cut). */
 	private boolean _geoClear;
 	/** 11.12: {x, y} of the goal the bot stepped aside at (another player on its spot) - the same goal counts as reached from there. */
@@ -283,6 +314,7 @@ final class AiMove
 		_skipNodes.clear();
 		_retreat = null;
 		_learnedFailed = false;
+		_pauseUntil = 0; // ADR-0108.
 		dropGeo();
 	}
 
@@ -492,6 +524,15 @@ final class AiMove
 				_bot.onOscillation(oscillation);
 				return Result.MOVING; // Not BLOCKED: the goal is not unreachable, the caller just must not keep it (re-plan / cooldown).
 			}
+			// ADR-0108 (owner quiz 24.12): a new walk - no stand of the old one, the own side of the goal and the dashes chosen anew.
+			_pauseUntil = 0;
+			_walkX = player.getX();
+			_walkY = player.getY();
+			_dashLeft = 0;
+			_spot = null;
+			_liveGoal = AiWalkStyle.on() && (npc == null) && playerAt(player, x, y);
+			_gx = x;
+			_gy = y;
 		}
 		else if ((now - _lastCall) > RESUME_GAP_MS)
 		{
@@ -503,8 +544,13 @@ final class AiMove
 			_anchorX = player.getX();
 			_anchorY = player.getY();
 			_anchorSince = now;
+			_pauseUntil = 0; // ADR-0108: the caller was away longer than any stand - the watchdog has just been moved on.
+			_walkX = player.getX();
+			_walkY = player.getY();
 		}
 		_lastCall = now;
+		_liveGoal |= (npc == null) && ((x != _gx) || (y != _gy)); // ADR-0108: the goal itself moves - the bot follows somebody.
+		noteTrip(player, x, y, now);
 		_arrive = arrive;
 		_gx = x;
 		_gy = y;
@@ -550,6 +596,10 @@ final class AiMove
 			effort.reported = true; // U3: the user sees where the bot could not get.
 			AiLearned.reportProblem(_bot.getName(), _npcName.isEmpty() ? why : _npcName + " - " + why, x, y, z, effort.from, effort.trail, effort.stuck, now - effort.since);
 			_bot.event("blocked", "уже " + AiLearned.PROBLEM_MINUTES + " минут не могу дойти (" + why + ") - записал это место как тупик");
+		}
+		if (stands(player, now, dist))
+		{
+			return Result.MOVING; // ADR-0108 (owner quiz 24.12): a short stop on the way - the caller waits as for a walk.
 		}
 		if (_geoTicket != null)
 		{
@@ -1731,6 +1781,8 @@ final class AiMove
 		_lane = new int[pts.size()][];
 		_laneSlot = laneSlot(player.getObjectId());
 		_laneOn = !_geoRoad || _geoClear; // 11.12 (walk quiz): own lane and corner cuts - not on a way round aggressive monsters.
+		_styled = _laneOn && AiWalkStyle.on() && stepsAsideAt(_arrive); // ADR-0108 (owner quiz 24.12): the own gait; to an exact goal - the lane as before.
+		_keepIdx = _styled && !_geoRoad ? anchorPoint(pts) : -1;
 		_routeIdx = entryPoint(player, pts);
 		if (dbg())
 		{
@@ -1797,6 +1849,11 @@ final class AiMove
 		{
 			final int[] roadPrev = i == 0 ? point(player) : pts.get(i - 1);
 			final int[] prev = (i > 0) && (_lane[i - 1] != null) ? _lane[i - 1] : roadPrev;
+			if (_styled)
+			{
+				_lane[i] = ((i + 1) >= pts.size()) || (i == _keepIdx) ? pts.get(i) : ownPoint(prev, roadPrev, i, player.getInstanceId()); // ADR-0108.
+				return _lane[i];
+			}
 			_lane[i] = !_laneOn || ((i + 1) >= pts.size()) ? pts.get(i) : laneShift(prev, roadPrev, pts.get(i), pts.get(i + 1), _laneSlot, player.getInstanceId());
 		}
 		return _lane[i];
@@ -1883,12 +1940,15 @@ final class AiMove
 		int[] target = lanePoint(player, _routeIdx);
 		if (_laneOn)
 		{
-			final List<int[]> ahead = new ArrayList<>(CUT_LOOKAHEAD + 1);
-			for (int k = _routeIdx; (k < pts.size()) && (k <= (_routeIdx + CUT_LOOKAHEAD)); k++)
+			// ADR-0108 (owner quiz 24.12): how boldly the corner is cut is the bot's habit.
+			final AiWalkStyle.Habit habit = _styled ? AiWalkStyle.habit(_walker) : null;
+			final int lookahead = habit != null ? habit.lookahead() : CUT_LOOKAHEAD;
+			final List<int[]> ahead = new ArrayList<>(lookahead + 1);
+			for (int k = _routeIdx; (k < pts.size()) && (k <= (_routeIdx + lookahead)); k++)
 			{
 				ahead.add(lanePoint(player, k));
 			}
-			final int skip = cutAhead(player.getX(), player.getY(), player.getZ(), ahead, player.getInstanceId());
+			final int skip = cutAhead(player.getX(), player.getY(), player.getZ(), ahead, lookahead, habit != null ? habit.maxSkipped() : CUT_MAX_SKIPPED, player.getInstanceId());
 			if (skip > 0)
 			{
 				if (dbg())
@@ -1904,7 +1964,13 @@ final class AiMove
 			dropLearned(player, "no way to point " + (_routeIdx + 1) + "/" + pts.size() + " of the learned route"); // 11.12 (walk quiz).
 			return false;
 		}
-		order(player, target[0], target[1], target[2], "road point " + (_routeIdx + 1) + "/" + pts.size() + (target == pts.get(_routeIdx) ? "" : ", lane " + _laneSlot));
+		final int[] dash = dash(player, target[0], target[1], target[2]); // ADR-0108 (owner quiz 24.12): in a town a long leg may be walked in short clicks.
+		if (dash != null)
+		{
+			order(player, dash[0], dash[1], dash[2], "a short dash to road point " + (_routeIdx + 1) + "/" + pts.size());
+			return true;
+		}
+		order(player, target[0], target[1], target[2], "road point " + (_routeIdx + 1) + "/" + pts.size() + (target == pts.get(_routeIdx) ? "" : _styled ? ", own line" : ", lane " + _laneSlot));
 		return true;
 	}
 
@@ -2039,7 +2105,10 @@ final class AiMove
 	/** Chooses and starts one hop. @return {@code false} if no hop could be found this tick (counts as a failure) */
 	private boolean step(Player player, double dist)
 	{
-		final Hop hop = planHop(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _failures, _side, _tabu, player.getInstanceId());
+		final Hop beside = besideGoal(player, dist); // ADR-0108 (owner quiz 24.12): the bot's own side of the NPC.
+		final Hop plan = beside != null ? beside : planHop(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _failures, _side, _tabu, player.getInstanceId());
+		final int[] dash = (plan.way() != null) && plan.way().startsWith("direct") ? dash(player, plan.x(), plan.y(), plan.z()) : null;
+		final Hop hop = dash == null ? plan : new Hop(dash[0], dash[1], dash[2], plan.angle(), plan.way() + ", a short dash", plan.tried());
 		if (hop.way() != null)
 		{
 			if (dbg())
@@ -2151,6 +2220,28 @@ final class AiMove
 		return new Hop(px, py, pz, 0, null, tried);
 	}
 	
+	/** ADR-0117 (owner quiz 25.12): no step away / flee point closer to the edge of the world than this. */
+	static final int EDGE_STEP = 2000;
+	/** ADR-0117: a bot closer to the edge than this (or beyond it) is taken to the nearest town (AiBot). */
+	static final int EDGE_RESCUE = 1500;
+
+	/** ADR-0117 (pure): how far (x, y) is from the edge of the world, negative - beyond it. */
+	static int edgeDistance(int x, int y)
+	{
+		return Math.min(Math.min(x - World.WORLD_X_MIN, World.WORLD_X_MAX - x), Math.min(y - World.WORLD_Y_MIN, World.WORLD_Y_MAX - y));
+	}
+
+	/**
+	 * ADR-0117 (pure): may a step from one point to another be taken - the end is {@value #EDGE_STEP} clear of the edge, or (a bot already
+	 * in that strip) no closer to the edge than the start. The flat tiles at the edge are walkable for the geodata (25.12: Ulanor stepped
+	 * back to X -131076 and the core threw on every move of his, 43 881 errors).
+	 */
+	static boolean edgeSafe(int fromX, int fromY, int toX, int toY)
+	{
+		final int to = edgeDistance(toX, toY);
+		return (to >= EDGE_STEP) || (to >= edgeDistance(fromX, fromY));
+	}
+
 	/** @return "direct" / "path N nodes" if the point can be walked to, else {@code null} */
 	/** Core 06.11 (AiRescue scouting): the walkable height at x, y nearest to {@code z} (z itself without geodata). */
 	static int groundZ(int x, int y, int z)
@@ -2373,12 +2464,22 @@ final class AiMove
 	 */
 	static int cutAhead(int px, int py, int pz, List<int[]> ahead, int instanceId)
 	{
+		return cutAhead(px, py, pz, ahead, CUT_LOOKAHEAD, CUT_MAX_SKIPPED, instanceId);
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12): {@link #cutAhead(int, int, int, List, int)} with the bot's own habit ({@link AiWalkStyle.Habit}).
+	 * @param lookahead road points checked ahead at most
+	 * @param maxSkipped game units: the skipped part is at most this long
+	 */
+	static int cutAhead(int px, int py, int pz, List<int[]> ahead, int lookahead, int maxSkipped, int instanceId)
+	{
 		final GeoEngine geo = GeoEngine.getInstance();
 		if ((ahead.size() < 2) || !geo.hasGeo(px, py))
 		{
 			return 0;
 		}
-		final int last = Math.min(CUT_LOOKAHEAD, ahead.size() - 1);
+		final int last = Math.min(lookahead, ahead.size() - 1);
 		final double[] skipped = new double[last + 1];
 		skipped[0] = Math.hypot(ahead.get(0)[0] - px, ahead.get(0)[1] - py);
 		for (int k = 1; k <= last; k++)
@@ -2388,7 +2489,7 @@ final class AiMove
 		for (int k = last; k >= 1; k--)
 		{
 			final int[] q = ahead.get(k);
-			if ((skipped[k] <= CUT_MAX_SKIPPED) && geo.hasGeo(q[0], q[1]) && walkStraight(geo, px, py, pz, q[0], q[1], q[2], instanceId))
+			if ((skipped[k] <= maxSkipped) && geo.hasGeo(q[0], q[1]) && walkStraight(geo, px, py, pz, q[0], q[1], q[2], instanceId))
 			{
 				return k;
 			}
@@ -2630,6 +2731,375 @@ final class AiMove
 			return Result.MOVING;
 		}
 		return toStep <= CROWD_KEEP ? Result.ARRIVED : null;
+	}
+
+	// ---------------------------------------------------------------- ADR-0108 (owner quiz 24.12): the own gait (the rules - AiWalkStyle)
+
+	/** Game units: a goal this close to where another player stands is that player (one geodata cell). */
+	private static final int LIVE_GOAL_NEAR = 16;
+	/** Milliseconds: the same goal wanted again within this is the same trip (a fight on the way, a chat command). */
+	private static final long TRIP_KEEP_MS = 60_000;
+	/** Game units: a longer way between two calls is a teleport, not a walk. */
+	private static final int WALK_JUMP = 2500;
+	/** Game units: no stop this close to the arrive distance of the goal. */
+	private static final int STOP_GOAL_CLEAR = 200;
+	/** Game units: in the field the bot stops only on a road with this much of the way left. */
+	private static final int FIELD_STOP_LEFT = 1500;
+	/** Game units: and only this much farther from an aggressive monster than its circle. */
+	private static final int FIELD_STOP_CLEAR = 300;
+	/** Milliseconds: no stop while the walk has had no progress for this long (it looks for its way). */
+	private static final long STOP_PROGRESS_MS = 8000;
+	/** Game units: a spot beside an NPC higher / lower than him by more than this is not taken. */
+	private static final int APPROACH_DZ = 50;
+
+	/** ADR-0108: another player stands at x, y - the walk goes to him (asked once per goal). */
+	private static boolean playerAt(Player me, int x, int y)
+	{
+		for (Player p : World.getPlayers())
+		{
+			if ((p != null) && (p != me) && (Math.abs(p.getX() - x) <= LIVE_GOAL_NEAR) && (Math.abs(p.getY() - y) <= LIVE_GOAL_NEAR))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** ADR-0108: the seeds of the bot and of this trip (kept while the goal is the same), the last fight. */
+	private void noteTrip(Player player, int x, int y, long now)
+	{
+		if (_walker == 0)
+		{
+			_walker = AiWalkStyle.walker(player.getObjectId());
+		}
+		if ((_trip == 0) || (Math.hypot(x - _tripX, y - _tripY) > SAME_GOAL) || ((now - _tripAt) > TRIP_KEEP_MS))
+		{
+			_trip = AiWalkStyle.trip(x, y, now);
+			_stopNo = 0;
+			_dashNo = 0;
+		}
+		_tripX = x;
+		_tripY = y;
+		_tripAt = now;
+		if (player.isInCombat())
+		{
+			_fightAt = now;
+		}
+	}
+
+	/** ADR-0108: the index of the road point where the goal road of this goal begins (its anchor), -1 - no such point. */
+	private int anchorPoint(List<int[]> pts)
+	{
+		final List<AiGoalRoads.Road> roads = AiGoalRoads.roads(_gx, _gy, _gz);
+		if (roads.isEmpty())
+		{
+			return -1;
+		}
+		for (int i = pts.size() - 1; i >= 0; i--)
+		{
+			final int[] p = pts.get(i);
+			for (AiGoalRoads.Road r : roads)
+			{
+				if ((r.from()[0] == p[0]) && (r.from()[1] == p[1]))
+				{
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/** ADR-0108: road point {@code i} (never the last one) on the bot's own line - to the side of the road and along it ({@link #styleShift}). */
+	private int[] ownPoint(int[] prev, int[] roadPrev, int i, int instanceId)
+	{
+		final List<int[]> pts = _route.pts();
+		final int[] p = pts.get(i);
+		final int[] next = pts.get(i + 1);
+		final double across = AiWalkStyle.across(_walker, _trip, _routeLeft[0] - _routeLeft[i]);
+		final double along = AiWalkStyle.along(_walker, _trip, i, Math.hypot(p[0] - roadPrev[0], p[1] - roadPrev[1]), Math.hypot(next[0] - p[0], next[1] - p[1]));
+		return styleShift(prev, roadPrev, p, next, across, along, instanceId);
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "the spread on the roads"): road point {@code p} moved {@code across} the way {@code roadPrev -> next} (+ to
+	 * the left of it) and {@code along} it (+ forward), on the ground there. Checked like {@link #laneShift}: straight from {@code prev} to it
+	 * and from it to {@code next}, the height within {@value #LANE_DZ}. Not walked to - half of the shift, then {@code p} itself; at most 3
+	 * geodata walks per point (the lane has 2): when the way on from the full shift is closed, half of it is not tried.
+	 * @return {x, y, z}, {@code p} itself when not moved
+	 */
+	static int[] styleShift(int[] prev, int[] roadPrev, int[] p, int[] next, double across, double along, int instanceId)
+	{
+		if ((prev == null) || (roadPrev == null) || (next == null))
+		{
+			return p;
+		}
+		final double dx = next[0] - roadPrev[0];
+		final double dy = next[1] - roadPrev[1];
+		final double len = Math.hypot(dx, dy);
+		final GeoEngine geo = GeoEngine.getInstance();
+		if ((len < 1) || !geo.hasGeo(prev[0], prev[1]) || !geo.hasGeo(next[0], next[1]))
+		{
+			return p;
+		}
+		for (int part = 1; part <= 2; part++)
+		{
+			final int x = p[0] + (int) Math.round(((-dy * across) + (dx * along)) / len / part);
+			final int y = p[1] + (int) Math.round(((dx * across) + (dy * along)) / len / part);
+			if ((x == p[0]) && (y == p[1]))
+			{
+				return p;
+			}
+			if (!geo.hasGeo(x, y))
+			{
+				continue;
+			}
+			final int z = geo.getHeight(x, y, p[2]);
+			if ((Math.abs(z - p[2]) > LANE_DZ) || !walkStraight(geo, prev[0], prev[1], prev[2], x, y, z, instanceId))
+			{
+				continue;
+			}
+			return walkStraight(geo, x, y, z, next[0], next[1], next[2], instanceId) ? new int[]
+			{
+				x,
+				y,
+				z
+			} : p;
+		}
+		return p;
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "in a fight there are no stops"): the bot walks on its own business and is in no hurry - no fight now or in the
+	 * last {@link AiWalkStyle#AFTER_FIGHT_MS} ms, no red name and no flag, nobody followed (another player or a moving creature as the goal,
+	 * ASSIST, a party led by somebody else), no exact goal, no sweep, escape, raid, siege, feud, clan duty, festival, meeting, buff deal or pull.
+	 */
+	private boolean unhurried(Player player, long now)
+	{
+		if (_liveGoal || !stepsAsideAt(_arrive) || player.isInCombat() || ((now - _fightAt) < AiWalkStyle.AFTER_FIGHT_MS) || (player.getKarma() > 0) || (player.getPvpFlag() != 0))
+		{
+			return false;
+		}
+		if (player.isCastingNow() || player.isAttackingNow() || player.isAutoPlaying() || player.isSitting() || player.isMovementDisabled() || player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.WATER) || player.isInOlympiadMode() || player.isOnEvent())
+		{
+			return false;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party party = player.getParty(); // Once: the party may break up meanwhile (another thread).
+		if (((party != null) && (party.getLeader() != player)) || (_bot.getGoals().getMode() == AiGoals.Mode.ASSIST))
+		{
+			return false;
+		}
+		if (_bot.isEscaping() || _bot.getHunt().isFleeing() || _bot.getHunt().sweeping() || _bot.getCombat().isFighting() || _bot.getCombat().isFleeing() || _bot.getBuffs().isDealing())
+		{
+			return false;
+		}
+		return (AiMeet.of(_bot) == null) && (AiRival.feudOf(player) == null) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiClanDuty.busy(_bot) && !AiFestival.busy(_bot) && !AiPull.active(_bot);
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "a man may stand for a second"): a short stop on the way, by the timetable of the bot's habit
+	 * ({@link AiWalkStyle#stopAfter}) - in a town, or on a road in the field with nobody dangerous near. While it lasts the watchdogs (stall,
+	 * frozen, bounce, no progress) are moved on: a stand of its own will is not being stuck.
+	 * @return {@code true} - the bot stands now, nothing is ordered
+	 */
+	private boolean stands(Player player, long now, double dist)
+	{
+		final double step = Math.hypot(player.getX() - _walkX, player.getY() - _walkY);
+		_walkX = player.getX();
+		_walkY = player.getY();
+		if (_pauseUntil > 0)
+		{
+			final long stood = Math.max(0, now - _pauseSeen);
+			_pauseSeen = now;
+			_lastProgress += stood;
+			_anchorSince += stood;
+			_stillX = player.getX();
+			_stillY = player.getY();
+			_stillSince = now;
+			_frozenX = player.getX();
+			_frozenY = player.getY();
+			_frozenSince = now;
+			_frozenLastCall = now;
+			if ((now < _pauseUntil) && AiWalkStyle.on() && !player.isMoving() && unhurried(player, now))
+			{
+				return true;
+			}
+			_pauseUntil = 0; // Over, or something came up: the walk goes on with this very call.
+			_stoppedAt = now;
+			return false;
+		}
+		if (!AiWalkStyle.on())
+		{
+			return false;
+		}
+		final boolean town = player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.PEACE);
+		if ((town != _walkInTown) || (step > WALK_JUMP))
+		{
+			_walkInTown = town; // The count starts anew: not everybody stops on the very border of the town.
+			_walked = 0;
+			_stopNo++;
+			return false;
+		}
+		_walked += step;
+		if (!player.isMoving() || (_failures > 0) || (_geoTicket != null) || (_retreat != null) || (dist < (_arrive + STOP_GOAL_CLEAR)) || ((now - _lastProgress) > STOP_PROGRESS_MS))
+		{
+			return false;
+		}
+		if (!AiWalkStyle.stopDue(_walked, now - _stoppedAt, AiWalkStyle.stopAfter(_walker, _trip, _stopNo, town), town) || !unhurried(player, now) || (!town && !quietRoad(player, dist)))
+		{
+			return false;
+		}
+		final int ms = AiWalkStyle.stopMs(_walker, _trip, _stopNo, town);
+		if (dbg())
+		{
+			dbg("MOVE", _why + ": stands for " + ms + " ms at " + AiBot.pos(player) + (town ? " (in a town" : " (on the road") + ", " + (int) _walked + " walked since the last stop)");
+		}
+		_stopNo++;
+		_walked = 0;
+		_pauseSeen = now;
+		_pauseUntil = now + ms;
+		player.stopMove(null);
+		player.getAI().setIntentionActive();
+		return true;
+	}
+
+	/** ADR-0108: a place in the field to stop at - on a road with a long way left, no walk to a fight, no aggressive monster near, nobody after the bot. */
+	private boolean quietRoad(Player player, double dist)
+	{
+		if ((_route == null) || !avoidsAggro() || (remaining(player, dist) < FIELD_STOP_LEFT))
+		{
+			return false;
+		}
+		for (int[] d : threats(player))
+		{
+			if (Math.hypot(d[0] - player.getX(), d[1] - player.getY()) < (d[2] + FIELD_STOP_CLEAR))
+			{
+				return false;
+			}
+		}
+		return !_bot.isUnderAttack();
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "short clicks instead of one straight line"): in a town a long straight leg to x, y, z may be walked in 2-3
+	 * dashes, each ending a little to the side ({@link AiWalkStyle#dashes}). The leg is known by its end: ordered again from the end of a dash, it goes on.
+	 * @return {x, y, z} of the next dash, walked to and from straight; {@code null} - the leg is walked in one go
+	 */
+	private int[] dash(Player player, int x, int y, int z)
+	{
+		if (!AiWalkStyle.on() || (_failures > 0) || !player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.PEACE))
+		{
+			return null;
+		}
+		final double dx = x - player.getX();
+		final double dy = y - player.getY();
+		final double len = Math.hypot(dx, dy);
+		if ((x != _dashX) || (y != _dashY))
+		{
+			_dashX = x;
+			_dashY = y;
+			_dashNo++;
+			_dashLeft = AiWalkStyle.dashes(_walker, _trip, _dashNo, len) - 1;
+		}
+		if ((_dashLeft <= 0) || (len < AiWalkStyle.DASH_MIN_REST) || !unhurried(player, System.currentTimeMillis()))
+		{
+			return null;
+		}
+		final double part = AiWalkStyle.dashPart(_walker, _trip, _dashNo, _dashLeft);
+		final double side = AiWalkStyle.dashSide(_walker, _trip, _dashNo, _dashLeft);
+		_dashLeft--;
+		final int mx = player.getX() + (int) Math.round((dx * part) - ((dy / len) * side));
+		final int my = player.getY() + (int) Math.round((dy * part) + ((dx / len) * side));
+		final GeoEngine geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(mx, my) || !geo.hasGeo(x, y))
+		{
+			return null;
+		}
+		final int level = player.getZ() + (int) Math.round((z - player.getZ()) * part);
+		final int mz = geo.getHeight(mx, my, level);
+		if ((Math.abs(mz - level) > LANE_DZ) || !walkStraight(geo, player.getX(), player.getY(), player.getZ(), mx, my, mz, player.getInstanceId()) || !walkStraight(geo, mx, my, mz, x, y, z, player.getInstanceId()))
+		{
+			return null;
+		}
+		return new int[]
+		{
+			mx,
+			my,
+			mz
+		};
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "comes up to an NPC from different sides, not to one point"): the last hop to an NPC ends on the bot's own
+	 * side of him ({@link AiWalkStyle#approachTurn}), inside the arrive distance and with a straight walk from there to him. An NPC is a goal given by
+	 * {@link #goNpc}, or in a town any goal with a talk's arrive distance that is no player (gatekeepers are walked to by {@link #go}). Chosen once per
+	 * goal; no such spot, no way to it or a failure - the goal itself as before.
+	 * @return the hop, or {@code null} - planned as before
+	 */
+	private Hop besideGoal(Player player, double dist)
+	{
+		if (!AiWalkStyle.on() || (_failures > 0) || (dist > HOP) || !AiWalkStyle.approaches(_arrive))
+		{
+			return null;
+		}
+		if ((_npc == null) && (_liveGoal || !player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.PEACE)))
+		{
+			return null;
+		}
+		if ((_spot == null) || (_spot[3] != _gx) || (_spot[4] != _gy))
+		{
+			_spot = goalSide(player);
+		}
+		if ((_spot[0] == _gx) && (_spot[1] == _gy))
+		{
+			return null;
+		}
+		final String way = reach(player.getX(), player.getY(), player.getZ(), _spot[0], _spot[1], _spot[2], player.getInstanceId());
+		if (way == null)
+		{
+			_spot = noSide();
+			return null;
+		}
+		return new Hop(_spot[0], _spot[1], _spot[2], 0, way + ", the own side of the goal", 1);
+	}
+
+	/** ADR-0108: the spot of {@link #besideGoal} for the goal, {@link #noSide} when it is not walked straight from there to him. */
+	private int[] goalSide(Player player)
+	{
+		final double a = Math.atan2(player.getY() - _gy, player.getX() - _gx) + AiWalkStyle.approachTurn(_walker, _trip);
+		final int far = AiWalkStyle.approachDistance(_walker, _trip, _arrive);
+		final int x = _gx + (int) Math.round(Math.cos(a) * far);
+		final int y = _gy + (int) Math.round(Math.sin(a) * far);
+		final GeoEngine geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(x, y) || !geo.hasGeo(_gx, _gy))
+		{
+			return noSide();
+		}
+		final int z = geo.getHeight(x, y, _gz);
+		if ((Math.abs(z - _gz) > APPROACH_DZ) || !walkStraight(geo, x, y, z, _gx, _gy, _gz, player.getInstanceId()))
+		{
+			return noSide();
+		}
+		return new int[]
+		{
+			x,
+			y,
+			z,
+			_gx,
+			_gy
+		};
+	}
+
+	/** ADR-0108: "the goal itself" in {@link #_spot}: this goal is walked to as before. */
+	private int[] noSide()
+	{
+		return new int[]
+		{
+			_gx,
+			_gy,
+			_gz,
+			_gx,
+			_gy
+		};
 	}
 
 	private void addTabu(int x, int y)

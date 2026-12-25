@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.mechanics.events.EventType;
 import org.l2jmobius.gameserver.mechanics.events.holders.actor.creature.OnCreatureDeath;
 import org.l2jmobius.gameserver.mechanics.events.holders.actor.player.OnPlayerChat;
 import org.l2jmobius.gameserver.mechanics.events.holders.actor.player.OnPlayerLevelChanged;
+import org.l2jmobius.gameserver.mechanics.events.holders.actor.player.OnPlayerLogin;
 import org.l2jmobius.gameserver.mechanics.events.listeners.ConsumerEventListener;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 
@@ -178,6 +179,8 @@ public class AiBotManager
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LEVEL_CHANGED, onLevel, this));
 		final Consumer<OnPlayerChat> onChat = this::onPlayerChat;
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_CHAT, onChat, this));
+		final Consumer<OnPlayerLogin> onLogin = event -> spoilRuleSoon(event.getPlayer()); // ADR-0108 (owner quiz 24.12): Spoil only for the dwarves.
+		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LOGIN, onLogin, this));
 
 		int restored = 0;
 		for (String name : readActiveList())
@@ -326,9 +329,22 @@ public class AiBotManager
 		return (owner == null) || (owner == victim) ? attacker : owner;
 	}
 
+	/** ms: the core gives the auto-get skills around the events of a login and a level (the order is not known) - the rule comes after them. */
+	private static final long SPOIL_RULE_DELAY_MS = 1000;
+
+	/** ADR-0108 (owner quiz 24.12): a login or a level, a bot or a live player - Spoil and Sweeper by the rule of {@link AiSpoilRule}. */
+	private static void spoilRuleSoon(Player player)
+	{
+		if (player != null)
+		{
+			ThreadPool.schedule(() -> AiSpoilRule.apply(player), SPOIL_RULE_DELAY_MS);
+		}
+	}
+
 	private void onPlayerLevelChanged(OnPlayerLevelChanged event)
 	{
 		final Player player = event.getPlayer();
+		spoilRuleSoon(player); // ADR-0108: the core gave the auto-get skills of the new level to a bot and to a live player alike.
 		if ((event.getNewLevel() > event.getOldLevel()) && isBot(player))
 		{
 			final AiBot bot = _bots.get(player.getName().toLowerCase());
@@ -404,22 +420,110 @@ public class AiBotManager
 	}
 	
 	/**
-	 * N1b: creates {@code count} new Lv 1 bots, each with a calling from {@link AiCareer#ROSTER} (all 31 Interlude 2nd
-	 * professions, round robin - count 31 = every profession once), of the base class that profession grows from, at that race's
-	 * starting village, one every 2 s. The profession choice at 20 and 40 follows the calling.
+	 * N1b: creates {@code count} new Lv 1 bots, each with a calling from {@link AiCareer#ROSTER} (the 31 Interlude 2nd professions), of the
+	 * base class that profession grows from, at that race's starting village, one every 2 s. The profession choice at 20 and 40 follows the
+	 * calling. ADR-0108 (owner quiz 24.12; was a round robin): the callings by the shares of life.ini Mix* ({@link AiClassMix}) - the whole
+	 * batch is planned at once, the bots of the world and the ones on their way count.
 	 */
 	public void roster(int count, Player gm)
 	{
-		for (int i = 0; i < count; i++)
+		synchronized (_mixLock)
 		{
-			newBotOf(AiCareer.ROSTER[i % AiCareer.ROSTER.length], 2000L * i, gm);
+			final int[] targets = AiClassMix.plan(callings(), AiClassMix.shares(AiLife.classMix()), count, 0);
+			for (int i = 0; i < targets.length; i++)
+			{
+				newBotOf(targets[i], 2000L * i, gm);
+			}
+		}
+	}
+
+	/** ADR-0108: one bot of the {@code //aibot dynamic} plan - the calling furthest below its share, equal ones from the plan's round. */
+	private void newBotByMix(int index)
+	{
+		synchronized (_mixLock)
+		{
+			newBotOf(AiClassMix.next(callings(), AiClassMix.shares(AiLife.classMix()), index), 0, null);
+		}
+	}
+
+	// ADR-0108: the bots ordered but not in the world yet - a batch is ordered at once, its bots come one every 2 s.
+	private final Object _mixLock = new Object();
+	private final int[] _coming = new int[AiCareer.ROSTER.length]; // by the index of AiCareer.ROSTER (guarded by _mixLock)
+	private final java.util.Set<String> _comingNames = new java.util.HashSet<>(); // lower-case names being created now: counted in _coming, not in the world (guarded by _mixLock)
+
+	/** ADR-0108: a bot with this calling is ordered ({@code by} 1) or its creation is over, done or refused ({@code by} -1). */
+	private void coming(int target, String name, int by)
+	{
+		synchronized (_mixLock)
+		{
+			final int i = AiClassMix.indexOf(target);
+			if (i >= 0)
+			{
+				_coming[i] = Math.max(0, _coming[i] + by);
+			}
+			if (name != null)
+			{
+				_comingNames.remove(name.toLowerCase());
+			}
+		}
+	}
+
+	/**
+	 * ADR-0108: the bots by calling, in the order of {@link AiCareer#ROSTER}: the ones this manager knows (in the world or to be brought back
+	 * to it; a bot sent away by {@code //aibot despawn} is not known) and the ones on their way. Not counted: the bots of the labs and the
+	 * companion.
+	 */
+	private int[] callings()
+	{
+		synchronized (_mixLock)
+		{
+			final int[] counts = _coming.clone();
+			for (AiBot bot : getBots())
+			{
+				final int i = mixed(bot) ? AiClassMix.indexOf(bot.getCareer().targetClass()) : -1;
+				if (i >= 0)
+				{
+					counts[i]++;
+				}
+			}
+			return counts;
+		}
+	}
+
+	/** ADR-0108: does the bot count in the class mix (called under _mixLock)? */
+	private boolean mixed(AiBot bot)
+	{
+		final String name = bot.getName();
+		return !AiCraftLab.isLab(name) && !AiQuestLab.is(name) && !_comingNames.contains(name.toLowerCase()); // The companion counts as any bot (review 24.12: no cut-in by her name).
+	}
+
+	/** ADR-0108 (owner quiz 24.12): {@code //aibot mix} - the shares of life.ini Mix* and the bots of the world by groups. */
+	private List<String> mixLines()
+	{
+		synchronized (_mixLock)
+		{
+			int coming = 0;
+			for (int c : _coming)
+			{
+				coming += c;
+			}
+			int others = 0;
+			for (AiBot bot : getBots())
+			{
+				if (mixed(bot) && (AiClassMix.indexOf(bot.getCareer().targetClass()) < 0))
+				{
+					others++;
+				}
+			}
+			return AiClassMix.lines(AiLife.classMix(), callings(), coming, others);
 		}
 	}
 
 	/**
 	 * Owner request 11.12 ({@code //aibot add <profession> [count]}): {@code count} new Lv 1 bots with one calling - the 2nd profession
 	 * {@code target} of {@link AiCareer#ROSTER} - of the base class it grows from, at that race's starting village, one every 2 s. Like
-	 * {@link #roster}: no level and no profession is given, the bots grow into it themselves.
+	 * {@link #roster}: no level and no profession is given, the bots grow into it themselves. The GM's word: the calling is not changed by the
+	 * shares of ADR-0108, but these bots count in them.
 	 */
 	public void addOfClass(int target, int count, Player gm)
 	{
@@ -429,20 +533,41 @@ public class AiBotManager
 		}
 	}
 
-	/** One new Lv 1 bot with the calling {@code target} after {@code delayMs} ({@link #roster}, {@link #addOfClass}). */
+	/** One new Lv 1 bot with the calling {@code target} after {@code delayMs} ({@link #roster}, {@link #addOfClass}, {@link #newBotByMix}). */
 	private void newBotOf(int target, long delayMs, Player gm)
 	{
 		final int base = AiCareer.baseOf(target);
-		ThreadPool.schedule(() ->
+		coming(target, null, 1); // ADR-0108: on its way - counted until the creation is over, done or refused.
+		final java.util.concurrent.ScheduledFuture<?> task = ThreadPool.schedule(() ->
 		{
-			final String name = randomName(base);
-			final String result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, base, null, target);
+			String name = null;
+			final String result;
+			try
+			{
+				name = randomName(base);
+				if (name != null)
+				{
+					synchronized (_mixLock)
+					{
+						_comingNames.add(name.toLowerCase());
+					}
+				}
+				result = name == null ? "No free name - the bot was not created (see the server log)." : spawnBot(name, base, null, target);
+			}
+			finally
+			{
+				coming(target, name, -1);
+			}
 			LOGGER.info("AiBotManager: roster - " + result);
 			if (gm != null)
 			{
 				gm.sendMessage(result);
 			}
 		}, delayMs);
+		if (task == null)
+		{
+			coming(target, null, -1); // The pool refused (the server goes down).
+		}
 	}
 
 	// ---------------------------------------------------------------- //aibot dynamic (owner quiz 14.12 evening)
@@ -495,7 +620,10 @@ public class AiBotManager
 		dynamicStep(plan);
 	}
 
-	/** One bot of the plan (calling from the never reset round of AiCareer.ROSTER), the file written, the next one in 2 s. */
+	/**
+	 * One bot of the plan, the file written, the next one in 2 s. ADR-0108 (owner quiz 24.12): its calling is by the shares of life.ini Mix*;
+	 * the plan's never reset round of AiCareer.ROSTER only decides between equal ones (the format of dynamic.json is the same).
+	 */
 	private void dynamicStep(AiDynamic plan)
 	{
 		final int index;
@@ -535,7 +663,7 @@ public class AiBotManager
 		}
 		if (index >= 0)
 		{
-			newBotOf(AiCareer.ROSTER[index], 0, null);
+			newBotByMix(index);
 		}
 		if (!done)
 		{
@@ -632,6 +760,7 @@ public class AiBotManager
 			_dynamic = plan;
 			LOGGER.info("AiBotManager: dynamic plan started by " + gm.getName() + " - " + n[0] + " " + n[1] + " " + n[2] + " " + n[3] + " " + n[4] + ", " + plan.batches.size() + " batch(es)");
 			gm.sendMessage(plan.startText(java.time.ZoneId.systemDefault()));
+			gm.sendMessage("Callings by the shares of life.ini Mix* (//aibot mix).");
 			if (!plan.save(AiDynamic.FILE))
 			{
 				gm.sendMessage("The plan file " + AiDynamic.FILE + " could not be written (see the server log) - the plan runs, but a restart ends it.");
@@ -2911,12 +3040,13 @@ public class AiBotManager
 	 * //aibot list                      all bots with level, HP, position, state
 	 * //aibot goto &lt;name&gt;             teleport yourself to the bot
 	 * //aibot recall &lt;name&gt;           teleport the bot to you and make your position its hunting home
-	 * //aibot roster [n]                N1b: n new Lv 1 bots, callings over all 31 2nd professions (default 31 = each once)
+	 * //aibot roster [n]                N1b: n new Lv 1 bots (default 31), callings by the shares of life.ini Mix* (ADR-0108)
+	 * //aibot mix                       ADR-0108: the class groups - the share by the setting, the bots of the world and their share
 	 * //aibot add &lt;profession&gt; [n]      11.12: n (1-100, default 1) new Lv 1 bots with one calling - a 2nd profession by id, name,
 	 *                                   short name or the start of the name: add hawkeye 5, add 9 5, add ee 3, add silver ranger 2
 	 * //aibot dynamic &lt;total&gt; &lt;max per batch&gt; &lt;hours&gt; &lt;min step minutes&gt; [now]   owner quiz 14.12 evening: [now] bots at once
 	 *                                   (on top), then total in random batches of 1..max over the hours, batches at least the step apart;
-	 *                                   callings round robin over the 31 2nd professions; survives a restart (dynamic.json); status | stop
+	 *                                   callings by the shares of life.ini Mix*; survives a restart (dynamic.json); status | stop
 	 * //aibot populate &lt;n&gt;              n (1-5) new Lv 1 bots of every base class, no calling given
 	 * //aibot wipe confirm              N1b: delete every bot character, archive their memory; learned routes/skills/traps stay;
 	 *                                   N1c: each becomes an ancestor (legacy.json), every new bot hears the stories of 1-2 of them
@@ -3125,12 +3255,21 @@ public class AiBotManager
 						}
 						catch (NumberFormatException e)
 						{
-							gm.sendMessage("Usage: //aibot roster [count 1-100] (31 = every 2nd profession once)");
+							gm.sendMessage("Usage: //aibot roster [count 1-100] - callings by the shares of life.ini Mix* (//aibot mix)");
 							return false;
 						}
 					}
-					gm.sendMessage("Creating " + count + " Lv 1 bots, callings round robin over all " + AiCareer.ROSTER.length + " 2nd professions, at their starting villages, one every 2 s (~" + ((count * 2) / 60) + " min)...");
+					gm.sendMessage("Creating " + count + " Lv 1 bots, callings by the shares of life.ini Mix* (//aibot mix), at their starting villages, one every 2 s (~" + ((count * 2) / 60) + " min)...");
 					roster(count, gm);
+					return true;
+				}
+				case "mix":
+				{
+					// ADR-0108 (owner quiz 24.12): //aibot mix - the shares of the class groups by life.ini Mix* and the bots of the world.
+					for (String line : mixLines())
+					{
+						gm.sendMessage(line);
+					}
 					return true;
 				}
 				case "dynamic":
@@ -3568,7 +3707,7 @@ public class AiBotManager
 				default:
 				{
 					// Owner request 11.12: every command of the switch above, by topic (one chat line each - a long line is cut by the client).
-					gm.sendMessage("//aibot - bots: spawn <name> [classId] | despawn <name>|all | add <2nd profession> [n] | roster [n] | populate <n> | classes | list | goto <name> | recall <name> | wipe confirm");
+					gm.sendMessage("//aibot - bots: spawn <name> [classId] | despawn <name>|all | add <2nd profession> [n] | roster [n] | mix | populate <n> | classes | list | goto <name> | recall <name> | wipe confirm");
 					gm.sendMessage("//aibot - bots over time: dynamic <total> <max per batch> <hours> <min step minutes> [now] | dynamic status | dynamic stop");
 					gm.sendMessage("//aibot - one bot: panel (GM window, Alt+B) | skill <bot> <skill in words> | bio <bot> | career <bot> | strategy <bot> | tactics <bot> | signs <bot> | guide <bot> [level] | talk <bot> <bot> | fight <bot> <player>");
 					gm.sendMessage("//aibot - world: chronicle [n] | ssq [next|open] | routes [reload|clearbans] | rdbg | map [reload] | doorpacket classic|mobius | smiths | craftlab start|status|report|level <bot> <lv>|end confirm | clanlevel <0-8> | crestref");

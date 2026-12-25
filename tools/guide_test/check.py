@@ -37,7 +37,12 @@ def life_keys(src: str) -> list[str]:
 def page_keys(src: str) -> list[str]:
     start = src.index("SETTINGS;")
     end = src.index("SETTINGS = Collections", start)
-    return re.findall(r'm\.put\("([A-Za-z0-9]+)"', src[start:end])
+    block = src[start:end]
+    keys = re.findall(r'm\.put\("([A-Za-z0-9]+)"', block)
+    # ADR-0108: several keys of one kind in one line - List.of("A", "B").forEach(key -> m.put(key, Kind.BOOL)).
+    for group in re.findall(r'List\.of\(([^)]*)\)\.forEach\(key -> m\.put\(key', block):
+        keys += re.findall(r'"([A-Za-z0-9]+)"', group)
+    return keys
 
 
 def commands(src: str) -> list[str]:

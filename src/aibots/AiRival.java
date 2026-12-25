@@ -171,7 +171,7 @@ final class AiRival
 	private String _warned;
 	private long _warnedAt;
 	private boolean _warnedHuman;
-	private long _lastDispute;
+	private volatile long _lastDispute;
 	private volatile Player _pending;
 	private volatile String _pendingReason;
 	private volatile long _pendingSince;
@@ -417,6 +417,47 @@ final class AiRival
 			}
 			warn(me, killer, side);
 		}
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12, round 3): the brazen bot strikes the lone upstart who holds the monster it was going for - a bot or a living
+	 * player alike - instead of the monster (AiHunt decides by AiHuntPick.strikes). The guards of {@link #onSteal} and: both alone, he is not
+	 * stronger, no lab bot, no serving companion, nobody of its own side, neither in another fight over a place; the pause of the disputes is
+	 * one for both. The fight - the usual one over a place ({@link #attack}).
+	 * @return {@code true} - the fight has started
+	 */
+	boolean upstart(Player me, Player holder)
+	{
+		if ((me == null) || (holder == null) || (me == holder) || me.isDead() || holder.isDead() || !quarrel(me, holder))
+		{
+			return false;
+		}
+		if (_bot.getGoals().isOnTrip() || _bot.getCombat().isGroupBusy() || _bot.getCombat().isFighting() || (feudOf(me) != null) || (feudOf(holder) != null))
+		{
+			return false;
+		}
+		if (me.isInParty() || holder.isInParty() || (holder.getLevel() > me.getLevel()) || AiCombat.own(me, holder))
+		{
+			return false;
+		}
+		if (AiCompanion.serving(_bot) || AiCompanion.serving(holder.getName()) || AiCraftLab.isLab(_bot.getName()) || AiCraftLab.isLab(holder.getName()) || AiQuestLab.is(_bot.getName()) || AiQuestLab.is(holder.getName()))
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		if (AiConflict.yields(_bot, holder) || (!AiConflict.freeSide(me) && AiConflict.tired(_bot, holder)) || ((now - _lastDispute) < DISPUTE_GAP_MS))
+		{
+			return false;
+		}
+		_lastDispute = now;
+		final String n = holder.getName();
+		say(me, pick(n + ", это был мой зверь! Сейчас узнаешь, чья здесь охота.", "Шустро хватаешь чужое, " + n + ". Придётся проучить!", "Нет, " + n + ", сперва разберёмся с тобой, а потом с добычей."));
+		if (dbg())
+		{
+			dbg("UPSTART " + n + " Lv" + holder.getLevel() + " holds the monster I was going for - strikes him, not the monster");
+		}
+		attack(me, holder, "занял моба, на которого шёл");
+		return true;
 	}
 
 	/**
