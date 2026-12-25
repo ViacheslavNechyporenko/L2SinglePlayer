@@ -405,6 +405,12 @@ public class FrailTest
 		check(!AiRevive.waits(false, false, true, true, false), "no party, an ally near, nothing to hand");
 		check(AiRevive.waits(false, false, false, true, true), "its own scrolls and a live ally near");
 		check(!AiRevive.waits(false, false, false, false, true), "its own scrolls, nobody alive");
+		// onRaised(onBody, busy, aggressive, aggroRange, distance) - user 25.12: not raised under the blows of monsters.
+		check(AiRevive.onRaised(true, false, false, 0, 1400), "the monster is on the body - not raised");
+		check(AiRevive.onRaised(false, false, true, 500, 500 + AiFrail.AGGRO_MARGIN), "a free aggressive monster, the body in its range - not raised");
+		check(!AiRevive.onRaised(false, false, true, 500, 501 + AiFrail.AGGRO_MARGIN), "farther than its range - raised");
+		check(!AiRevive.onRaised(false, true, true, 500, 50), "it fights somebody else - raised");
+		check(!AiRevive.onRaised(false, false, false, 500, 50) && !AiRevive.onRaised(false, false, true, 0, 0), "a peaceful one - raised");
 		check((AiRevive.HAND_OVER > 0) && (AiRevive.HAND_OVER <= AiRevive.RES_CARRY), "the hand-over is a part of the stock");
 
 		final Path root = Path.of(args[0]);
@@ -443,6 +449,8 @@ public class FrailTest
 		has(root, "AiTacticsFight.java", "|| (role == Role.ARCHER) || AiFrail.is(me)))");
 		has(root, "AiRevive.java", "final boolean desperate = AiFrail.is(me) && AiFrail.fightersDown(me);");
 		has(root, "AiRevive.java", "if (fighting && !desperate && (role(me) != AiTactics.Role.HEALER))");
+		has(root, "AiRevive.java", "(desperate || !underMonsters(bot, dead, now))");
+		has(root, "AiRevive.java", "!AiBotManager.getInstance().isBot(dead) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiFestival.busy(bot)");
 		has(root, "AiRevive.java", "AiSocial.giveFromDead(dead, p, scroll.getId(),");
 		has(root, "AiSocial.java", "(donor.isDead() != deadDonor) || receiver.isDead()");
 		has(root, "AiSocial.java", "if (AiCompanion.keeps(donor, itemId))");
