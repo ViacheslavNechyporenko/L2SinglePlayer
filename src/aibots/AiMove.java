@@ -253,7 +253,9 @@ final class AiMove
 
 	private final Map<Long, Effort> _efforts = new java.util.HashMap<>();
 	/** Within this of the next road point the bot is ordered to the point after it (no stop at each point). */
-	private static final int ROAD_ADVANCE = 350;
+	static final int ROAD_ADVANCE = 350;
+	/** ADR-0109: the bot stands on a road point within this (a geodata cell is 16). */
+	static final int ROAD_EXACT = 20;
 	private static final int ROAD_MAX_FAILURES = 2;
 
 	AiMove(AiBot bot)
@@ -1803,14 +1805,42 @@ final class AiMove
 	}
 
 	/**
+	 * ADR-0109 (run 24.12, the mountain road Tanor Canyon - Execution Grounds: "NO PATH" 60-180 units before the point): may a road point
+	 * nearer than {@link #ROAD_ADVANCE} count as passed? Not while the next one is no straight walk from here and this one still is - the
+	 * hop to the next point is checked from the point itself, so the bot walks onto it first.
+	 * @param p the road point the bot walks to; @param next the one after it, {@code null} - the end of the road
+	 * @param walking the bot is walking to the point by an order already given
+	 */
+	static boolean passes(int x, int y, int z, int[] p, int[] next, boolean walking, int instanceId)
+	{
+		if ((next == null) || (Math.hypot(p[0] - x, p[1] - y) <= ROAD_EXACT))
+		{
+			return true;
+		}
+		final GeoEngine geo = GeoEngine.getInstance();
+		return walkStraight(geo, x, y, z, next[0], next[1], next[2], instanceId) || (!walking && !walkStraight(geo, x, y, z, p[0], p[1], p[2], instanceId));
+	}
+
+	/** ADR-0109: the last order leads the moving bot to this very point. */
+	private boolean walksTo(Player player, int[] p)
+	{
+		final int[] hop = _hop;
+		return player.isMoving() && (hop != null) && (hop[0] == p[0]) && (hop[1] == p[1]);
+	}
+
+	/**
 	 * Orders the next road point. @return {@code false} when the road is done (the hop planner walks the rest to the goal)
 	 */
 	private boolean roadStep(Player player)
 	{
 		final List<int[]> pts = _route.pts();
-		while ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE))
+		while ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE) && passes(player.getX(), player.getY(), player.getZ(), lanePoint(player, _routeIdx), (_routeIdx + 1) < pts.size() ? lanePoint(player, _routeIdx + 1) : null, walksTo(player, lanePoint(player, _routeIdx)), player.getInstanceId()))
 		{
 			_routeIdx++;
+		}
+		if ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE) && walksTo(player, lanePoint(player, _routeIdx)))
+		{
+			return true; // ADR-0109: on its way onto the point - the order was checked where it was given, a new one from beside the line may fail.
 		}
 		if (_routeIdx >= pts.size())
 		{
@@ -2198,7 +2228,7 @@ final class AiMove
 	 * ADR-0059: straight by the geodata ({@code GeoEngine#canMoveToTarget}) and not through a wall of the map editor ({@link AiWalls}).
 	 * Every decision of this file to walk straight to a point asks this, not the core's check alone; without walls - the core's answer.
 	 */
-	private static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)
+	static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)
 	{
 		return geo.canMoveToTarget(x, y, z, tx, ty, tz, instanceId) && (!AiWalls.any() || !AiWalls.crosses(x, y, z, tx, ty, tz));
 	}

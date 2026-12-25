@@ -296,6 +296,82 @@ final class AiGroup
 		return null;
 	}
 
+	/** ADR-0109 (user 24.12: "2-3 warriors in a group are fine there, the damage is what matters"): one profession in a group for a fat zone. */
+	static final int PACK_SAME = 3;
+	/** ADR-0109: tanks, healers, buffers and nukers together in such a group - the other seats are for fighters with damage. */
+	static final int PACK_OTHERS = 2;
+
+	/** ADR-0109 (pure): a fighter whose work is damage - no mystic, no knight. */
+	static boolean damager(int cls, boolean mystic)
+	{
+		return !mystic && !TANKS.contains(cls) && !BUFFERS.contains(cls) && !HEALERS.contains(cls);
+	}
+
+	/** ADR-0109: the owner's party hunts (or goes to hunt) in a zone of fat monsters; a crew for a Seven Signs dungeon keeps its own rules. */
+	private static boolean packOf(Player owner)
+	{
+		final Player leader = owner.isInParty() ? owner.getParty().getLeader() : owner;
+		final AiBot bot = leader == null ? null : AiBotManager.getInstance().getBot(leader.getName());
+		final AiData.Zone zone = bot == null ? null : bot.getHunt().currentZone();
+		return (zone != null) && AiPopular.fat(zone.id()) && !AiSignsCrew.signed(owner.getName()) && !AiSignsCrew.signed(leader.getName());
+	}
+
+	/** ADR-0109: {@link #fit} into the owner's party by the rules of the place it hunts at. */
+	private static String fitAt(Player joiner, Player owner)
+	{
+		final List<Player> members = membersOf(owner);
+		if (!packOf(owner))
+		{
+			return fit(joiner, members);
+		}
+		final List<int[]> facts = new ArrayList<>();
+		for (Player m : members)
+		{
+			facts.add(new int[]
+			{
+				m.getPlayerClass().getId(),
+				m.getLevel(),
+				isMystic(m) ? 1 : 0
+			});
+		}
+		return packFacts(joiner.getPlayerClass().getId(), joiner.getLevel(), isMystic(joiner), facts);
+	}
+
+	/**
+	 * ADR-0109 (user 24.12; pure, harness): can the bot join a group for a fat zone - up to {@link AiPopular#PACK_MAX}, up to
+	 * {@link #PACK_SAME} damage dealers of one profession, {@link #PACK_OTHERS} others at most (no two of a kind), the usual level bands.
+	 * A young party keeps its rules ({@link #young}). @return null = yes, else the reason
+	 */
+	static String packFacts(int cls, int level, boolean mystic, List<int[]> members)
+	{
+		if (young(level, members))
+		{
+			return fitFacts(cls, level, mystic, members);
+		}
+		if (members.size() >= AiPopular.PACK_MAX)
+		{
+			return "группа полная";
+		}
+		final boolean damager = damager(cls, mystic);
+		int same = 0;
+		int others = 0;
+		for (int[] m : members)
+		{
+			same += m[0] == cls ? 1 : 0;
+			others += damager(m[0], m[2] == 1) ? 0 : 1;
+			final int band = mystic || (m[2] == 1) ? BAND_MYSTIC : BAND;
+			if (Math.abs(m[1] - level) > band)
+			{
+				return "разница уровней " + Math.abs(m[1] - level) + " больше " + band;
+			}
+		}
+		if (same >= (damager ? PACK_SAME : 1))
+		{
+			return "в группе хватает таких профессий";
+		}
+		return !damager && (others >= PACK_OTHERS) ? "группе нужны физы с уроном" : null;
+	}
+
 	/** ADR-0087 (pure): a young party - the joiner or a member ({class id, level, mystic}) is below {@link #YOUNG_BELOW}. */
 	static boolean young(int level, List<int[]> members)
 	{
@@ -1079,12 +1155,13 @@ final class AiGroup
 				continue; // In someone else's party (a player's) - not ours to fill.
 			}
 			final List<Player> members = membersOf(op);
-			if (fit(p, members) != null)
+			if (fitAt(p, op) != null)
 			{
 				continue;
 			}
 			// Core 17.11 (user quiz): a party that lacks this bot's role (healer, buffer, tank) comes first - as if 20 000 closer.
-			final double d = p.calculateDistance2D(op) - (fillsMissing(p, members) ? 20_000 : 0);
+			// ADR-0109: so does a group for a fat zone to a fighter with damage.
+			final double d = p.calculateDistance2D(op) - (fillsMissing(p, members) || wantsDamage(p, op) ? 20_000 : 0);
 			if (d < bestD)
 			{
 				best = owner;
@@ -1134,7 +1211,7 @@ final class AiGroup
 			return false;
 		}
 		final List<Player> theirs = membersOf(op);
-		if (fillsMissing(p, theirs))
+		if (fillsMissing(p, theirs) || wantsDamage(p, op))
 		{
 			chance += 0.35; // Core 17.11 (user quiz): the party needs exactly this role.
 		}
@@ -1157,13 +1234,19 @@ final class AiGroup
 		return join(p, best, now);
 	}
 
+	/** ADR-0109: the owner gathers a group for a fat zone and the bot is a fighter with damage. */
+	private static boolean wantsDamage(Player p, Player owner)
+	{
+		return damager(p.getPlayerClass().getId(), isMystic(p)) && packOf(owner);
+	}
+
 	/** Joins the owner's party (makes it if needed): both get a contract, the best damage dealer leads. */
 	private boolean join(Player p, AiBot owner, long now)
 	{
 		final Player op = owner.getPlayer();
 		synchronized (LOCK)
 		{
-			if ((op == null) || p.isInParty() || (fit(p, membersOf(op)) != null) || !available(p))
+			if ((op == null) || p.isInParty() || (fitAt(p, op) != null) || !available(p))
 			{
 				return false;
 			}
@@ -1180,7 +1263,7 @@ final class AiGroup
 			}
 			owner.getGroup().startContract(op, now);
 			startContract(p, now);
-			if (op.getParty().getMemberCount() >= roomOf(op.getParty().getMembers())) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five.
+			if ((op.getParty().getMemberCount() >= roomOf(op.getParty().getMembers())) || (packOf(op) && (op.getParty().getMemberCount() >= AiPopular.PACK_MAX))) // Core 03.12: the post stays until the party is full (was 4). ADR-0087: a young one - five.
 			{
 				BOARD.remove(key(owner.getName()));
 			}
@@ -1252,7 +1335,7 @@ final class AiGroup
 		final AiBot leader = AiBotManager.getInstance().getBot(_rejoin);
 		final Player lp = leader == null ? null : leader.getPlayer();
 		_rejoin = null;
-		if ((lp == null) || !lp.isInParty() || !leader.getGroup().leadsHunt() || (fit(p, membersOf(lp)) != null))
+		if ((lp == null) || !lp.isInParty() || !leader.getGroup().leadsHunt() || (fitAt(p, lp) != null))
 		{
 			return false;
 		}
@@ -1662,7 +1745,7 @@ final class AiGroup
 	 */
 	private void inviteHuman(Player p, long now)
 	{
-		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= MAX_WITH_SUPPORT))))
+		if ((now < _nextHumanInvite) || p.isInsideZone(ZoneId.PEACE) || (p.isInParty() && (!p.getParty().isLeader(p) || (p.getParty().getMemberCount() >= (packOf(p) ? AiPopular.PACK_MAX : MAX_WITH_SUPPORT)))))
 		{
 			return;
 		}
@@ -1707,6 +1790,18 @@ final class AiGroup
 		}
 		final AiBuffs.Party0 party = AiBuffs.Party0.of(p);
 		final List<Player> members = membersOf(p);
+		if (packOf(p) && (roomOf(members) == MAX_MEMBERS)) // ADR-0109: a group for a fat zone calls until it is six (a young party - as before).
+		{
+			if (members.size() < AiPopular.PACK_MAX)
+			{
+				post(p, now, "собираю группу на жирных мобов");
+			}
+			else
+			{
+				_postedAt = now;
+			}
+			return;
+		}
 		final String missing = missingRole(members);
 		// Core 17.11 (user quiz): roles first - a healer, a buffer; a tank only when it does not go well without one (deaths).
 		final int room = roomOf(members);

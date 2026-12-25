@@ -605,6 +605,13 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    POST `/api/ai/crystals/list` и `/save`. Проверка без игры: `tools\crystal_test\run.ps1` (24.12: CRYSTAL TEST ALL OK (215); под Node —
    `tools\map_page_test\crystals_check.js`, CRYSTALS CHECK ALL OK (43)); гонять после правок `AiCrystal*`, `AiConsole` (пути
    кристаллов), `crystals.html / crystals.js`, блока «Кристаллизация» в `settings.*`, `kb\gear.json`, папки `icons`.
+   Популярные места охоты (24.12, ADR-0109, ARCHITECTURE 18zzzr): `AiPopular.java` — логика, ядро не вызывает: места `kb\popular_places.json`
+   (рукописный: зоны, `from` 25, `to` 30), сдвиг уровней для `AiRoutes.chooseZone`. **«Только пешком» — `AiJourney.NO_TELEPORT`**, не адена 0
+   (телепорты между городами бесплатны): дорогу охоты считать с `AiHunt.travelAdena`. **Общий запрет зоны** — только после неудачной ходьбы
+   (`blockedZone(…, tried)`); «отсюда дороги нет» — личный запрет. Точка дороги пройдена только по `AiMove.passes`.
+   **Места с жирными мобами** (25.12; HP ×2, `kb\fat_zones.json`, пишет `kb\tools\kb_fat_zones.py`) зовут физа-одиночку и группу, где физов больше
+   половины (`AiPopular.Hunter.forFat`); состав группы там — только `AiGroup.packFacts` (3–6, до трёх одинаковых физов, до двух остальных),
+   вступление в пати ботов — через `AiGroup.fitAt`. `priority` и `for` («только маги») места ставит человек; зовёт и переросших, слабых — никогда.
 4. Если факт не подтверждён кодом или данными — пометить в ответе как **не проверено**.
 5. Не выдумывать содержимое файла, который не открывался в этой сессии.
 
@@ -1265,6 +1272,11 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   состояния гайда и одобрение, тактика, правила боя, выбор квестов, чтение только своих папок, запреты ГМа, врезки по тексту; облако не зовёт. Гонять после правок `AiAgent*`,
   `AiQuest` (шаг, кнопка, конец), `AiRaid` (бой), `AiConsole`, `ai.html / ai.js`; вместе с ним — `hands_test`, `quest_lab_test`, `raid_orders_test`, `console_test`.
 - Файл с именем `con`, `nul`, `aux`, `prn` (и с любым расширением) в Windows — устройство: `con.txt` вешает Python на чтении (21.12).
+- Проверка популярных мест без игры (24.12, ADR-0109): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\popular_places_test\run.ps1
+  [-DepsRoot <папка с tools\jdk-27* и server\>]` — файл мест, заполнение мест на настоящей базе, жирные зоны, состав групп, «только пешком», общий запрет зоны, горная
+  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (147). Гонять после правок `AiPopular`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
+  `AiHunt.blockedZone / chooseZone`, `AiMove.roadStep / passes`, `kb\popular_places.json`, `kb\hunting_zones.json`; вместе с ним — `hunt_zone_test`,
+  `walk_test`, `move_stuck_test`, `goal_roads_plan_test`, `group_clan_test`, `signs_crew_test`. Сколько ботов в местах на живом сервере — только в игре.
 - **Шаг 09 при работающем Java-харнессе падает на выкладке** (20.12): харнесс держит `server\libs\GameServer.jar` открытым
   (`server\libs\*` в его classpath) — `SETUP 09 FAILED: … GameServer.jar … is being used by another process`. Сборку запускать,
   когда ни один харнесс не идёт (и фоновый тоже).

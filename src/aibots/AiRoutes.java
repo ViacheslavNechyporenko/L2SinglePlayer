@@ -1648,6 +1648,15 @@ public final class AiRoutes
 	 */
 	public static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian)
 	{
+		return chooseZone(level, x, y, z, preferred, excluded, adena, crowd, aggroLevels, minMedian, AiPopular.Call.NONE);
+	}
+
+	/**
+	 * @param call ADR-0109 (user 24.12): the popular places and the fat zones ({@link AiPopular#call}); a zone that pulls is counted without
+	 *            the crowd penalty and only while it calls the level ({@link AiPopular#calls}); below 0 - a full place, levels added
+	 */
+	static Zone chooseZone(int level, int x, int y, int z, Set<Integer> preferred, Set<Integer> excluded, long adena, Map<Integer, Integer> crowd, double aggroLevels, int minMedian, AiPopular.Call call)
+	{
 		final Field from = field(x, y, z, level);
 		final AiJourney.Reach reach = AiJourney.reach(from, AiJourney.budget(adena), null);
 		Zone best = null;
@@ -1659,7 +1668,10 @@ public final class AiRoutes
 				continue; // Avoided, or too dangerous; ADR-0075 (owner quiz 16.12): or below the floor; Core 19.11b: a Seven Signs dungeon is entered only through its guide (AiSigns).
 			}
 			// Prefer monsters above the bot's level (better exp; Owner 10.12 - two levels, was one), avoid far mismatches; cheap check before the ways.
-			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) +(Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS) + (zone.aggroShare() * aggroLevels);
+			final Double place = call.pull().get(zone.id());
+			final Double pulled = (place != null) && ((place < 0) || AiPopular.calls(zone, level)) ? place : null; // A full place pushes everybody away, one with room calls only its level.
+			final double crowded = pulled != null ? -pulled : Math.max(0, crowd.getOrDefault(zone.id(), 0) - CROWD_FREE + 1) * CROWD_LEVELS;
+			final double levelMismatch = levelMismatch(zone.lvlMedian(), level) + crowded + (zone.aggroShare() * aggroLevels) + call.taste().getOrDefault(zone.id(), 0.0);
 			if (levelMismatch >= bestScore)
 			{
 				continue;
@@ -1705,8 +1717,14 @@ public final class AiRoutes
 	/** @param minMedian ADR-0075 (owner quiz 16.12): the floor of the zone's median as in {@link #chooseZone}; 0 - no floor */
 	public static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance, int minMedian)
 	{
+		return easierZone(level, x, y, z, excluded, anyDistance, minMedian, true);
+	}
+
+	/** @param teleports ADR-0109: {@code false} - no gatekeeper takes the bot now, not even the free ones between towns */
+	static Zone easierZone(int level, int x, int y, int z, Set<Integer> excluded, boolean anyDistance, int minMedian, boolean teleports)
+	{
 		final Field from = field(x, y, z, level);
-		final AiJourney.Reach walking = AiJourney.reach(from, 0, null);
+		final AiJourney.Reach walking = AiJourney.reach(from, AiJourney.budget(teleports ? 0 : AiJourney.NO_TELEPORT), null);
 		Zone best = null;
 		double bestCost = anyDistance ? (Double.MAX_VALUE / 4) : (MAX_WAY * 3.0);
 		for (Zone zone : AiData.getZones())

@@ -137,4 +137,5 @@
 | 18zzzo | [18zzzo-kristally-gemy-mammony-svita.md](architecture/18zzzo-kristally-gemy-mammony-svita.md) | Кристаллы и гемы, Маммоны, катакомбы пачкой, бижа, свита боссов (23.12, ADR-0101) |
 | 18zzzp | [18zzzp-spisok-kristallizacii-stranicej.md](architecture/18zzzp-spisok-kristallizacii-stranicej.md) | Список кристаллизации страницей, иконки вещей (24.12, ADR-0103) |
 | 18zzzq | [18zzzq-stranica-rejting.md](architecture/18zzzq-stranica-rejting.md) | Страница «Рейтинг»: топы, статистика, история (24.12, ADR-0105) |
+| 18zzzr | [18zzzr-populyarnye-mesta-ohoty.md](architecture/18zzzr-populyarnye-mesta-ohoty.md) | Популярные места охоты (24.12, ADR-0109) |
 <!-- dev-docs:toc end -->

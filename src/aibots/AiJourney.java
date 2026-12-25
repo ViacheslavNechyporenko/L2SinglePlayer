@@ -58,6 +58,11 @@ public final class AiJourney
 	static final double FEE_WEIGHT = 1.0;
 	/** Adena kept after paying (a few potions / shots). */
 	static final int RESERVE = 100;
+	/**
+	 * ADR-0109: "adena" of a bot no gatekeeper takes now (a red name, a failed teleporter): walking only. Adena 0 does not say it - the
+	 * teleports between towns are free (Core 07.11b).
+	 */
+	static final long NO_TELEPORT = Long.MIN_VALUE;
 	/** A teleporter is talked to from this close. */
 	static final int INTERACT = 200;
 	/** The teleporter NPC is looked for this far around the place he stands. */
@@ -944,6 +949,10 @@ public final class AiJourney
 	/** Budget for fees: the bot's adena minus the reserve (never negative). */
 	public static long budget(long adena)
 	{
+		if (adena == NO_TELEPORT)
+		{
+			return -1; // ADR-0109: below any fee, the free teleports between the towns too.
+		}
 		return Math.max(0, adena - RESERVE);
 	}
 

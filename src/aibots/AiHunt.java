@@ -259,6 +259,51 @@ final class AiHunt
 		return _manualZone != null ? _manualZone : _questZone != null ? _questZone : _farmZone != null ? _farmZone : _zone;
 	}
 
+	/** ADR-0109: no gatekeeper takes the bot now: a red name (AltKarmaPlayerCanUseGK = False) or a teleporter it failed to use lately. */
+	private boolean walksOnly(Player player)
+	{
+		return (player.getKarma() > 0) || (System.currentTimeMillis() < _noGkUntil);
+	}
+
+	/** ADR-0109: the adena the ways of the hunt are counted with; {@link AiJourney#NO_TELEPORT} - walking only. */
+	private long travelAdena(Player player)
+	{
+		return walksOnly(player) ? AiJourney.NO_TELEPORT : player.getAdena();
+	}
+
+	/**
+	 * ADR-0109 (user 24.12): the popular places and the fat zones for this bot (with its party, when it leads one) - {@link AiPopular#call}. The
+	 * other bots are counted by where their party's leader hunts: a member follows him whatever zone of its own it keeps.
+	 */
+	private AiPopular.Call popular(Player player)
+	{
+		if (!AiPopular.any())
+		{
+			return AiPopular.Call.NONE;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party mine = player.getParty();
+		final Map<Integer, Integer> heads = new java.util.HashMap<>();
+		for (AiBot other : AiBotManager.getInstance().getBots())
+		{
+			final Player op = other == _bot ? null : other.getPlayer();
+			final org.l2jmobius.gameserver.entity.groups.Party party = op == null ? null : op.getParty();
+			if ((op == null) || ((party != null) && (party == mine)))
+			{
+				continue;
+			}
+			final Player leader = party == null ? op : party.getLeader();
+			final AiBot leads = (leader == null) || (leader == op) ? other : AiBotManager.getInstance().getBot(leader.getName());
+			final AiData.Zone z = leads == null ? null : leads.getHunt().currentZone();
+			if (z != null)
+			{
+				heads.merge(z.id(), 1, Integer::sum);
+			}
+		}
+		final AiData.Zone now = currentZone();
+		final List<Player> with = mine == null ? List.of(player) : new ArrayList<>(mine.getMembers()); // A copy: a member may leave meanwhile.
+		return AiPopular.call(heads, new AiPopular.Hunter(Math.max(1, with.size()), (int) with.stream().filter(m -> !AiGroup.isMystic(m)).count()), now == null ? 0 : now.id());
+	}
+
 	/** Core 07.11b: zone id -> other bots hunting there now (party mates hunt together and are not counted), for AiRoutes.chooseZone. */
 	private Map<Integer, Integer> crowd(Player player)
 	{
@@ -350,7 +395,7 @@ final class AiHunt
 		final boolean inParty = player.isInParty();
 		final String blocker = farmBlocker(player, name, inParty);
 		final long now = System.currentTimeMillis();
-		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), blocker.isEmpty(), inParty, _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> player.getKnownSkill(AiFarm.SPOIL_SKILL) != null, player.getX(), player.getY(), player.getZ(), now < _noGkUntil ? 0 : player.getAdena(), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now, blocker));
+		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), blocker.isEmpty(), inParty, _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> player.getKnownSkill(AiFarm.SPOIL_SKILL) != null, player.getX(), player.getY(), player.getZ(), travelAdena(player), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now, blocker));
 		setFarmTarget(target == null ? null : target.zone(), target == null ? null : target.mobs());
 		return _farmZone;
 	}
@@ -2556,7 +2601,7 @@ final class AiHunt
 				_noHealerZoneTried.add(zone.id()); // Asked once per zone: when no other zone fits, the party stays.
 			}
 			final Set<Integer> excluded = excludedZones(); // Failed lately, banned for every bot (R4-fix P2).
-			final AiData.Zone chosen = AiRoutes.chooseZone(biased, player.getX(), player.getY(), player.getZ(), _bot.getGoals().getWishZones(), excluded, (System.currentTimeMillis() < _noGkUntil) || (player.getKarma() > 0) ? 0 : player.getAdena(), crowd(player), aggroLevels, floor); // Core 16.11: a red name walks (AltKarmaPlayerCanUseGK = False).
+			final AiData.Zone chosen = AiRoutes.chooseZone(biased, player.getX(), player.getY(), player.getZ(), _bot.getGoals().getWishZones(), excluded, travelAdena(player), crowd(player), aggroLevels, floor, popular(player)); // Core 16.11: a red name walks (AltKarmaPlayerCanUseGK = False).
 			if ((chosen != null) && (chosen != zone))
 			{
 				LOGGER.info("AiBot: " + _bot.getName() + " (Lv " + level + ") heads to hunting zone #" + chosen.id() + " " + chosen.name() + " (lvl " + chosen.lvlMin() + "-" + chosen.lvlMax() + ").");
@@ -2571,11 +2616,11 @@ final class AiHunt
 			{
 				// R4-fix P3: an easier zone with monsters instead of an empty spot around the bot (N1: from town at any distance).
 				// ADR-0075 (owner quiz 16.12): with the floor first; nothing - without it (an easy hunt is better than standing).
-				picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown, floor);
+				picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown, floor, !walksOnly(player));
 				final boolean lifted = picked == null;
 				if (lifted)
 				{
-					picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown);
+					picked = AiRoutes.easierZone(biased, player.getX(), player.getY(), player.getZ(), excluded, inTown, 0, !walksOnly(player));
 				}
 				if (dbg() && ((picked == null) || (picked != zone)))
 				{
@@ -2664,7 +2709,7 @@ final class AiHunt
 		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel());
 		if ((zone != _manualZone) && (System.currentTimeMillis() >= _noGkUntil))
 		{
-			final AiRoutes.Way way = AiRoutes.bestWay(field, zone, player.getKarma() > 0 ? 0 : player.getAdena(), _bot.escapeArrival()); // Core 16.11: no gatekeeper for a red name.
+			final AiRoutes.Way way = AiRoutes.bestWay(field, zone, travelAdena(player), _bot.escapeArrival()); // Core 16.11: no gatekeeper for a red name.
 			if (way.byGatekeeper())
 			{
 				journeyTravel(player, zone, way);
@@ -2702,7 +2747,7 @@ final class AiHunt
 			}
 			if (_spot == null)
 			{
-				blockedZone(player, zone, "no spot of the zone has a way from here");
+				blockedZone(player, zone, "no spot of the zone has a way from here", !_failedSpots.isEmpty());
 				return;
 			}
 			if (dbg())
@@ -2729,7 +2774,7 @@ final class AiHunt
 		_spot = null;
 		if (_failedSpots.size() >= zone.spots().length)
 		{
-			blockedZone(player, zone, "not found the way to any of its " + zone.spots().length + " spot(s)");
+			blockedZone(player, zone, "not found the way to any of its " + zone.spots().length + " spot(s)", true);
 		}
 	}
 	
@@ -3221,7 +3266,12 @@ final class AiHunt
 		}
 	}
 
-	private void blockedZone(Player player, AiData.Zone zone, String why)
+	/**
+	 * @param tried the bot walked to a spot and was blocked. ADR-0109 (run 24.12: 190 of 197 bans came from "no way from here" - bots on
+	 *            Talking Island whose gatekeeper had failed; 150 of 802 zones were closed to everybody): a zone with no way from where this
+	 *            bot stands is avoided by this bot only.
+	 */
+	private void blockedZone(Player player, AiData.Zone zone, String why, boolean tried)
 	{
 		if ((zone == _questZone) && (_questRetries < 1))
 		{
@@ -3260,7 +3310,7 @@ final class AiHunt
 			return;
 		}
 		_badZones.put(zone.id(), System.currentTimeMillis() + BAD_ZONE_MS);
-		if ((player.getKarma() == 0) && !AiGoalRoads.hasAny(zone.spots())) // E10: no ban for every bot of a zone with a goal road to a spot.
+		if (tried && !walksOnly(player) && !AiGoalRoads.hasAny(zone.spots())) // ADR-0109: a road walked and failed. E10: no ban for every bot of a zone with a goal road to a spot.
 		{
 			AiLearned.ban("zone:" + zone.id(), "zone #" + zone.id() + " " + zone.name(), _bot.getName(), zone.x(), zone.y()); // R4-fix P2: for every bot.
 		} // Core 16.11: a red name failed only because the gatekeepers refuse it - not a hole in the roads for everybody.

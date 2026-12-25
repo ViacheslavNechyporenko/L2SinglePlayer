@@ -1382,7 +1382,7 @@ public class AiBot
 		{
 			final AiData.Zone zone = _hunt.currentZone();
 			final Location home = _home;
-			dbg("STATE", "at " + pos(p) + " Lv" + p.getLevel() + " " + p.getPlayerClass() + " HP " + (int) p.getCurrentHp() + "/" + p.getMaxHp() + " MP " + (int) p.getCurrentMp() + "/" + p.getMaxMp() + " adena " + p.getAdena() + " load " + ((100 * p.getCurrentLoad()) / Math.max(1, p.getMaxLoad())) + "%" //
+			dbg("STATE", "at " + pos(p) + " Lv" + p.getLevel() + " " + p.getPlayerClass() + " HP " + (int) p.getCurrentHp() + "/" + p.getMaxHp() + " MP " + (int) p.getCurrentMp() + "/" + p.getMaxMp() + " adena " + p.getAdena() + " exp " + p.getExp() + " load " + ((100 * p.getCurrentLoad()) / Math.max(1, p.getMaxLoad())) + "%" //
 				+ " | mode " + _goals.describe() + _goals.debugTrip() + _intent.describe() + (isEscaping() ? " | " + escapeText() : "") + (AiPull.active(this) ? " | " + AiPull.text(this) : "") //
 				+ " | zone " + (zone == null ? "none" : "#" + zone.id() + " " + zone.name() + " spot d=" + (int) zone.spotDistance(p.getX(), p.getY()) + "/" + zone.spots().length + " spots") + (home == null ? "" : " home d=" + (int) p.calculateDistance2D(home)) + (_move.roadText().isEmpty() ? "" : " | " + _move.roadText()) //
 				+ " | AI " + intention + " target " + describeObject(p, target) //

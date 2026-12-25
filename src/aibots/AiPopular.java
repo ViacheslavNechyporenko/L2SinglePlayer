@@ -1,0 +1,245 @@
+/*
+ * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
+ * ADR-0109 (user 24.12: "Execution Grounds is a popular place on the real servers, I found almost nobody there"): the popular hunting
+ * places. The choice of a zone by level knows the level, the road and the crowd, so a place far from a teleporter stays empty and no place
+ * is ever full. A place of kb\popular_places.json pulls the bots whose level it fits until it has its number of them.
+ * User 24.12 ("Orc Barracks is empty, the monsters are x2 there, a very good place for fighters, small groups can press the fat ones"):
+ * the fat zones (kb\fat_zones.json, monsters with x2 HP) - lone fighters and small fighter groups like them, a lone mystic is not called.
+ * Logic file (CLAUDE.md 2.3): no Mobius core API - only the numbers AiHunt gives.
+ */
+package org.l2jmobius.gameserver.aibots;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.logging.Logger;
+
+final class AiPopular
+{
+	private static final Logger LOGGER = Logger.getLogger(AiPopular.class.getName());
+
+	/** Levels of mismatch a popular place takes off: more than the longest road to one (Execution Grounds ~2.7) and the usual gap to the next zone. */
+	static final double PULL = 5;
+	/** Levels of mismatch a full place adds: the usual choice does not go over its number either. */
+	static final double FULL = 8;
+	/** Levels per bot for one monster of the zone (0.1 a bot in a zone of 50): the zones of one place fill by their size. */
+	static final double SPREAD = 5;
+	/** The monsters of a zone the KB does not count. */
+	static final int USUAL_MOBS = 50;
+	/** User 24.12: a group for a fat zone is 3-6 bots; a bigger party is not called there. */
+	static final int PACK_MAX = 6;
+	/** Levels of mismatch a fat zone takes off for a lone fighter and a fighter group. */
+	static final double FAT_LIKE = 1.5;
+	/** Levels a fat zone adds for a lone mystic: twice the mana a monster. */
+	static final double FAT_LONE_MYSTIC = 3;
+	/** Levels a fat zone full of aggressive monsters (share 1.0) adds for a lone fighter: he keeps to its edge. */
+	static final double FAT_LONE_AGGRO = 4;
+
+	/**
+	 * A popular place: its hunting zones and how many bots it wants - it calls new ones below {@code from}; a party may fill it up to
+	 * {@code to}, and those already there stay up to {@code to}. {@code priority} (by hand, 0 - usual) - levels the place pulls stronger, and
+	 * that many levels above its window it still calls (never a bot below its window: the monsters would be too strong). {@code mystics} (user
+	 * 25.12: Field of Silence, monsters with half of the HP) - it calls only lone mystics and parties of mostly mystics.
+	 */
+	record Place(String name, Set<Integer> zones, int from, int to, int priority, boolean mystics)
+	{
+	}
+
+	/** Who chooses a zone: the bots with it (1 - alone) and how many of them hit with a weapon (no mystics). */
+	record Hunter(int size, int fighters)
+	{
+		boolean loneMystic()
+		{
+			return (size == 1) && (fighters == 0);
+		}
+
+		/** A lone fighter or a small group of mostly fighters: a popular place of fat monsters calls only them. */
+		boolean forFat()
+		{
+			return size == 1 ? fighters == 1 : pack();
+		}
+
+		boolean mostlyMystics()
+		{
+			return (fighters * 2) < size;
+		}
+
+		boolean pack()
+		{
+			return (size > 1) && (size <= PACK_MAX) && ((fighters * 2) > size);
+		}
+	}
+
+	/**
+	 * What {@link AiRoutes#chooseZone} adds to the choice by level: {@code pull} - zone id -> levels taken off by a popular place, below 0 -
+	 * added by a full one; {@code taste} - zone id -> levels a fat zone adds (below 0 - liked).
+	 */
+	record Call(Map<Integer, Double> pull, Map<Integer, Double> taste)
+	{
+		static final Call NONE = new Call(Map.of(), Map.of());
+	}
+
+	private static volatile List<Place> _places = List.of();
+	/** Zone id -> its priority (only above 0). */
+	private static volatile Map<Integer, Integer> _priority = Map.of();
+	/** Zone id -> monsters in it. */
+	private static volatile Map<Integer, Integer> _mobs = Map.of();
+	/** The fat zones: id -> share of aggressive monsters. */
+	private static volatile Map<Integer, Double> _fat = Map.of();
+
+	private AiPopular()
+	{
+	}
+
+	/** Reads kb\fat_zones.json; no file - no fat zones. @param aggro the known zones: id -> share of aggressive monsters */
+	static void loadFat(Object root, Map<Integer, Double> aggro)
+	{
+		final Map<Integer, Double> fat = new HashMap<>();
+		for (Object z : root == null ? List.of() : AiData.getList(root, "zones"))
+		{
+			final Double share = aggro.get(AiData.getInt(z, "id"));
+			if (share != null)
+			{
+				fat.put(AiData.getInt(z, "id"), share);
+			}
+			else
+			{
+				LOGGER.warning("AiPopular: fat zone " + AiData.getInt(z, "id") + " is unknown, skipped - run kb\\tools\\kb_fat_zones.py again.");
+			}
+		}
+		_fat = Map.copyOf(fat);
+	}
+
+	/** A zone where at least half of the monsters have x2 HP and more. */
+	static boolean fat(int zone)
+	{
+		return _fat.containsKey(zone);
+	}
+
+	/**
+	 * Reads kb\popular_places.json; unknown zones and broken places are skipped with a warning, no file - no popular places.
+	 * @param mobs the known zones: id -> monsters in it
+	 */
+	static void load(Object root, Map<Integer, Integer> mobs)
+	{
+		final Set<Integer> known = mobs.keySet();
+		final Map<Integer, Integer> priorities = new HashMap<>();
+		final List<Place> places = new ArrayList<>();
+		final Set<Integer> taken = new LinkedHashSet<>();
+		for (Object p : root == null ? List.of() : AiData.getList(root, "places"))
+		{
+			final String name = AiData.getString(p, "name", "?");
+			final Set<Integer> zones = new LinkedHashSet<>();
+			for (Object id : AiData.getList(p, "zones"))
+			{
+				final int zone = id instanceof Number n ? n.intValue() : 0;
+				if (known.contains(zone) && taken.add(zone))
+				{
+					zones.add(zone);
+				}
+				else
+				{
+					LOGGER.warning("AiPopular: " + name + " - zone " + id + " is unknown or belongs to another place, skipped.");
+				}
+			}
+			final int from = AiData.getInt(p, "from");
+			final int to = AiData.getInt(p, "to");
+			if (zones.isEmpty() || (from < 1) || (to < from))
+			{
+				LOGGER.warning("AiPopular: " + name + " - no zones or a wrong number of bots (" + from + "-" + to + "), skipped.");
+				continue;
+			}
+			final int priority = Math.max(0, AiData.getInt(p, "priority"));
+			places.add(new Place(name, Set.copyOf(zones), from, to, priority, "mystics".equals(AiData.getString(p, "for", ""))));
+			if (priority > 0)
+			{
+				zones.forEach(z -> priorities.put(z, priority));
+			}
+		}
+		_mobs = Map.copyOf(mobs);
+		_priority = Map.copyOf(priorities);
+		_places = List.copyOf(places);
+	}
+
+	static List<Place> places()
+	{
+		return _places;
+	}
+
+	static boolean any()
+	{
+		return !_places.isEmpty() || !_fat.isEmpty();
+	}
+
+	/** Does the popular zone call a bot of this level: its window, wider upwards by the priority set by hand. */
+	static boolean calls(AiData.Zone zone, int level)
+	{
+		return AiRoutes.fits(zone, level) || ((zone.lvlMedian() < level) && AiRoutes.fits(zone.lvlMedian() + _priority.getOrDefault(zone.id(), 0), zone.lvlMin(), level));
+	}
+
+	/** Pure (harness): does the place take {@code mine} more bots with {@code here} others in it? {@code inside} - they hunt there already. */
+	static boolean takes(Place place, int here, int mine, boolean inside)
+	{
+		return (inside || (here < place.from())) && ((here + mine) <= place.to());
+	}
+
+	/**
+	 * Pure (harness): the zones of the popular places - with room they pull, full ones push away (taken only when nothing else is left).
+	 * A fat zone calls only lone fighters and small fighter groups ({@link Hunter#forFat}): for the others it is chosen by the usual rules.
+	 * @param heads zone id -> other bots there; @param who the bot with its party; @param now the bot's zone (0 - none)
+	 */
+	static Call call(Map<Integer, Integer> heads, Hunter who, int now)
+	{
+		final Map<Integer, Double> taste = new HashMap<>();
+		for (Map.Entry<Integer, Double> z : _fat.entrySet())
+		{
+			final double t = taste(who, z.getValue());
+			if (t != 0)
+			{
+				taste.put(z.getKey(), t);
+			}
+		}
+		return new Call(pull(heads, who, now), taste);
+	}
+
+	/** Pure (harness): levels a fat zone with this share of aggressive monsters adds for the hunter, below 0 - it is liked. */
+	static double taste(Hunter who, double aggroShare)
+	{
+		if (who.loneMystic())
+		{
+			return FAT_LONE_MYSTIC;
+		}
+		return who.size() == 1 ? (aggroShare * FAT_LONE_AGGRO) - FAT_LIKE : who.pack() ? -FAT_LIKE : 0; // A group without a healer is kept off the aggressive ones by AiHunt.
+	}
+
+	/** Pure (harness), {@link #call}: zone id -> levels of mismatch taken off, below 0 - added. */
+	static Map<Integer, Double> pull(Map<Integer, Integer> heads, Hunter who, int now)
+	{
+		final int mine = who.size();
+		final Map<Integer, Double> out = new HashMap<>();
+		for (Place place : _places)
+		{
+			int here = 0;
+			for (int zone : place.zones())
+			{
+				here += heads.getOrDefault(zone, 0);
+			}
+			final boolean room = takes(place, here, mine, place.zones().contains(now));
+			for (int zone : place.zones())
+			{
+				if (!room)
+				{
+					out.put(zone, -FULL);
+				}
+				else if ((!fat(zone) || who.forFat()) && (!place.mystics() || who.mostlyMystics()))
+				{
+					out.put(zone, Math.max(0, (PULL + place.priority()) - ((heads.getOrDefault(zone, 0) * SPREAD) / Math.max(1, _mobs.getOrDefault(zone, USUAL_MOBS)))));
+				}
+			}
+		}
+		return out;
+	}
+}

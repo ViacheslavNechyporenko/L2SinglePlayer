@@ -337,7 +337,7 @@ public final class GoalRoadsPlanTest
 	static boolean huntWired(String hunt)
 	{
 		final int ban = hunt.indexOf("AiLearned.ban(\"zone:\" + zone.id()");
-		final int guard = hunt.lastIndexOf("if ((player.getKarma() == 0) && !AiGoalRoads.hasAny(zone.spots()))", ban);
+		final int guard = hunt.lastIndexOf("if (tried && !walksOnly(player) && !AiGoalRoads.hasAny(zone.spots()))", ban);
 		return (ban > 0) && (guard > 0) && ((ban - guard) < 200);
 	}
 
