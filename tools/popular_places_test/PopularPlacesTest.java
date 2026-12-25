@@ -47,11 +47,17 @@ public class PopularPlacesTest
 			rules();
 			fat();
 			sized();
+			scale();
 			// The levels of the run 24.12 (772 bots), then a grown server.
 			fill("run 24.12", new int[][]{{25, 15}, {26, 26}, {27, 36}, {28, 81}, {29, 85}, {30, 123}, {31, 104}, {32, 77}, {33, 50}, {34, 65}, {35, 61}, {36, 24}, {37, 14}}, List.of("Plains of the Lizardmen", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds", "The Ant Nest", "Wasteland", "Breka's Stronghold", "Bee Hive", "Cruma Marshlands"));
 			fill("Lv 40-60", new int[][]{{41, 60}, {43, 80}, {45, 100}, {48, 100}, {51, 100}, {54, 100}, {56, 80}, {58, 60}}, List.of("Cruma Tower", "Sea of Spores", "Devil's Isle", "Dragon Valley", "The Cemetery", "Forsaken Plains"));
 			fill("run 25.12 and a little later", new int[][]{{28, 60}, {29, 60}, {30, 80}, {31, 60}, {32, 60}, {33, 60}, {34, 60}, {35, 70}, {36, 60}, {38, 60}, {40, 60}, {42, 60}, {44, 40}}, List.of("Maille Lizardmen Barracks", "Plains of the Lizardmen", "Field of Silence", "Alligator Island", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds"));
 			fill("Lv 60-78", new int[][]{{60, 80}, {62, 80}, {65, 100}, {67, 100}, {70, 80}, {73, 100}, {75, 120}, {77, 120}}, List.of("Tower of Insolence", "Blazing Swamp", "Forest of the Dead", "Hot Springs", "Varka Silenos Barracks", "Ketra Orc Outpost"));
+			AiPopular.population(1770);
+			fill("1770 bots", new int[][]{{25, 34}, {26, 60}, {27, 83}, {28, 186}, {29, 195}, {30, 282}, {31, 239}, {32, 177}, {33, 115}, {34, 149}, {35, 140}, {36, 55}, {37, 32}}, List.of("Plains of the Lizardmen", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds", "The Ant Nest", "Wasteland", "Breka's Stronghold", "Bee Hive", "Cruma Marshlands"));
+			AiPopular.population(100);
+			few(new int[][]{{25, 5}, {26, 5}, {27, 10}, {28, 10}, {29, 10}, {30, 15}, {31, 15}, {32, 10}, {33, 10}, {34, 10}});
+			AiPopular.population(0);
 			walking();
 			wiring(Path.of(args[0]));
 			road(args[1], args[2]);
@@ -93,6 +99,50 @@ public class PopularPlacesTest
 		check(AiPopular.pull(Map.of(282, 25), ONE, 0).get(315) < 0, "a full place pushes away from every its zone");
 		check(AiPopular.pull(Map.of(282, 25), ONE, 348).get(315) > 0, "... but its own bot may move inside it");
 		check(AiPopular.pull(Map.of(282, 10), ONE, 0).get(282) < AiPopular.pull(Map.of(282, 10), ONE, 0).get(315), "an emptier zone of the place pulls stronger");
+	}
+
+	/** User 25.12: "are these numbers just fixed? and if I add 1000 bots, or wipe and start 100?" */
+	static void scale()
+	{
+		System.out.println("--- the numbers follow the bots on the server");
+		final AiPopular.Place usual = AiPopular.placeOf(394); // Field of Silence, 353 monsters.
+		final AiPopular.Place big = AiPopular.placeOf(283);
+		final AiPopular.Place small = AiPopular.placeOf(592); // Forsaken Plains, 62 monsters.
+		for (int[] c : new int[][]{{770, 25, 30, 50, 60}, {0, 25, 30, 50, 60}, {100, 6, 9, 6, 9}, {1, 6, 9, 6, 9}, {385, 13, 15, 25, 30}, {1770, 57, 69, 115, 138}})
+		{
+			AiPopular.population(c[0]);
+			check((AiPopular.from(usual) == c[1]) && (AiPopular.to(usual) == c[2]) && (AiPopular.from(big) == c[3]) && (AiPopular.to(big) == c[4]), c[0] + " bots: " + AiPopular.from(usual) + "-" + AiPopular.to(usual) + ", Orc Barracks " + AiPopular.from(big) + "-" + AiPopular.to(big));
+		}
+		for (int bots : new int[]{1, 100, 500, 772, 1770, 5000, 100_000})
+		{
+			AiPopular.population(bots);
+			check(AiPopular.places().stream().allMatch(p -> (AiPopular.from(p) >= 6) && (AiPopular.from(p) <= AiPopular.to(p)) && (AiPopular.to(p) >= 9) && (AiPopular.to(p) <= Math.max(p.to(), (p.zones().stream().mapToInt(MOBS::get).sum() / 2) + 1))), bots + " bots: every place takes a party and leaves two monsters a bot (or keeps the number of the file)");
+		}
+		AiPopular.population(1770);
+		check((AiPopular.to(small) == 31) && (AiPopular.from(small) == 26), "Forsaken Plains, 62 monsters: " + AiPopular.from(small) + "-" + AiPopular.to(small) + " however many bots there are");
+		check((AiPopular.pull(Map.of(282, 25), ONE, 0).get(315) > 0) && (AiPopular.pull(Map.of(282, 58), ONE, 0).get(315) < 0), "1770 bots: 25 in Execution Grounds are not many, 58 are");
+		AiPopular.population(100);
+		check((AiPopular.pull(Map.of(282, 5), ONE, 0).get(315) > 0) && (AiPopular.pull(Map.of(282, 6), ONE, 0).get(315) < 0), "100 bots: the sixth is the last one called alone");
+		check(AiPopular.gather(Map.of(), ONE, 0, 42) == AiPopular.placeOf(431), "100 bots: a party of 6-9 is still gathered for Cruma Tower");
+		check(!AiPopular.takes(new AiPopular.Place("x", Set.of(1), 2, 3, 0, false, 1, 0), 2, 1, false), "a place written for 2-3 does not grow to a party");
+		AiPopular.population(0);
+	}
+
+	/** A small server: no crowd in three places. */
+	static void few(int[][] levels)
+	{
+		System.out.println("--- 100 bots choose one after another");
+		final Map<Integer, Integer> now = run(levels, true);
+		int places = 0;
+		int inside = 0;
+		for (AiPopular.Place p : AiPopular.places())
+		{
+			final int n = here(p, now);
+			places += n > 0 ? 1 : 0;
+			inside += n;
+			check(n <= AiPopular.to(p), p.name() + ": " + n + " bots");
+		}
+		check(places >= 7, "the bots are in " + places + " places, " + inside + " of 100");
 	}
 
 	static final AiPopular.Hunter ONE = new AiPopular.Hunter(1, 1);
@@ -234,7 +284,7 @@ public class PopularPlacesTest
 			final int n = here(p, now);
 			if (expected.contains(p.name()))
 			{
-				check((n >= p.from()) && (n <= p.to()), p.name() + ": " + here(p, before) + " -> " + n + " bots" + (AiPopular.fat(p.zones().iterator().next()) ? ", fighters " + here(p, FIGHTERS) + ", groups " + here(p, PACKS) + ", by zone " + p.zones().stream().map(z -> z + ":" + now.getOrDefault(z, 0)).toList() : ""));
+				check((n >= AiPopular.from(p)) && (n <= AiPopular.to(p)), p.name() + ": " + here(p, before) + " -> " + n + " bots" + (AiPopular.fat(p.zones().iterator().next()) ? ", fighters " + here(p, FIGHTERS) + ", groups " + here(p, PACKS) + ", by zone " + p.zones().stream().map(z -> z + ":" + now.getOrDefault(z, 0)).toList() : ""));
 				if (p.mystics())
 				{
 					check((here(p, FIGHTERS) * 2) < n, p.name() + ": most are mystics, fighters " + here(p, FIGHTERS) + " of " + n);
@@ -283,6 +333,7 @@ public class PopularPlacesTest
 		System.out.println("--- the wiring by the text");
 		final String hunt = Files.readString(src.resolve("AiHunt.java")).replace("\r\n", "\n");
 		check(broken(hunt) == 0, "AiHunt: the rules hold");
+		check(hunt.contains("AiPopular.population(bots.size());"), "AiHunt tells how many bots there are");
 		for (String[] s : new String[][]{{"if (tried && !walksOnly(player)", "if (!walksOnly(player)"}, {"spot of the zone has a way from here\", !_failedSpots.isEmpty()", "spot of the zone has a way from here\", true"}, {"aggroLevels, floor, popular(player));", "aggroLevels, floor);"}, {"? AiJourney.NO_TELEPORT :", "? 0 :"}})
 		{
 			final String copy = hunt.replace(s[0], s[1]);

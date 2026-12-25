@@ -307,7 +307,9 @@ final class AiHunt
 	{
 		final org.l2jmobius.gameserver.entity.groups.Party mine = player.getParty();
 		final Map<Integer, Integer> heads = new java.util.HashMap<>();
-		for (AiBot other : AiBotManager.getInstance().getBots())
+		final java.util.Collection<AiBot> bots = AiBotManager.getInstance().getBots();
+		AiPopular.population(bots.size()); // User 25.12: the numbers of the places follow it; all the bots, not only those in the world - they enter for minutes after a start.
+		for (AiBot other : bots)
 		{
 			final Player op = other == _bot ? null : other.getPlayer();
 			final org.l2jmobius.gameserver.entity.groups.Party party = op == null ? null : op.getParty();
