@@ -1292,8 +1292,99 @@ public final class AiBrain
 	 * Decides whether a trip to town is worth it now and what to do there: supplies, GM shop gear, crafts (materials from the
 	 * bag and the warehouse), selling junk, storing valuables, a market session in Giran.
 	 */
-	/** Core 08.11: hours of Shadow weapons the bag holds (spares and their coupons) that cover the weapon slot. */
-	static final int SHADOW_COVER_HOURS = 3;
+	/** ADR-0107: a Shadow weapon with fewer minutes of wear left is no spare - a fresh one is taken for a coupon before the bot leaves the town. */
+	static final int SHADOW_FRESH_MIN = 20;
+
+	/** ADR-0107: a bot that stays in a peace zone this long takes its Shadow weapon off (a run through the town does not), ms. */
+	static final long SHADOW_REST_MS = 20_000L;
+
+	/**
+	 * ADR-0107 (pure): the item a coupon should buy - the best of the role ({@link #score}: the kind of the role, the grade of the level) that
+	 * beats the LASTING item of its slot ({@code lasting}: AiSocial.lastingScores), 0 - the coupon is of no use now. The one rule "is the coupon
+	 * needed": the bag keeps it, the warehouse gives it back, the trip trades it. How many the bot holds already is asked apart.
+	 * @param pkKills with a PK the core lets nobody wear the PK-limited pieces ({@link #pkLimited})
+	 */
+	static int couponProduct(Profile profile, int level, int pkKills, AiData.Coupon c, long[] lasting)
+	{
+		if ((c == null) || (profile == null))
+		{
+			return 0;
+		}
+		int best = 0;
+		long bestScore = 0;
+		for (int id : c.products())
+		{
+			final AiData.Gear g = AiData.getGear(id);
+			final long sc = slotOpen(profile, g) && ((pkKills <= 0) || !pkLimited(g)) ? score(g, profile, level) : 0; // Core 08.12: not into a slot of the worn set.
+			if (sc > bestScore)
+			{
+				bestScore = sc;
+				best = id;
+			}
+		}
+		if (best == 0)
+		{
+			return 0;
+		}
+		final int slot = worstSlot(AiData.getGear(best).slot(), lasting);
+		return (slot >= 0) && (bestScore > lasting[slot]) ? best : 0;
+	}
+
+	/** ADR-0107: the Shadow weapons a bot leaves a town with - the one it wears out and a whole spare. */
+	static final int SHADOW_SPARES = 2;
+
+	/**
+	 * ADR-0107 (owner of this copy 24.12), pure: is it time to trade a coupon. In a town the bot always has a whole spare beside the weapon it
+	 * wears out ({@link #SHADOW_SPARES} with {@link #SHADOW_FRESH_MIN} minutes or more: the worn one below that - two new ones). Outside it does
+	 * not run for a spare: only when no weapon with that many minutes is left at all. The coupon's grade is above the lasting weapon's.
+	 * @param fresh the Shadow weapons of the coupon's grade or higher with enough minutes left
+	 */
+	static boolean couponDue(boolean town, int fresh, int productGrade, int lastingGrade)
+	{
+		return (fresh < (town ? SHADOW_SPARES : 1)) && (productGrade > lastingGrade);
+	}
+
+	/** ADR-0107 (owner of this copy 24.12), pure: which Shadow weapon is worn out first - the higher grade, then the one begun (fewer minutes left). */
+	static boolean shadowFirst(int grade, int mana, int otherGrade, int otherMana)
+	{
+		return grade != otherGrade ? grade > otherGrade : mana < otherMana;
+	}
+
+	/**
+	 * ADR-0107 (owner of this copy 24.12: "standing in a town or running over the market - take the Shadow weapon off, do not waste its mana"),
+	 * pure: 1 - put it on, -1 - take it off, 0 - as it is. The core burns a minute of wear only while the weapon is worn.
+	 * @param worn a Shadow weapon is in the hand; {@code peaceMs} - how long the bot is in the peace zone
+	 */
+	static int shadowStep(boolean worn, boolean peace, long peaceMs, boolean fighting)
+	{
+		if (peace && !fighting)
+		{
+			return worn && (peaceMs >= SHADOW_REST_MS) ? -1 : 0;
+		}
+		return worn ? 0 : 1;
+	}
+
+	/**
+	 * Core 08.11: hours of Shadow weapons the bag holds (spares and their coupons) that cover the weapon slot - the armor first then. ADR-0107
+	 * (owner of this copy 24.12: "3 hours is little"): by the experience rate ({@link #shadowCoverFor}), set by AiBotManager.
+	 */
+	private static volatile int _shadowCoverHours = 6;
+
+	static int shadowCoverHours()
+	{
+		return _shadowCoverHours;
+	}
+
+	static void setXpRate(double rateXp)
+	{
+		_shadowCoverHours = shadowCoverFor(rateXp);
+	}
+
+	/** ADR-0107, pure: x10 and more - 6 hours, x5 to below x10 - 12, below x5 - 24. */
+	static int shadowCoverFor(double rateXp)
+	{
+		return rateXp >= 10 ? 6 : rateXp >= 5 ? 12 : 24;
+	}
 
 	/**
 	 * Core 08.11: hours of wear of the Shadow weapons in the bag - spare Shadow weapons and the exchange coupons for them - of grade
@@ -1384,7 +1475,9 @@ public final class AiBrain
 		}
 		budget = AiShotKit.plan(s, rates, buy, budget, why); // S (owner quiz 14.12): the GM shop closed - the shots nobody sells by a kit, at its cost.
 		budget = want(buy, s.bag(), SOE, 4, budget, why); // R4-fix2: 4 (bought below 2) - the escape scroll saves lives now (AiHunt.panic).
-		if (s.level() >= AiGroup.MIN_LEVEL)
+		// ADR-0112 + ADR-0117 (user of the copy 25.12: "the Devotion set first - with it the mage earns the adena for the scrolls sooner"):
+		// while the first set of a mage is due, the scrolls wait for the trip after it.
+		if ((s.level() >= AiGroup.MIN_LEVEL) && AiFirstSet.due(s).isEmpty())
 		{
 			// ADR-0117 (owner 25.12: "everyone always has resurrection scrolls; fewer than 20 - topped up to 20 on a town trip"); was 5,
 			// bought below 3, from level 20 (Core 19.11). The count is looked at only here, on a trip - it starts none (tripNeed).
@@ -1615,6 +1708,11 @@ public final class AiBrain
 	 */
 	public static String gearNeed(Snapshot s, TripPlan plan)
 	{
+		final List<Integer> firstSet = AiFirstSet.due(s); // ADR-0112: the Devotion set of a mage is worth a trip.
+		if (!firstSet.isEmpty() && plan.gmGear().containsAll(firstSet))
+		{
+			return "магу нужен первый сет - купить " + itemName(firstSet.get(0));
+		}
 		for (int id : plan.gmGear())
 		{
 			final AiData.Gear g = AiData.getGear(id);

@@ -360,7 +360,7 @@ public class ConsoleTest
 		{
 			check(js.contains("\t\t" + group + ": ['"), "settings.js: the Russian words of Mix" + group);
 		}
-		for (String key : List.of("SignsAlwaysOpen", "SpoilDwarvesOnly", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
+		for (String key : List.of("SignsAlwaysOpen", "SignsDungeons", "Festival", "SpoilDwarvesOnly", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
 		{
 			check(js.contains("\t\t" + key + ": {"), "settings.js: the Russian words of " + key);
 		}
@@ -466,7 +466,7 @@ public class ConsoleTest
 		check(AiConsole.SETTINGS.get(GM_SHOP) == AiConsole.Kind.BOOL && "server".equals(AiConsole.TABS.get(GM_SHOP)), "tabs: GmShop is a BOOL of the tab server");
 		check("bots".equals(AiConsole.TABS.get("GoalRoads")), "tabs: GoalRoads - bots");
 		check("ai".equals(AiConsole.TABS.get("ChatTranslitToLatin")), "tabs: ChatTranslitToLatin - ai");
-		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange");
+		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival","SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange");
 		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs"));
 		AiLife.MIX_GROUPS.forEach(g -> bots.add("Mix" + g)); // ADR-0108: the shares of the classes of the new bots.
 		boolean layout = true;
@@ -924,6 +924,7 @@ public class ConsoleTest
 		}
 		check(refused(setting(GM_SHOP, "maybe"), null), "settings: GmShop \"maybe\" -> refused");
 		adr0038();
+		signsOutings();
 		mobInfo();
 		final String after = Files.readString(AiConsole.LIFE_INI, StandardCharsets.UTF_8);
 		check(Pattern.compile("(?m)^MapPort = 8787\\r?$").matcher(after).find(), "settings: MapPort stays 8787 in life.ini");
@@ -933,6 +934,21 @@ public class ConsoleTest
 	static List<Boolean> coreMobInfo()
 	{
 		return List.of(NpcConfig.SHOW_NPC_LEVEL, NpcConfig.SHOW_NPC_AGGRESSION, NpcConfig.ALT_GAME_VIEWNPC);
+	}
+
+	/** Owner 25.12: SignsDungeons, Festival - on by default, on the tab server, applied at once (AiSignsDungeon.on, AiFestival.on). */
+	static void signsOutings()
+	{
+		for (String key : List.of("SignsDungeons", "Festival"))
+		{
+			check((AiConsole.SETTINGS.get(key) == AiConsole.Kind.BOOL) && "server".equals(AiConsole.TABS.get(key)) && String.valueOf(stateValue(key)).startsWith("true\u0000"), "outings: " + key + " is a BOOL key of the tab server, true by default");
+			check(refused(setting(key, "maybe"), null), "outings: " + key + " \"maybe\" -> refused");
+		}
+		check(AiSignsDungeon.on() && AiFestival.on(), "outings: both keys are read as true");
+		check(accepted(setting("SignsDungeons", "false")) && !AiSignsDungeon.on() && AiFestival.on(), "outings: SignsDungeons = false - the dungeons off, the festival stays");
+		check(accepted(setting("Festival", "false")) && !AiFestival.on(), "outings: Festival = false - off");
+		check(accepted(setting("SignsDungeons", "true")) && AiSignsDungeon.on() && !AiFestival.on(), "outings: SignsDungeons = true - on again, the festival stays off");
+		check(accepted(setting("Festival", "true")) && AiFestival.on(), "outings: Festival = true - on again");
 	}
 
 	/** ADR-0108 (owner quiz 24.12, round 3): PartyPairs, ShowMobLevel, ShowMobAggro, MobDropInfo - on by default, applied at once, false = the core's own value. */

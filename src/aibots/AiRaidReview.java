@@ -58,6 +58,8 @@ final class AiRaidReview
 	static final int WORSE_PCT = 15;
 	/** The mana of the healers is waited for at the start at most this long over the buffs (ms). */
 	static final long MANA_WAIT_MS = 90_000;
+	/** ADR-0118 (user 25.12: "90 %"; run 25.12: 6 healers of 12 began below half): every raid starts with this much mana of its healers (percent). */
+	static final int START_MANA = 90;
 	/** The first line of the talk, and the gap between the lines (ms). */
 	private static final int TALK_FIRST_MS = 9000;
 	private static final int TALK_GAP_MS = 7000;
@@ -70,7 +72,7 @@ final class AiRaidReview
 	 * @param healers healers wanted in a squad (1..3)
 	 * @param tanks tanks wanted (1..2): the second one holds the guards
 	 * @param waitMs the damage waits this long after the tank's first hit (ms)
-	 * @param manaPct the healers' mana the start waits for (percent, 0 - it does not wait)
+	 * @param manaPct the healers' mana the start waits for (percent, {@value #START_MANA} at least)
 	 * @param retreatDead this many dead - the raid retreats (0 - half of the raid)
 	 * @param margin the squad should be this many levels stronger than at the failure (0..4)
 	 * @param bossFirst the damage takes the boss first, not its guards
@@ -80,7 +82,7 @@ final class AiRaidReview
 	}
 
 	/** Without a lesson: as the raids went before (2 healers wanted, a tank, 4 seconds, the guards first). */
-	static final Plan BASE = new Plan(2, 1, 4000, 0, 0, 0, false);
+	static final Plan BASE = new Plan(2, 1, 4000, START_MANA, 0, 0, false);
 
 	/** What the record shows; the words - for the talk and the models. */
 	enum Cause
@@ -266,7 +268,7 @@ final class AiRaidReview
 				case SECOND_TANK -> tanks++;
 				case MORE_HEALERS -> healers++;
 				case WAIT_TANK -> wait += 3000;
-				case FULL_MANA -> mana = 85;
+				case FULL_MANA -> mana = START_MANA;
 				case RETREAT_EARLY -> retreat = retreat == 0 ? 4 : retreat - 1;
 				case FIGHT_ON -> retreat = retreat == 0 ? 6 : retreat + 1;
 				case GUARDS_FIRST -> bossFirst = false;
@@ -278,7 +280,7 @@ final class AiRaidReview
 				}
 			}
 		}
-		return new Plan(clamp(healers, 1, 3), clamp(tanks, 1, 2), clamp(wait, 4000, 13_000), clamp(mana, 0, 90), retreat == 0 ? 0 : clamp(retreat, 3, Math.max(4, size - 2)), clamp(margin, 0, 4), bossFirst);
+		return new Plan(clamp(healers, 1, 3), clamp(tanks, 1, 2), clamp(wait, 4000, 13_000), clamp(mana, START_MANA, 100), retreat == 0 ? 0 : clamp(retreat, 3, Math.max(4, size - 2)), clamp(margin, 0, 4), bossFirst);
 	}
 
 	private static int clamp(int v, int min, int max)
@@ -359,6 +361,12 @@ final class AiRaidReview
 			}
 		}
 		return false;
+	}
+
+	/** ADR-0118: a healer sits before the fight - not full enough and nobody fights it. */
+	static boolean rests(double mp, double maxMp, boolean inCombat)
+	{
+		return !inCombat && ((mp * 100) < (maxMp * START_MANA));
 	}
 
 	static boolean guard(Monster m, Npc boss)

@@ -10,6 +10,8 @@
  * Every such choice is a {@link Decision} with the code's answer; {@link #director} is the seat of a model later (null - the code).
  * Logic file: no core calls - the bag counts of AiBrain.Snapshot, prices of AiKb / AiData; the party, the clan and the Market -
  * AiSupplyShare (Core 06.12: split out, the file limit).
+ * User 25.12 ("a party - for an hour of farm without a stop at least"): one rule for a party of the bots - {@link #shortOf}: an hour of
+ * every consumable the fight depends on to join, below 15 minutes it asks its own, below 10 it leaves for town with the return ticket.
  */
 package org.l2jmobius.gameserver.aibots;
 
@@ -196,6 +198,15 @@ final class AiSupply
 	static final int URGENT_MINUTES = 10;
 	/** The warehouse pays only the first hour of HP potions, shots / arrows and the pet's supplies. */
 	static final double BANK_HOURS = 1;
+	/**
+	 * User 25.12 (the run of 25.12: 287 of 789 parties were left because the consumables ran out): a bot joins a party of the bots with at
+	 * least this many minutes of every consumable the fight depends on ({@link #depends})...
+	 */
+	static final int PARTY_STOCK_MIN = 60;
+	/** ...in a party it asks its own below this many minutes... */
+	static final int PARTY_ASK_MIN = 15;
+	/** ...and leaves for town (the return ticket) below this many, never earlier: an eighth of 12 hours of stock is 90 minutes. */
+	static final int PARTY_LEAVE_MIN = 10;
 	/** Before a raid / siege / festival: topped up when below this share (%) of the stock. */
 	static final int PREP_TOP_UP_PCT = 75;
 	/** Meter: a window of use is measured after this many hours of fighting; older windows weigh {@code 1 - ALPHA}. */
@@ -469,6 +480,8 @@ final class AiSupply
 	 * First the first hour of HP potions, shots / arrows and the pet's supplies (from the bag, what it lacks from the bank); then the
 	 * rest of every line up to its stock, by the order of the groups, from at most {@code SupplySharePercent} (50) % of the bag. A line
 	 * at a third of its stock or more is not bought ({@code prep}: below {@value #PREP_TOP_UP_PCT} % - before a raid / siege / festival).
+	 * User 25.12 ("an hour of farm"): a line of {@link #depends} below an hour of use is bought too (a third of 2 hours is 40 minutes), and
+	 * when the money pays an hour of all of them, the attack reagents get theirs before the share of the bag is counted.
 	 */
 	static Plan plan(AiBrain.Snapshot s, Rates r, long cash, long bank, boolean prep)
 	{
@@ -486,7 +499,7 @@ final class AiSupply
 		final Map<Integer, Integer> want = new LinkedHashMap<>();
 		for (Line l : lines)
 		{
-			final boolean low = prep ? ((l.have() * 100L) < ((long) l.target() * PREP_TOP_UP_PCT)) : (l.have() < l.topUpBelow());
+			final boolean low = (prep ? ((l.have() * 100L) < ((long) l.target() * PREP_TOP_UP_PCT)) : (l.have() < l.topUpBelow())) || (depends(l) && !lasts(l, PARTY_STOCK_MIN));
 			if (low && (l.target() > l.have()))
 			{
 				want.put(l.itemId(), l.target() - l.have());
@@ -497,16 +510,17 @@ final class AiSupply
 		long bankLeft = Math.max(0, bank);
 		long fromBank = 0;
 		long cost = 0;
-		// 1. The first hour of the groups the bank pays.
+		final boolean hourPaid = lack(lines, Set.of(), cash, bank, PARTY_STOCK_MIN) == 0; // User 25.12.
+		// 1. The first hour of the groups the bank pays (user 25.12: and of the attack reagents from the bag, when it pays an hour of all).
 		for (Line l : lines)
 		{
 			final int w = want.getOrDefault(l.itemId(), 0);
-			if ((w <= 0) || !l.group().bank)
+			if ((w <= 0) || !(l.group().bank || (hourPaid && depends(l))))
 			{
 				continue;
 			}
 			final int hour = Math.min(w, Math.max(0, (int) Math.ceil(l.perHour() * BANK_HOURS) - l.have()));
-			int n = (int) Math.min(hour, (cashLeft + bankLeft) / l.price());
+			int n = (int) Math.min(hour, (cashLeft + (l.group().bank ? bankLeft : 0)) / l.price());
 			if (n <= 0)
 			{
 				continue;
@@ -564,10 +578,24 @@ final class AiSupply
 	 */
 	static Line needed(AiBrain.Snapshot s, Rates r, long cash, long bank)
 	{
+		return worst(s, r, cash, bank, Line::tripBelow);
+	}
+
+	/**
+	 * User 25.12: what makes a bot leave its party for town - as {@link #needed}, but below {@value #PARTY_LEAVE_MIN} minutes of use only,
+	 * whatever the stock is ({@link Line#tripBelow} of a big one is an hour and a half); null - it stays.
+	 */
+	static Line leavesFor(AiBrain.Snapshot s, Rates r, long cash, long bank)
+	{
+		return worst(s, r, cash, bank, l -> depends(l) ? forMinutes(l, PARTY_LEAVE_MIN) : 0);
+	}
+
+	private static Line worst(AiBrain.Snapshot s, Rates r, long cash, long bank, ToIntFunction<Line> below)
+	{
 		Line worst = null;
 		for (Line l : lines(s, r))
 		{
-			if (!l.group().trip || (l.have() >= l.tripBelow()) || r.unsold().contains(l.itemId()))
+			if (!l.group().trip || (l.have() >= below.applyAsInt(l)) || r.unsold().contains(l.itemId()))
 			{
 				continue; // Core 07.12: an item no town sold lately starts no trip (Rates.unsold).
 			}
@@ -582,6 +610,87 @@ final class AiSupply
 			}
 		}
 		return worst;
+	}
+
+	// ---------------------------------------------------------------- an hour of farm (user 25.12)
+
+	/** The fight depends on it: a group that may start a trip (HP potions, shots / arrows, the pet, attack reagents), not an expensive item. */
+	static boolean depends(Line l)
+	{
+		return l.group().trip && (l.price() < EXPENSIVE_PRICE);
+	}
+
+	/** Its use for so many minutes of fighting, never more than its stock (a reagent before the first measure). */
+	static int forMinutes(Line l, int minutes)
+	{
+		return (int) Math.min(l.target(), Math.ceil((l.perHour() * minutes) / 60.0));
+	}
+
+	/** The bag holds enough of the line for so many minutes of fighting. */
+	static boolean lasts(Line l, int minutes)
+	{
+		return l.have() >= forMinutes(l, minutes);
+	}
+
+	/**
+	 * The one rule "enough for so many minutes of fighting": the line of {@link #depends} that is not and runs out first, null - enough of
+	 * all. Whether the bag can pay is not asked ({@link #lack}). An item no town sold lately (Rates.unsold) is not looked at: neither a trip
+	 * nor a loan brings it.
+	 */
+	static Line shortOf(AiBrain.Snapshot s, Rates r, int minutes)
+	{
+		Line worst = null;
+		for (Line l : lines(s, r))
+		{
+			if (depends(l) && !lasts(l, minutes) && !r.unsold().contains(l.itemId()) && ((worst == null) || (l.minutesLeft() < worst.minutesLeft())))
+			{
+				worst = l;
+			}
+		}
+		return worst;
+	}
+
+	/** Adena missing to so many minutes of every line of {@link #depends}: the bag after the road and the debts, the bank for its groups. */
+	static long lack(AiBrain.Snapshot s, Rates r, int minutes)
+	{
+		return lack(lines(s, r), r.unsold(), Math.max(0, s.adena() - s.travelReserve()), s.bank(), minutes);
+	}
+
+	private static long lack(List<Line> lines, Set<Integer> unsold, long cash, long bank, int minutes)
+	{
+		long cashLeft = Math.max(0, cash);
+		long bankLeft = Math.max(0, bank);
+		long lack = 0;
+		for (Line l : lines) // In the order of the groups, as the plan pays.
+		{
+			if (!depends(l) || lasts(l, minutes) || unsold.contains(l.itemId()))
+			{
+				continue;
+			}
+			long pay = (long) (forMinutes(l, minutes) - l.have()) * l.price();
+			final long fromCash = Math.min(cashLeft, pay);
+			cashLeft -= fromCash;
+			pay -= fromCash;
+			if (l.group().bank)
+			{
+				final long fromBank = Math.min(bankLeft, pay);
+				bankLeft -= fromBank;
+				pay -= fromBank;
+			}
+			lack += pay;
+		}
+		return lack;
+	}
+
+	/** What the bag lacks to so many minutes of every line of {@link #depends}, in adena (Integer.MAX_VALUE minutes - to the full stock). */
+	static long cost(AiBrain.Snapshot s, Rates r, int minutes)
+	{
+		long cost = 0;
+		for (Line l : lines(s, r))
+		{
+			cost += depends(l) && !lasts(l, minutes) && !r.unsold().contains(l.itemId()) ? (long) (forMinutes(l, minutes) - l.have()) * l.price() : 0;
+		}
+		return cost;
 	}
 
 	/** The reason of a trip of its own in words (AiBrain.tripNeed), or null. */

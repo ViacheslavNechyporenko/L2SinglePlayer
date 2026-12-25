@@ -224,6 +224,14 @@ public class WalkTest
 		check(!AiMove.stepsAsideAt(0) && !AiMove.stepsAsideAt(50) && !AiMove.stepsAsideAt(99), "arrive 0 / 50 / 99 (an item, a siege post) - no step aside");
 		check(!AiMove.stepsAsideAt(AiMove.FAN_ARRIVE), "a fan spot (arrive " + AiMove.FAN_ARRIVE + ") - no step aside");
 		check(AiMove.stepsAsideAt(100) && AiMove.stepsAsideAt(150) && AiMove.stepsAsideAt(250), "arrive 100 / 150 / 250 - a step aside may come");
+		// User quiz 25.12: up to an NPC to act on him (a teleport, an entrance, a buff) - straight into the crowd and gone, no step aside.
+		check(AiMove.mayStepAside(false, false, 170), "a walk to a place, arrive 170 - a step aside may come");
+		check(!AiMove.mayStepAside(false, true, 170), "a walk whose caller acts on the NPC there (goAct), arrive 170 - no step aside");
+		check(!AiMove.mayStepAside(true, false, 170), "a walk to an NPC (goNpc) - no step aside");
+		check(!AiMove.mayStepAside(false, false, AiMove.FAN_ARRIVE), "an exact goal - no step aside");
+		check(AiJourney.closer(AiMove.Result.ARRIVED, AiJourney.INTERACT + 1) && AiJourney.closer(AiMove.Result.ARRIVED, 420), "arrived, but farther than " + AiJourney.INTERACT + " from the teleporter - right up to him, not MOVING on the spot");
+		check(!AiJourney.closer(AiMove.Result.ARRIVED, AiJourney.INTERACT) && !AiJourney.closer(AiMove.Result.MOVING, 420) && !AiJourney.closer(AiMove.Result.BLOCKED, 420), "near him, still walking or blocked - the walk's own answer");
+		check((AiJourney.INTERACT_CLOSE + 50) < AiJourney.INTERACT, "the closer walk ends well within the talk distance (" + AiJourney.INTERACT_CLOSE + " < " + AiJourney.INTERACT + ")");
 		// The step aside is MOVING until it ends.
 		check(AiMove.crowdStepState(true, 120, 500) == AiMove.Result.MOVING, "the step goes on (moving, 0.5 s) - MOVING, not ARRIVED");
 		check(AiMove.crowdStepState(true, 10, 500) == AiMove.Result.MOVING, "moving near the step's spot - still MOVING");
@@ -293,6 +301,37 @@ public class WalkTest
 		return s == null ? null : s.replaceAll("\\s+", " ");
 	}
 
+	static void spoiled(String what, List<String> broken)
+	{
+		check(!broken.isEmpty(), "spoiled (" + what + ") - caught: " + broken);
+	}
+
+	/** User quiz 25.12: what is broken in the walk up to a teleporter / an entrance guide (empty - nothing). */
+	static List<String> actWalks(String moveSrc, String journeySrc)
+	{
+		final List<String> out = new ArrayList<>();
+		if (!has(body(moveSrc, "synchronized Result goAct("), "return walk(x, y, z, arrive, why, true);") || !has(body(moveSrc, "private Result walk("), "_acts = acts;"))
+		{
+			out.add("AiMove.goAct");
+		}
+		final String reset = body(moveSrc, "synchronized void reset()");
+		if (!has(reset, "_crowdGoal = null;") || !has(reset, "_crowdTo = null;") || !has(reset, "_acts = false;"))
+		{
+			out.add("AiMove.reset forgets the step aside");
+		}
+		final String up = body(journeySrc, "private static AiMove.Result walkUp(");
+		if (!has(up, ".goAct(x, y, z, INTERACT - 30, why)") || !has(up, ".goAct(x, y, z, INTERACT_CLOSE, why)") || !has(up, "return closer(r, ") || has(up, ".go("))
+		{
+			out.add("AiJourney.walkUp");
+		}
+		final int legs = journeySrc == null ? 0 : journeySrc.split("walkUp\\(bot, me, gx, gy, gz, ", -1).length - 1;
+		if (legs != 2)
+		{
+			out.add("AiJourney: the teleport and the entrance legs walk by walkUp (" + legs + " of 2)");
+		}
+		return out;
+	}
+
 	static void sourceSentinels(Path root)
 	{
 		final Path move = root.resolve("src").resolve("aibots").resolve("AiMove.java");
@@ -315,7 +354,20 @@ public class WalkTest
 		check(has(moveSrc, "if (!_routeTried && !_learnedFailed && (dist > 600) && !AiGoalRoads.has(x, y, z))"), "AiMove.go: the learned route is looked up only while it has not failed for this goal (E10, ADR-0062: and never for a goal with a verified road)");
 		// AiMove: the step aside.
 		final String crowd = body(moveSrc, "private boolean crowdStep(Player player, int x, int y, int arrive)");
-		check(has(crowd, "stepsAsideAt(arrive)"), "AiMove.crowdStep: no step aside at an exact goal");
+		check(has(crowd, "if (!mayStepAside(_npc != null, _acts, arrive) ||"), "AiMove.crowdStep: no step aside at an exact goal, at an NPC, on a walk to act on one (user quiz 25.12)");
+		final Path journey = root.resolve("src").resolve("aibots").resolve("AiJourney.java");
+		final String journeySrc = text(journey);
+		check(journeySrc != null, "source read: " + journey);
+		final List<String> broken = actWalks(moveSrc, journeySrc);
+		check(broken.isEmpty(), "a walk to an NPC to act on him makes no step aside" + (broken.isEmpty() ? "" : " - BROKEN: " + broken));
+		if ((moveSrc != null) && (journeySrc != null))
+		{
+			spoiled("the walk to a teleporter is an ordinary one again", actWalks(moveSrc, journeySrc.replace(".goAct(x, y, z, INTERACT - 30, why)", ".go(x, y, z, INTERACT - 30, why)")));
+			spoiled("the teleport leg walks past walkUp", actWalks(moveSrc, journeySrc.replaceFirst("walkUp\\(bot, me, gx", "bot.getMove().go(bot, me, gx")));
+			spoiled("no closer walk after ARRIVED out of reach", actWalks(moveSrc, journeySrc.replace("return closer(r, ", "return false && closer(r, ")));
+			spoiled("goAct is go", actWalks(moveSrc.replace("return walk(x, y, z, arrive, why, true);", "return walk(x, y, z, arrive, why, false);"), journeySrc));
+			spoiled("reset keeps the step aside", actWalks(moveSrc.replace("\t\t_crowdGoal = null; // User quiz 25.12", "\t\t// User quiz 25.12"), journeySrc));
+		}
 		check(has(moveSrc, "if (crowdStep(player, x, y, arrive))\n\t\t\t{\n\t\t\t\treturn Result.MOVING;"), "AiMove.go: a step ordered - MOVING, not ARRIVED");
 		check(has(moveSrc, "crowdStepState(player.isMoving()"), "AiMove.go: the step aside is judged next tick (crowdStepState)");
 
@@ -327,7 +379,7 @@ public class WalkTest
 		check(has(pick, "assistRange()") && !has(pick, "3000"), "AiHunt.assistPick: the range from assistRange(), no bare 3000");
 		// ADR-0089 (owner report and quiz 20.12: a bot struck whoever the live leader merely selected): the core's own rule below is no
 		// longer repeated - a monster of a live leader only with the assist mode on, a player never by the autoplay (AiAssist.strike decides).
-		check(has(pick, "return AiAssist.monster(me, leader);") && !has(pick, "isPlayable()"), "AiHunt.assistPick: the leader's target only through AiAssist.monster (no playable handed to the autoplay)");
+		check(has(pick, "final Creature led = AiAssist.monster(me, leader);") && has(pick, "return tooStrong(me, led) ? null : led;") && !has(pick, "isPlayable()"), "AiHunt.assistPick: the leader's target only through AiAssist.monster (no playable handed to the autoplay)");
 		check(has(pick, "(leader == null) || (leader == me) || leader.isDead()"), "AiHunt.assistPick: no leader / itself / a dead leader - the core's choice");
 		final String follow = body(huntSrc, "boolean followLeader(Player me, Player leader)");
 		check(has(follow, "> AiGroup.NEAR_LEADER") && has(follow, "return catchUp(leader);"), "AiHunt.followLeader: farther than NEAR_LEADER - catches up (no dead zone up to the assist range)");

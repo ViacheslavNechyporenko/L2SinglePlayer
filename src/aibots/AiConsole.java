@@ -158,6 +158,7 @@ final class AiConsole
 		// ADR-0108 (owner quiz 24.12): the Seven Signs registration kept open, Spoil only for the dwarves, the human choice of a monster and
 		// its search range (game units), the human walk, the shares of the classes of the new bots (weights by groups).
 		List.of("SignsAlwaysOpen", "SpoilDwarvesOnly", "HumanTargets").forEach(key -> m.put(key, Kind.BOOL));
+		List.of("SignsDungeons", "Festival").forEach(key -> m.put(key, Kind.BOOL)); // Owner 25.12: the bots' outings into the dungeons, to the festival.
 		m.put("HuntSearchRange", Kind.NUMBER);
 		m.put("MobChaseRange", Kind.NUMBER); // ADR-0117: game units from its spawn a monster chases (0 - the core's own).
 		// Round 3 of the quiz: the pairs of a bots' party, the level and the marks [A] / [G] over a monster, its drop and spoil window.
@@ -171,7 +172,7 @@ final class AiConsole
 	static
 	{
 		final Map<String, String> t = new LinkedHashMap<>();
-		List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange").forEach(key -> t.put(key, TAB_SERVER));
+		List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange").forEach(key -> t.put(key, TAB_SERVER));
 		List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs").forEach(key -> t.put(key, TAB_BOTS));
 		AiLife.MIX_GROUPS.forEach(group -> t.put(AiLife.MIX_KEY + group, TAB_BOTS)); // ADR-0108: the shares of the classes of the new bots.
 		List.of("LlmTimeoutSeconds", "LifeTimeoutSeconds", "OnlyWhenIdle", "ChatLaneJobs", "ChatJobsPerMinute", "ChatJobQuietSeconds", "ParallelJobs", "TranslitToCyrillic", "ChatTranslitToLatin", "CompanionSwearing", "BanterMinMinutes", "BanterMaxMinutes").forEach(key -> t.put(key, TAB_AI));

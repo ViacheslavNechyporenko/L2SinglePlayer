@@ -53,6 +53,8 @@ public class AiBotManager
 	private static final long CONVERSATION_TIMEOUT_MS = 180_000; // A conversation ends after 3 minutes of silence.
 	private static final int MAX_BOT_CHAIN = 3; // Max bot-to-bot replies triggered by one player line.
 	private static final int AMBIENT_RANGE = 700; // Bots this close may start talking on their own (AiLife).
+	/** ADR-0123 (user 25.12: "who talks to whom is unclear"): a bot comes up to another one this close before it answers. */
+	static final int TALK_RANGE = 100;
 	private static final int TRANSCRIPT_LINES = 10;
 	
 	private final Map<String, AiBot> _bots = new ConcurrentHashMap<>(); // key: lower-case name
@@ -123,6 +125,7 @@ public class AiBotManager
 		AiBazaar.init(); // Core 15.11e: the Market (lots, history, login messages).
 		AiTraders.load(adenaRate()); // T1 (owner 14.12): the Luxury Shop goods (traders.json) and the adena rate their auto prices follow.
 		farmLevelGap(); // F1 (owner 14.12): the level gap rule of drop and spoil for the targeted farm.
+		AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107: how many hours of Shadow weapons cover the weapon slot.
 		AiLearned.load(); // R4-fix: learned routes and dead-end reports.
 		AiDisputed.load(); // Core 07.12 (user quiz 07.12): traps and dead ends noted in a sick world (route_disputed.json).
 		AiWorldHealth.start(() -> (int) _bots.values().stream().filter(AiBot::isSpawned).count(), AiBotManager::coreStopping); // Core 07.12: deadlock / frozen bots / shutdown detector (own daemon thread).
@@ -265,10 +268,17 @@ public class AiBotManager
 				}
 				if (isBot(victim))
 				{
-					AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					final boolean swordHunt = AiCursed.huntDeath(_bots.get(victim.getName().toLowerCase()), killer); // ADR-0111: two hunters of a cursed weapon.
+					if (!swordHunt)
+					{
+						AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					}
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
-					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
-					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					if (!swordHunt)
+					{
+						AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
+						AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					}
 				}
 				AiClanWar.onWarKill(killer, victim); // Core 18.11c: the war count, boasts.
 				AiClanTrial.onKill(killer, victim); // Core 10.12 (owner quiz 10.12): a live player's kill of a war enemy of a bot clan - his trial for it.
@@ -1123,6 +1133,12 @@ public class AiBotManager
 		return false;
 	}
 
+	/** ADR-0114: the server's experience rate (AiPartyStats: hours of different rates are not compared). */
+	static double xpRate()
+	{
+		return org.l2jmobius.gameserver.config.RatesConfig.RATE_XP;
+	}
+
 	/**
 	 * T1 (owner 14.12): the adena rate of the server for the Luxury Shop auto prices (AiTraders) - the multiplier of item 57 in Rates.ini
 	 * DropAmountMultiplierByItemId (core RatesConfig.RATE_DROP_AMOUNT_BY_ID, Map of Integer to Float); no record of 57 - the common
@@ -1389,6 +1405,17 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Наши пути слишком разные по силе - вместе нам не будет толку." : "Прости, друг, мы с тобой на разных ступенях силы.");
 				return;
 			}
+			// User 25.12 ("a party - for an hour of farm"): a bot's invitation waits for the consumables; a live player's is taken, he is told (below).
+			final String later = (companion == 0) && !buffDeal && (bot != null) && isBot(requestor) ? bot.getGroup().partyLater(target, System.currentTimeMillis()) : null;
+			if (later != null)
+			{
+				if (AiDebugLog.on(target.getName()))
+				{
+					AiDebugLog.log(target.getName(), "PARTY", "declined " + requestor.getName() + ": " + later);
+				}
+				AiSocial.declinePartyInvite(requestor);
+				return;
+			}
 			final String error = AiSocial.acceptPartyInvite(target, requestor);
 			if (AiDebugLog.on(target.getName()))
 			{
@@ -1410,6 +1437,11 @@ public class AiBotManager
 				{
 					// ADR-0089 (owner quiz 20.12): the assist of a live leader is a mode he switches by a word - the bot says which.
 					AiSocial.say(target, ChatType.PARTY, "Я с тобой. По твоей цели бью только по слову: «ассист» или «бей» — начну, «стоп» — перестану.");
+					final String stock = buffDeal ? null : bot.getGroup().stockWarning(target);
+					if (stock != null)
+					{
+						AiSocial.say(target, ChatType.PARTY, stock); // User 25.12.
+					}
 				}
 				askPartyForHelp(bot, requestor);
 			}
@@ -2329,7 +2361,7 @@ public class AiBotManager
 					final Player pp = partner.getPlayer();
 					if ((pp != null) && partner.isSpawned() && !pp.isDead() && (pp.calculateDistance3D(bp) <= HEAR_RANGE))
 					{
-						ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(partner, bp, channel, () -> ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 					return;
 				}
@@ -2354,7 +2386,7 @@ public class AiBotManager
 					if (canHear)
 					{
 						room.join(other.getName());
-						ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(other, bp, channel, () -> ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 				}
 			}, typingDelay);
@@ -2681,6 +2713,23 @@ public class AiBotManager
 		return startTalk(bestA, bestB);
 	}
 
+	/** ADR-0123: in the general chat a bot first comes up to the bot it answers; one that cannot come keeps quiet. */
+	private static void answerNear(AiBot bot, Player to, ChatType channel, Runnable answer)
+	{
+		if (channel != ChatType.GENERAL)
+		{
+			answer.run();
+			return;
+		}
+		AiApproach.start(bot, to, TALK_RANGE, true, near ->
+		{
+			if (near)
+			{
+				answer.run();
+			}
+		});
+	}
+
 	private String startTalk(AiBot a, AiBot b)
 	{
 		final Player ap = a.getPlayer();
@@ -2713,7 +2762,7 @@ public class AiBotManager
 					AiDebugLog.log(a.getName(), "CHAT", "OUT GENERAL (ambient to " + b.getName() + "): " + say);
 				}
 				AiSocial.sayModel(ap, ChatType.GENERAL, say);
-				ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null);
+				answerNear(b, ap, ChatType.GENERAL, () -> ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null));
 			}, 800 + (say.length() * 50L));
 		});
 		return asked ? a.getName() + " starts talking to " + b.getName() + " (" + turns + " turns)" : "LLM is down or the queue is full";
@@ -3453,6 +3502,7 @@ public class AiBotManager
 					AiGmShop.sync(); // G1a: life.ini GmShop - the GM shop NPCs out of / back into the world, the open windows closed.
 					AiTraders.load(adenaRate()); // T1: traders.json edited by hand, the adena rate of Rates.ini.
 					farmLevelGap(); // F1: the level gap rule of Rates.ini.
+					AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107
 					AiKb.loadAsync();
 					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones, tempers, epic doubles, powers; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
 					return true;

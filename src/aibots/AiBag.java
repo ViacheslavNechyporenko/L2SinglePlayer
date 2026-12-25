@@ -589,7 +589,7 @@ final class AiBag
 	 */
 	static Context context(Player p, AiBrain.Profile profile, boolean whFull)
 	{
-		final Item w = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final Item w = AiSocial.fightWeapon(p); // ADR-0107: a Shadow weapon taken off in town is still the bot's weapon - its shots are not old.
 		final int weaponGrade = AiSocial.weaponGrade(p);
 		final boolean bow = (w != null) && AiSocial.hasBow(p);
 		final boolean leader = (p.getClan() != null) && (p.getClan().getLeaderId() == p.getObjectId());
@@ -674,6 +674,7 @@ final class AiBag
 	 * rest SELL;</li>
 	 * <li>enchant scrolls - KEEP when a worn piece takes them (AiEnchant reads them), STORE for the Market (it lists the warehouse's
 	 * scrolls), the rest SELL;</li>
+	 * <li>ADR-0107: an exchange coupon whose weapon the bot needs - KEEP;</li>
 	 * <li>spellbooks - SELL; clan eggs - KEEP for a clan leader (his clan's skills), TRADE for the others; Lunargent - 5 KEEP, the rest
 	 * TRADE; Moonstone Shard - TRADE;</li>
 	 * <li>shots / arrows of an old grade - SELL;</li>
@@ -694,6 +695,12 @@ final class AiBag
 		if ((c.player() != null) && AiManor.isManorItem(id))
 		{
 			return AiManor.bagUse(c.player(), item);
+		}
+		// ADR-0107 (run 24.12: 502 bots stored their 15 class change coupons as unknown, nobody took them back): a coupon whose weapon the bot
+		// needs waits in the bag for the COUPON step; one of no use goes to the warehouse below, as before.
+		if ((c.player() != null) && (AiSocial.couponProduct(c.player(), id) != 0))
+		{
+			return AiBrain.Use.KEEP;
 		}
 		if (isLifeStone(id))
 		{

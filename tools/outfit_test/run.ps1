@@ -11,7 +11,7 @@
 #   ScoreDump      - the scores of profiles without a choice, by the module of HEAD (git archive, read only) and by the working
 #                    tree, on the same KB: the two dumps must be equal (the regression "the same numbers as before").
 #   DevotionTest   - ADR-0077: the No grade set the D row of the mages names, from the same temp run folder (the class_gear.json of HEAD
-#                    beside it), then five spoiled copies of the sources - each must fail there.
+#                    beside it), then four spoiled copies of the sources - each must fail there.
 # -DepsRoot <folder>: where tools\jdk-27* and server\ are (a git worktree has none); without it - this project.
 # Writes nothing into the project: everything goes to %TEMP%\l2bot_outfit_test. Exit code 0 = all ALL OK.
 param([string]$DepsRoot = '')
@@ -116,7 +116,7 @@ $devoCode = $devo.Code
 $spoils = @(
 	@('a No grade piece of the D row counts as D', 'AiBrain', '(d.set1().contains(g.id()) || d.set2().contains(g.id())) ? 1 : 0', '(d.set1().contains(g.id()) || d.set2().contains(g.id())) ? 0 : 0'),
 	@('the armor type of the grade it counts as', 'AiBrain', 'if ((!g.atype().isEmpty() && !g.atype().equals(type))', 'if ((!g.atype().isEmpty() && !g.atype().equals(p.armorFor(g.grade())))'),
-	@('the set of the plan by the level', 'AiGearDeal', 'AiBrain.planSet(p, g, s.level()) == 1', 'AiBrain.planSet(p, g) == 1'),
+	# ADR-0112: the spoil 'the set of the plan by the level' is gone - Devotion is set 1 of both rows of a battle mage now, nothing differs.
 	@('the whole set stands among the D sets', 'AiOutfitFit', 'planD.containsAll(s.parts().values()) ? 1', 'planD.containsAll(s.parts().values()) ? 0'),
 	@('the gear lag of the hunt (the text)', 'AiHunt', 'AiBrain.planGrade(AiSocial.profile(player), cg, player.getLevel())', '0')
 )

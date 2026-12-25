@@ -91,6 +91,9 @@ final class AiMove
 	private static final long NEAR_LOST_MS = 25_000;
 	/** Trail sampling (own walk, players): a point every this many units. */
 	private static final int TRAIL_STEP = 120;
+	/** ADR-0120: the core moves nobody for 2.5 s after "stand up"; a bot that does not get up for this long is stuck by the usual rules. */
+	private static final long RISE_MS = 3000;
+	private static final long RISE_MAX_MS = 15_000;
 	/** A goal this long without arriving is a dead end for the user (U3). */
 	private static final long PROBLEM_MS = AiLearned.PROBLEM_MINUTES * 60_000L;
 	/** Efforts towards goals not wanted for this long are forgotten. */
@@ -111,6 +114,8 @@ final class AiMove
 	private int _stillX;
 	private int _stillY;
 	private long _stillSince;
+	private long _riseUntil; // ADR-0120: getting up before the walk.
+	private long _riseSince;
 	private long _lastCall;
 	private int _failures;
 	private int _side = 1;
@@ -184,6 +189,8 @@ final class AiMove
 	/** 11.12 (review): {x, y, z} of the step aside ordered at {@link #_crowdGoal} ({@code null} - no spot was found, no step), when ordered. */
 	private int[] _crowdTo;
 	private long _crowdAt;
+	/** User quiz 25.12: the caller walks up to an NPC to act on him ({@link #goAct}, {@link #goNpc}) - no step aside at him. */
+	private boolean _acts;
 	private int[] _retreat; // R4-fix U2: walking back along the own trail before another try.
 	private long _retreatUntil;
 	// R4-fix3: the walk is continued between the 3 s ticks (pump), and a bot bouncing in one place is noticed.
@@ -284,7 +291,9 @@ final class AiMove
 
 	private final Map<Long, Effort> _efforts = new java.util.HashMap<>();
 	/** Within this of the next road point the bot is ordered to the point after it (no stop at each point). */
-	private static final int ROAD_ADVANCE = 350;
+	static final int ROAD_ADVANCE = 350;
+	/** ADR-0109: the bot stands on a road point within this (a geodata cell is 16). */
+	static final int ROAD_EXACT = 20;
 	private static final int ROAD_MAX_FAILURES = 2;
 
 	AiMove(AiBot bot)
@@ -302,6 +311,16 @@ final class AiMove
 		AiDebugLog.log(_bot.getName(), category, message);
 	}
 
+	/** The goal {x, y} of the walk a caller asked for within the last {@code ms} (a fight may have paused it), {@code null} - none. */
+	synchronized int[] walkGoal(long ms)
+	{
+		return _hasGoal && ((System.currentTimeMillis() - _lastCall) <= ms) ? new int[]
+		{
+			_gx,
+			_gy
+		} : null;
+	}
+
 	/** Forget the current goal (new activity). */
 	synchronized void reset()
 	{
@@ -315,6 +334,10 @@ final class AiMove
 		_retreat = null;
 		_learnedFailed = false;
 		_pauseUntil = 0; // ADR-0108.
+		_crowdGoal = null; // User quiz 25.12: the step aside belongs to the forgotten goal.
+		_crowdTo = null;
+		_crowdAt = 0;
+		_acts = false;
 		dropGeo();
 	}
 
@@ -331,6 +354,15 @@ final class AiMove
 		_dangerReplans = 0;
 		_dangerReplanAt = 0;
 		_dangerCache = null;
+		_deadlyCache = null; // User quiz 25.12: the deadly circles and the ways round them belong to the goal.
+		_deadlyReplans = 0;
+		_deadlyRound = false;
+		_deadlySearch = false;
+		_deadlyWide = false;
+		_deadlyRoad = false;
+		_deadlyCamp = null;
+		_deadlyFailed = null;
+		_deadlyHop = null;
 	}
 
 	/**
@@ -346,6 +378,13 @@ final class AiMove
 		}
 		final boolean newGoal = !_hasGoal || (Math.hypot(npc.getX() - _gx, npc.getY() - _gy) > SAME_GOAL);
 		_lastCallerCall = System.currentTimeMillis();
+		_acts = true;
+		if (_pumpBlocked && _deadlyBlocked && (Math.hypot(npc.getX() - _pumpBlockedX, npc.getY() - _pumpBlockedY) <= SAME_GOAL))
+		{
+			_pumpBlocked = false;
+			return Result.BLOCKED; // User quiz 25.12: the pump found the way shut by deadly monsters - the caller must learn it.
+		}
+		_deadlyBlocked = false;
 		final Result result = go(npc.getX(), npc.getY(), npc.getZ(), arrive, why, npc);
 		if (newGoal && (result == Result.MOVING))
 		{
@@ -411,7 +450,23 @@ final class AiMove
 	 */
 	synchronized Result go(int x, int y, int z, int arrive, String why)
 	{
+		return walk(x, y, z, arrive, why, false);
+	}
+
+	/**
+	 * User quiz 25.12 (196 of 203 stands beside a gatekeeper: the bot stepped out of the crowd past the talk distance, the walk said ARRIVED
+	 * from there, and the caller walked it back for ever): the walk up to an NPC whose service the caller takes the moment it is near - a
+	 * teleport, an entrance, a buff. Like {@link #go}, but the bot never steps aside there: it runs into the crowd and is gone.
+	 */
+	synchronized Result goAct(int x, int y, int z, int arrive, String why)
+	{
+		return walk(x, y, z, arrive, why, true);
+	}
+
+	private Result walk(int x, int y, int z, int arrive, String why, boolean acts)
+	{
 		_lastCallerCall = System.currentTimeMillis();
+		_acts = acts;
 		if (_pumpBlocked)
 		{
 			_pumpBlocked = false;
@@ -420,6 +475,7 @@ final class AiMove
 				return Result.BLOCKED; // Core 08.11: the pump found the goal blocked between two calls of the caller.
 			}
 		}
+		_deadlyBlocked = false;
 		return go(x, y, z, arrive, why, null);
 	}
 
@@ -461,6 +517,40 @@ final class AiMove
 			_pumpBlockedX = gx;
 			_pumpBlockedY = gy;
 		}
+	}
+
+	/**
+	 * ADR-0120 (run 25.12: Sigdor sat 40 min under the walk orders of its festival team, six bots of a dungeon party 545 lines "MOVEMENT
+	 * DISABLED"): the core does not move a sitting player, so whoever sends the bot somewhere gets it up first.
+	 */
+	static boolean rises(boolean sits, boolean rising, long waited)
+	{
+		return (sits || rising) && (waited <= RISE_MAX_MS);
+	}
+
+	private boolean getsUp(Player player, long now)
+	{
+		final boolean sits = player.isSitting() && !player.isInStoreMode();
+		final boolean rising = now < _riseUntil;
+		if (!sits && !rising)
+		{
+			_riseSince = 0;
+			return false;
+		}
+		if (_riseSince == 0)
+		{
+			_riseSince = now;
+		}
+		if (!rises(sits, rising, now - _riseSince))
+		{
+			return false;
+		}
+		if (sits)
+		{
+			_bot.stand();
+			_riseUntil = now + RISE_MS;
+		}
+		return true;
 	}
 
 	private Result go(int x, int y, int z, int arrive, String why, Npc npc)
@@ -560,7 +650,7 @@ final class AiMove
 		final Effort effort = effort(player, x, y, now);
 		_curEffort = effort;
 		final double dist = Math.hypot(x - player.getX(), y - player.getY());
-		final int[] step = (npc == null) && (_crowdTo != null) && (_crowdGoal != null) && (Math.hypot(x - _crowdGoal[0], y - _crowdGoal[1]) <= SAME_GOAL) ? _crowdTo : null;
+		final int[] step = (npc == null) && !_acts && (_crowdTo != null) && (_crowdGoal != null) && (Math.hypot(x - _crowdGoal[0], y - _crowdGoal[1]) <= SAME_GOAL) ? _crowdTo : null;
 		if ((step != null) && (dist <= (arrive + CROWD_KEEP)))
 		{
 			// 11.12 (review): the step aside at this goal - MOVING while it goes on (the caller must not sit / open a shop / cast over it),
@@ -576,7 +666,7 @@ final class AiMove
 				return state;
 			}
 		}
-		if (dist <= arrive)
+		if (atGoal(dist, arrive, z - player.getZ()))
 		{
 			if (dbg() && ((now - _goalSince) > 3000))
 			{
@@ -590,6 +680,12 @@ final class AiMove
 			}
 			_hasGoal = false;
 			return Result.ARRIVED;
+		}
+		if (getsUp(player, now))
+		{
+			_stillSince = now; // Getting up is not being stuck.
+			_lastProgress = now;
+			return Result.MOVING;
 		}
 		if (!effort.reported && ((now - effort.since) > PROBLEM_MS) && !why.startsWith("бродит")) // N1: a wander point is not a dead end (31.10: 151 of 200 reports).
 		{
@@ -616,6 +712,7 @@ final class AiMove
 					dbg("MOVE", why + ": geodata search not answered in " + (GEO_WAIT_MS / 1000) + " s - walking the old way meanwhile");
 				}
 				_geoTicket = null;
+				_deadlySearch = false;
 			}
 			else
 			{
@@ -658,6 +755,11 @@ final class AiMove
 		if (!_routeTried && !AiRoutes.offroad(player.getX(), player.getY(), player.getZ(), x, y, z, AiRoutes.NEAR_WALK))
 		{
 			planRoad(player);
+		}
+		final Result deadly = deadlyStep(player, now);
+		if (deadly != null)
+		{
+			return deadly; // User quiz 25.12: monsters far above the bot ahead - round them or not at all.
 		}
 		if ((_retreat != null) && retreatStep(player, now))
 		{
@@ -882,7 +984,7 @@ final class AiMove
 			join = -1;
 		}
 		final List<int[]> danger = threats(player);
-		final AiPath.Ticket t = AiPath.request(player.getX(), player.getY(), player.getZ(), tx, ty, tz, arrive, player.getInstanceId(), _geoAvoid, danger, _bot.getName());
+		final AiPath.Ticket t = AiPath.request(player.getX(), player.getY(), player.getZ(), tx, ty, tz, arrive, player.getInstanceId(), _geoAvoid, danger, deadlies(player), _bot.getName());
 		if (t == null)
 		{
 			return false;
@@ -897,7 +999,7 @@ final class AiMove
 		_geoDangerFor = forDanger ? t : null;
 		if (dbg())
 		{
-			dbg("MOVE", _why + ": geodata search #" + _geoSearches + " (" + reason + ") from " + AiBot.pos(player) + " to " + (join >= 0 ? "road point " + (join + 1) + "/" + _route.pts().size() : "the goal") + " " + tx + "," + ty + "," + tz + " (straight " + (int) Math.hypot(tx - player.getX(), ty - player.getY()) + ")" + (_geoAvoid.isEmpty() ? "" : ", avoiding " + _geoAvoid.size() + " stuck point(s)") + (danger.isEmpty() ? "" : ", keeping out of " + danger.size() + " aggressive monster(s)"));
+			dbg("MOVE", _why + ": geodata search #" + _geoSearches + " (" + reason + ") from " + AiBot.pos(player) + " to " + (join >= 0 ? "road point " + (join + 1) + "/" + _route.pts().size() : "the goal") + " " + tx + "," + ty + "," + tz + " (straight " + (int) Math.hypot(tx - player.getX(), ty - player.getY()) + ")" + (_geoAvoid.isEmpty() ? "" : ", avoiding " + _geoAvoid.size() + " stuck point(s)") + (danger.isEmpty() ? "" : ", keeping out of " + danger.size() + " aggressive monster(s)") + (t.deadly.isEmpty() ? "" : ", never near " + t.deadly.size() + " deadly one(s)"));
 		}
 		if (t.done)
 		{
@@ -932,7 +1034,9 @@ final class AiMove
 		_geoTicket = null;
 		_geoJoin = -1;
 		_geoJoinRoad = null;
-		final boolean forDanger = (t != null) && (t == _geoDangerFor);
+		final boolean forDeadly = _deadlySearch;
+		_deadlySearch = false;
+		final boolean forDanger = !forDeadly && (t != null) && (t == _geoDangerFor);
 		_geoDangerFor = null;
 		if (t == null)
 		{
@@ -944,6 +1048,16 @@ final class AiMove
 		}
 		if ((t.pts == null) || t.pts.isEmpty())
 		{
+			if (forDeadly)
+			{
+				// User quiz 25.12: no way round deadly monsters - the bot does not walk on; one more search past the nearest road point, then BLOCKED.
+				if (_deadlyWide || (join < 0))
+				{
+					_deadlyFailed = _deadlyCamp;
+				}
+				_deadlyWide = true;
+				return;
+			}
 			if (forDanger)
 			{
 				// E10: no way round the aggressive monsters within the search - the walk keeps its road / way and fights what comes;
@@ -957,7 +1071,7 @@ final class AiMove
 			if ((join < 0) && t.avoid.isEmpty())
 			{
 				_geoGoalFailed = true; // No way on the geodata within the search: roads and hops as before (they may find a long way round).
-				if (t.budget)
+				if (t.budget && t.deadly.isEmpty())
 				{
 					AiGoalRoads.request(_gx, _gy, _gz, _npcId, _npcName, null, _bot.getName(), "out of budget: " + _why, null, false); // E10: no road - the server pierces one.
 				}
@@ -977,8 +1091,10 @@ final class AiMove
 		_routeTried = true;
 		_learnedRoad = false;
 		_routeFailures = 0;
-		_geoClear = (t.danger == null) || t.danger.isEmpty(); // 11.12: a path round aggressive monsters is walked exactly (no lane, no corner cut).
+		_geoClear = ((t.danger == null) || t.danger.isEmpty()) && t.deadly.isEmpty(); // 11.12: a path round aggressive monsters is walked exactly (no lane, no corner cut).
 		setRoad(player, new AiRoutes.Route(pts, t.length(), "geodata", exit), "GEO PATH");
+		_deadlyRound = !t.deadly.isEmpty();
+		_deadlyWide = false;
 		acceptCrossed(player, t.danger, pts);
 		_stillSince = now;
 		_lastProgress = now;
@@ -1107,7 +1223,9 @@ final class AiMove
 
 	/**
 	 * Aggressive monsters around the bot that would aggro it: {x, y, aggro range + margin, weight x 10, objectId}. Not the ones
-	 * fighting somebody (busy) or the bot (fought, not avoided); a monster 10+ levels lower weighs little, 3+ levels higher double.
+	 * fighting somebody (busy) or the bot (fought, not avoided); a monster 10+ levels lower weighs little, 3+ levels higher double. User
+	 * quiz 25.12: a {@link #deadly} one is no price at all - it is in {@link #deadlies}; here only when the bot must go there anyway
+	 * ({@link #deadlyPass}, the goal of the fight itself).
 	 */
 	private List<int[]> dangers(Player player)
 	{
@@ -1118,7 +1236,10 @@ final class AiMove
 			return cached;
 		}
 		final List<int[]> list = new ArrayList<>();
+		final List<int[]> strong = new ArrayList<>();
 		final int level = player.getLevel();
+		final boolean pass = deadlyPass(player);
+		final boolean fight = fightGoal(_why);
 		for (Monster m : World.getVisibleObjectsInRange(player, Monster.class, DANGER_SCAN, m -> !m.isAlikeDead() && m.isAggressive() && (m.getAggroRange() > 0)))
 		{
 			if (AiBot.victimOf(m) != null)
@@ -1126,12 +1247,26 @@ final class AiMove
 				continue;
 			}
 			final int diff = m.getLevel() - level;
+			if (!pass && deadly(m.getLevel(), level) && !(fight && (Math.hypot(m.getX() - _gx, m.getY() - _gy) <= deadlyRadius(m.getAggroRange()))))
+			{
+				strong.add(new int[]
+				{
+					m.getX(),
+					m.getY(),
+					deadlyRadius(m.getAggroRange()),
+					DEADLY_WEIGHT,
+					m.getObjectId(),
+					m.getLevel(),
+					m.getZ()
+				});
+				continue;
+			}
 			list.add(new int[]
 			{
 				m.getX(),
 				m.getY(),
 				m.getAggroRange() + DANGER_MARGIN,
-				diff <= -10 ? 3 : diff >= 3 ? 20 : 10,
+				diff <= -10 ? 3 : deadly(m.getLevel(), level) ? DEADLY_WEIGHT : diff >= 3 ? 20 : 10,
 				m.getObjectId()
 			});
 		}
@@ -1140,8 +1275,354 @@ final class AiMove
 			list.addAll(guards(player)); // Core 03.12: a red name walks round the guards too (Core 04.12: not on its way to them).
 		}
 		_dangerCache = list;
+		_deadlyCache = strong;
 		_dangerAt = now;
 		return list;
+	}
+
+	// ---------------------------------------------------------------- user quiz 25.12: monsters far above the bot are no way through
+
+	/** An aggressive monster this many levels above the bot (or more) is deadly: its circle is walked round or not passed at all. */
+	static final int DEADLY_ABOVE = 8;
+	/** Game units: the circle of a deadly monster is its aggro range and this. */
+	static final int DEADLY_MARGIN = 400;
+	/** Game units: a way already laid round is kept until a monster (they wander) comes this much nearer to it than the circle. */
+	private static final int DEADLY_KEEP = 250;
+	/** The weight x 10 of a deadly monster where the bot must go in all the same (a raid, behind its party). */
+	private static final int DEADLY_WEIGHT = 60;
+	/** Searches round deadly monsters until the bot has walked {@value #DEADLY_REPLAN_WALK} on; after that the way is shut. */
+	private static final int DEADLY_REPLANS = 8;
+	private static final int DEADLY_REPLAN_WALK = 3000;
+	/** Game units: a party member this near is followed wherever it goes - the party fights there together. */
+	private static final int DEADLY_MATE = 2000;
+	/** The deadly circles around: {x, y, radius, weight x 10, objectId, level, z} ({@link AiPath#enters}), filled with {@link #_dangerCache}. */
+	private List<int[]> _deadlyCache;
+	/** The road being walked was laid round the deadly circles of its time. */
+	private boolean _deadlyRound;
+	/** The search under way is one round deadly monsters. */
+	private boolean _deadlySearch;
+	/** The nearest point past them had no way round - the farthest one in the span is asked. */
+	private boolean _deadlyWide;
+	/** Every road to the goal leads among monsters deadly for the bot. */
+	private boolean _deadlyRoad;
+	/** The monster the search goes round; the one nothing goes round; the one the next order would walk into. */
+	private int[] _deadlyCamp;
+	private int[] _deadlyFailed;
+	private int[] _deadlyHop;
+	private int _deadlyReplans;
+	private int _deadlyX;
+	private int _deadlyY;
+	private long _deadlyCaughtAt;
+	/** The last BLOCKED was because of deadly monsters ({@link #blockedByDeadly}). */
+	private volatile boolean _deadlyBlocked;
+
+	/** The rule (pure): a monster of this level is deadly for a bot of that level. */
+	static boolean deadly(int monster, int bot)
+	{
+		return (monster - bot) >= DEADLY_ABOVE;
+	}
+
+	/** The rule (pure): nobody weaker comes nearer than this to a deadly monster with this aggro range. */
+	static int deadlyRadius(int aggro)
+	{
+		return aggro + DEADLY_MARGIN;
+	}
+
+	/** The rule (pure): the walk ends in a fight with what stands there - a monster, the bot's hunting place (an NPC on the way to it - no). */
+	static boolean fightGoal(String why)
+	{
+		return (why != null) && (why.startsWith("идёт к мобу") || why.startsWith("бродит по месту охоты") || why.startsWith("идёт к середине места охоты") || (why.startsWith("идёт на охоту: ") && !why.startsWith("идёт на охоту: NPC ") && !why.startsWith("идёт на охоту: начало выученной")));
+	}
+
+	/**
+	 * The last walk was BLOCKED because deadly monsters shut the way (not the ground): the same goal may be reached another way - the caller
+	 * plans again, the bot's own closure ({@link AiRoutes#shut}) keeps the plan off this one.
+	 */
+	boolean blockedByDeadly()
+	{
+		return _deadlyBlocked;
+	}
+
+	/** The callers without an own count plan another way to the same goal this many times within {@link AiRoutes#SHUT_MS}. */
+	static final int DEADLY_WAYS = 3;
+	private int _wayX;
+	private int _wayY;
+	private long _waySince;
+	private int _ways;
+
+	/**
+	 * After BLOCKED / a failed leg on the way to x, y: @return {@code true} - deadly monsters shut that way, plan another one (at most
+	 * {@value #DEADLY_WAYS} times a goal); {@code false} - the goal is out of reach, as before.
+	 */
+	synchronized boolean anotherWay(int x, int y)
+	{
+		if (!_deadlyBlocked)
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		if ((Math.hypot(x - _wayX, y - _wayY) > SAME_GOAL) || ((now - _waySince) > AiRoutes.SHUT_MS))
+		{
+			_wayX = x;
+			_wayY = y;
+			_waySince = now;
+			_ways = 0;
+		}
+		return ++_ways <= DEADLY_WAYS;
+	}
+
+	/** The bot goes where deadly monsters are all the same: a raid, a Seven Signs dungeon (its corridors have no way round), behind a party member beside it. */
+	private boolean deadlyPass(Player player)
+	{
+		if (AiRaid.busy(_bot) || player.isIn7sDungeon())
+		{
+			return true;
+		}
+		final org.l2jmobius.gameserver.entity.groups.Party party = player.getParty();
+		if (party == null)
+		{
+			return false;
+		}
+		for (Player mate : party.getMembers())
+		{
+			if ((mate != player) && (Math.hypot(mate.getX() - _gx, mate.getY() - _gy) <= SAME_GOAL) && (Math.hypot(mate.getX() - player.getX(), mate.getY() - player.getY()) <= DEADLY_MATE))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The deadly circles around the bot now. */
+	private List<int[]> deadlies(Player player)
+	{
+		dangers(player);
+		final List<int[]> list = _deadlyCache;
+		return list == null ? List.of() : list;
+	}
+
+	/** The circles a way laid round them is checked against: {@link #DEADLY_KEEP} smaller. */
+	static List<int[]> kept(List<int[]> circles)
+	{
+		final List<int[]> out = new ArrayList<>(circles.size());
+		for (int[] c : circles)
+		{
+			final int[] k = c.clone();
+			k[2] -= DEADLY_KEEP;
+			out.add(k);
+		}
+		return out;
+	}
+
+	/** An order straight to x, y, z would lead into a deadly circle: it is not given, the next call looks for a way round. */
+	private boolean deadlyOrder(Player player, int x, int y, int z)
+	{
+		final List<int[]> circles = deadlies(player);
+		if (circles.isEmpty())
+		{
+			return false;
+		}
+		final int[] c = AiPath.entered(kept(circles), player.getX(), player.getY(), player.getZ(), x, y, z);
+		if (c == null)
+		{
+			return false;
+		}
+		_deadlyHop = c;
+		return true;
+	}
+
+	/**
+	 * User quiz 25.12 (350 deaths of bots of 39-44 among monsters of 57-60 on their way past; "go round carefully, do not run through"):
+	 * the way ahead on any road - a learned one too - is looked over for deadly circles. One on it - a path round it to the first road
+	 * point past all of them, or to the goal; none - BLOCKED: the bot stops, remembers the place for itself ({@link AiRoutes#shut}) and the
+	 * caller plans another way.
+	 * @return {@code null} - the way is clear; MOVING - a way round is searched; BLOCKED - only through them
+	 */
+	private Result deadlyStep(Player player, long now)
+	{
+		if (_deadlyRoad)
+		{
+			return deadlyBlocked(player, null, now);
+		}
+		if (_deadlyFailed != null)
+		{
+			return deadlyBlocked(player, _deadlyFailed, now);
+		}
+		if (_geoTicket != null)
+		{
+			return null;
+		}
+		final List<int[]> circles = deadlies(player);
+		int[] camp = _deadlyHop;
+		_deadlyHop = null;
+		if (circles.isEmpty())
+		{
+			return null;
+		}
+		final boolean onRoad = (_route != null) && (_routeIdx < _route.pts().size());
+		final List<int[]> watched = _deadlyRound ? kept(circles) : circles;
+		int last = _routeIdx;
+		if (onRoad)
+		{
+			final int[] at = deadlyAhead(_route.pts(), _routeIdx, point(player), watched, DANGER_SCAN);
+			if (at != null)
+			{
+				camp = camp == null ? watched.get(at[0]) : camp;
+				last = at[1];
+			}
+		}
+		else if (camp == null)
+		{
+			if (player.isMoving())
+			{
+				camp = AiPath.entered(watched, player.getX(), player.getY(), player.getZ(), player.getXdestination(), player.getYdestination(), player.getZdestination());
+			}
+			else if (Math.hypot(_gx - player.getX(), _gy - player.getY()) <= GEO_GOAL)
+			{
+				camp = AiPath.entered(watched, player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz);
+			}
+		}
+		if (camp == null)
+		{
+			return null;
+		}
+		if (Math.hypot(player.getX() - _deadlyX, player.getY() - _deadlyY) > DEADLY_REPLAN_WALK)
+		{
+			_deadlyX = player.getX();
+			_deadlyY = player.getY();
+			_deadlyReplans = 0;
+		}
+		final int span = AiPath.MAX_SPAN - 500;
+		final boolean near = Math.hypot(_gx - player.getX(), _gy - player.getY()) <= span;
+		final int join = onRoad && !(_deadlyWide && near) ? deadlyJoin(_route.pts(), last, player.getX(), player.getY(), circles, span, _deadlyWide) : -1;
+		if ((++_deadlyReplans > DEADLY_REPLANS) || ((join < 0) && !near))
+		{
+			return deadlyBlocked(player, camp, now);
+		}
+		if (dbg())
+		{
+			dbg("MOVE", _why + ": deadly monsters ahead (Lv " + camp[5] + ", +" + (camp[5] - player.getLevel()) + ") at " + camp[0] + "," + camp[1] + " (circle " + camp[2] + ", " + (int) Math.hypot(camp[0] - player.getX(), camp[1] - player.getY()) + " away) - looking for a way round to " + (join >= 0 ? "road point " + (join + 1) : "the goal"));
+		}
+		_dangerReplanAt = now; // The mild look ahead waits for this answer.
+		_deadlyCamp = camp;
+		_deadlySearch = true; // Before the request: an answer known at once is applied inside it.
+		if (!requestGeo(player, join, "deadly monsters ahead", true))
+		{
+			_deadlySearch = false;
+			return deadlyBlocked(player, camp, now);
+		}
+		if ((_geoTicket != null) && (Math.hypot(camp[0] - player.getX(), camp[1] - player.getY()) < (camp[2] + 500)))
+		{
+			player.getAI().setIntentionActive(); // Not a step nearer while the way round is searched.
+		}
+		return Result.MOVING;
+	}
+
+	/**
+	 * Pure (harness): the deadly circles on the road from {@code from} on, {@code scan} of the way ahead: {index of the first circle, the point
+	 * the last stretch into one leads to}, {@code null} - none.
+	 */
+	static int[] deadlyAhead(List<int[]> pts, int from, int[] at, List<int[]> circles, int scan)
+	{
+		int first = -1;
+		int last = -1;
+		int[] a = at;
+		double way = 0;
+		for (int k = Math.max(0, from); (k < pts.size()) && (way <= scan); k++)
+		{
+			final int[] b = pts.get(k);
+			for (int i = 0; i < circles.size(); i++)
+			{
+				if (AiPath.enters(circles.get(i), a[0], a[1], a[2], b[0], b[1], b[2]))
+				{
+					first = first < 0 ? i : first;
+					last = k;
+					break;
+				}
+			}
+			way += Math.hypot(b[0] - a[0], b[1] - a[1]);
+			a = b;
+		}
+		return first < 0 ? null : new int[]
+		{
+			first,
+			last
+		};
+	}
+
+	/**
+	 * Pure (harness): the road point a way round deadly circles comes back to - from {@code from} on, within {@code span} of the bot, out of
+	 * every circle: the first one, or with {@code far} the last one.
+	 * @return the index, -1 - none
+	 */
+	static int deadlyJoin(List<int[]> pts, int from, int px, int py, List<int[]> circles, int span, boolean far)
+	{
+		int found = -1;
+		for (int k = Math.max(0, from); k < pts.size(); k++)
+		{
+			final int[] p = pts.get(k);
+			boolean clear = Math.hypot(p[0] - px, p[1] - py) <= span;
+			for (int i = 0; clear && (i < circles.size()); i++)
+			{
+				final int[] c = circles.get(i);
+				clear = (Math.abs(p[2] - c[6]) > AiPath.DEADLY_HEIGHT) || (Math.hypot(p[0] - c[0], p[1] - c[1]) > c[2]);
+			}
+			if (clear)
+			{
+				found = k;
+				if (!far)
+				{
+					break;
+				}
+			}
+		}
+		return found;
+	}
+
+	/** Only through deadly monsters. @param camp the one nothing goes round, {@code null} - every road to the goal leads among them */
+	private Result deadlyBlocked(Player player, int[] camp, long now)
+	{
+		if (camp != null)
+		{
+			AiRoutes.shut(_bot.getName(), camp[0], camp[1], camp[6], camp[2], now);
+			if (_learnedRoad)
+			{
+				if (dbg())
+				{
+					dbg("MOVE", _why + ": deadly monsters (Lv " + camp[5] + ", +" + (camp[5] - player.getLevel()) + ") on the learned route, no way round - the road graph instead");
+				}
+				player.getAI().setIntentionActive();
+				dropRoad();
+				dropGeo();
+				_learnedRoad = false;
+				_learnedFailed = true;
+				return Result.MOVING;
+			}
+		}
+		if (dbg())
+		{
+			dbg("MOVE", _why + ": deadly monsters ahead (" + (camp == null ? "every road leads among monsters " + DEADLY_ABOVE + "+ levels above" : "Lv " + camp[5] + ", +" + (camp[5] - player.getLevel()) + ", at " + camp[0] + "," + camp[1]) + ") - no way round, not walking through: BLOCKED at " + AiBot.pos(player) + (camp == null ? "" : ", the place is shut for this bot for " + (AiRoutes.SHUT_MS / 60_000) + " min"));
+		}
+		_status = "дальше (" + _why + ") стоят мобы намного сильнее меня - напролом не иду, ищу другую дорогу";
+		player.getAI().setIntentionActive();
+		_hasGoal = false;
+		dropRoad();
+		dropGeo();
+		_deadlyBlocked = true;
+		if ((camp != null) && (Math.hypot(camp[0] - player.getX(), camp[1] - player.getY()) < camp[2]) && !player.isInCombat() && !player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.PEACE) && !AiSiege.busy(_bot))
+		{
+			// It stands among them already (a teleport, a chase, they came): a second dead end here - out by scroll, not one goal after another.
+			if ((now - _deadlyCaughtAt) < TRAPPED_REPEAT_MS)
+			{
+				_deadlyCaughtAt = 0;
+				_bot.escapeTrap("among deadly monsters at " + AiBot.pos(player));
+			}
+			else
+			{
+				_deadlyCaughtAt = now;
+			}
+		}
+		return Result.BLOCKED;
 	}
 
 	/**
@@ -1753,10 +2234,20 @@ final class AiMove
 	{
 		_routeTried = true;
 		_learnedRoad = false;
-		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel(), (player.getKarma() > 0) && !_redTownOk); // Core 03.12: a red name's road skips the towns (Core 04.12: not on its way to the guards).
+		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, player.getLevel(), (player.getKarma() > 0) && !_redTownOk, AiRoutes.shutOf(_bot.getName(), System.currentTimeMillis())); // Core 03.12: a red name's road skips the towns (Core 04.12: not on its way to the guards).
 		if (route == null)
 		{
 			_route = null;
+			final AiRoutes.Route through = deadlyRoad(player);
+			if (through != null)
+			{
+				setRoad(player, through, "ROAD OUT");
+				return;
+			}
+			if (_deadlyRoad)
+			{
+				return; // User quiz 25.12: not by hops either - deadlyStep answers BLOCKED.
+			}
 			if (dbg())
 			{
 				dbg("MOVE", _why + ": no road from " + AiBot.pos(player) + " to " + _gx + "," + _gy + "," + _gz + " (skipped nodes " + _skipNodes + ") - hop planner");
@@ -1766,9 +2257,29 @@ final class AiMove
 		setRoad(player, route, "ROAD");
 	}
 
+	/**
+	 * User quiz 25.12: no road for the bot's level. There is one for a stronger bot - then monsters far above it shut it: walked only by a
+	 * bot that must go there ({@link #deadlyPass}) or stands among such monsters already and has to get out (the circles still count);
+	 * else {@link #_deadlyRoad}.
+	 */
+	private AiRoutes.Route deadlyRoad(Player player)
+	{
+		final boolean pass = deadlyPass(player);
+		final boolean avoidTowns = (player.getKarma() > 0) && !_redTownOk;
+		final AiRoutes.Shut shut = pass ? null : AiRoutes.shutOf(_bot.getName(), System.currentTimeMillis());
+		final AiRoutes.Route route = AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, 0, avoidTowns, shut);
+		if ((route != null) && (pass || AiRoutes.deadlyPlace(player.getX(), player.getY(), player.getZ(), AiRoutes.band(player.getLevel()))))
+		{
+			return route;
+		}
+		_deadlyRoad = (route != null) || ((shut != null) && (AiRoutes.plan(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _skipNodes, 0, avoidTowns) != null));
+		return null;
+	}
+
 	private void setRoad(Player player, AiRoutes.Route route, String kind)
 	{
 		_route = route;
+		_deadlyRound = false; // A way round deadly circles says so after this (applyGeo).
 		_geoRoad = "GEO PATH".equals(kind);
 		_routeIdx = 0;
 		final List<int[]> pts = _route.pts();
@@ -1805,7 +2316,7 @@ final class AiMove
 			final int[] p = pts.get(i);
 			final double d = Math.hypot(p[0] - player.getX(), p[1] - player.getY());
 			final double way = d + _routeLeft[i];
-			if ((d <= HOP) && (way < (bestWay - ROAD_ADVANCE)) && (reach(player.getX(), player.getY(), player.getZ(), p[0], p[1], p[2], player.getInstanceId()) != null))
+			if ((d <= HOP) && (way < (bestWay - ROAD_ADVANCE)) && (AiPath.entered(deadlies(player), player.getX(), player.getY(), player.getZ(), p[0], p[1], p[2]) == null) && (reach(player.getX(), player.getY(), player.getZ(), p[0], p[1], p[2], player.getInstanceId()) != null))
 			{
 				best = i;
 				bestWay = way;
@@ -1814,6 +2325,15 @@ final class AiMove
 		return best;
 	}
 	
+	/**
+	 * Pure (ADR-0126, run of 25.12: 24 of 25 bots stood on the ground 1 500 above the monsters of the Ivory Tower basement - near the goal by
+	 * the map, "arrived"): the walk is over only on the floor of the goal, the same gap as "in the hunting place" ({@link AiHunt#atSpot}).
+	 */
+	static boolean atGoal(double dist, int arrive, int dz)
+	{
+		return (dist <= arrive) && (Math.abs(dz) <= AiData.Zone.FLOOR_GAP);
+	}
+
 	/** Way left to the goal: along the road (next point + rest of the road + exit to goal), else straight. */
 	private double remaining(Player player, double dist)
 	{
@@ -1860,14 +2380,54 @@ final class AiMove
 	}
 
 	/**
+	 * ADR-0109 (run 24.12, the mountain road Tanor Canyon - Execution Grounds: "NO PATH" 60-180 units before the point): may a road point
+	 * nearer than {@link #ROAD_ADVANCE} count as passed? Not while the next one is no straight walk from here and this one still is - the
+	 * hop to the next point is checked from the point itself, so the bot walks onto it first.
+	 * @param p the road point the bot walks to; @param next the one after it, {@code null} - the end of the road
+	 * @param walking the bot is walking to the point by an order already given
+	 */
+	static boolean passes(int x, int y, int z, int[] p, int[] next, boolean walking, int instanceId)
+	{
+		if ((next == null) || (Math.hypot(p[0] - x, p[1] - y) <= ROAD_EXACT))
+		{
+			return true;
+		}
+		final GeoEngine geo = GeoEngine.getInstance();
+		return walkStraight(geo, x, y, z, next[0], next[1], next[2], instanceId) || (!walking && !walkStraight(geo, x, y, z, p[0], p[1], p[2], instanceId));
+	}
+
+	/** User quiz 25.12: a way round deadly monsters turns here - the next point may not be walked to before this one is reached. */
+	private boolean cornerNeeded(Player player, int i)
+	{
+		final List<int[]> pts = _route.pts();
+		if (!_deadlyRound || ((i + 1) >= pts.size()) || (Math.hypot(pts.get(i)[0] - player.getX(), pts.get(i)[1] - player.getY()) <= ROAD_EXACT))
+		{
+			return false;
+		}
+		final int[] next = pts.get(i + 1);
+		return AiPath.entered(kept(deadlies(player)), player.getX(), player.getY(), player.getZ(), next[0], next[1], next[2]) != null;
+	}
+
+	/** ADR-0109: the last order leads the moving bot to this very point. */
+	private boolean walksTo(Player player, int[] p)
+	{
+		final int[] hop = _hop;
+		return player.isMoving() && (hop != null) && (hop[0] == p[0]) && (hop[1] == p[1]);
+	}
+
+	/**
 	 * Orders the next road point. @return {@code false} when the road is done (the hop planner walks the rest to the goal)
 	 */
 	private boolean roadStep(Player player)
 	{
 		final List<int[]> pts = _route.pts();
-		while ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE))
+		while ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE) && passes(player.getX(), player.getY(), player.getZ(), lanePoint(player, _routeIdx), (_routeIdx + 1) < pts.size() ? lanePoint(player, _routeIdx + 1) : null, walksTo(player, lanePoint(player, _routeIdx)), player.getInstanceId()) && !cornerNeeded(player, _routeIdx))
 		{
 			_routeIdx++;
+		}
+		if ((_routeIdx < pts.size()) && (Math.hypot(lanePoint(player, _routeIdx)[0] - player.getX(), lanePoint(player, _routeIdx)[1] - player.getY()) <= ROAD_ADVANCE) && walksTo(player, lanePoint(player, _routeIdx)))
+		{
+			return true; // ADR-0109: on its way onto the point - the order was checked where it was given, a new one from beside the line may fail.
 		}
 		if (_routeIdx >= pts.size())
 		{
@@ -1997,6 +2557,10 @@ final class AiMove
 	
 	private void order(Player player, int x, int y, int z, String what)
 	{
+		if (deadlyOrder(player, x, y, z))
+		{
+			return; // User quiz 25.12: the next go() looks for a way round (deadlyStep).
+		}
 		if (dbg())
 		{
 			dbg("MOVE", _why + ": from " + AiBot.pos(player) + " -> " + x + "," + y + "," + z + " (" + what + ", len " + (int) Math.hypot(x - player.getX(), y - player.getY()) + ")");
@@ -2109,6 +2673,10 @@ final class AiMove
 		final Hop plan = beside != null ? beside : planHop(player.getX(), player.getY(), player.getZ(), _gx, _gy, _gz, _failures, _side, _tabu, player.getInstanceId());
 		final int[] dash = (plan.way() != null) && plan.way().startsWith("direct") ? dash(player, plan.x(), plan.y(), plan.z()) : null;
 		final Hop hop = dash == null ? plan : new Hop(dash[0], dash[1], dash[2], plan.angle(), plan.way() + ", a short dash", plan.tried());
+		if ((hop.way() != null) && deadlyOrder(player, hop.x(), hop.y(), hop.z()))
+		{
+			return true; // User quiz 25.12: the next go() looks for a way round (deadlyStep).
+		}
 		if (hop.way() != null)
 		{
 			if (dbg())
@@ -2289,7 +2857,7 @@ final class AiMove
 	 * ADR-0059: straight by the geodata ({@code GeoEngine#canMoveToTarget}) and not through a wall of the map editor ({@link AiWalls}).
 	 * Every decision of this file to walk straight to a point asks this, not the core's check alone; without walls - the core's answer.
 	 */
-	private static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)
+	static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)
 	{
 		return geo.canMoveToTarget(x, y, z, tx, ty, tz, instanceId) && (!AiWalls.any() || !AiWalls.crosses(x, y, z, tx, ty, tz));
 	}
@@ -2670,7 +3238,7 @@ final class AiMove
 	 */
 	private boolean crowdStep(Player player, int x, int y, int arrive)
 	{
-		if ((_npc != null) || !stepsAsideAt(arrive) || player.isMoving() || player.isInCombat() || player.isAttackingNow() || player.isCastingNow() || player.isSitting() || player.isMovementDisabled())
+		if (!mayStepAside(_npc != null, _acts, arrive) || player.isMoving() || player.isInCombat() || player.isAttackingNow() || player.isCastingNow() || player.isSitting() || player.isMovementDisabled())
 		{
 			return false;
 		}
@@ -2713,6 +3281,15 @@ final class AiMove
 	static boolean stepsAsideAt(int arrive)
 	{
 		return arrive >= CROWD_EXACT_ARRIVE;
+	}
+
+	/**
+	 * User quiz 25.12: may the bot step out of a crowd at its goal - not at an NPC, not on a walk whose caller acts on the NPC there
+	 * ({@link #goAct}), not at an exact goal.
+	 */
+	static boolean mayStepAside(boolean atNpc, boolean acts, int arrive)
+	{
+		return !atNpc && !acts && stepsAsideAt(arrive);
 	}
 
 	/**
@@ -2970,6 +3547,13 @@ final class AiMove
 			return false;
 		}
 		for (int[] d : threats(player))
+		{
+			if (Math.hypot(d[0] - player.getX(), d[1] - player.getY()) < (d[2] + FIELD_STOP_CLEAR))
+			{
+				return false;
+			}
+		}
+		for (int[] d : deadlies(player))
 		{
 			if (Math.hypot(d[0] - player.getX(), d[1] - player.getY()) < (d[2] + FIELD_STOP_CLEAR))
 			{

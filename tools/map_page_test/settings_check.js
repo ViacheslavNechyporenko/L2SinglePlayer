@@ -191,7 +191,7 @@ check(/<button[^>]*id="signsNextBtn"[^>]*\bdisabled\b[^>]*>Следующий п
 check(script.includes('next.disabled = signsBusy || n.disabled;') && script.includes("text($('signsNextNote'), n.note);") && script.includes('post(SIGNS_NEXT_PATH, {})'), 'settings.js: the page draws the button and the note by signsNextButton, the press is a POST');
 
 // ---------------------------------------------------------------- ADR-0108: the words of the new keys, the block of the class shares
-const words = { SignsAlwaysOpen: 'Запись Семи Печатей открыта всегда', SpoilDwarvesOnly: 'Spoil и Sweeper только у гномов', HumanTargets: 'Выбор моба как у человека', HuntSearchRange: 'Радиус поиска моба, игровых единиц', HumanWalk: 'Человечная ходьба', PartyPairs: 'Пати ботов охотится парами', ShowMobLevel: 'Уровень над именем монстра', ShowMobAggro: 'Значки [A] и [G] над именем монстра', MobDropInfo: 'Дроп и спойл по Shift+клику' };
+const words = { SignsAlwaysOpen: 'Запись Семи Печатей открыта всегда', SignsDungeons: 'Походы ботов в катакомбы и некрополи', Festival: 'Походы ботов на Фестиваль Тьмы',SpoilDwarvesOnly: 'Spoil и Sweeper только у гномов', HumanTargets: 'Выбор моба как у человека', HuntSearchRange: 'Радиус поиска моба, игровых единиц', HumanWalk: 'Человечная ходьба', PartyPairs: 'Пати ботов охотится парами', ShowMobLevel: 'Уровень над именем монстра', ShowMobAggro: 'Значки [A] и [G] над именем монстра', MobDropInfo: 'Дроп и спойл по Shift+клику' };
 for (const key of Object.keys(words)) {
 	const label = S.labelOf({ key: key, note: 'the comment of life.ini' });
 	check(label.title === words[key] && label.hint.length > 20 && label.hint !== 'the comment of life.ini', key + ': the Russian title and explanation');

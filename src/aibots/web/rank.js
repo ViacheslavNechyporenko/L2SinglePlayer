@@ -1,5 +1,5 @@
 /* The page "Rating": /api/rank gives all the characters (online or not) and the clans, counted once in 10 minutes; the tops and the
-   filters are made here, the tab "Statistics" - in rank_stat.js. The tab and the filters live in the address: #level&race=DWARF. */
+   filters are made here, the tab "Statistics" - in rank_stat.js, the window with the things - in rank_inv.js. The tab and the filters live in the address: #level&race=DWARF. */
 (() => {
 	'use strict';
 	const $ = (id) => document.getElementById(id);
@@ -136,6 +136,20 @@
 		return th;
 	}
 
+	// The last column: the bag of a character or the warehouse of a clan (rank_inv.js).
+	function things(r) {
+		const clan = tab === 'clans';
+		const pic = el('img');
+		pic.src = 'icons/' + (clan ? 'etc_treasure_box_i03' : 'etc_pouch_yellow_i00') + '.png';
+		pic.alt = '';
+		const b = el('button', 'inv', pic);
+		b.type = 'button';
+		b.title = clan ? 'Склад клана' : 'Инвентарь и склад';
+		b.setAttribute('aria-label', b.title + ': ' + r.name);
+		b.addEventListener('click', () => window.RANK.things(r, clan));
+		return b;
+	}
+
 	function render() {
 		const [, cols, usual, hint] = TABS[tab];
 		const main = sort ? sort.col : usual;
@@ -156,18 +170,18 @@
 		$('hint').textContent = hint + SORT_HINT;
 		if (!rank) return;
 		const medals = !sort || (sort.desc && sort.col !== 'name' && COLS[sort.col][2]);
-		$('head').replaceChildren(head('', 'place', 'Место'), head('name', '', tab === 'clans' ? 'Клан' : 'Имя'), ...cols.map((c) => head(c, COLS[c][2] ? 'num' : '', COLS[c][0])), el('th', 'fill'));
+		$('head').replaceChildren(head('', 'place', 'Место'), head('name', '', tab === 'clans' ? 'Клан' : 'Имя'), ...cols.map((c) => head(c, COLS[c][2] ? 'num' : '', COLS[c][0])), el('th', '', tab === 'clans' ? 'Склад' : 'Вещи'), el('th', 'fill'));
 		const rows = sorted();
 		$('body').replaceChildren(...rows.slice(0, TOP).map((r, i) => {
 			const medal = medals && i < 3;
 			const who = el(tab === 'clans' ? 'span' : 'a', 'who', r.name);
 			if (tab !== 'clans') who.href = 'index.html?who=' + encodeURIComponent(r.name);
 			return el('tr', (medal ? 'm' + (i + 1) : '') + (r.human ? ' human' : ''), el('td', 'place', medal ? el('span', 'medal', String(i + 1)) : String(i + 1)), el('td', '', who),
-				...cols.map((c) => el('td', (COLS[c][2] ? 'num' : '') + (c === main ? ' main' : ''), COLS[c][1](r))), el('td', 'fill'));
+				...cols.map((c) => el('td', (COLS[c][2] ? 'num' : '') + (c === main ? ' main' : ''), COLS[c][1](r))), el('td', 'inv', things(r)), el('td', 'fill'));
 		}));
 		if (!rows.length) {
 			const td = el('td', 'empty', 'Никого нет.');
-			td.colSpan = cols.length + 3;
+			td.colSpan = cols.length + 4;
 			$('body').append(el('tr', '', td));
 		}
 	}
@@ -191,7 +205,7 @@
 		}
 	}
 
-	window.RANK = { $, fmt, className, el, link, RACES, ROLES, WHO, ofWho }; // for rank_stat.js
+	window.RANK = { $, fmt, className, el, link, RACES, ROLES, WHO, ofWho }; // for rank_stat.js and rank_inv.js
 
 	for (const [id, t] of Object.entries(TABS)) {
 		const a = el('a', '', t[0]);

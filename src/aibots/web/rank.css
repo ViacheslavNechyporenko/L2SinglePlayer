@@ -58,3 +58,24 @@ a.pick1:hover { text-decoration: underline; }
 #tip { position: fixed; z-index: 20; pointer-events: none; background: var(--bg); border: 1px solid #4b5a70; border-radius: 6px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .4); }
 #tip b { display: inline-block; min-width: 56px; }
 details summary { cursor: pointer; margin: 12px 0 6px; }
+
+/* The window with the things. */
+table.rank td.inv { padding: 0 12px; text-align: center; }
+button.inv { display: block; margin: 0 auto; padding: 0; background: none; border-color: transparent; line-height: 0; }
+button.inv img { width: 22px; height: 22px; border-radius: 3px; }
+button.inv:hover { border-color: var(--accent); }
+#inv { width: min(860px, 94vw); max-height: 88vh; padding: 0; color: var(--text); background: var(--panel); border: 1px solid #4b5a70; border-radius: 8px; }
+#inv::backdrop { background: rgba(0, 0, 0, .6); }
+.invtop { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.invtop h2 { margin: 0; font-size: 16px; }
+.invtop button { margin-left: auto; }
+.invbody { padding: 4px 14px 14px; min-height: 220px; }
+.invbody h3 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
+ul.things { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 14px; }
+ul.things li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pic { flex: none; width: 32px; height: 32px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+.pic img { display: block; width: 32px; height: 32px; }
+.tx { min-width: 0; overflow-wrap: anywhere; }
+.tx small { display: block; color: var(--muted); font-size: 11px; }
+.gr { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
+.cnt { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }

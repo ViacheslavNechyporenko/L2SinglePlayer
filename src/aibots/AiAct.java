@@ -544,6 +544,11 @@ final class AiAct
 	static String weaponText(Player me)
 	{
 		final Item weapon = me.getActiveWeaponInstance();
+		final Item fights = AiSocial.fightWeapon(me);
+		if ((fights != null) && !fights.isEquipped())
+		{
+			return (weapon == null ? "ничего" : weapon.getName()) + "; моё оружие " + fights.getName() + " (теневое) в сумке: в городе снимаю, чтобы не тратить его минуты, на выходе надену"; // ADR-0107
+		}
 		if (weapon != null)
 		{
 			return weapon.getName();

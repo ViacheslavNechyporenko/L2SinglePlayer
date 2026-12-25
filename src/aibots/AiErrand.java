@@ -203,16 +203,19 @@ final class AiErrand
 		// ADR-0055 (owner quiz 12.12): the escape only where it lands in a town - from a ground it returns to the bot walks out first.
 		if (!_escapeTried && (d > SOE_DISTANCE) && _bot.escapeLandsInTown())
 		{
-			_escapeTried = true;
 			if (_bot.useEscapeScroll("errand " + _kind))
 			{
+				_escapeTried = true;
 				_activity = describeStart() + ": читаю SoE (10 с), лечу в город";
 				return null;
 			}
 			// Core 06.11b (user): no SoE - /unstuck (20 s), not a long walk.
-			_bot.teleportToTown("errand " + _kind + ": no Scroll of Escape - /unstuck");
-			_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
-			return null;
+			if (_bot.castUnstuck("errand " + _kind + ": no Scroll of Escape - /unstuck"))
+			{
+				_escapeTried = true;
+				_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
+			}
+			return null; // ADR-0119: nothing was read (stunned, asleep...) - not a try, the next tick asks again.
 		}
 		_activity = describeStart() + ": иду в город " + AiKb.townName(town) + " (ещё ~" + (int) d + " шагов)";
 		if (_bot.go(t.x(), t.y(), t.z(), 1500, "идёт в город (" + describeStart() + ")") == AiMove.Result.BLOCKED)
@@ -258,7 +261,7 @@ final class AiErrand
 			{
 				return failed("не улетел в " + _target + ": ни один телепортист туда не летает");
 			}
-			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
+			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
 			double best = Double.MAX_VALUE;
 			for (AiJourney.Offer o : offers)
 			{
@@ -322,7 +325,7 @@ final class AiErrand
 	 */
 	private Status journeyTo(Player me, int x, int y, int z, String what, int arrive, int keep)
 	{
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()); // User quiz 25.12: without what deadly monsters shut for this bot.
 		final int[] soe = _bot.escapeArrival();
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena() - keep), soe), x, y, z);
 		if (!plan.exists())
@@ -338,11 +341,19 @@ final class AiErrand
 			{
 				return null;
 			}
+			if ((r == AiMove.Result.BLOCKED) && _bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING; // User quiz 25.12: deadly monsters on this way - the next tick plans another one.
+			}
 			return r == AiMove.Result.BLOCKED ? failed("не дошёл до " + what + ": не нашёл дорогу") : Status.RUNNING;
 		}
 		_activity = describeStart() + ": добираюсь до " + what + " - " + plan.describe();
 		if (AiJourney.advance(_bot, me, plan, describeStart()) == AiJourney.Step.FAILED)
 		{
+			if (_bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING;
+			}
 			return failed("не добрался до " + what + ": " + AiJourney.lastFailure(_bot));
 		}
 		return Status.RUNNING;

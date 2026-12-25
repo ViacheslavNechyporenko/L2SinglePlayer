@@ -27,6 +27,45 @@ public class FrailTest
 		}
 	}
 
+	private static String src(Path root, String file) throws Exception
+	{
+		return Files.readString(root.resolve("src").resolve("aibots").resolve(file), StandardCharsets.UTF_8).replace("\r\n", "\n");
+	}
+
+	/** The body of a method: from its signature to the closing brace of the same indent. */
+	private static String body(String src, String signature)
+	{
+		final int at = src.indexOf("\t" + signature);
+		final int end = at < 0 ? -1 : src.indexOf("\n\t}\n", at);
+		return end < 0 ? "" : src.substring(at, end);
+	}
+
+	/** The pieces stand in the method in this order; a copy without any one of them is caught. */
+	private static boolean ordered(String body, String... pieces)
+	{
+		int at = -1;
+		for (String p : pieces)
+		{
+			at = body.indexOf(p, at + 1);
+			if (at < 0)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static void wired(Path root, String file, String signature, String what, String... pieces) throws Exception
+	{
+		final String b = body(src(root, file), signature);
+		check(!b.isEmpty(), file + ": no method " + signature);
+		check(ordered(b, pieces), file + " " + signature + ": " + what);
+		for (String p : pieces)
+		{
+			check(!ordered(b.replace(p, ""), pieces), file + " " + signature + " without «" + p.strip() + "» is caught");
+		}
+	}
+
 	private static void has(Path root, String file, String text) throws Exception
 	{
 		final String src = Files.readString(root.resolve("src").resolve("aibots").resolve(file), StandardCharsets.UTF_8).replace("\r\n", "\n");
@@ -58,6 +97,131 @@ public class FrailTest
 		final boolean[] ok = new boolean[8];
 		java.util.Arrays.fill(ok, v);
 		return ok;
+	}
+
+	/** User 25.12: "root, step away, get out of combat (15 s, poison too), relog, come in and think again"; "the sleep is a bad idea". */
+	private static void leaving()
+	{
+		check(AiFrail.STOPS.equals(List.of("root", "paralyze", "stun", "fear")), "root first, no sleep: " + AiFrail.STOPS);
+		check(AiFrail.quick(2500) && AiFrail.quick(3000) && !AiFrail.quick(3001) && !AiFrail.quick(10_000), "Dryad Root (2.5 s) stops, a 10 s cast does not");
+		check((AiFrail.STOP_LAND == 15) && (AiFrail.STOP_TRIES == 5) && (AiFrail.AWAY == 900) && (AiFrail.CALM_MS == 15_000) && (AiFrail.RELOG_AFTER_MS == 90_000), "the numbers of the task");
+
+		// decide(casting, free, far, calm, ms)
+		check(AiFrail.decide(true, 2, false, false, 0) == AiFrail.Move.ROOT, "a cast goes on");
+		check(AiFrail.decide(false, 1, false, false, 0) == AiFrail.Move.RUN, "a free monster and nothing to stop it with - runs");
+		check(AiFrail.decide(false, 1, true, true, 0) == AiFrail.Move.RUN, "a free monster comes before the relog");
+		check(AiFrail.decide(false, 0, false, true, 0) == AiFrail.Move.AWAY, "all held - away first, even out of combat");
+		check(AiFrail.decide(false, 0, true, false, 0) == AiFrail.Move.WAIT, "far, in the stance - stands off");
+		check(AiFrail.decide(false, 0, true, true, 0) == AiFrail.Move.RELOG, "far and out of combat - relogs");
+		check(AiFrail.decide(true, 1, false, false, AiFrail.RELOG_AFTER_MS * 2) == AiFrail.Move.ROOT, "a cast is not cut by the time limit");
+		check(AiFrail.decide(false, 3, false, false, AiFrail.RELOG_AFTER_MS - 1) == AiFrail.Move.RUN, "before the limit");
+		check(AiFrail.decide(false, 3, false, false, AiFrail.RELOG_AFTER_MS) == AiFrail.Move.RELOG, "at the limit - whatever is on it");
+		check(AiFrail.decide(false, 0, true, false, AiFrail.RELOG_AFTER_MS) == AiFrail.Move.RELOG, "at the limit in the stance too");
+
+		// The whole way on a clock of its own: rooted at 3 s, 900 away at 11 s, the last hit at 2 s, the core's stance ends at 18 s.
+		final StringBuilder way = new StringBuilder();
+		AiFrail.Move last = null;
+		final AiFrail.Flight f = new AiFrail.Flight(-1, false);
+		for (long t = 0; t <= 30_000; t += 600)
+		{
+			final long sinceHurt = f.hurt(t < 2000 ? 1000 - (t / 10.0) : 800, t);
+			final AiFrail.Move m = AiFrail.decide((t >= 600) && (t < 3000), t < 3000 ? 1 : 0, t >= 11_000, AiFrail.calm(t < 18_000, sinceHurt), t);
+			if (m != last)
+			{
+				way.append(m).append(' ');
+				last = m;
+			}
+			if (m == AiFrail.Move.RELOG)
+			{
+				break;
+			}
+		}
+		check(way.toString().equals("RUN ROOT AWAY WAIT RELOG "), "the order of the steps: " + way);
+
+		check((AiFrail.awayFrom(0) == 900) && (AiFrail.awayFrom(500) == 900) && (AiFrail.awayFrom(1000) == (1000 + AiFrail.AGGRO_MARGIN)), "900 away, farther from a wide aggro");
+		check(!AiFrail.calm(true, 60_000), "the core's stance holds");
+		check(!AiFrail.calm(false, 14_999) && AiFrail.calm(false, 15_000), "15 s since the last damage");
+		final AiFrail.Flight poison = new AiFrail.Flight(-1, false);
+		check(poison.hurt(500, 1000) == 0, "the first tick counts as hurt");
+		check(poison.hurt(500, 9000) == 8000, "no loss - the time goes");
+		check(poison.hurt(480, 10_000) == 0, "poison took HP - from the beginning");
+		check(poison.hurt(490, 12_000) == 2000, "a potion is no damage");
+
+		// refusal(chance, mana, cooldown, on, near, sees)
+		check(AiFrail.refusal(25, true, false, false, true, true) == null, "25 %, the server's cap - cast");
+		check(AiFrail.refusal(15, true, false, false, true, true) == null, "15 % - cast");
+		check("chance 14%".equals(AiFrail.refusal(14.9, true, false, false, true, true)), "14 % - the chance is told");
+		final AiFrail.Flight casts = new AiFrail.Flight(-1, false);
+		for (int i = 1; i <= AiFrail.STOP_TRIES; i++)
+		{
+			check(!casts.spent(7) && (casts.tried(7, 1) == i), "try " + i);
+		}
+		check(casts.spent(7) && !casts.spent(8), "five casts at one monster - only runs from it, the other one is still tried");
+		check((casts.tried(7, -1) == 4) && !casts.spent(7), "a cast that never began is no try");
+		check("mana".equals(AiFrail.refusal(80, false, false, false, true, true)), "no mana");
+		check("cooldown".equals(AiFrail.refusal(80, true, true, false, true, true)), "on reuse");
+		check("on it already".equals(AiFrail.refusal(80, true, false, true, true, true)), "its effect is on the monster");
+		check("too far".equals(AiFrail.refusal(80, true, false, false, false, true)), "out of the cast range");
+		check("does not see it".equals(AiFrail.refusal(80, true, false, false, true, false)), "a wall between");
+		check("chance 10%".equals(AiFrail.refusal(10, false, true, true, false, false)), "the chance is told first - the skill is no good here at all");
+
+		final AiFrail.Flight say = new AiFrail.Flight(-1, false);
+		check(say.tells("no skill", 100_000) && !say.tells("no skill", 101_000) && say.tells("mana", 101_500) && !say.tells("mana", 111_000) && say.tells("mana", 111_500), "a reason is written once, then every 10 s");
+		check(say.changed(AiFrail.Move.RUN) && !say.changed(AiFrail.Move.RUN) && say.changed(AiFrail.Move.ROOT), "a step is written when it changes");
+	}
+
+	/** User 25.12: "maybe it is enough to go on where it was going, maybe the scroll is right". */
+	private static void comingBack()
+	{
+		// afterRelog(hp, aggressive, goal, again)
+		check(AiFrail.afterRelog(0.5, 0, 20_000, false) == null, "half of the HP, quiet, the goal is far from there - goes on");
+		check(AiFrail.afterRelog(1, 0, AiFrail.SAME_PLACE + 1, false) == null, "the goal is just outside the place");
+		check(AiFrail.afterRelog(0.49, 0, 20_000, false) != null, "HP 49 % - reads");
+		check(AiFrail.afterRelog(1, 1, 20_000, false) != null, "an aggressive monster near - reads");
+		check(AiFrail.afterRelog(1, 0, AiFrail.SAME_PLACE, false) != null, "it was going right there - reads");
+		check(AiFrail.afterRelog(1, 0, 0, false) != null, "it hunted right there - reads");
+		check(AiFrail.afterRelog(1, 0, -1, false) != null, "nothing is known of its goal - reads");
+		check(AiFrail.afterRelog(1, 0, 20_000, true) != null, "beaten there for the second time - reads");
+		check("HP 30%".equals(AiFrail.afterRelog(0.3, 4, 0, true)), "the reason is told");
+
+		final int[] far =
+		{
+			30_000,
+			0
+		};
+		final int[] close =
+		{
+			1000,
+			0
+		};
+		final int[][] spots =
+		{
+			{
+				9000,
+				0
+			},
+			{
+				0,
+				-4000
+			}
+		};
+		check(AiFrail.goalDistance(0, 0, far, null) == 30_000, "a walk past the place");
+		check(AiFrail.goalDistance(0, 0, far, spots) == 30_000, "the walk comes before the zone");
+		check(AiFrail.goalDistance(0, 0, close, spots) == 4000, "a step within the place says nothing - the nearest spot of the zone");
+		check(AiFrail.goalDistance(0, 0, null, spots) == 4000, "no walk - the zone");
+		check(AiFrail.goalDistance(0, -4000, null, spots) == 0, "it hunts there");
+		check(AiFrail.goalDistance(0, 0, close, null) == -1, "neither");
+
+		final List<long[]> places = List.of(new long[]
+		{
+			0,
+			0,
+			1000
+		});
+		check(AiFrail.beatenHere(places, 1500, 0, 2000), "1500 away a second later");
+		check(!AiFrail.beatenHere(places, 1501, 0, 2000), "another place");
+		check(!AiFrail.beatenHere(places, 0, 0, 1000 + AiFrail.PLACE_MS), "forgotten");
+		check(!AiFrail.beatenHere(List.of(), 0, 0, 0), "never beaten");
 	}
 
 	public static void main(String[] args) throws Exception
@@ -121,21 +285,8 @@ public class FrailTest
 		check(!AiFrail.losing(1, 0.6), "one monster, 60 %");
 		check((AiFrail.PANIC_HP == 0.5) && (AiFrail.PANIC_HP_PACK == 0.7), "the numbers of the quiz");
 
-		// A stopped monster.
-		check(AiFrail.stopped(true, false, 50, 80), "asleep / stunned next to the bot");
-		check(!AiFrail.stopped(false, true, 100, 80), "rooted within its reach");
-		check(!AiFrail.stopped(false, true, 80 + AiFrail.SAFE_GAP, 80), "rooted at the edge of the gap");
-		check(AiFrail.stopped(false, true, 80 + AiFrail.SAFE_GAP + 1, 80), "rooted and left behind");
-		check(!AiFrail.stopped(false, false, 2000, 80), "free, however far");
-
-		// The order.
-		check(AiFrail.decide(true, false, 0) == AiFrail.Move.SAFE, "all stopped - reads");
-		check(AiFrail.decide(true, true, AiFrail.RELOG_AFTER_MS * 2) == AiFrail.Move.SAFE, "all stopped beats everything");
-		check(AiFrail.decide(false, true, AiFrail.RELOG_AFTER_MS * 2) == AiFrail.Move.CAST, "a cast is not cut by the relog");
-		check(AiFrail.decide(false, false, AiFrail.RELOG_AFTER_MS - 1) == AiFrail.Move.RUN, "runs before the time");
-		check(AiFrail.decide(false, false, AiFrail.RELOG_AFTER_MS) == AiFrail.Move.RELOG, "relogs at the time");
-		check((AiFrail.RELOG_AFTER_MS >= 60_000) && (AiFrail.RELOG_AFTER_MS <= 120_000), "owner: within 1-2 minutes");
-		check(AiFrail.STOP_LAND >= 50, "a high chance");
+		leaving();
+		comingBack();
 
 		// The run: away from the spawn.
 		final double[][] ring = ring();
@@ -209,6 +360,31 @@ public class FrailTest
 		check(best == 3, "the only walkable one, got " + best);
 		check(AiFrail.choose(0, 0, ring, all(false), none, none, none) == -1, "nowhere to walk");
 		check(AiFrail.choose(0, 0, ring, all(true), none, none, none) == 0, "nobody known - the first");
+		// A clean leg: what runPoint asks of the best point before it takes the long one.
+		final double[][] ahead =
+		{
+			{
+				700,
+				0,
+				400
+			}
+		};
+		check((AiFrail.crossed(0, 0, 1000, 0, ahead) == 1) && (AiFrail.crossed(0, 0, 250, 0, ahead) == 0) && (AiFrail.crossed(0, 0, -1000, 0, ahead) == 0), "the leg into the circle, short of it, away from it");
+		check(AiFrail.score(0, 0, p(1000, 0), new double[][]
+		{
+			p(-3000, 0)
+		}, new double[][]
+		{
+			p(-200, 0)
+		}, none) == 1500, "1000 from the spawn and half of 1000 from the monster");
+		check(AiFrail.score(0, 0, p(1000, 0), new double[][]
+		{
+			p(-3000, 0)
+		}, new double[][]
+		{
+			p(-200, 0)
+		}, ahead) == (1500 - AiFrail.AGGRO_COST), "one circle costs AGGRO_COST");
+		check(AiFrail.AGGRO_COST > (1.5 * AiFrail.RUN_STEPS[0]), "no gain of a leg pays for a circle");
 		check(Math.abs(AiFrail.toSegment(0, 500, -1000, 0, 1000, 0) - 500) < 0.001, "the distance to a segment");
 		check(Math.abs(AiFrail.toSegment(2000, 0, -1000, 0, 1000, 0) - 1000) < 0.001, "past its end");
 		check(Math.abs(AiFrail.toSegment(3, 4, 0, 0, 0, 0) - 5) < 0.001, "a segment of no length");
@@ -229,31 +405,57 @@ public class FrailTest
 		check(!AiRevive.waits(false, false, true, true, false), "no party, an ally near, nothing to hand");
 		check(AiRevive.waits(false, false, false, true, true), "its own scrolls and a live ally near");
 		check(!AiRevive.waits(false, false, false, false, true), "its own scrolls, nobody alive");
+		// onRaised(onBody, busy, aggressive, aggroRange, distance) - user 25.12: not raised under the blows of monsters.
+		check(AiRevive.onRaised(true, false, false, 0, 1400), "the monster is on the body - not raised");
+		check(AiRevive.onRaised(false, false, true, 500, 500 + AiFrail.AGGRO_MARGIN), "a free aggressive monster, the body in its range - not raised");
+		check(!AiRevive.onRaised(false, false, true, 500, 501 + AiFrail.AGGRO_MARGIN), "farther than its range - raised");
+		check(!AiRevive.onRaised(false, true, true, 500, 50), "it fights somebody else - raised");
+		check(!AiRevive.onRaised(false, false, false, 500, 50) && !AiRevive.onRaised(false, false, true, 0, 0), "a peaceful one - raised");
 		check((AiRevive.HAND_OVER > 0) && (AiRevive.HAND_OVER <= AiRevive.RES_CARRY), "the hand-over is a part of the stock");
 
 		final Path root = Path.of(args[0]);
 		has(root, "AiHunt.java", "if (AiFrail.alone(player))\n\t\t{\n\t\t\treturn AiFrail.losing(attackers, hp);");
 		has(root, "AiHunt.java", "if (AiFrail.alone(player) && (player.getKarma() <= 0))");
-		has(root, "AiHunt.java", "switch (AiFrail.step(_bot, player, on, ranMs))");
-		has(root, "AiHunt.java", "_bot.relog(");
+		wired(root, "AiHunt.java", "boolean panic(Player player)", "the leaving, not the scroll", "if (AiFrail.alone(player) && (player.getKarma() <= 0))", "if (!_bot.leaveFight(why))", "\"PANIC at \"", "_fleeUntil = System.currentTimeMillis() + FLEE_MS;");
+		final String panic = body(src(root, "AiHunt.java"), "boolean panic(Player player)");
+		check(!panic.contains("useEscapeScroll") && !panic.contains("teleportToTown"), "panic reads nothing itself");
+		wired(root, "AiHunt.java", "int clearChasers(Player player, boolean runOut, long ranMs)", "a support alone leaves before anything fights", "if (AiFrail.alone(player))", "return leaveFight(player, ranMs);", "killFirst(");
+		wired(root, "AiHunt.java", "private int leaveFight(Player player, long ranMs)", "the steps", "setHunting(false);", "switch (AiFrail.step(_bot, player, flight, on, ranMs))", "case RUN -> runFrom(", "case AWAY -> runFrom(", "_bot.halt();", "_bot.relog(", "return Math.max(1, on.size());");
+		check(!body(src(root, "AiHunt.java"), "private int leaveFight(Player player, long ranMs)").contains("setHunting(true)"), "a support alone never turns to fight");
+		wired(root, "AiHunt.java", "void setHunting(boolean hunting)", "no autoplay while it leaves", "if (hunting && _bot.inFlight())", "startHunting();");
+		check(src(root, "AiHunt.java").split("_bot\\.relog\\(", -1).length == 2, "one place relogs");
+		wired(root, "AiFrail.java", "static Move step(AiBot bot, Player me, Flight f, List<Monster> on, long ranMs)", "roots before it decides", "f.hurt(me.getCurrentHp(), now)", "AiTactics.held(m)", "stopOne(bot, me, f, free, on.size(), now)", "free.size() + foes(me).size()", "me.isInCombat()");
+		wired(root, "AiFrail.java", "private static List<Player> foes(Player me)", "the players who hit it", "p.getPvpFlag() > 0", "p.getKarma() > 0", "AiClanCore.warFoes(me, p)", "AiBot.onMe(p, me)", "!AiCombat.own(me, p)");
+		wired(root, "AiFrail.java", "private static boolean stopOne(AiBot bot, Player me, Flight f, List<Free> free, int on, long now)", "casts and says so", "if (!me.useMagic(s, false, false))", "\"FRAIL root \"", "\"FRAIL no stop: \"");
+		wired(root, "AiFrail.java", "private static Stop stop(AiBot bot, Player me, Monster target, double distance)", "what it asks of a skill", "!quick(s.getHitTime())", "AiTacticsOdds.sleepKind(s)", "AiTacticsOdds.landChance(me, target, s)", "AiTacticsOdds.allowed(bot, me, target, s, false)");
+		check(!body(src(root, "AiFrail.java"), "private static Stop stop(AiBot bot, Player me, Monster target, double distance)").contains("AiTacticsPlan.pick"), "not the pick that counts the tries of a fight");
+		wired(root, "AiTacticsOdds.java", "static boolean allowed(AiBot bot, Player me, Creature target, Skill s, boolean counted)", "the tries only when counted", "return !counted || (tries(bot, target, s) < limit);");
+		has(root, "AiTacticsOdds.java", "return allowed(bot, me, target, s, true);");
+		wired(root, "AiBot.java", "boolean escapeFirm()", "a hit does not break the leaving", "inFlight()");
+		wired(root, "AiBot.java", "private void clearTick(Player p)", "the leaving reads nothing", "if (AiFrail.alone(p))", "synchronized (_flightLock)", "_hunt.clearChasers(p, runOut, now - _clearSince);", "return;", "beginReading(");
+		wired(root, "AiBot.java", "private void clearFirst(Player p, boolean scroll, String why, int on)", "the goal is noted before the run", "flight(p);", "_clearing = true;", "_hunt.setHunting(false);");
+		wired(root, "AiBot.java", "void relog(String why, AiFrail.Flight flight)", "out and back", "\"RELOG at \"", "_comeBack = flight;", "_clearing = false;", "despawn();", "spawn();", "RELOG_MS);");
+		wired(root, "AiBot.java", "private void lookAround()", "thinks before it reads", "_comeBack = null;", "AiFrail.afterRelog(hp, AiFrail.aggressiveNear(p), f.goal, f.again)", "\"FRAIL after relog: \"", "if (why == null)", "_escapeBroken = true;", "_goals.setMode(_goals.getMode(), _goals.getModePlayer());", "return;", "useEscapeScroll(say)", "AiAct.canUseItems(p) && hasEscapeScroll() && beginReading(true, say)", "teleportToTown(");
+		has(root, "AiBot.java", "if (_comeBack == null)\n\t\t{\n\t\t\t_goals.setMode(AiGoals.Mode.HUNT, null);\n\t\t}");
+		has(root, "AiBot.java", "ThreadPool.schedule(this::lookAround, 1500);");
+		has(root, "AiBot.java", "|| _rising || (_comeBack != null);");
 		has(root, "AiHunt.java", "_fleeTo = AiFrail.alone(player) ? frailPoint(player) : fleePoint(player);");
-		has(root, "AiBot.java", "_hunt.clearChasers(p, runOut, now - _clearSince)");
-		has(root, "AiBot.java", "if (!hasEscapeScroll() || !beginReading(true, \"PANIC: after a relog\"))");
 		has(root, "AiBot.java", "AiRevive.handOver(this, player);");
 		has(root, "AiBot.java", "|| AiFrail.alone(p);");
 		has(root, "AiFrail.java", "AiMove.edgeSafe(x0, y0, x, y)");
 		has(root, "AiFrail.java", "AiWalls.crosses(x0, y0, z0, x, y, zs[i])");
-		has(root, "AiFrail.java", "AiTacticsOdds.landChance(me, target, x) >= STOP_LAND");
 		has(root, "AiTacticsKite.java", "final boolean frail = AiFrail.is(me) && me.isInParty();");
 		has(root, "AiTacticsKite.java", "if (!frail && !AiTactics.hasRanged(me))");
 		has(root, "AiTacticsFight.java", "|| (role == Role.ARCHER) || AiFrail.is(me)))");
 		has(root, "AiRevive.java", "final boolean desperate = AiFrail.is(me) && AiFrail.fightersDown(me);");
 		has(root, "AiRevive.java", "if (fighting && !desperate && (role(me) != AiTactics.Role.HEALER))");
+		has(root, "AiRevive.java", "(desperate || !underMonsters(bot, dead, now))");
+		has(root, "AiRevive.java", "!AiBotManager.getInstance().isBot(dead) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiFestival.busy(bot)");
 		has(root, "AiRevive.java", "AiSocial.giveFromDead(dead, p, scroll.getId(),");
 		has(root, "AiSocial.java", "(donor.isDead() != deadDonor) || receiver.isDead()");
 		has(root, "AiSocial.java", "if (AiCompanion.keeps(donor, itemId))");
 		has(root, "AiBrain.java", "AiRevive.RES_CARRY - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);");
-		has(root, "AiBrain.java", "if (s.level() >= AiGroup.MIN_LEVEL)\n\t\t{\n\t\t\t// ADR-0117");
+		has(root, "AiBrain.java", "if ((s.level() >= AiGroup.MIN_LEVEL) && AiFirstSet.due(s).isEmpty())\n\t\t{\n\t\t\t// ADR-0117");
 
 		System.out.println(_bad == 0 ? "FRAIL TEST ALL OK (" + _ok + ")" : "FRAIL TEST FAILED (" + _bad + " of " + (_ok + _bad) + ")");
 		System.exit(_bad == 0 ? 0 : 1);

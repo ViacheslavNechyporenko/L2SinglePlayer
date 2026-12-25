@@ -187,6 +187,14 @@ final class AiLife
 		"# competition period) is opened again: the catacombs are always open, the sides and the seals are reset every time the core", //
 		"# closes the week (a Monday 18:00), no Seal Validation week and no Mammons.", //
 		"SignsAlwaysOpen = false", //
+		"# Owner 25.12: the bots' outings of the Seven Signs (true / false, default true). SignsDungeons - the catacombs and necropolises:", //
+		"# alone, with a party, with a crew gathered at the guide; false - no outing starts, the crews break up, the bots inside walk out,", //
+		"# no road of a bot leads through the dungeon guides. Festival - the Festival of Darkness; false - no team is gathered, the ones on", //
+		"# the way are let go (a festival already signed up and begun is played to its end). The town business of the Seven Signs (the", //
+		"# registration, the reward, the stones, the Mammons) and the manor go on. Both work at once after the settings page or", //
+		"# //aibot reload, no restart.", //
+		"SignsDungeons = true", //
+		"Festival = true", //
 		"# ADR-0108 (owner quiz 24.12): Spoil and Sweeper only for the dwarves, as on the official server - for the bots and the live", //
 		"# players alike (true / false, default true). false - every class has them again (the project's rule C1 of setup 10).", //
 		"SpoilDwarvesOnly = true", //
@@ -332,6 +340,11 @@ final class AiLife
 		7,
 		5
 	};
+	/** Owner 25.12: the bots' outings into the Seven Signs dungeons and to the Festival of Darkness; only "false" switches them off. */
+	static final boolean SIGNS_DUNGEONS_DEFAULT = true;
+	static final boolean FESTIVAL_DEFAULT = true;
+	private static volatile boolean _signsDungeons = SIGNS_DUNGEONS_DEFAULT;
+	private static volatile boolean _festival = FESTIVAL_DEFAULT;
 	private static volatile boolean _signsAlwaysOpen = SIGNS_ALWAYS_OPEN_DEFAULT;
 	private static volatile boolean _spoilDwarvesOnly = SPOIL_DWARVES_ONLY_DEFAULT;
 	private static volatile boolean _humanTargets = HUMAN_TARGETS_DEFAULT;
@@ -349,6 +362,18 @@ final class AiLife
 	static boolean signsAlwaysOpen()
 	{
 		return _signsAlwaysOpen;
+	}
+
+	/** @return life.ini SignsDungeons (true / false, default true): the only consumer is AiSignsDungeon.on */
+	static boolean signsDungeons()
+	{
+		return _signsDungeons;
+	}
+
+	/** @return life.ini Festival (true / false, default true): the only consumer is AiFestival.on */
+	static boolean festival()
+	{
+		return _festival;
 	}
 
 	/** @return life.ini SpoilDwarvesOnly (true / false, default true): the only consumer is AiSpoilRule.dwarvesOnly */
@@ -556,6 +581,7 @@ final class AiLife
 
 	private static void readConfig()
 	{
+		final boolean dungeonsBefore = _signsDungeons;
 		try
 		{
 			if (!Files.exists(CONFIG))
@@ -578,6 +604,8 @@ final class AiLife
 			boolean parallelJobs = PARALLEL_JOBS_DEFAULT; // Owner quiz 14.12 evening: a missing key - the second slot used.
 			// ADR-0108: the same rule - read by the bots' threads, written once after the file.
 			boolean signsAlwaysOpen = SIGNS_ALWAYS_OPEN_DEFAULT;
+			boolean signsDungeons = SIGNS_DUNGEONS_DEFAULT;
+			boolean festival = FESTIVAL_DEFAULT;
 			boolean spoilDwarvesOnly = SPOIL_DWARVES_ONLY_DEFAULT;
 			boolean humanTargets = HUMAN_TARGETS_DEFAULT;
 			boolean humanWalk = HUMAN_WALK_DEFAULT;
@@ -646,6 +674,8 @@ final class AiLife
 					case "karmawashrate" -> _karmaWashRate = Math.max(1, Math.min(1000, (int) num(value, AiKarma.WASH_RATE_DEFAULT)));
 					case "karmadeathlosspercent" -> _karmaDeathLoss = Math.max(AiKarma.CORE_DEATH_LOSS, Math.min(100, (int) num(value, AiKarma.DEATH_LOSS_DEFAULT)));
 					case "signsalwaysopen" -> signsAlwaysOpen = value.equalsIgnoreCase("true");
+					case "signsdungeons" -> signsDungeons = !value.equalsIgnoreCase("false");
+					case "festival" -> festival = !value.equalsIgnoreCase("false");
 					case "spoildwarvesonly" -> spoilDwarvesOnly = !value.equalsIgnoreCase("false");
 					case "humantargets" -> humanTargets = !value.equalsIgnoreCase("false");
 					case "humanwalk" -> humanWalk = !value.equalsIgnoreCase("false");
@@ -673,6 +703,8 @@ final class AiLife
 			_gmShop = gmShop;
 			_parallelJobs = parallelJobs;
 			_signsAlwaysOpen = signsAlwaysOpen;
+			_signsDungeons = signsDungeons;
+			_festival = festival;
 			_spoilDwarvesOnly = spoilDwarvesOnly;
 			_humanTargets = humanTargets;
 			_humanWalk = humanWalk;
@@ -694,11 +726,28 @@ final class AiLife
 		AiBanter.setMinutes(_banterMin, _banterMax); // ADR-0038: max 0 - no banter (a legal value).
 		AiGmShop.settingRead(); // G1a: GmShop changed - the NPCs and the open windows in the thread pool, not under this lock.
 		plugKarma(); // ADR-0086: the core's karma rate of a monster kill follows life.ini KarmaWashRate.
+		if (_signsDungeons != dungeonsBefore)
+		{
+			dungeonRoads(); // Owner 25.12: the entrances through the dungeon guides appeared / went - after the field is written.
+		}
 		spoilRule(); // ADR-0108: SpoilDwarvesOnly changed - the players' Spoil / Sweeper in the thread pool, not under this lock.
 		mobInfo(); // ADR-0108 (round 3): the level, the marks and the drop window of the monsters follow life.ini.
-		LOGGER.info("AiLife: Seven Signs registration " + (_signsAlwaysOpen ? "kept open (SignsAlwaysOpen)" : "by the core's calendar") + ", Spoil and Sweeper " + (_spoilDwarvesOnly ? "only for the dwarves" : "for every class") + ", human choice of a monster " + (_humanTargets ? "on" : "off") + " (search " + _huntSearchRange + "), human walk " + (_humanWalk ? "on" : "off") + ", pairs in a party " + (_partyPairs ? "on" : "off") + ", over a monster: level " + (_showMobLevel ? "on" : "off") + ", marks " + (_showMobAggro ? "on" : "off") + ", drop window " + (_mobDropInfo ? "on" : "off") + ", class mix " + java.util.Arrays.toString(_classMix) + " (" + String.join(" / ", MIX_GROUPS) + ").");
+		LOGGER.info("AiLife: Seven Signs registration " + (_signsAlwaysOpen ? "kept open (SignsAlwaysOpen)" : "by the core's calendar") + ", outings into the Seven Signs dungeons " + (_signsDungeons ? "on" : "off (SignsDungeons)") + ", to the Festival of Darkness " + (_festival ? "on" : "off (Festival)") + ", Spoil and Sweeper " + (_spoilDwarvesOnly ? "only for the dwarves" : "for every class") + ", human choice of a monster " + (_humanTargets ? "on" : "off") + " (search " + _huntSearchRange + "), human walk " + (_humanWalk ? "on" : "off") + ", pairs in a party " + (_partyPairs ? "on" : "off") + ", over a monster: level " + (_showMobLevel ? "on" : "off") + ", marks " + (_showMobAggro ? "on" : "off") + ", drop window " + (_mobDropInfo ? "on" : "off") + ", class mix " + java.util.Arrays.toString(_classMix) + " (" + String.join(" / ", MIX_GROUPS) + ").");
 		LOGGER.info("AiLife: translit to Cyrillic for the model " + (_translit ? "on" : "off") + ", bot chat to Latin " + (_chatTranslit ? "on" : "off") + ", swearing tempers " + (_swearing ? "on" : "off") + ", companions' banter " + (_banterMax == 0 ? "off" : "after " + _banterMin + ".." + _banterMax + " min of the owner's silence") + ".");
 		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, consumables " + _supplyHoursMin + " / " + _supplyHoursBase + " / " + _supplyHoursMax + " h, at most " + _supplySharePercent + "% of the bag a trip, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ", second slot of the chat model " + (_parallelJobs ? "used when it has one" : "off (ParallelJobs false)") + ".");
+	}
+
+	/** Owner 25.12: life.ini SignsDungeons changed - the cached walking fields and journeys are counted again (the ENTER legs, AiJourney.open). */
+	private static void dungeonRoads()
+	{
+		try
+		{
+			AiRoutes.costsChanged();
+		}
+		catch (LinkageError | RuntimeException e)
+		{
+			LOGGER.log(Level.WARNING, "AiLife: SignsDungeons - the cached roads were not dropped: " + e);
+		}
 	}
 
 	/** ADR-0108: life.ini SpoilDwarvesOnly goes to the players' skills (AiSpoilRule, the body); a harness without the core's classes has no body to load. */

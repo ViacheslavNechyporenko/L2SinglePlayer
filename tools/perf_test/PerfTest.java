@@ -44,6 +44,8 @@ public final class PerfTest
 	private static final List<String> FAILED = new ArrayList<>();
 
 	private static MethodHandle EDGE_COST;
+	/** User quiz 25.12: the cost of an edge closed by monsters far above the band, as the last one to a goal among them. */
+	private static MethodHandle LAST_COST;
 	private static Method EDGE_COSTS;
 	private static Method COSTS_AT;
 	private static Field GRAPH;
@@ -90,6 +92,7 @@ public final class PerfTest
 	{
 		final MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(AiRoutes.class, MethodHandles.lookup());
 		EDGE_COST = lookup.findStatic(AiRoutes.class, "edgeCost", MethodType.methodType(double.class, Edge.class, int.class));
+		LAST_COST = lookup.findStatic(AiRoutes.class, "edgeCost", MethodType.methodType(double.class, Edge.class, int.class, boolean.class));
 		final Class<?> graphClass = Class.forName(AiRoutes.class.getName() + "$Graph");
 		EDGE_COSTS = AiRoutes.class.getDeclaredMethod("edgeCosts", graphClass, int.class);
 		EDGE_COSTS.setAccessible(true);
@@ -287,6 +290,32 @@ public final class PerfTest
 			refRelaxedEntries(nodes, x, y, notIn, dist, pq);
 		}
 		refDijkstra(out(), dist, pq, via, band, banned);
+		// User quiz 25.12: one closed edge more, for a goal among monsters far above the band or behind them.
+		boolean open = false;
+		for (Node n : nodes)
+		{
+			open |= (n != null) && (dist[n.id()] < Double.MAX_VALUE) && refOffroad(n.x(), n.y(), n.z(), gx, gy, gz, AiRoutes.ENTRY_RADIUS);
+		}
+		final Edge[] last = new Edge[nodes.length];
+		if ((band >= 0) && (!open || AiRoutes.deadlyPlace(gx, gy, gz, band)))
+		{
+			final double[] upTo = dist.clone();
+			for (List<Edge> list : out())
+			{
+				for (Edge e : list)
+				{
+					if ((upTo[e.from()] < Double.MAX_VALUE) && (((double) EDGE_COST.invokeExact(e, band)) == Double.POSITIVE_INFINITY))
+					{
+						final double c = upTo[e.from()] + (double) LAST_COST.invokeExact(e, band, true);
+						if (c < dist[e.to()])
+						{
+							dist[e.to()] = c;
+							last[e.to()] = e;
+						}
+					}
+				}
+			}
+		}
 		int exit = -1;
 		double best = Double.MAX_VALUE;
 		for (Node n : nodes)
@@ -308,6 +337,11 @@ public final class PerfTest
 		}
 		final List<Edge> edges = new ArrayList<>();
 		int cur = exit;
+		if (last[cur] != null)
+		{
+			edges.add(last[cur]);
+			cur = last[cur].from();
+		}
 		while (via[cur] != null)
 		{
 			edges.add(0, via[cur]);

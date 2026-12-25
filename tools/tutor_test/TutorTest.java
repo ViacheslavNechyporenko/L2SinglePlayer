@@ -60,7 +60,7 @@ public final class TutorTest
 		final Set<Fix> f = AiRaidReview.fixes(c);
 		ok(f.containsAll(List.of(Fix.SECOND_TANK, Fix.GUARDS_FIRST, Fix.WAIT_TANK, Fix.MORE_HEALERS, Fix.STRONGER_SQUAD, Fix.RETREAT_EARLY)), "its changes: " + f);
 		final Plan p = AiRaidReview.change(AiRaidReview.BASE, f, 9);
-		ok(p.equals(new Plan(3, 2, 7000, 0, 4, 1, false)), "its plan: " + p);
+		ok(p.equals(new Plan(3, 2, 7000, 90, 4, 1, false)), "its plan: " + p);
 		ok(AiRaidReview.causes(new Facts(9, 5, 300, 70, 0, 0, 90, -1, 0, 200)).equals(EnumSet.of(Cause.LOW_DAMAGE, Cause.NO_MANA)), "a long fight without mana");
 		ok(AiRaidReview.causes(new Facts(9, 3, 100, 40, 0, 0, 30, -1, 0, -1)).equals(EnumSet.of(Cause.BOSS_LOOSE)), "the boss off the tank");
 		ok(AiRaidReview.causes(new Facts(9, 2, 90, 40, 0, 0, -1, -1, 0, -1)).isEmpty(), "nothing seen - no cause made up");
@@ -77,7 +77,7 @@ public final class TutorTest
 			q = AiRaidReview.change(q, EnumSet.of(Fix.SECOND_TANK, Fix.MORE_HEALERS, Fix.WAIT_TANK, Fix.FULL_MANA, Fix.FIGHT_ON, Fix.BOSS_FIRST, Fix.STRONGER_SQUAD), 9);
 			down = AiRaidReview.change(down, EnumSet.of(Fix.RETREAT_EARLY), 9);
 		}
-		ok(q.equals(new Plan(3, 2, 13_000, 85, 7, 4, true)), "the upper bounds: " + q);
+		ok(q.equals(new Plan(3, 2, 13_000, 90, 7, 4, true)), "the upper bounds: " + q);
 		ok(down.retreatDead() == 3, "the retreat is not under 3 dead: " + down);
 		ok(AiRaidReview.change(q, EnumSet.of(Fix.KEEP), 9).equals(q), "KEEP keeps");
 		// The retreat.
@@ -107,7 +107,7 @@ public final class TutorTest
 		final var loaded = AiRaidReview.class.getDeclaredField("_loaded");
 		loaded.setAccessible(true);
 		loaded.set(null, false);
-		ok(AiRaidReview.plan(7, 9).equals(new Plan(3, 2, 7000, 85, 4, 2, true)), "read after a restart, held in the bounds: " + AiRaidReview.plan(7, 9));
+		ok(AiRaidReview.plan(7, 9).equals(new Plan(3, 2, 7000, 90, 4, 2, true)), "a lesson of 85 % is lifted to 90; read after a restart, held in the bounds: " + AiRaidReview.plan(7, 9));
 		ok(AiRaidReview.note(7, 9).contains("держать охрану") && (AiRaidReview.penalty(7, 9, 25) > 0), "its note and penalty");
 		loaded.set(null, false);
 		Files.writeString(AiRaidReview.FILE, "{broken");

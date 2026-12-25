@@ -279,6 +279,17 @@ public final class AiOutfitFit
 	 */
 	public static int upgrade(long[] wornScores, int[] ids, String[] slots, long[] scores, Target t, int[] keptOut)
 	{
+		return upgrade(wornScores, ids, slots, scores, t, keptOut, Set.of(), Map.of());
+	}
+
+	/**
+	 * ADR-0112 (run of 25.12): the same for a mage the first set is owed to - a part of it leaves its slot only for a piece of C or above and goes
+	 * on over a loose piece below C (AiFirstSet.gain); a whole set goes on by {@link #changes} as before.
+	 * @param firstSet AiFirstSet.owed (empty - no such rule)
+	 * @param worn gear.json slot -> worn item id
+	 */
+	static int upgrade(long[] wornScores, int[] ids, String[] slots, long[] scores, Target t, int[] keptOut, Set<Integer> firstSet, Map<String, Integer> worn)
+	{
 		int best = -1;
 		long bestGain = 0;
 		keptOut[0] = -1;
@@ -290,10 +301,11 @@ public final class AiOutfitFit
 				keptOut[0] = (keptOut[0] < 0) && (slot >= 0) && (scores[i] > wornScores[slot]) && t.isLocked(slots[i]) ? i : keptOut[0];
 				continue;
 			}
-			if ((slot >= 0) && ((scores[i] - wornScores[slot]) > bestGain))
+			final long gain = slot < 0 ? 0 : firstSet.isEmpty() ? scores[i] - wornScores[slot] : AiFirstSet.gain(firstSet, worn, slots[i], ids[i], scores[i], wornScores[slot]);
+			if (gain > bestGain)
 			{
 				best = i;
-				bestGain = scores[i] - wornScores[slot];
+				bestGain = gain;
 			}
 		}
 		return best;
