@@ -633,8 +633,8 @@ public final class WallsTest
 		check((pathMoves.size() == 3) && (guarded == 3), "AiPath: all " + pathMoves.size() + " move checks (chain, last hop, cache) also ask the walls (" + guarded + ")");
 
 		// AiMove: one helper, every straight walk through it, the hot spots.
-		final String helper = body(move, "private static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)");
-		wired(move, "AiMove", t -> body(t, "private static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)").contains("return geo.canMoveToTarget(x, y, z, tx, ty, tz, instanceId) && (!AiWalls.any() || !AiWalls.crosses(x, y, z, tx, ty, tz));"), "walkStraight: the core's check and no wall", "!AiWalls.crosses(x, y, z, tx, ty, tz)", "true");
+		final String helper = body(move, "static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)");
+		wired(move, "AiMove", t -> body(t, "static boolean walkStraight(GeoEngine geo, int x, int y, int z, int tx, int ty, int tz, int instanceId)").contains("return geo.canMoveToTarget(x, y, z, tx, ty, tz, instanceId) && (!AiWalls.any() || !AiWalls.crosses(x, y, z, tx, ty, tz));"), "walkStraight: the core's check and no wall", "!AiWalls.crosses(x, y, z, tx, ty, tz)", "true");
 		check(!helper.isEmpty(), "AiMove: walkStraight is there");
 		final List<String> moveChecks = codeLines(move, "canMoveToTarget(");
 		check((moveChecks.size() == 1) && moveChecks.get(0).contains("AiWalls.crosses("), "AiMove: canMoveToTarget is called only inside walkStraight (" + moveChecks + ")");

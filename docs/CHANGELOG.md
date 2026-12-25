@@ -14,9 +14,10 @@
 - **Было → стало:** HP мобов почти не влиял на выбор места, лучники и мечники выбирали одинаково → физы ближнего боя, одни и в пати с хилом,
   идут туда, где есть мобы x2–x4 (до 5 уровней ниже рабочего), и рядом бьют их раньше x1. Приоритеты мест не менялись.
 - **Файлы:** `src/aibots/AiFatMobs.java` (новый), `AiHunt`, `AiRoutes`, `AiPopular`, `AiData`; `kb/fat_mobs.json` (новый), `kb/tools/kb_fat_zones.py`;
-  `tools/popular_places_test`, `tools/hunt_zone_test`; документы.
+  `tools/popular_places_test`, `tools/hunt_zone_test`, `tools/farm_test`, `tools/walls_test`; документы.
 - **Проверки (25.12):** ГОТОВО — POPULAR PLACES TEST ALL OK (283), HUNT ZONE TEST ALL OK (85), PARTY MIX TEST ALL OK (66), GROUP CLAN TEST ALL
-  OK (101), SIGNS CREW TEST ALL OK (83), PressTest ALL OK (69). НЕ ОЦЕНЕНО — `hunt_fixes_test` (нет `kb\source\datapack.zip`). Запуск: НЕ ПРОВЕРЕНО — шаг 09 не запускался.
+  OK (101), SIGNS CREW TEST ALL OK (83), PressTest ALL OK (69). Повтор на общей ветке при остановленном сервере — ещё HUNT FIXES 296, FARM 119,
+  WALLS 185 (в обоих — ожидаемый текст врезки), MONEY ORDER 167 + 187, OUTFIT ALL OK, PERF 525, WorldTest 91. Запуск: НЕ ПРОВЕРЕНО — на сервер не ставилось.
 - **Проверить второму участнику:** через час после запуска — сколько физов на x1 и x2, не выросли ли смерти; строки `FAT FIRST` в debug.log.
 
 ---
@@ -35,7 +36,7 @@
   `AiBotManager.java`, `AiPopular.java`, `setup/23_world.ps1`, `tools/setup_test/WorldTest.ps1`, `tools/popular_places_test`, документы.
 - **Проверки (25.12):** ГОТОВО — PARTY MIX TEST ALL OK (66), расчёт на классах лога 24.12: по таблице 90 % времени пати, 2+ мага без заливки 14 %, маги с физами
   5 %; физов с хилом — только 25 % пати: хилов в мире мало. PARTY REPORT SELFTEST 7, POPULAR PLACES 171, GROUP CLAN 101, SIGNS CREW 83, SIGNS PARTY 98, SignsWindow 70, CLAN NEEDS 171,
-  WALK 112, HUNT ZONE 85, HUNT FIXES 296, QUEST WORK 173, THRESHOLD 36, PartyProf 20, ManaRest 82, Supply 147, WorldTest 91. Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем сервера.
+  WALK 112, HUNT ZONE 85, HUNT FIXES 296, QUEST WORK 173, THRESHOLD 36, PartyProf 20, ManaRest 82, Supply 147, WorldTest 91. Запуск: НАБЛЮДАЛ — пять часов 25.12: маги без заливки 69 → 7 %, маги с физами 52 → 1 %, выходы за 2 минуты 70 → 22 %; ШЕ одна — 93 % охоты (вся на 35 уровне, в окне квеста профессии), цель не достигнута.
 - **Проверить второму участнику:** два вопроса владельцу в ADR-0114; в игре — составы пачек, ждут ли Shillien Elder в городе, строки `PARTYMIX`, `PERF`.
 
 ---
@@ -59,8 +60,8 @@
 - **Файлы:** `src/aibots/AiPopular.java`, `kb/popular_places.json`, `kb/fat_zones.json`, `kb/tools/kb_fat_zones.py`, `tools/popular_places_test/`, `tools/spot_watch/watch.py` (новые), `AiHunt.java`, `AiGroup.java`, `AiRoutes.java`,
   `AiJourney.java`, `AiMove.java`, `AiData.java`, `tools/hunt_zone_test`, `tools/goal_roads_plan_test` (текст врезок), документы.
 - **Проверки (25.12):** ГОТОВО — POPULAR PLACES TEST ALL OK (235), GROUP CLAN 101, SIGNS CREW 83, RUN FIXES 97, PartyProfTest 20, HUNT ZONE 85, WALK 112, MOVE STUCK 75, GOAL ROADS PLAN 67,
-  FARM 119, ROUTE LINKS 73, QUEST WORK 173, THRESHOLD 36, PERF 525. HUNT FIXES 296 (архив датапака собран из исходников Mobius: в копии участника его нет). Запуск: первый час на сервере — цифры в ADR-0109; Cruma Tower, Sea of Spores, Field of Silence, Plains of the Lizardmen,
-  Alligator Island, Maille и правка групп — НЕ ПРОВЕРЕНО.
+  FARM 119, ROUTE LINKS 73, QUEST WORK 173, THRESHOLD 36, PERF 525. HUNT FIXES 296 (архив датапака собран из исходников Mobius: в копии участника его нет). Запуск: НАБЛЮДАЛ — час первой сборки и пять часов со всеми местами, цифры в ADR-0109. Места заполнились, кроме
+  Cruma Tower; смертей в час стало больше (1 264 → около 2 000), причина не найдена. Числа для 100 и 1 770 ботов — НЕ ПРОВЕРЕНО.
 - **Проверить второму участнику:** четыре вопроса владельцу в ADR-0109; в игре — число ботов в местах через час после старта, споры за мобов в
   людных местах, проход дороги от Tanor Canyon, строки `is unreachable` в java0.log (должны быть редкими).
 
