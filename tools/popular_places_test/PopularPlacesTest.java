@@ -141,6 +141,9 @@ public class PopularPlacesTest
 			check((AiPopular.pull(Map.of(), who(n, 0), 0).get(435) != null) == (n <= 3), "Sea of Spores, " + n + " mystics: " + (n <= 3 ? "called" : "not called"));
 		}
 		check((AiPopular.pull(Map.of(), who(6, 3), 0).get(457) == null) && (AiPopular.pull(Map.of(), who(6, 4), 0).get(457) > 0), "more than half must be fighters");
+		final List<AiPartyMix.Unit> six = List.of(new AiPartyMix.Unit(1, 42, false), new AiPartyMix.Unit(1, 42, false), new AiPartyMix.Unit(7, 42, false), new AiPartyMix.Unit(22, 42, false), new AiPartyMix.Unit(45, 42, false), new AiPartyMix.Unit(15, 42, true));
+		check((AiPartyMix.style(six) == AiPartyMix.Style.NORMAL) && (AiPartyMix.broken(six) == null) && (AiPopular.pull(Map.of(), who(6, 5), 0).get(457) > 0), "Cruma Tower: five fighters and one healer are a good party and are called inside");
+		check(AiPartyMix.need(six, AiPartyMix.MAX_FIGHTERS) != null, "... and call on for the second healer or the sixth fighter: " + AiPartyMix.need(six, AiPartyMix.MAX_FIGHTERS));
 		check(AiPopular.pull(Map.of(), ONE, 0).get(435) == null, "no lone fighter in Sea of Spores");
 		check(AiPopular.gather(Map.of(), ONE, 0, 42) == cruma, "a lone fighter of 42 gathers a party for the tower");
 		check((AiPopular.gather(Map.of(), MAGE, 0, 42) == null) && (AiPopular.gather(Map.of(), ONE, 0, 30) == null) && (AiPopular.gather(Map.of(), ONE, 0, 70) == null), "not a mystic, not a bot of 30 or 70");
