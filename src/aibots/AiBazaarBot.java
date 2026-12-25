@@ -735,6 +735,10 @@ final class AiBazaarBot
 		{
 			return 0; // ADR-0084 (owner 19.12: "nobody walks in D after 45"): a slot with D or better takes no other piece below C.
 		}
+		if (AiFirstSet.slots(prof).contains(g.slot()) && AiFirstSet.waits(prof, AiFirstSet.due(prof, p.getLevel(), worn, id -> AiSocial.warehouseCounts(p).containsKey(id)), g))
+		{
+			return 0; // ADR-0112: the Devotion set of a mage comes before any other body piece.
+		}
 		long gain = (sc > 0) && (slot >= 0) && (sc > worn[slot]) && AiBrain.slotOpen(prof, g) ? sc - worn[slot] : 0; // Core 08.12: not a loose piece for a slot of the worn set.
 		// ADR-0084: once a place of the slot - the window is 10 levels for D / C now, a bot would buy every such piece on sale.
 		if ((gain <= 0) && nearNext && (g.grade() == (grade + 1)) && (AiBrain.score(g, prof, 99) > 0) && AiBrain.slotOpen(prof, g) && !AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g))
