@@ -1951,6 +1951,11 @@ final class AiHunt
 			{
 				return; // Core 04.12: a monster on its pet or a party mate's pet - fought first (the party assists the leader's target).
 			}
+			if (!_manualByPlayer && _bot.getGroup().waitsForParty(player))
+			{
+				waitForParty(player); // ADR-0114: a Shillien Elder never hunts alone.
+				return;
+			}
 			// Autoplay's party assist leaves the AI in FOLLOW; after leaving the party the bot would follow forever.
 			if (!player.isInParty() && (player.getAI().getIntention() == Intention.FOLLOW))
 			{
@@ -2837,6 +2842,30 @@ final class AiHunt
 		return Math.hypot(town.x() - player.getX(), town.y() - player.getY()) <= TOWN_NEAR;
 	}
 
+	/** ADR-0114 (user 25.12): waits for a party in the nearest town (the buffs are sold there, AiBuffs); fights only what attacks it. */
+	private void waitForParty(Player player)
+	{
+		if (_townReplanUntil > 0)
+		{
+			townReplan(player);
+			return;
+		}
+		if (_bot.isUnderAttack())
+		{
+			setHunting(true);
+			focusAttacker(player);
+			return;
+		}
+		setHunting(false);
+		_idleTicks = 0;
+		if (!player.isInsideZone(ZoneId.PEACE) && !loot(player) && !rest(player, true))
+		{
+			startTownReplan(player, WAIT_PARTY);
+		}
+	}
+
+	private static final String WAIT_PARTY = "жду пати - одна не качаюсь";
+
 	/** N1: go to the nearest town and choose the zone again from there (see {@link #_townReplanUntil}). */
 	private void startTownReplan(Player player, String why)
 	{
@@ -2869,7 +2898,7 @@ final class AiHunt
 		_inZone = false;
 		_failedSpots.clear();
 		_bot.getMove().reset();
-		_bot.event("road", "отсюда не вижу дороги ни к одному месту охоты - иду в ближайший город, оттуда выберу заново");
+		_bot.event("road", WAIT_PARTY.equals(why) ? "иду в город искать магов в пати" : "отсюда не вижу дороги ни к одному месту охоты - иду в ближайший город, оттуда выберу заново");
 		if (dbg())
 		{
 			dbg("ZONE", "TOWN REPLAN (" + why + ") from " + AiBot.pos(player) + " - to the nearest town, the zone is chosen again there");

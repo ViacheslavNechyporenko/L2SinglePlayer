@@ -2019,6 +2019,89 @@ final class AiBuffs
 		return (p != null) && !p.isDead() && !p.isTeleporting() && !_bot.isEscaping() && (_deal == null) && (_playerDeal == null) && !_bot.getCombat().isFighting() && !_bot.getCombat().isFleeing() && !_bot.isUnderAttack() && !_bot.getGoals().hasStep() && (_bot.getGoals().getMode() == AiGoals.Mode.HUNT) && !_bot.getGoals().isOnTrip() && !p.isProcessingTransaction() && !AiSocial.isSelling(p) && !p.isInOlympiadMode() && !_bot.getMeet().active();
 	}
 
+	/** ADR-0114: free for one quick buff aside - as {@link #freeToSell}, a member of a party of bots too (it assists its leader). */
+	private boolean freeAside(Player p)
+	{
+		return (p != null) && (freeToSell(p) || (_bot.getGroup().isManaged() && !p.isDead() && !p.isTeleporting() && !_bot.isEscaping() && (_deal == null) && (_playerDeal == null) && !_bot.getCombat().isFighting() && !_bot.getCombat().isFleeing() && !_bot.isUnderAttack() && !_bot.getGoals().hasStep() && (_bot.getGoals().getMode() == AiGoals.Mode.ASSIST) && !_bot.getGoals().isOnTrip() && !p.isProcessingTransaction() && !AiSocial.isSelling(p) && !p.isInOlympiadMode() && !_bot.getMeet().active()));
+	}
+
+	/**
+	 * ADR-0114 (user 25.12: "a Shillien Elder runs by - ask her for Empower and go on with the Elven Elder, a mage or alone"): a nuker without
+	 * Empower whose party has nobody to cast it buys this one buff from the nearest bot that has it; clanmates and friends give it free.
+	 */
+	private void shopEmpower(Player p)
+	{
+		if ((AiPartyMix.unit(p).kind() != AiPartyMix.Kind.NUKER) || hasSlot(p, Slot.EMPOWER) || !freeAside(p))
+		{
+			return;
+		}
+		if (p.isInParty())
+		{
+			for (Player m : p.getParty().getMembers())
+			{
+				if ((m != p) && knowsSlot(m, Slot.EMPOWER))
+				{
+					return; // The party has it (AiCombat.partyBuff).
+				}
+			}
+		}
+		final long now = System.currentTimeMillis();
+		AiBot best = null;
+		Skill skill = null;
+		double bestD = NEAR_SELLER;
+		for (AiBot other : AiBotManager.getInstance().getBots())
+		{
+			final Player s = other == _bot ? null : other.getPlayer();
+			final Long cd = _pairCooldown.get(other.getName());
+			if ((s == null) || !other.isSpawned() || AiCompanion.serving(other) || ((cd != null) && (cd > now)) || (p.calculateDistance3D(s) > bestD) || (other.getBuffs().sellLeftMs() < 90_000) || (s.getCurrentMp() < (s.getMaxMp() * 0.3)) || !other.getBuffs().freeAside(s))
+			{
+				continue;
+			}
+			final Skill k = bestOf(s, Slot.EMPOWER, false, p);
+			if ((k != null) && !needsParty(k))
+			{
+				best = other;
+				skill = k;
+				bestD = p.calculateDistance3D(s);
+			}
+		}
+		if (best == null)
+		{
+			return;
+		}
+		final Player s = best.getPlayer();
+		final int affinity = best.getPersona().affinity(_bot.getName());
+		final boolean free = (affinity >= 60) || AiClanLife.freeBuffs(s, p);
+		final int budget = budget(p);
+		int ask = listPrice(List.of(skill), s.getLevel(), greedOf(best));
+		ask = affinity >= 30 ? round50(ask * 0.7) : ask;
+		if (!free && ((ask * 0.55) > budget))
+		{
+			return;
+		}
+		final Deal deal;
+		synchronized (AiBuffs.class)
+		{
+			if (!best.getBuffs().freeAside(s) || !freeAside(p))
+			{
+				return;
+			}
+			deal = new Deal(best, _bot, List.of(skill), haggle(names(List.of(skill)), ask, greedOf(best), greedOf(_bot), budget, free), best.getGoals().getMode() == AiGoals.Mode.HUNT, true);
+			_deal = deal;
+			best.getBuffs()._deal = deal;
+			best.getBuffs().sellStart();
+			DEALS.put(_bot.getName(), deal);
+		}
+		best.setHunting(false);
+		best.halt();
+		_bot.setHunting(false);
+		_bot.halt();
+		if (dbg())
+		{
+			dbg("deal start (Empower): " + deal.describe() + ", ask " + ask + ", budget " + budget + ", d=" + (int) bestD);
+		}
+	}
+
 	/**
 	 * Core 15.11f (user 15.11 evening: "buffers should give live players priority and come to them themselves, always"): free to sell to a
 	 * live player - in a hunting party / ASSIST, on a town trip, in a deal with a bot (dropped for him), in a fight with a mob (the road
@@ -2123,11 +2206,18 @@ final class AiBuffs
 			return;
 		}
 		_nextShop = now + SHOP_GAP_MS + Rnd.get(0, 30_000);
-		if ((p.getLevel() < MIN_LEVEL) || !free(p) || _bot.getGoals().isOnTrip())
+		if ((p.getLevel() < MIN_LEVEL) || _bot.getGoals().isOnTrip())
 		{
 			return;
 		}
-		shop(p, now, false);
+		if (free(p))
+		{
+			shop(p, now, false);
+		}
+		if (_deal == null)
+		{
+			shopEmpower(p);
+		}
 	}
 
 	/**
@@ -5934,7 +6024,7 @@ final class AiBuffs
 				if (m != p)
 				{
 					buffer |= AiGroup.isBuffer(m);
-					healer |= AiGroup.isHealer(m);
+					healer |= AiGroup.heals(m); // ADR-0114: a Prophet too.
 				}
 			}
 			return new Party0(true, buffer, healer, p.getParty().getMemberCount());

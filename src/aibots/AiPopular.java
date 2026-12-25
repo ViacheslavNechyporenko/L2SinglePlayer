@@ -29,10 +29,12 @@ final class AiPopular
 	static final double SPREAD = 5;
 	/** The monsters of a zone the KB does not count. */
 	static final int USUAL_MOBS = 50;
-	/** User 24.12: a group for a fat zone is 3-6 bots; a bigger party is not called there. */
-	static final int PACK_MAX = 6;
+	/** User 24.12: 3-6 fighters; ADR-0114 (user 25.12): with their 1-3 healers - up to nine. */
+	static final int PACK_MAX = 9;
 	/** Levels of mismatch a fat zone takes off for a lone fighter and a fighter group. */
 	static final double FAT_LIKE = 1.5;
+	/** ADR-0114 (user 25.12): ... and so much for a party of 4-6 fighters - fat monsters are what it is gathered for. */
+	static final double FAT_LIKE_BIG = 3;
 	/** Levels a fat zone adds for a lone mystic: twice the mana a monster. */
 	static final double FAT_LONE_MYSTIC = 3;
 	/** Levels a fat zone full of aggressive monsters (share 1.0) adds for a lone fighter: he keeps to its edge. */
@@ -212,7 +214,7 @@ final class AiPopular
 		{
 			return FAT_LONE_MYSTIC;
 		}
-		return who.size() == 1 ? (aggroShare * FAT_LONE_AGGRO) - FAT_LIKE : who.pack() ? -FAT_LIKE : 0; // A group without a healer is kept off the aggressive ones by AiHunt.
+		return who.size() == 1 ? (aggroShare * FAT_LONE_AGGRO) - FAT_LIKE : who.pack() ? (who.fighters() > AiPartyMix.SMALL_FIGHTERS ? -FAT_LIKE_BIG : -FAT_LIKE) : 0; // A group without a healer is kept off the aggressive ones by AiHunt.
 	}
 
 	/** Pure (harness), {@link #call}: zone id -> levels of mismatch taken off, below 0 - added. */

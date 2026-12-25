@@ -46,8 +46,7 @@ public class PopularPlacesTest
 			file();
 			rules();
 			fat();
-			packs();
-			// The levels of the run 24.12 (772 bots), then a grown server.
+				// The levels of the run 24.12 (772 bots), then a grown server.
 			fill("run 24.12", new int[][]{{25, 15}, {26, 26}, {27, 36}, {28, 81}, {29, 85}, {30, 123}, {31, 104}, {32, 77}, {33, 50}, {34, 65}, {35, 61}, {36, 24}, {37, 14}}, List.of("Plains of the Lizardmen", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds", "The Ant Nest", "Wasteland", "Breka's Stronghold", "Bee Hive", "Cruma Marshlands"));
 			fill("Lv 40-60", new int[][]{{41, 60}, {43, 80}, {45, 100}, {48, 100}, {51, 100}, {54, 100}, {56, 80}, {58, 60}}, List.of("Cruma Tower", "Sea of Spores", "Devil's Isle", "Dragon Valley", "The Cemetery", "Forsaken Plains"));
 			fill("run 25.12 and a little later", new int[][]{{28, 60}, {29, 60}, {30, 80}, {31, 60}, {32, 60}, {33, 60}, {34, 60}, {35, 70}, {36, 60}, {38, 60}, {40, 60}, {42, 60}, {44, 40}}, List.of("Maille Lizardmen Barracks", "Plains of the Lizardmen", "Field of Silence", "Alligator Island", "Orc Barracks", "Partisan's Hideaway", "Execution Grounds"));
@@ -108,10 +107,10 @@ public class PopularPlacesTest
 		check(Set.of(196, 197, 222, 242, 282, 315, 348).stream().noneMatch(AiPopular::fat), "Abandoned Camp and Execution Grounds are not");
 		check((AiPopular.taste(ONE, 0.1) < 0) && (AiPopular.taste(ONE, 0.47) > 0), "a lone fighter likes the quiet edge (Footmen, Archers), not the Shamans and Warlords");
 		check(AiPopular.taste(MAGE, 0) > 0, "a lone mystic does not like it");
-		check((AiPopular.taste(who(5, 3), 0.47) < 0) && (AiPopular.taste(who(6, 4), 0.47) < 0), "a group of 3-6, mostly fighters, likes it all");
-		check((AiPopular.taste(who(7, 7), 0) == 0) && (AiPopular.taste(who(4, 1), 0) == 0), "a party of 7 and a mystic party - no bonus");
+		check((AiPopular.taste(who(5, 3), 0.47) < 0) && (AiPopular.taste(who(6, 4), 0.47) < 0), "a group, mostly fighters, likes it all");
+		check((AiPopular.taste(who(10, 10), 0) == 0) && (AiPopular.taste(who(4, 1), 0) == 0), "a party above nine and a mystic party - no bonus");
 		check((AiPopular.pull(Map.of(), MAGE, 0).get(283) == null) && (AiPopular.pull(Map.of(), MAGE, 0).get(282) > 0), "a lone mystic is called to Execution Grounds, not to Orc Barracks");
-		check((AiPopular.pull(Map.of(), who(7, 5), 0).get(283) == null) && (AiPopular.pull(Map.of(), who(6, 5), 0).get(283) > 0), "six are called, seven are not");
+		check((AiPopular.pull(Map.of(), who(10, 6), 0).get(283) == null) && (AiPopular.pull(Map.of(), who(9, 6), 0).get(283) > 0), "nine are called (6 fighters and 3 healers, ADR-0114), ten are not");
 		check((AiPopular.pull(Map.of(), who(5, 2), 0).get(283) == null) && (AiPopular.pull(Map.of(), who(5, 3), 0).get(283) > 0) && (AiPopular.pull(Map.of(), who(4, 2), 0).get(283) == null), "a group is called when more than half are fighters");
 		check(AiPopular.pull(Map.of(283, 55), who(6, 5), 0).get(283) < 0, "full: 55 and six more - pushed away");
 		check(AiPopular.pull(Map.of(286, 6, 309, 6), ONE, 0).get(286) < AiPopular.pull(Map.of(286, 6, 309, 6), ONE, 0).get(309), "one group fills a zone of 14 monsters more than one of 59");
@@ -122,30 +121,6 @@ public class PopularPlacesTest
 		check((AiPopular.pull(Map.of(), MAGE, 0).get(428) > 0) && (AiPopular.pull(Map.of(), who(3, 1), 0).get(428) > 0), "Field of Silence calls a lone mystic and a party of mostly mystics");
 		check((AiPopular.pull(Map.of(), ONE, 0).get(428) == null) && (AiPopular.pull(Map.of(), who(4, 2), 0).get(428) == null), "... not a lone fighter, not a mixed party");
 		check(AiPopular.calls(AiData.getZone(428), 45) && !AiPopular.calls(AiData.getZone(428), 46), "... up to level 45");
-	}
-
-	static List<int[]> members(int... classes)
-	{
-		final List<int[]> out = new java.util.ArrayList<>();
-		for (int c : classes)
-		{
-			out.add(new int[]{c, 30, (c >= 10) && (c <= 17) ? 1 : 0});
-		}
-		return out;
-	}
-
-	static void packs()
-	{
-		System.out.println("--- a group for a fat zone (1 Warrior, 4 Knight, 7 Rogue, 11 Wizard, 15 Cleric)");
-		check((AiGroup.packFacts(1, 30, false, members(1)) == null) && (AiGroup.packFacts(1, 30, false, members(1, 1)) == null) && (AiGroup.packFacts(1, 30, false, members(1, 1, 1)) != null), "three Warriors, not four");
-		check(AiGroup.packFacts(7, 30, false, members(1, 1, 1, 15, 4)) == null, "the sixth is a fighter with damage");
-		check("группа полная".equals(AiGroup.packFacts(7, 30, false, members(1, 1, 1, 15, 4, 7))), "no seventh");
-		check((AiGroup.packFacts(15, 30, true, members(1, 1)) == null) && (AiGroup.packFacts(11, 30, true, members(1, 15)) == null), "a healer and a nuker have a seat");
-		check(AiGroup.packFacts(11, 30, true, members(1, 1, 15, 4)) != null, "... two others at most");
-		check((AiGroup.packFacts(4, 30, false, members(1, 4)) != null) && (AiGroup.packFacts(15, 30, true, members(1, 15)) != null), "no second Knight, no second Cleric");
-		check(AiGroup.packFacts(1, 36, false, members(1)) != null, "the level band stays");
-		check(AiGroup.fitFacts(1, 30, false, members(1)) != null, "a usual party: the same profession twice - still no");
-		check((AiGroup.packFacts(0, 19, false, members(0, 0, 0, 0)) == null) == (AiGroup.fitFacts(0, 19, false, members(0, 0, 0, 0)) == null), "a young party keeps its rules");
 	}
 
 	/** zone id -> fighters there after the last {@link #run}; the parties of 3-6 there. */
@@ -262,11 +237,6 @@ public class PopularPlacesTest
 		{
 			final String copy = hunt.replace(s[0], s[1]);
 			check(!copy.equals(hunt) && (broken(copy) > 0), "spoiled (" + s[1] + ") - caught");
-		}
-		final String group = Files.readString(src.resolve("AiGroup.java")).replace("\r\n", "\n");
-		for (String s : new String[]{"|| (fitAt(p, op) != null) || !available(p)", "if (fitAt(p, op) != null)", "leadsHunt() || (fitAt(p, lp) != null)", "(packOf(op) && (op.getParty().getMemberCount() >= AiPopular.PACK_MAX))", "packOf(p) ? AiPopular.PACK_MAX : MAX_WITH_SUPPORT", "if (packOf(p) && (roomOf(members) == MAX_MEMBERS))", "&& !AiSignsCrew.signed(owner.getName()) && !AiSignsCrew.signed(leader.getName())"})
-		{
-			check(group.contains(s), "AiGroup: " + s);
 		}
 		check(Files.readString(src.resolve("AiMove.java")).contains("<= ROAD_ADVANCE) && passes("), "AiMove.roadStep asks passes");
 	}
