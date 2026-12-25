@@ -117,6 +117,11 @@ public class QuestMatesTest
 		check("healers and buffers do not", !AiQuestMates.fights(AiPartyMix.Kind.HEALER) && !AiQuestMates.fights(AiPartyMix.Kind.CHARGER) && !AiQuestMates.fights(AiPartyMix.Kind.BUFFER));
 		check("two or three fighters", (AiQuestMates.FIGHTERS_MIN == 2) && AiQuestMates.room(1, 0, true) && AiQuestMates.room(3, 2, true) && !AiQuestMates.room(4, 3, true));
 		check("a second support leaves room for two fighters", AiQuestMates.room(1, 0, false) && !AiQuestMates.room(2, 0, false) && AiQuestMates.room(2, 1, false));
+		// ADR-0130 (user 26.12): a Shillien Elder levels with mages first and leaves them for a pack that has its fighters.
+		check("no Shillien Elder in a pack of supports", !AiQuestMates.worthHer(true, false, 0) && !AiQuestMates.worthHer(true, false, 1));
+		check("...with two fighters or for a fighter - yes", AiQuestMates.worthHer(true, false, 2) && AiQuestMates.worthHer(true, true, 0));
+		check("...the other supports as before", AiQuestMates.worthHer(false, false, 0));
+		check("she is asked again before the pack stops waiting, the pack goes before she looks for another party", (AiQuestMates.CALLED_AGAIN_MS * 2) < AiQuestMates.EXPECT_MS && AiQuestMates.EXPECT_MS < AiGroup.QUEST_CALL_MS && AiQuestMates.EXPECT_MS < AiQuestMates.GATHER_MS);
 		final AiQuestMates.Gather wait = AiQuestMates.Gather.WAIT;
 		final AiQuestMates.Gather go = AiQuestMates.Gather.GO;
 		check("a support with one fighter waits, however long the others would", AiQuestMates.gather(AiQuestMates.GATHER_MS + 1, true, true, 1) == wait);
@@ -168,11 +173,11 @@ public class QuestMatesTest
 		wired("AiQuest", quest, "if (AiQuestMates.holds(_bot, player))");
 		wired("AiQuest", quest, "AiQuestMates.place(player, plan, step)");
 		final String group = Files.readString(src.resolve("AiGroup.java"));
-		wired("AiGroup", group, "if (AiQuestMates.seek(_bot, p, now))");
+		wired("AiGroup", group, "if (!levels && AiQuestMates.seek(_bot, p, now))");
 		wired("AiGroup", group, "if (AiQuestMates.inPack(p))");
 		wired("AiGroup", group, "AiQuestMates.role(_bot, p)");
 		wired("AiGroup", group, "AiQuestMates.left(_bot);");
-		check("the call goes before «profession first»", group.indexOf("AiQuestMates.seek(") < group.indexOf("if (_bot.getQuest().professionFocus())"));
+		check("the call goes before «profession first»", group.indexOf("AiQuestMates.seek(") < group.indexOf("if (professionCalls(p))"));
 		check("the pack goes before «time for the profession quest»", group.indexOf("AiQuestMates.packTick(") < group.indexOf("пора делать квест на профессию"));
 		// User 25.12: a support does not go to the hunt alone.
 		wired("AiGroup", group, "AiQuestMates.townBound(_bot, p)");
@@ -184,11 +189,16 @@ public class QuestMatesTest
 		wired("AiQuestMates", mates, "AiSocial.say(p, ChatType.CLAN, ");
 		wired("AiQuestMates", mates, "for (Circle circle : circles(support))");
 		wired("AiQuestMates", mates, "((circle == Circle.SAME_STEP) || fights(o))");
-		wired("AiQuestMates", mates, "gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters(members))");
-		wired("AiQuest: the quest waits while the support walks to town", quest, "if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player))");
+		wired("AiQuestMates", mates, "gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters)");
+		wired("AiQuest: the quest waits while the support walks to town", quest, "if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player) && !AiQuestMates.callsInTown(_bot, player))");
 		check("AiHunt takes to town whoever waits for a party", Files.readString(src.resolve("AiHunt.java")).contains("if (!_manualByPlayer && _bot.getGroup().waitsForParty(player))"));
 		final String hunt = Files.readString(src.resolve("AiHunt.java"));
 		wired("AiHunt", hunt, "AiQuestMates.ownTargets(me) ? core");
+		wired("AiGroup: she posts and calls at the same time", group, "AiQuestMates.seek(_bot, p, now); // ADR-0130");
+		check("...a party first, then the call", group.indexOf("if ((now >= _noJoinUntil) && answer(") < group.indexOf("AiQuestMates.seek(_bot, p, now); // ADR-0130"));
+		check("professionFocus is asked in professionCalls only", group.split("professionFocus\\(\\)", -1).length == 3);
+		wired("AiQuestMates", mates, "(fighters >= FIGHTERS_MIN) && b.getGroup().levelsMeanwhile(o)");
+		wired("AiQuestMates", mates, "b.getGroup().callToQuest(now);");
 		check("AiHunt asks «whose monster» in three places", hunt.split("AiQuestMates\\.handsOff\\(", -1).length == 4);
 		final String bot = Files.readString(src.resolve("AiBot.java"));
 		wired("AiBot", bot, "!AiQuestMates.waits(this, p)");

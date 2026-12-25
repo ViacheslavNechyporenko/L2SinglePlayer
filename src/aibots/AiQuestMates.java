@@ -52,6 +52,10 @@ final class AiQuestMates
 	static final long PACK_MAX_MS = 60 * 60_000L;
 	static final int PACK_SIZE = 4;
 	static final int HELPERS_MAX = 2;
+	/** ADR-0130: a Shillien Elder called out of her levelling party: the pack waits for her so long, ms. */
+	static final long EXPECT_MS = 2 * 60_000L;
+	/** ... and is asked again this soon, ms: she has left the party by then. */
+	static final long CALLED_AGAIN_MS = 30_000L;
 	/** User 25.12 ("two or three damage dealers under a heal"): a pack of a vulnerable support goes with so many fighters, takes up to {@link #PACK_SIZE} - 1. */
 	static final int FIGHTERS_MIN = 2;
 	/** A helper is at most this many levels below the caller. */
@@ -122,6 +126,8 @@ final class AiQuestMates
 		final long since;
 		volatile Phase phase = Phase.GATHER;
 		volatile Set<Integer> mobs = Set.of();
+		/** ADR-0130: a Shillien Elder leaves her levelling party for this pack: it waits for her till then. */
+		volatile long expects;
 		long waited;
 		long waitTick;
 
@@ -288,8 +294,29 @@ final class AiQuestMates
 		{
 			return false;
 		}
+		return huntStep(bot);
+	}
+
+	/** ADR-0130: the bot is at a hunt of a quest of the 2nd profession, in a party or not. */
+	static boolean huntStep(AiBot bot)
+	{
 		final AiQuest.StepNow step = bot.getQuest().stepNow();
 		return (step != null) && covers(step.plan()) && step.hunt() && !step.collected();
+	}
+
+	/** ADR-0130, AiQuest.tick: a support in town at such a hunt - it calls ({@link #holds}), also a Shillien Elder who waits for a party there. */
+	static boolean callsInTown(AiBot bot, Player p)
+	{
+		return needsPack(bot, p) && p.isInsideZone(ZoneId.PEACE);
+	}
+
+	/**
+	 * Pure, ADR-0130: a Shillien Elder does not stand in town in a pack without fighters - she levels with mages meanwhile.
+	 * @param shillien the caller or the one asked is one; @param fights the one asked deals damage; @param fighters of the pack now
+	 */
+	static boolean worthHer(boolean shillien, boolean fights, int fighters)
+	{
+		return !shillien || fights || (fighters >= FIGHTERS_MIN);
 	}
 
 	/** AiGroup.waitsForParty: the support ({@link #needsPack}) is out of town and it is time to call - to town (AiHunt), the quest waits (AiQuest). */
@@ -495,7 +522,7 @@ final class AiQuestMates
 			for (AiBot b : AiBotManager.getInstance().getBots())
 			{
 				final Player o = b.getPlayer();
-				if ((o != null) && (b != bot) && !ASKED.containsKey(pair(bot, b)) && fits(circle, p, b, o, quest, cond) && (!support || (room(pack.size(), fighters, fights(o)) && ((circle == Circle.SAME_STEP) || fights(o)))))
+				if ((o != null) && (b != bot) && !ASKED.containsKey(pair(bot, b)) && fits(circle, p, b, o, quest, cond, fighters) && (!support || worthHer(shillien(p) || shillien(o), fights(o), fighters)) && (!support || (room(pack.size(), fighters, fights(o)) && ((circle == Circle.SAME_STEP) || fights(o)))))
 				{
 					found.add(o);
 				}
@@ -526,6 +553,18 @@ final class AiQuestMates
 					log(b, "stocks up before it goes with " + bot.getName());
 					continue;
 				}
+				if (o.isInParty())
+				{
+					final Pack own = pack(p);
+					if (own != null)
+					{
+						own.expects = now + EXPECT_MS;
+					}
+					b.getGroup().callToQuest(now); // ADR-0130: she leaves the party on her own tick and is asked again.
+					ASKED.put(pair(bot, b), (now - ASK_AGAIN_MS) + CALLED_AGAIN_MS);
+					log(b, "is called out of her party to the pack of " + bot.getName() + ", quest #" + quest);
+					return;
+				}
 				if (b.getGroup().joinQuestPack(o, bot, p, now, circle))
 				{
 					return;
@@ -549,9 +588,16 @@ final class AiQuestMates
 		return caller.getName() + '>' + asked.getName();
 	}
 
-	private static boolean fits(Circle circle, Player p, AiBot b, Player o, int quest, int cond)
+	private static boolean shillien(Player p)
 	{
-		if (!b.isSpawned() || o.isInParty() || (o.getKarma() > 0) || outsider(b) || !b.getGroup().freeForQuestPack(o))
+		return AiPartyMix.shillien(p.getPlayerClass().getId());
+	}
+
+	private static boolean fits(Circle circle, Player p, AiBot b, Player o, int quest, int cond, int fighters)
+	{
+		// ADR-0130 (user 26.12: "she DOES leave the party for the quest"): out of a levelling party - only to a pack that has its fighters.
+		final boolean free = o.isInParty() ? (circle == Circle.SAME_STEP) && (fighters >= FIGHTERS_MIN) && b.getGroup().levelsMeanwhile(o) : b.getGroup().freeForQuestPack(o);
+		if (!b.isSpawned() || !free || (o.getKarma() > 0) || outsider(b))
 		{
 			return false;
 		}
@@ -614,6 +660,15 @@ final class AiQuestMates
 	static boolean packParty(Party party)
 	{
 		return PACKS.values().stream().anyMatch(k -> k.party == party);
+	}
+
+	/** ADR-0130: the bot has found another party - its call is over. */
+	static void callOver(AiBot bot)
+	{
+		if (TRIES.remove(bot.getName()) != null)
+		{
+			bot.getQuest().callMates(null);
+		}
 	}
 
 	static void left(AiBot bot)
@@ -726,8 +781,10 @@ final class AiQuestMates
 			{
 				recruit(bot, p, pack.quest, pack.cond, ms, now);
 			}
-			final Gather gather = gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters(members));
-			if (gather == Gather.PART)
+			final int fighters = fighters(members);
+			final Gather gather = (now < pack.expects) && (ms <= GATHER_MS) ? Gather.WAIT : gather(ms, !far(pack, p, GATHERED), AiFrail.is(p), fighters);
+			// ADR-0130: a Shillien Elder waits for the second fighter no longer than others gather - she levels with mages meanwhile.
+			if ((gather == Gather.PART) || (shillien(p) && (fighters < FIGHTERS_MIN) && (ms > GATHER_MS)))
 			{
 				final Tries t = TRIES.computeIfAbsent(bot.getName(), k -> new Tries());
 				synchronized (t)

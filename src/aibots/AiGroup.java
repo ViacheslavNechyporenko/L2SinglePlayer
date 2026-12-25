@@ -109,6 +109,8 @@ final class AiGroup
 	static final int JOIN_ETA_LONE_S = 400;
 	static final long SLOW_GAP_MS = 15_000;
 	static final long QUEST_HELP_MS = 2_100_000;
+	/** ADR-0130: longer than a pack waits for the one it called (AiQuestMates.EXPECT_MS). */
+	static final long QUEST_CALL_MS = 150_000;
 	/** ADR-0114: a leader calls the missing one again this soon. */
 	static final long NEED_GAP_MS = 120_000;
 	static final long RANDOM_URGE_GAP_MS = 1_200_000;
@@ -431,10 +433,43 @@ final class AiGroup
 	 * ADR-0114 (user 25.12: "a Shillien Elder - never alone"): a Shillien Oracle / Elder of 20+ without a party does not hunt: she waits in
 	 * the nearest town, sells buffs and looks for mages. Alone she goes only for her profession and for supplies. User 25.12: any vulnerable
 	 * support goes to town the same way to call for fighters to a hunt of its profession quest (AiQuestMates.townBound), not to the hunt.
+	 * ADR-0130: alone she goes only where her profession really calls her ({@link #professionCalls}).
 	 */
 	boolean waitsForParty(Player p)
 	{
-		return (p != null) && !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (AiQuestMates.townBound(_bot, p) || (AiPartyMix.shillien(p.getPlayerClass().getId()) && (!_bot.getQuest().professionFocus() || AiQuestMates.needsPack(_bot, p)))) && (p.getKarma() <= 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiSignsCrew.signed(_bot.getName()) && (_bot.getHunt().dungeonUntil() <= 0) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot);
+		return (p != null) && !p.isInParty() && (p.getLevel() >= YOUNG_BELOW) && (AiQuestMates.townBound(_bot, p) || (shillien(p) && !professionCalls(p))) && (p.getKarma() <= 0) && !AiCompanion.serving(_bot) && !AiCraftLab.isLab(_bot.getName()) && !AiQuestLab.is(_bot.getName()) && !AiSignsCrew.signed(_bot.getName()) && (_bot.getHunt().dungeonUntil() <= 0) && !AiRaid.busy(_bot) && !AiSiege.busy(_bot) && !AiFestival.busy(_bot) && !AiClanDuty.busy(_bot);
+	}
+
+	private static boolean shillien(Player p)
+	{
+		return AiPartyMix.shillien(p.getPlayerClass().getId());
+	}
+
+	/**
+	 * The profession comes before any party now (user quiz 03.12). ADR-0130 (user 26.12: "levelling with mages first ... for the quest she DOES
+	 * leave the party"; 23 Shillien Oracles stood in towns at 35-38): for a Shillien Oracle / Elder - only what she does alone: an NPC of the quest,
+	 * the master. At a hunt of the quest, and while the quest is paused, she levels with others until a pack calls her ({@link #callToQuest}).
+	 */
+	private boolean professionCalls(Player p)
+	{
+		final AiQuest quest = _bot.getQuest();
+		if (!shillien(p))
+		{
+			return quest.professionFocus();
+		}
+		return quest.classDue() || (!quest.waitsPause(p) && !AiQuestMates.huntStep(_bot) && quest.professionFocus());
+	}
+
+	/** ADR-0130: a Shillien Oracle / Elder in a levelling party of the bots, at a hunt of her profession quest: a pack with fighters may call her. */
+	boolean levelsMeanwhile(Player p)
+	{
+		return _managed && shillien(p) && !p.isDead() && !AiQuestMates.inPack(p) && (humanIn(p.getParty()) == null) && AiQuestMates.huntStep(_bot);
+	}
+
+	/** ADR-0130, from the thread of the one who calls: she leaves her party on her own next slow tick and takes no other for a while. */
+	void callToQuest(long now)
+	{
+		_questCallUntil = now + QUEST_CALL_MS;
 	}
 
 	/**
@@ -654,6 +689,8 @@ final class AiGroup
 	private volatile boolean _stocking;
 	/** User 25.12: somebody called this bot to his quest while it was short ({@link #packReady}); until when it may go as it is, ms. */
 	private volatile boolean _packCalled;
+	/** ADR-0130: a pack of her profession quest waits for this Shillien Elder till then. */
+	private volatile long _questCallUntil;
 	private volatile long _asIsUntil;
 	private long _brokenSince;
 	/** ADR-0114: what the bot makes an hour now (AiPartyStats). */
@@ -1242,12 +1279,18 @@ final class AiGroup
 			}
 			_asIsUntil = now + 600_000;
 		}
-		if (AiQuestMates.seek(_bot, p, now))
+		if (now < _questCallUntil)
+		{
+			BOARD.remove(key(_bot.getName())); // ADR-0130: she has left her party for the pack that called her - it asks again now.
+			return;
+		}
+		final boolean levels = shillien(p) && AiQuestMates.huntStep(_bot); // ADR-0130: a party first, her own call below.
+		if (!levels && AiQuestMates.seek(_bot, p, now))
 		{
 			BOARD.remove(key(_bot.getName())); // ADR-0122: calls for companions to its quest of the 2nd profession.
 			return;
 		}
-		if (_bot.getQuest().professionFocus())
+		if (professionCalls(p))
 		{
 			// User 25.12: the profession quest comes first (user quiz 03.12) - so it neither calls others nor joins, a Seven Signs crew too: 542 of
 			// 635 parties in an hour lost such a bot within a minute (contract), and the group never grew.
@@ -1289,6 +1332,14 @@ final class AiGroup
 		if ((now >= _noJoinUntil) && answer(p, now, why != null))
 		{
 			return;
+		}
+		if (levels)
+		{
+			AiQuestMates.seek(_bot, p, now); // ADR-0130: nobody to level with this time - fighters for the quest; the post stays up.
+			if (p.isInParty())
+			{
+				return;
+			}
 		}
 		if ((why != null) && (now >= _noLfgUntil) && ((now - _postedAt) >= (p.getLevel() >= YOUNG_BELOW ? POST_TTL_MS : POST_GAP_MS)))
 		{ // ADR-0114: from 20 the post stays up while it looks.
@@ -1479,7 +1530,7 @@ final class AiGroup
 		{
 			chance -= 0.15; // Core 08.11: was 0.25 - 2 505 refusals "свои дела (квест)" in a night, almost every bot has a quest.
 		}
-		if (_bot.getQuest().professionFocus())
+		if (professionCalls(p))
 		{
 			// Core 03.12 (user quiz 03.12): from the profession level -1 the profession quest comes before everything else.
 			note("не пошёл в группу к " + best.getName() + " - иду за профессией");
@@ -1608,6 +1659,11 @@ final class AiGroup
 		_partyDeaths.clear();
 		_rejoin = null;
 		_seekSince = 0;
+		_questCallUntil = 0;
+		if (shillien(p) && !AiQuestMates.inPack(p))
+		{
+			AiQuestMates.callOver(_bot); // ADR-0130: she levels now; a new call for the quest starts afresh after the party.
+		}
 		_brokenSince = 0;
 		_parties++;
 		BOARD.remove(key(_bot.getName()));
@@ -1779,6 +1835,11 @@ final class AiGroup
 			leave(urgent, true);
 			return;
 		}
+		if (now < _questCallUntil)
+		{
+			leave("собрался отряд на мой квест профессии - иду туда", false); // ADR-0130.
+			return;
+		}
 		int deaths;
 		synchronized (_partyDeaths)
 		{
@@ -1815,7 +1876,7 @@ final class AiGroup
 		if ((_questHelpUntil == 0) && (now >= _nextProfCheck))
 		{
 			_nextProfCheck = now + 60_000;
-			if (_bot.getQuest().professionFocus())
+			if (professionCalls(p))
 			{
 				// Core 03.12 (user quiz 03.12): from the profession level -1 everything else waits - the party too (unless it helps).
 				leave("пора делать квест на профессию", false);
@@ -1823,6 +1884,12 @@ final class AiGroup
 			}
 		}
 		final List<Player> mates = membersOf(p);
+		if (byTable(mates) && !AiRaid.busy(_bot) && (humanIn(p.getParty()) == null) && AiPartyMix.misplaced(AiPartyMix.unit(p), AiPartyMix.units(mates)))
+		{
+			leave("с одними магами мне делать нечего - поищу бойцов", false); // ADR-0130.
+			_noLfgUntil = _noJoinUntil = now + 60_000;
+			return;
+		}
 		final String broken = byTable(mates) && !AiRaid.busy(_bot) ? AiPartyMix.broken(AiPartyMix.units(mates)) : null;
 		if (broken == null)
 		{
@@ -2372,7 +2439,7 @@ final class AiGroup
 		_noLfgUntil = now + AFTER_PARTY_MS;
 		_noJoinUntil = now + 600_000;
 		final Player me = _bot.getPlayer();
-		if ((me != null) && (me.getLevel() >= YOUNG_BELOW) && (dissolved || AiPartyMix.shillien(me.getPlayerClass().getId())))
+		if ((me != null) && (me.getLevel() >= YOUNG_BELOW) && (dissolved || shillien(me)))
 		{
 			_noLfgUntil = _noJoinUntil = now + 60_000; // ADR-0114: not its own wish to be alone - it looks again soon.
 		}

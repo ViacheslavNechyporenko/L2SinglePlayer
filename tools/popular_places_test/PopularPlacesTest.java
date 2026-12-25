@@ -462,7 +462,7 @@ public class PopularPlacesTest
 		{
 			check(group.contains(s), "AiGroup: " + s);
 		}
-		final int gate = group.indexOf("if (_bot.getQuest().professionFocus())");
+		final int gate = group.indexOf("if (professionCalls(p))");
 		check((gate > 0) && (gate < group.indexOf("AiSignsCrew.wish(_bot, p)")) && group.substring(gate, gate + 500).contains("BOARD.remove(key(_bot.getName()));"), "a bot busy with its profession neither calls nor joins, a crew too");
 		check(Files.readString(src.resolve("AiSignsCrew.java")).replace("\r\n", "\n").contains("long now, String how)\n	{\n		if (bot.getQuest().professionFocus())"), "... and signs up for no crew");
 		check(hunt.contains("System.currentTimeMillis() - _chosenAt) || gathered(player, zone);"), "a gathered party chooses its place");

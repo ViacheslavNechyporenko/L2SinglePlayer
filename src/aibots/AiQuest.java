@@ -529,8 +529,9 @@ final class AiQuest
 			// travel-only quest place): the party hunts a real zone; the quest place comes back when the bot is on its own.
 			_bot.getHunt().setQuestTarget(null, null, false);
 		}
-		if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player))
+		if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player) && !AiQuestMates.callsInTown(_bot, player))
 		{
+			// ADR-0130: in town, at a hunt of the profession quest, she goes on to AiQuestMates.holds and calls - before it she stood there silent.
 			// ADR-0114: a Shillien Elder without a party goes alone only for her profession - the other quests wait, their timers too.
 			_activeSince += dt;
 			_condSince += dt;
@@ -1716,6 +1717,14 @@ final class AiQuest
 		return null;
 	}
 
+	/** ADR-0130: every proof is in the bag and the level is there - it only has to walk to the master. */
+	boolean classDue()
+	{
+		final Player player = _bot.getPlayer();
+		final AiQuestPlan.Change change = player == null ? null : targetChange(player);
+		return (change != null) && (player.getLevel() >= change.level()) && hasAll(player, change.items());
+	}
+
 	/** Core 03.12: the bot is busy with its profession quest now (AiGroup: no party for it). */
 	boolean professionFocus()
 	{
@@ -2247,6 +2256,12 @@ final class AiQuest
 		{
 			dbg("PAUSED until +" + ((until - System.currentTimeMillis()) / 60_000) + " min or Lv " + level + " (AiCoach: weaker monsters first)");
 		}
+	}
+
+	/** ADR-0130: {@link #isPaused} without ending the pause - other bots' threads ask it too. */
+	boolean waitsPause(Player player)
+	{
+		return (System.currentTimeMillis() < _pausedUntil) && (player.getLevel() < _pausedLevel);
 	}
 
 	private boolean isPaused(Player player)

@@ -20,7 +20,7 @@ public final class PartyMixTest
 	private static int _ok;
 	private static int _bad;
 
-	private static final int WIZARD = 11, DARK_WIZARD = 39, ELVEN_WIZARD = 26, CLERIC = 15, PROPHET = 17, EE = 30, SE = 43, SHAMAN = 50, KNIGHT = 4, WARRIOR = 1, ROGUE = 7, RAIDER = 45, SCOUT = 22;
+	private static final int WIZARD = 11, DARK_WIZARD = 39, ELVEN_WIZARD = 26, CLERIC = 15, PROPHET = 17, EE = 30, SE = 43, SHAMAN = 50, KNIGHT = 4, WARRIOR = 1, ROGUE = 7, RAIDER = 45, SCOUT = 22, SPOILER = 54, BISHOP = 16, OVERLORD = 51, WARCRYER = 52;
 	private static final long LONG = Long.MAX_VALUE;
 
 	static void check(boolean c, String what)
@@ -38,7 +38,7 @@ public final class PartyMixTest
 
 	static Unit u(int cls)
 	{
-		return new Unit(cls, 35, List.of(WIZARD, DARK_WIZARD, ELVEN_WIZARD, CLERIC, PROPHET, EE, SE, SHAMAN).contains(cls));
+		return new Unit(cls, 35, List.of(WIZARD, DARK_WIZARD, ELVEN_WIZARD, CLERIC, PROPHET, EE, SE, SHAMAN, BISHOP, OVERLORD, WARCRYER).contains(cls));
 	}
 
 	static List<Unit> party(int... cls)
@@ -86,7 +86,18 @@ public final class PartyMixTest
 		check((AiPartyMix.style(party(WIZARD, WIZARD, SE)) == Style.NORMAL) && (AiPartyMix.style(party(WIZARD, EE)) == Style.NORMAL), "1-2 mages and mana help");
 		check(AiPartyMix.style(party(WIZARD, WIZARD)) == Style.BAD, "two mages without mana help: no");
 		check(AiPartyMix.style(party(WIZARD, WIZARD, DARK_WIZARD, SE)) == Style.BAD, "three mages: no");
-		check((AiPartyMix.style(party(WIZARD, WIZARD, CLERIC)) == Style.EXCEPTION) && (AiPartyMix.style(party(WIZARD, PROPHET)) == Style.EXCEPTION), "2 mages and a cleric, a mage and a Prophet: an exception");
+		for (int dry : new int[] {CLERIC, BISHOP, PROPHET, SHAMAN, OVERLORD, WARCRYER})
+		{
+			check((AiPartyMix.style(party(WIZARD, dry)) == Style.BAD) && (AiPartyMix.style(party(WIZARD, WIZARD, dry)) == Style.BAD) && (AiPartyMix.style(party(WIZARD, SE, dry)) == Style.BAD) && (AiPartyMix.style(party(WIZARD, WIZARD, EE, dry)) == Style.BAD), "with mages alone never, class " + dry);
+			check(!joins(dry, LONG, LONG, true, true, WIZARD) && !joins(WIZARD, LONG, LONG, true, true, dry) && !joins(dry, LONG, LONG, true, true, WIZARD, EE), "... no patience, clan or luck helps, class " + dry);
+			check(joins(dry, 0, 0, false, false, WARRIOR) && joins(WARRIOR, 0, 0, false, false, dry), "... to a fighter at once, class " + dry);
+			check(AiPartyMix.misplaced(u(dry), party(WIZARD, dry)) && AiPartyMix.misplaced(u(dry), party(WIZARD, SE, dry)) && !AiPartyMix.misplaced(u(dry), party(WIZARD, WARRIOR, dry)) && !AiPartyMix.misplaced(u(dry), party(WARRIOR, dry)), "... leaves the mages when the fighters are gone, class " + dry);
+		}
+		check(!AiPartyMix.misplaced(u(SE), party(WIZARD, SE)) && !AiPartyMix.misplaced(u(EE), party(WIZARD, EE)) && !AiPartyMix.misplaced(u(WIZARD), party(WIZARD, CLERIC)), "the mana help and the mage stay");
+		check((AiPartyMix.style(party(SPOILER, SE)) == Style.NORMAL) && (AiPartyMix.style(party(SPOILER, WARRIOR, EE)) == Style.NORMAL) && (AiPartyMix.style(party(WARRIOR, EE)) == Style.SECOND), "a spoiler and mana help: by the table; fighters without him - the second choice");
+		check(joins(SE, 0, 0, false, false, SPOILER) && joins(EE, 0, 0, false, false, SPOILER, WARRIOR) && joins(SPOILER, 0, 0, false, false, SE), "... at once");
+		check(score(SE, WIZARD) > score(SE, SPOILER), "... a mage a little before him");
+		check("лекарь или заливка".equals(AiPartyMix.need(party(SPOILER), 3)), "... and he calls it");
 		check(AiPartyMix.style(party(WIZARD, DARK_WIZARD, WARRIOR)) == Style.MIXED, "2 mages and a warrior: mixed");
 		check((AiPartyMix.style(party(WARRIOR, ROGUE, CLERIC)) == Style.NORMAL) && (AiPartyMix.style(party(WARRIOR, WARRIOR, WARRIOR, PROPHET)) == Style.NORMAL), "2-3 fighters and a healer, a Prophet too");
 		check(AiPartyMix.style(party(WARRIOR, ROGUE, SE)) == Style.SECOND, "fighters with a Shillien Elder: the second choice");
@@ -98,7 +109,6 @@ public final class PartyMixTest
 		check(score(SE, WIZARD) > score(EE, WIZARD), "the mage takes a Shillien Elder before an Elven Elder");
 		check(score(WIZARD, SE) > score(WARRIOR, SE), "a Shillien Elder takes a mage before a fighter");
 		check((score(CLERIC, WARRIOR, ROGUE) > score(PROPHET, WARRIOR, ROGUE)) && (score(PROPHET, WARRIOR, ROGUE) > score(EE, WARRIOR, ROGUE)), "fighters: Cleric, Prophet, Elder");
-		check(score(CLERIC, WARRIOR, ROGUE) > score(CLERIC, WIZARD), "a Cleric goes to the fighters first");
 		check(("заливка для магов".equals(AiPartyMix.need(party(WIZARD), 3))) && "маг".equals(AiPartyMix.need(party(WIZARD, SE), 3)) && (AiPartyMix.need(party(WIZARD, WIZARD, SE), 3) == null), "the mages call mana help, then the second mage");
 		check("лекарь".equals(AiPartyMix.need(party(WARRIOR, ROGUE), 3)) && "боец".equals(AiPartyMix.need(party(WARRIOR, ROGUE, CLERIC), 3)) && (AiPartyMix.need(party(WARRIOR, ROGUE, SCOUT, CLERIC), 3) == null) && "лекарь".equals(AiPartyMix.need(party(WARRIOR, ROGUE, SCOUT, RAIDER, CLERIC), 6)), "the fighters call a healer, a fighter, the second healer");
 		check((AiPartyMix.broken(party(WIZARD, WIZARD)) != null) && (AiPartyMix.broken(party(SE, CLERIC)) != null) && (AiPartyMix.broken(party(WARRIOR, ROGUE)) == null) && (AiPartyMix.broken(party(WIZARD, SE)) == null), "what falls apart when somebody left");
@@ -115,9 +125,6 @@ public final class PartyMixTest
 		check(!joins(SE, 0, LONG, false, false, WARRIOR, ROGUE) && joins(SE, AiPartyMix.SECOND_AFTER_MS, 0, false, false, WARRIOR, ROGUE), "... to fighters after three minutes");
 		check(!joins(WARRIOR, LONG, 0, false, false, SE) && joins(WARRIOR, 0, AiPartyMix.SECOND_AFTER_MS, false, false, SE), "a fighter comes to a lone Shillien Elder: her patience counts");
 		check(joins(WARRIOR, 0, 0, false, false, ROGUE, SE), "a fighter comes where an Elder heals already: at once");
-		check(!joins(CLERIC, AiPartyMix.BOND_AFTER_MS, LONG, false, false, WIZARD) && joins(CLERIC, AiPartyMix.EXCEPTION_AFTER_MS, LONG, false, false, WIZARD), "a Cleric to a mage: after ten minutes");
-		check(joins(CLERIC, AiPartyMix.BOND_AFTER_MS, LONG, true, false, WIZARD) && joins(CLERIC, 0, 0, false, true, WIZARD), "... a clanmate after five, by luck at once");
-		check(!joins(WIZARD, LONG, LONG, false, false, WIZARD, CLERIC) && joins(WIZARD, LONG, LONG, true, false, WIZARD, CLERIC) && joins(WIZARD, 0, 0, false, true, WIZARD, CLERIC), "a second mage to a mage and a Cleric: only a clanmate or by luck");
 		check(!joins(WARRIOR, LONG, LONG, false, false, WIZARD) && !joins(WARRIOR, 0, 0, true, false, WIZARD) && !joins(WARRIOR, LONG, LONG, true, false, WIZARD) && !joins(WARRIOR, LONG, LONG, false, true, WIZARD) && joins(WARRIOR, LONG, LONG, true, true, WIZARD), "a mage and a fighter: clanmates who found nobody, and now and then only");
 	}
 
@@ -178,6 +185,7 @@ public final class PartyMixTest
 		double seAll = 0;
 		double seMages = 0;
 		double fightersHealed = 0;
+		double dry = 0;
 		double fighterParties = 0;
 		boolean broke = false;
 		for (long now = 0; now < (6 * 3_600_000L); now += 15_000)
@@ -278,6 +286,7 @@ public final class PartyMixTest
 					continue;
 				}
 				hours.merge(AiPartyMix.style(m), 1.0, Double::sum);
+				dry += m.stream().anyMatch(x -> AiPartyMix.misplaced(x, m)) ? 1 : 0;
 				if (AiPartyMix.count(m, Kind.NUKER) >= 2)
 				{
 					pairs++;
@@ -296,7 +305,8 @@ public final class PartyMixTest
 		System.out.println("  model: party time by style, % " + shares + "; 2 mages without mana help " + Math.round((100 * pairsDry) / Math.max(1, pairs)) + " %; Shillien Elders without a party " + Math.round((100 * seAlone) / seAll) + " %, with mages " + Math.round((100 * seMages) / seAll) + " %; parties of 2+ fighters with a healer " + Math.round((100 * fightersHealed) / fighterParties) + " %");
 		final double byTable = (hours.getOrDefault(Style.NORMAL, 0.0) + hours.getOrDefault(Style.SECOND, 0.0)) / all;
 		check(!broke, "model: nobody ever joins into a make-up that is BAD");
-		check((byTable >= 0.80) && (byTable <= 0.97), "model: 80-97 % of the party time by the table, the rest - exceptions");
+		check(byTable >= 0.80, "model: 80 % and more of the party time by the table");
+		check((dry / all) < 0.01, "model: a healer or a buffer with mages alone below 1 % (9 % on 25.12): " + (dry / all));
 		check((pairs > 0) && ((pairsDry / pairs) < 0.20), "model: two mages without mana help below 20 % (69 % on 24.12)");
 		check((hours.getOrDefault(Style.MIXED, 0.0) / all) < 0.10, "model: mages with fighters below 10 % (52 % on 24.12)");
 		check((seAlone / seAll) < 0.15, "model: a Shillien Elder waits below 15 % of the time");
@@ -366,9 +376,9 @@ public final class PartyMixTest
 	private static void wiring(Path src) throws Exception
 	{
 		final Map<String, List<String>> parts = new LinkedHashMap<>();
-		parts.put("AiGroup.java", List.of("AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond,", "if (affairs(p, now) != null)", "(verdictAt(p, op, now, false).refusal() != null) || !available(p)", "verdictAt(p, lp, now, true).refusal() != null", "AiPartyMix.need(AiPartyMix.units(members), targetOf(owner))", "leave(broken, false);", "_segment.kill(mob.getLevel(), mob.getSkillLevel(4408));", "measure(p, now);", "_segment.close(_bot.getName(), System.currentTimeMillis());", "AiSignsCrew.signed(m.getName())"));
+		parts.put("AiGroup.java", List.of("AiPartyMix.judge(AiPartyMix.unit(p), AiPartyMix.units(members), bond,", "if (affairs(p, now) != null)", "AiPartyMix.misplaced(AiPartyMix.unit(p), AiPartyMix.units(mates))", "|| (shillien(p) && !professionCalls(p))", "leave(\"собрался отряд на мой квест профессии - иду туда\", false);", "(verdictAt(p, op, now, false).refusal() != null) || !available(p)", "verdictAt(p, lp, now, true).refusal() != null", "AiPartyMix.need(AiPartyMix.units(members), targetOf(owner))", "leave(broken, false);", "_segment.kill(mob.getLevel(), mob.getSkillLevel(4408));", "measure(p, now);", "_segment.close(_bot.getName(), System.currentTimeMillis());", "AiSignsCrew.signed(m.getName())"));
 		parts.put("AiHunt.java", List.of("if (!_manualByPlayer && _bot.getGroup().waitsForParty(player))"));
-		parts.put("AiQuest.java", List.of("!strictOn(_active) && _bot.getGroup().waitsForParty(player)"));
+		parts.put("AiQuest.java", List.of("!strictOn(_active) && _bot.getGroup().waitsForParty(player) && !AiQuestMates.callsInTown(_bot, player)"));
 		parts.put("AiBot.java", List.of("final boolean watched = !_group.waitsForParty(p) &&"));
 		parts.put("AiBuffs.java", List.of("shopEmpower(p);", "healer |= AiGroup.heals(m);"));
 		parts.put("AiPopular.java", List.of("static final int PACK_MAX = 9;"));

@@ -14,11 +14,13 @@ import org.l2jmobius.gameserver.entity.actor.Player;
  * The make-up of a party that levels on a spot, from level {@link AiGroup#YOUNG_BELOW} (raids, sieges, fights and Seven Signs crews have rules
  * of their own; a party with a live player and a young party too).
  * <ul>
- * <li><b>Mages</b>: 1-2 nukers and one who fills their mana (Shillien Elder first, then Elven Elder).</li>
+ * <li><b>Mages</b>: 1-2 nukers and one who fills their mana (Shillien Elder first, then Elven Elder). Nobody else (ADR-0130, user 26.12: "Bishops,
+ * Warcryers, Overlords, Prophets look for melee fighters; with mages - only the mana help"): no patience, friendship or luck changes it.</li>
  * <li><b>Fighters</b>: 2-3 and one healer (Cleric, Bishop, Prophet; then an Elder); 4-6 and two healers, three with six fighters. One knight,
- * one buffer (shaman, Overlord, Warcryer) at most.</li>
- * <li><b>On the average</b>: these are weights, not bans. {@link Style#SECOND} and the exceptions come after a while of looking, for a
- * clanmate or a friend, or by luck. Hard are only the level band, the size and "a Shillien Oracle / Elder never hunts alone".</li>
+ * one buffer (shaman, Overlord, Warcryer) at most. With a spoiler among them the mana help is as welcome as a healer (ADR-0130).</li>
+ * <li><b>On the average</b>: these are weights, not bans. {@link Style#SECOND} and {@link Style#MIXED} come after a while of looking, for a
+ * clanmate or a friend, or by luck. Hard are only the level band, the size, "a healer without mana help and a buffer never with mages alone" and "a
+ * Shillien Oracle / Elder never hunts alone".</li>
  * </ul>
  * Logic file (CLAUDE.md 2.3): getters of Player only; everything but {@link #unit} is pure (harness tools\party_mix_test).
  */
@@ -41,8 +43,6 @@ final class AiPartyMix
 		NORMAL,
 		/** An Elder heals fighters: fine, but the mages come first. */
 		SECOND,
-		/** Mages with a healer who gives no mana, or with a buffer. */
-		EXCEPTION,
 		/** Mages and fighters together. */
 		MIXED,
 		/** Never. */
@@ -69,6 +69,8 @@ final class AiPartyMix
 	/** Cleric, Bishop, Prophet, Cardinal, Hierophant. A Prophet keeps the heals of the Cleric (levels 20-35) and learns no new ones. */
 	private static final Set<Integer> HEALERS = Set.of(15, 16, 97, 17, 98);
 	private static final Set<Integer> BUFFERS = Set.of(50, 51, 52, 115, 116);
+	/** Scavenger, Bounty Hunter, Fortune Seeker: Spoil and Sweeper eat the mana. */
+	private static final Set<Integer> SPOILERS = Set.of(54, 55, 117);
 	private static final Set<Integer> TANKS = Set.of(4, 5, 6, 19, 20, 32, 33, 90, 91, 99, 106);
 
 	static final int MAX_NUKERS = 2;
@@ -80,10 +82,8 @@ final class AiPartyMix
 
 	/** An Elder looks for mages this long before the fighters. */
 	static final long SECOND_AFTER_MS = 180_000;
-	/** Nobody by the table for this long: any party that is possible. */
+	/** Nobody by the table for this long: mages and fighters together ({@link Style#MIXED}). */
 	static final long EXCEPTION_AFTER_MS = 600_000;
-	/** A clanmate or a friend: this long. */
-	static final long BOND_AFTER_MS = 300_000;
 	/** A window of luck (an exception right away) is rolled once in this time. */
 	static final long LUCK_ROLL_MS = 600_000;
 	static final double LUCK = 0.10;
@@ -171,13 +171,22 @@ final class AiPartyMix
 		}
 		if (nukers > 0)
 		{
-			if (count(units, Kind.CHARGER) > 0)
-			{
-				return buffers > 0 ? Style.EXCEPTION : Style.NORMAL;
-			}
-			return healers + buffers > 0 ? Style.EXCEPTION : nukers > 1 ? Style.BAD : Style.NORMAL;
+			final boolean charged = count(units, Kind.CHARGER) > 0;
+			return (count(units, Kind.HEALER) + buffers) > 0 ? Style.BAD : (nukers > 1) && !charged ? Style.BAD : Style.NORMAL;
 		}
-		return count(units, Kind.CHARGER) > 0 ? Style.SECOND : Style.NORMAL;
+		return (count(units, Kind.CHARGER) > 0) && !spoils(units) ? Style.SECOND : Style.NORMAL;
+	}
+
+	/** Pure, ADR-0130: a spoiler among them. */
+	static boolean spoils(List<Unit> units)
+	{
+		return units.stream().anyMatch(u -> SPOILERS.contains(u.cls()));
+	}
+
+	/** Pure, ADR-0130: a healer without mana help or a buffer left with mages only (the fighters are gone, a quest pack is over): it goes to look for fighters. */
+	static boolean misplaced(Unit me, List<Unit> party)
+	{
+		return ((me.kind() == Kind.HEALER) || (me.kind() == Kind.BUFFER)) && (count(party, Kind.NUKER) > 0) && (fighters(party) == 0);
 	}
 
 	/**
@@ -219,15 +228,6 @@ final class AiPartyMix
 				return no("сначала ищет магов");
 			}
 		}
-		else if (style == Style.EXCEPTION)
-		{
-			// Two mages without mana help ("2 mages and a cleric, what for?", user 25.12): only a clanmate, a friend or luck.
-			final boolean dryPair = (count(after, Kind.NUKER) > 1) && (count(after, Kind.CHARGER) == 0);
-			if (!luck && ((dryPair && !bond) || (patience < (bond ? BOND_AFTER_MS : EXCEPTION_AFTER_MS))))
-			{
-				return no("сначала ищет состав получше");
-			}
-		}
 		else if ((style == Style.MIXED) && (!bond || !luck || (patience < EXCEPTION_AFTER_MS)))
 		{
 			return no("маги и физы порознь");
@@ -236,7 +236,6 @@ final class AiPartyMix
 		{
 			case NORMAL -> 100;
 			case SECOND -> 70;
-			case EXCEPTION -> 30;
 			default -> 10;
 		};
 		score += bond ? 20 : 0;
@@ -285,7 +284,7 @@ final class AiPartyMix
 		{
 			return count(members, Kind.CHARGER) == 0 ? "заливка для магов" : nukers < MAX_NUKERS ? "маг" : null;
 		}
-		return fighters == 0 ? "кто-нибудь с уроном" : healers < healersFor(fighters) ? "лекарь" : fighters < target ? "боец" : null;
+		return fighters == 0 ? "кто-нибудь с уроном" : healers < healersFor(fighters) ? (spoils(members) ? "лекарь или заливка" : "лекарь") : fighters < target ? "боец" : null;
 	}
 
 	/** Pure: the party makes no sense any more (after somebody left); null - it does. */
