@@ -180,6 +180,8 @@ final class AiHunt
 	private int _chosenWork;
 	private int _chosenFloor;
 	private long _chosenAt;
+	/** ADR-0116: when melee fighters in a zone of x1 monsters last looked for a place with x2-x4 ones. */
+	private long _fatAskedAt;
 	/** User 25.12: the last choice made because a party for a popular place was gathered. */
 	private long _gatheredAt;
 	/** ADR-0075 (owner quiz 16.12): the hunting time without exp in the zone by level. */
@@ -299,7 +301,50 @@ final class AiHunt
 	private static AiPopular.Hunter hunter(Player player)
 	{
 		final List<Player> with = player.getParty() == null ? List.of(player) : new ArrayList<>(player.getParty().getMembers()); // A copy: a member may leave meanwhile.
-		return new AiPopular.Hunter(Math.max(1, with.size()), (int) with.stream().filter(m -> !AiGroup.isMystic(m)).count());
+		int fighters = 0;
+		int blades = 0;
+		int shooters = 0;
+		for (Player m : with)
+		{
+			final boolean mystic = AiGroup.isMystic(m);
+			fighters += mystic ? 0 : 1;
+			blades += !mystic && !AiSocial.hasBow(m) ? 1 : 0;
+			shooters += mystic ? (AiPartyMix.unit(m).kind() == AiPartyMix.Kind.NUKER ? 1 : 0) : AiSocial.hasBow(m) ? 1 : 0;
+		}
+		return new AiPopular.Hunter(Math.max(1, with.size()), fighters, blades, shooters);
+	}
+
+	/**
+	 * ADR-0116 (user 25.12): the x2-x4 monster near the bot instead of the nearest x1 one the autoplay picked - for melee fighters (alone or the
+	 * leader of their party; the members hit his target). Not while the bot looks for monsters of a quest or of a farm session, nor with a red name.
+	 */
+	private Creature fatFirst(Player me, Creature picked)
+	{
+		if (!(picked instanceof Monster near) || AiFatMobs.fat(near.getId()) || engaged(me, near) || (me.getKarma() > 0) || (me.isInParty() && (me.getParty().getLeader() != me)) || (_questZone != null) || (_farmZone != null) || !hunter(me).melee())
+		{
+			return picked;
+		}
+		final int work = workLevel(me);
+		final double nearest = me.calculateDistance2D(near);
+		final List<Monster> fat = new ArrayList<>(World.getVisibleObjectsInRange(me, Monster.class, AiFatMobs.TARGET_RANGE, m -> AiFatMobs.fat(m.getId()) && AiFatMobs.wanted(m.getLevel(), work) && !m.isAlikeDead() && !m.isRaid() && !m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(me) && freeOrMine(m, me) && AiFatMobs.instead(me.calculateDistance2D(m), nearest)));
+		fat.sort(Comparator.comparingDouble(me::calculateDistance2D));
+		int checked = 0;
+		for (Monster m : fat)
+		{
+			if (checked++ >= 5)
+			{
+				break;
+			}
+			if (GeoEngine.getInstance().canSeeTarget(me, m) && _bot.getMove().canReach(m.getX(), m.getY(), m.getZ()) && (me.isInParty() || (World.getVisibleObjectsInRange(m, Monster.class, CROWD_RANGE, o -> !o.isAlikeDead() && o.isAggressive()).size() < 2)))
+			{
+				if (dbg())
+				{
+					dbg("HUNT", "FAT FIRST: " + AiBot.describeObject(me, m) + " instead of " + AiBot.describeObject(me, near));
+				}
+				return m;
+			}
+		}
+		return picked;
 	}
 
 	/** Zone id -> other bots (not its party's) whose party's leader hunts there. */
@@ -1357,7 +1402,7 @@ final class AiHunt
 			{
 				return null; // ADR-0101: the leader of a party under the ground waits rather than take the crowd of a room (findTarget takes 1-2).
 			}
-			return petFirst(me, picked);
+			return petFirst(me, fatFirst(me, picked));
 		}
 		final Monster best = pressTarget(me, press, me.getTarget());
 		if ((best == null) || (best == picked))
@@ -1683,6 +1728,12 @@ final class AiHunt
 	{
 		final Creature victim = AiBot.victimOf(m);
 		return (victim == null) || (victim == player) || (player.isInParty() && (victim instanceof Player tp) && player.getParty().containsPlayer(tp));
+	}
+
+	/** ADR-0116: a wanted x2-x4 monster of a melee fighter - not swapped for an x1 one of a higher level. */
+	private boolean wantsFat(Player player, Monster m)
+	{
+		return AiFatMobs.fat(m.getId()) && hunter(player).melee() && AiFatMobs.wanted(m.getLevel(), workLevel(player));
 	}
 
 	/** R4-fix2: a monster the bot already hit (HP below max) or that fights it is finished, never dropped for another one. */
@@ -2638,15 +2689,24 @@ final class AiHunt
 			_noHealerZoneTried.clear(); // A healer came (or the party is over): next time the zones are judged again.
 		}
 		final int floor = zoneFloor(levelBase(player)); // ADR-0075 (owner quiz 16.12): no zone whose monsters give no exp.
+		final AiPopular.Hunter who = hunter(player);
+		final boolean fat = (zone != null) && (AiFatMobs.want(who, zone.id(), biased) != null); // ADR-0116: a place of x2-x4 monsters is kept by its own levels.
+		final boolean looksForFat = (zone != null) && !fat && who.melee() && ((System.currentTimeMillis() - _fatAskedAt) >= ZONE_KEEP_MS);
 		final boolean aggro = (zone != null) && (aggroLevels > 0) && (zone.aggroShare() > NO_HEALER_MAX_AGGRO) && !_noHealerZoneTried.contains(zone.id());
-		if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor, (zone != null) && AiRoutes.fits(zone, biased), biased != _chosenWork, System.currentTimeMillis() - _chosenAt) || gathered(player, zone))
+		final boolean chooses = choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor, (zone != null) && (fat || AiRoutes.fits(zone, biased)), biased != _chosenWork, System.currentTimeMillis() - _chosenAt) || gathered(player, zone);
+		if (chooses || looksForFat)
 		{
+			_fatAskedAt = System.currentTimeMillis();
 			if ((zone != null) && (aggroLevels > 0))
 			{
 				_noHealerZoneTried.add(zone.id()); // Asked once per zone: when no other zone fits, the party stays.
 			}
 			final Set<Integer> excluded = excludedZones(); // Failed lately, banned for every bot (R4-fix P2).
 			final AiData.Zone chosen = AiRoutes.chooseZone(biased, player.getX(), player.getY(), player.getZ(), _bot.getGoals().getWishZones(), excluded, travelAdena(player), crowd(player), aggroLevels, floor, popular(player)); // Core 16.11: a red name walks (AltKarmaPlayerCanUseGK = False).
+			if (!chooses && ((chosen == null) || (AiFatMobs.want(who, chosen.id(), biased) == null)))
+			{
+				return zone; // ADR-0116: no room at the x2-x4 monsters yet - stays where it is, asks again later.
+			}
 			if ((chosen != null) && (chosen != zone))
 			{
 				LOGGER.info("AiBot: " + _bot.getName() + " (Lv " + level + ") heads to hunting zone #" + chosen.id() + " " + chosen.name() + " (lvl " + chosen.lvlMin() + "-" + chosen.lvlMax() + ").");
@@ -3496,7 +3556,7 @@ final class AiHunt
 			}
 			return;
 		}
-		if ((target instanceof Monster m) && !m.isAlikeDead() && !engaged(player, m) && !questMobs.contains(m.getId()) && !farmMobs.contains(m.getId()) && triesBetter(m.getLevel(), level, _betterTriedAt, System.currentTimeMillis()))
+		if ((target instanceof Monster m) && !m.isAlikeDead() && !engaged(player, m) && !questMobs.contains(m.getId()) && !farmMobs.contains(m.getId()) && !wantsFat(player, m) && triesBetter(m.getLevel(), level, _betterTriedAt, System.currentTimeMillis()))
 		{
 			// Autoplay picked the nearest monster, a much weaker one: take a better one if there is any. Owner 10.12 (quiz 10.12): a monster
 			// below the bot's level too - for one not below it within the choice's range (the press of Core 04.12b is handled above); that
@@ -4092,6 +4152,8 @@ final class AiHunt
 	 */
 	private Monster findTarget(Player player, AiData.Zone zone, int range)
 	{
+		final int fatWork = hunter(player).melee() ? workLevel(player) : 0; // ADR-0116: 0 - no liking for x2-x4 monsters.
+		final Predicate<Monster> fat = m -> (fatWork > 0) && AiFatMobs.fat(m.getId()) && AiFatMobs.wanted(m.getLevel(), fatWork);
 		final int level = player.getLevel();
 		final int minLevel = _bot.getGroup().minMobLevel(level, GREY_LEVELS); // Phase 2: a party does not grind grey mobs.
 		final boolean leadsParty = _bot.getGroup().leadsHunt() && player.isInParty();
@@ -4100,7 +4162,7 @@ final class AiHunt
 		final int maxLevel = capLevel(level, partyLevels, leadsParty) + levelAbove(player) + _bot.getGroup().levelBonus();
 		final Set<Integer> questMobs = (zone != null) && (zone == _questZone) ? _questMobs : Set.of();
 		final Set<Integer> farmMobs = (zone != null) && (zone == _farmZone) ? _farmMobs : Set.of(); // 14.12: grey ones too, like the quest monsters.
-		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, range, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) &&!m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && freeOrMine(m, player) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400))));
+		final List<Monster> found = new ArrayList<>(World.getVisibleObjectsInRange(player, Monster.class, range, m -> !m.isAlikeDead() && !m.isRaid() && (m.getLevel() <= (questMobs.contains(m.getId()) ? maxLevel + QUEST_LEVEL_ABOVE : maxLevel)) && ((m.getLevel() >= minLevel) || fat.test(m) || AiBot.onMe(m, player) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId())) &&!m.isInsideZone(ZoneId.PEACE) && m.isAutoAttackable(player) && freeOrMine(m, player) && ((zone == null) || zone.near(m.getX(), m.getY(), AiRoutes.IN_SPOT + 400))));
 		// R4-fix P3: one at a time - a monster standing in a pack counts farther (30.10: deaths to packs of werewolves).
 		final Map<Monster, Integer> crowd = new java.util.HashMap<>();
 		for (Monster m : found)
@@ -4116,10 +4178,10 @@ final class AiHunt
 		{
 			found.removeIf(m -> AiPull.crewCrowded(_bot, player, m)); // ADR-0101 (owner 23.12): a party under the ground takes 1-2, never the crowd of a room.
 		}
-		found.sort(Comparator.comparingDouble(m -> player.calculateDistance2D(m) - (AiData.isSpoilable(m.getId()) ? SPOIL_TARGET_BONUS : 0) - (questMobs.contains(m.getId()) ? QUEST_TARGET_BONUS : 0) - (farmMobs.contains(m.getId()) ? FARM_TARGET_BONUS : 0) + (crowd.getOrDefault(m, 0) >= 2 ? CROWD_PENALTY : 0)));
+		found.sort(Comparator.comparingDouble(m -> player.calculateDistance2D(m) - (AiData.isSpoilable(m.getId()) ? SPOIL_TARGET_BONUS : 0) - (questMobs.contains(m.getId()) ? QUEST_TARGET_BONUS : 0) - (farmMobs.contains(m.getId()) ? FARM_TARGET_BONUS : 0) - (fat.test(m) ? AiFatMobs.TARGET_BONUS : 0) + (crowd.getOrDefault(m, 0) >= 2 ? CROWD_PENALTY : 0)));
 		// Owner 10.12 (quiz 10.12): the monsters not below the bot's level first (in the same order, the 5 nearest of them checked), a lower
 		// one (the 5 nearest) only when none of them can be reached; a quest monster and one that fights the bot count with the first.
-		final Predicate<Monster> high = m -> notBelow(m.getLevel(), level) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId()) || AiBot.onMe(m, player);
+		final Predicate<Monster> high = m -> notBelow(m.getLevel(), level) || fat.test(m) || questMobs.contains(m.getId()) || farmMobs.contains(m.getId()) || AiBot.onMe(m, player);
 		final List<Monster> ordered = higherFirst(found, high);
 		int highChecked = 0;
 		int lowChecked = 0;

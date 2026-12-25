@@ -613,6 +613,8 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    половины (`AiPopular.Hunter.forFat`); состав группы там — по общей таблице ADR-0114 (ниже). `priority` и `for` («только маги») места ставит человек; зовёт и переросших, слабых — никогда.
    `group: [min, max]` — размер пати места (Cruma Tower 6–9 физов, Sea of Spores до двух магов с заливкой): предел — `AiGroup.placeMax`, сбор заранее —
    `AiPopular.gather`. Занятый профессией бот (`professionFocus`) не зовёт и не вступает: новый путь вступления ставится за эту проверку.
+   **Физы без лука и мобы x2–x4** (25.12, ADR-0116): `AiFatMobs.java` — логика, ядро не вызывает; мобы — `kb\fat_mobs.json`. Это вкус бота, а не места: `priority`
+   ради него не поднимать (слово пользователя участника). Кто «физы ближнего боя» — только `AiPopular.Hunter.melee`; полное место не тянет (`AiFatMobs.free`).
    Состав пати на спотах (25.12, ADR-0114, ARCHITECTURE 18zzzt): `AiPartyMix.java` (таблица составов) и `AiPartyStats.java` (что пати делает за час,
    `data\aibots\party_stats.jsonl`) — логика, ядро не вызывают. **Вступление бота в пати ботов** решает только `AiGroup.verdictAt`: все 20+ — таблица
    `AiPartyMix.judge` (маги — с заливкой, физы — с хилом), молодые и пачка Семи Печатей — прежний `fit`. Правила — в среднем: новое исключение —
@@ -1281,7 +1283,7 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
 - Файл с именем `con`, `nul`, `aux`, `prn` (и с любым расширением) в Windows — устройство: `con.txt` вешает Python на чтении (21.12).
 - Проверка популярных мест без игры (24.12, ADR-0109): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\popular_places_test\run.ps1
   [-DepsRoot <папка с tools\jdk-27* и server\>]` — файл мест, заполнение мест на настоящей базе, жирные зоны, состав групп, «только пешком», общий запрет зоны, горная
-  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (235). Гонять после правок `AiPopular`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
+  дорога по геодате; 25.12: POPULAR PLACES TEST ALL OK (283). Гонять после правок `AiPopular`, `AiFatMobs`, `AiGroup` (состав, `wantMore`), `kb\fat_zones.json`, `AiRoutes.chooseZone / easierZone`,
   `AiHunt.blockedZone / chooseZone`, `AiMove.roadStep / passes`, `kb\popular_places.json`, `kb\hunting_zones.json`; вместе с ним — `hunt_zone_test`,
   `walk_test`, `move_stuck_test`, `goal_roads_plan_test`, `group_clan_test`, `signs_crew_test`. Сколько ботов в местах на живом сервере — только в игре;
   замер по логам (боты, опыт пришедших, смерти) — `python tools\spot_watch\watch.py collect / compare`, логи только читает.

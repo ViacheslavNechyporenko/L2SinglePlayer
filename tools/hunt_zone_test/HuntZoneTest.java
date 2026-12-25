@@ -395,7 +395,7 @@ public class HuntZoneTest
 		final List<String> out = new ArrayList<>();
 		final String choose = body(hunt, "private AiData.Zone chooseZone(Player player)");
 		rule(out, "chooseZone: the floor from the base level", choose.contains("final int floor = zoneFloor(levelBase(player));"));
-		rule(out, "chooseZone: the rule choosesZone decides", choose.contains("if (choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor,"));
+		rule(out, "chooseZone: the rule choosesZone decides", choose.contains("final boolean chooses = choosesZone(zone == null, (zone != null) && isBad(zone.id()), aggro, (zone != null) && (zone.lvlMedian() < floor), floor != _chosenFloor,"));
 		rule(out, "chooseZone: AiRoutes.chooseZone with the floor", choose.contains("crowd(player), aggroLevels, floor, popular(player));"));
 		rule(out, "chooseZone: an easier zone with the floor first, then without", ordered(choose, "excluded, inTown, floor, !walksOnly(player));", "if (lifted)", "excluded, inTown, 0, !walksOnly(player));"));
 		rule(out, "chooseZone: the lifted floor is written", choose.contains("\" LIFTED)\""));

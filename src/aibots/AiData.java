@@ -296,6 +296,7 @@ public final class AiData
 			_zoneAdena = Collections.unmodifiableMap(zoneAdena);
 			_zoneDungeon = Collections.unmodifiableMap(dungeons);
 			AiPopular.loadFat(readKb("fat_zones.json"), zoneAggroShare); // ADR-0109.
+			AiFatMobs.load(readKb("fat_mobs.json"), root); // ADR-0116.
 			AiPopular.load(readKb("popular_places.json"), zoneMobs);
 		}
 		AiQuestPlan.loadPlan(readKb("quest_plan.json")); // R3

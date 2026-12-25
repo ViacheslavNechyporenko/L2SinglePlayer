@@ -1,6 +1,7 @@
 """ADR-0109: kb/fat_zones.json - the hunting zones whose monsters have twice the HP and more ("x2" of the players: Orc Barracks...).
 
 The HP of kb/npcs.json is the base one; the multiplier is the passive skill 4408 "HP Increase" of the NPC in the datapack.
+ADR-0116: kb/fat_mobs.json too - every monster of the hunting zones with x2 HP and more: "npc id": times.
 Usage: python kb/tools/kb_fat_zones.py --stats <datapack>/data/stats --kb kb --out kb
 Run again after a new datapack or a new kb/hunting_zones.json. The output does not depend on the order of the files.
 """
@@ -58,7 +59,14 @@ def main():
         f.write('{"format":1,"note":"ADR-0109: zones where at least half of the monsters have x2 HP and more. Written by kb/tools/kb_fat_zones.py, not by hand","zones":[\n')
         f.write(',\n'.join(json.dumps(z, separators=(',', ':')) for z in zones))
         f.write('\n]}\n')
-    print('FAT ZONES DONE zones=%d' % len(zones))
+    fat_mobs = sorted({m['id'] for z in json.loads(read(os.path.join(a.kb, 'hunting_zones.json')))['zones'] for m in z['mobs'] if hp[m['id']] >= FAT_HP})
+    if not fat_mobs:
+        raise SystemExit('FAILED: no monster with x%g HP' % FAT_HP)
+    with open(os.path.join(a.out, 'fat_mobs.json'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('{"format":1,"note":"ADR-0116: monsters with x2 HP and more, npc id - times. Written by kb/tools/kb_fat_zones.py, not by hand","mobs":{\n')
+        f.write(',\n'.join('"%d":%g' % (i, hp[i]) for i in fat_mobs))
+        f.write('\n}}\n')
+    print('FAT ZONES DONE zones=%d mobs=%d' % (len(zones), len(fat_mobs)))
 
 
 if __name__ == '__main__':

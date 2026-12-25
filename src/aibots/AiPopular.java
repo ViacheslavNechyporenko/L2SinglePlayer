@@ -78,13 +78,27 @@ final class AiPopular
 			{
 				return (who.size() >= min) && (who.size() <= max) && (mystics || who.mostlyFighters());
 			}
-			return !fat(zone) || who.forFat();
+			return !fat(zone) || who.forFat() || who.melee(); // ADR-0116: a fighter with his healer too.
 		}
 	}
 
-	/** Who chooses a zone: the bots with it (1 - alone) and how many of them hit with a weapon (no mystics). */
-	record Hunter(int size, int fighters)
+	/**
+	 * Who chooses a zone: the bots with it (1 - alone) and how many of them hit with a weapon (no mystics). ADR-0116: {@code blades} - the
+	 * fighters without a bow, {@code shooters} - the bows and the nukers (healers and buffers are in neither).
+	 */
+	record Hunter(int size, int fighters, int blades, int shooters)
 	{
+		Hunter(int size, int fighters)
+		{
+			this(size, fighters, fighters, size - fighters);
+		}
+
+		/** ADR-0116: more melee fighters than bows and nukers, up to a full party - they want x2-x4 monsters everywhere ({@link AiFatMobs}). */
+		boolean melee()
+		{
+			return (blades > shooters) && (size <= PACK_MAX);
+		}
+
 		boolean loneMystic()
 		{
 			return (size == 1) && (fighters == 0);
@@ -114,11 +128,11 @@ final class AiPopular
 
 	/**
 	 * What {@link AiRoutes#chooseZone} adds to the choice by level: {@code pull} - zone id -> levels taken off by a popular place, below 0 -
-	 * added by a full one; {@code taste} - zone id -> levels a fat zone adds (below 0 - liked).
+	 * added by a full one; {@code taste} - zone id -> levels a fat zone adds (below 0 - liked); {@code who} - who chooses, {@code null} - not told.
 	 */
-	record Call(Map<Integer, Double> pull, Map<Integer, Double> taste)
+	record Call(Map<Integer, Double> pull, Map<Integer, Double> taste, Hunter who)
 	{
-		static final Call NONE = new Call(Map.of(), Map.of());
+		static final Call NONE = new Call(Map.of(), Map.of(), null);
 	}
 
 	private static volatile List<Place> _places = List.of();
@@ -294,7 +308,7 @@ final class AiPopular
 				taste.put(z.getKey(), t);
 			}
 		}
-		return new Call(pull(heads, who, now), taste);
+		return new Call(pull(heads, who, now), taste, who);
 	}
 
 	/** Pure (harness): levels a fat zone with this share of aggressive monsters adds for the hunter, below 0 - it is liked. */
