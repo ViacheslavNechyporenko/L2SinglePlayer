@@ -663,6 +663,11 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
    (true), `HuntSearchRange` (4500; ядро видит не дальше ~4 000), `HumanWalk` (true), десять `Mix…`, `PartyPairs`,
    `ShowMobLevel`, `ShowMobAggro`, `MobDropInfo` (все четыре — true) — все на странице настроек. Не сделано, задачами
    (STATUS): катакомбы для охотничьей пати, гном-спойлер в пати, деление `AiHunt` / `AiMove`.
+   Умения на охоте (26.12, ADR-0132, ARCHITECTURE 18zzzzc): `AiHuntSkills.java` — тело, ядро разрешено. **В круг автоумений ядра** физу и магу-ДД
+   кладёт только `AiHuntSkills.rotation` (заряды, основной нюк); новое умение охоты — судьбой в `fate`, а не в круг. Удар с оверхитом держит и
+   отдаёт `decide`; добивающий в пати — только `Track.best`. Списки `kb\class_combat.json` ради охоты не править — ими дерётся и PvP. Проверка —
+   `tools\hunt_skills_test\run.ps1` (26.12: HUNT SKILLS TEST ALL OK (536)); гонять после правок `AiHuntSkills`, `AiTactics.autoSkills`,
+   `AiTacticsFight.pveTick`, `AiReflex.spoilReflex`, `kb\class_combat.json`.
    Край мира, отагр монстра и уязвимые саппорты (25.12, ADR-0117, ARCHITECTURE 18zzzv; квизы 25.12). Тело, ядро разрешено:
    `AiFrail.java` (уязвимый саппорт: кто, когда уходит, умение остановки, точка бега, бойцы пати). **Край мира**: код, который
    сам выбирает боту точку «прочь от кого-то», спрашивает `AiMove.edgeSafe`; бот у края переносится в город

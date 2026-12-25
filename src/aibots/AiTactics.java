@@ -581,6 +581,7 @@ final class AiTactics
 	 * The autoplay rotation (AutoUseTaskManager casts the auto skills in turn): the strong nukes of the class by power, the charge skill
 	 * first (Sonic Focus...), a summoner - its pet's attack skills (the autoplay makes the pet cast what the owner does not know) and no
 	 * nukes of its own. Close (point-blank), area and long-reuse skills stay out - pveTick casts the close ones itself.
+	 * ADR-0132 (user 26.12): fighters and damage mages - only the charges / the main nuke; the rest is cast by {@link AiHuntSkills}.
 	 */
 	static List<Integer> autoSkills(Player me)
 	{
@@ -594,7 +595,12 @@ final class AiTactics
 				out.add(id);
 			}
 		}
-		if ((role != Role.SUMMONER) || pr.ownNukes)
+		final List<Integer> hunt = AiHuntSkills.rotation(me, pr, role); // ADR-0132: the fighters and the damage mages.
+		if (hunt != null)
+		{
+			out.addAll(hunt);
+		}
+		else if ((role != Role.SUMMONER) || pr.ownNukes)
 		{
 			final List<Skill> nukes = new ArrayList<>();
 			final Set<Integer> listed = new HashSet<>();

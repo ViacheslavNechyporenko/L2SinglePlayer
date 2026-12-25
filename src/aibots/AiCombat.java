@@ -103,6 +103,7 @@ final class AiCombat
 	private volatile ScheduledFuture<?> _supportTask;
 	private volatile ScheduledFuture<?> _fightTask;
 	private volatile ConsumerEventListener _listener;
+	private volatile ConsumerEventListener _castListener;
 	private volatile Creature _enemy;
 	private volatile String _reason = "";
 	private volatile long _fightStarted;
@@ -181,6 +182,8 @@ final class AiCombat
 		final Consumer<OnCreatureDamageReceived> onDamage = this::onDamage;
 		_listener = new ConsumerEventListener(player, EventType.ON_CREATURE_DAMAGE_RECEIVED, onDamage, this);
 		player.addListener(_listener);
+		_castListener = AiHuntSkills.listener(player, this); // ADR-0132: the casts of the hunt for the KILL line.
+		player.addListener(_castListener);
 		_nextPkCheck = System.currentTimeMillis() + PK_CHECK_MS + Rnd.get(60_000);
 		_supportTask = ThreadPool.scheduleAtFixedRate(this::support, SUPPORT_MS + Rnd.get(500), SUPPORT_MS);
 	}
@@ -198,6 +201,12 @@ final class AiCombat
 		{
 			player.removeListener(_listener);
 		}
+		if ((player != null) && (_castListener != null))
+		{
+			player.removeListener(_castListener);
+		}
+		_castListener = null;
+		AiHuntSkills.forget(_bot.getName());
 		_listener = null;
 	}
 

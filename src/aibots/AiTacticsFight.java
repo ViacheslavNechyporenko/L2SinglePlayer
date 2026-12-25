@@ -730,11 +730,12 @@ final class AiTacticsFight
 	 * of a party stays out of the melee; a summoner's pet skills follow the pet.
 	 * Core 19.11c: a second monster that joined is put to sleep / rooted and left alone (the class plan's "addControl", never Trance); the
 	 * step back by reach and speed (AiTacticsKite).
+	 * ADR-0132: first the blow / the finishing over-hit (AiHuntSkills.strike), then the step, last the filler nuke.
 	 * @return {@code true} if it acted (the spoil reflex waits)
 	 */
 	static boolean pveTick(AiBot bot, Player me)
 	{
-		if ((me == null) || me.isDead() || me.isCastingNow() || me.isMovementDisabled() || (me.getQueuedSkill() != null))
+		if ((me == null) || me.isDead() || me.isCastingNow() || (me.getQueuedSkill() != null))
 		{
 			return false;
 		}
@@ -742,6 +743,11 @@ final class AiTacticsFight
 		{
 			return false; // ADR-0055: the holder of a cursed weapon hits by hand - no step back from a monster, no skills (the core refuses them).
 		}
+		return AiHuntSkills.strike(bot, me) || (!me.isMovementDisabled() && pveStep(bot, me)) || AiHuntSkills.fill(bot, me);
+	}
+
+	private static boolean pveStep(AiBot bot, Player me)
+	{
 		final State st = state(bot);
 		final long now = System.currentTimeMillis();
 		final Profile pr = profile(me);
@@ -817,7 +823,7 @@ final class AiTacticsFight
 			if (melee(on) && (onD > 200) && (onD < 650) && !held(on) && ((now - st.controlled.getOrDefault(on.getObjectId(), 0L)) > 10_000))
 			{
 				final Skill slow = first(me, pr, "slow", on, null);
-				if ((slow != null) && !has(on, slow))
+				if ((slow != null) && !has(on, slow) && AiHuntSkills.worthSlow(me, on))
 				{
 					st.controlled.put(on.getObjectId(), now);
 					me.setTarget(on);
