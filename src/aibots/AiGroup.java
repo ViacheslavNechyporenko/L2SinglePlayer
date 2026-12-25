@@ -584,7 +584,7 @@ final class AiGroup
 	private String _affairs;
 	private long _brokenSince;
 	/** ADR-0114: what the bot makes an hour now (AiPartyStats). */
-	private final AiPartyStats.Segment _segment;
+	private final AiPartyStats.Segment _segment = new AiPartyStats.Segment();
 	private long _foughtAt;
 	private long _statExp = -1;
 
@@ -596,7 +596,6 @@ final class AiGroup
 	AiGroup(AiBot bot)
 	{
 		_bot = bot;
-		_segment = AiPartyStats.open(bot.getName());
 	}
 
 	private boolean dbg()

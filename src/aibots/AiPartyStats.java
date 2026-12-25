@@ -81,6 +81,7 @@ final class AiPartyStats
 			}
 			if (_terms == null)
 			{
+				OPEN.put(bot, this); // A new object of the same bot replaces the old one.
 				_terms = terms;
 				_start = now;
 				return;
@@ -163,19 +164,11 @@ final class AiPartyStats
 	private static Thread _saver;
 	private static long _warned;
 
-	/** The segments of the bots in the world: the shutdown closes them. */
+	/** The segments of the bots in the world, from their first hunt on: the shutdown closes them. */
 	private static final Map<String, Segment> OPEN = new ConcurrentHashMap<>();
 
 	private AiPartyStats()
 	{
-	}
-
-	/** The segment of a bot (a new object of the same bot replaces the old one). */
-	static Segment open(String bot)
-	{
-		final Segment s = new Segment();
-		OPEN.put(bot, s);
-		return s;
 	}
 
 	/** The server stops: the running segments are closed and written. */

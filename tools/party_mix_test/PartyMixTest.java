@@ -311,7 +311,18 @@ public final class PartyMixTest
 		check((AiPartyStats.hpIndex(0) == 1) && (AiPartyStats.hpIndex(9) == 1) && (AiPartyStats.hpIndex(10) == 2) && (AiPartyStats.hpIndex(12) == 4) && (AiPartyStats.hpIndex(14) == 4), "HP Increase: levels 10 - 12 are x2 - x4");
 		final AiPartyStats.Terms duo = new AiPartyStats.Terms("N1 F0 H0 C1 B0", 2, 11, 35, 1, 3, 1, 8, 10);
 		final AiPartyStats.Terms solo = new AiPartyStats.Terms("N1 F0 H0 C0 B0", 1, 11, 35, 1, 3, 1, 8, 10);
-		final AiPartyStats.Segment s = AiPartyStats.open("Tester");
+		// 25.12: no bot of the server came into the world - its group asked for its name before the bot had one. A real bot is made here.
+		String made;
+		try
+		{
+			made = new AiBot("Newbie").getName();
+		}
+		catch (Throwable t)
+		{
+			made = t.toString();
+		}
+		check("Newbie".equals(made), "a bot is made: " + made);
+		final AiPartyStats.Segment s = new AiPartyStats.Segment();
 		long now = 1_000_000;
 		for (int i = 0; i <= 400; i++, now += 3000) // 20 min, every fourth tick sitting.
 		{

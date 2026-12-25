@@ -78,7 +78,7 @@
   - Чья пачка быстрее, никто не считал → `data\aibots\party_stats.jsonl`, строка `PARTYMIX` раз в час, отчёт `report.py`.
 - **Файлы:** `src/aibots/AiPartyMix.java`, `AiPartyStats.java`, `tools/party_mix_test/` (новые), `AiGroup.java`, `AiBuffs.java`, `AiHunt.java`, `AiQuest.java`, `AiBot.java`,
   `AiBotManager.java`, `AiPopular.java`, `setup/23_world.ps1`, `tools/setup_test/WorldTest.ps1`, `tools/popular_places_test`, документы.
-- **Проверки (25.12):** ГОТОВО — PARTY MIX TEST ALL OK (65), расчёт на классах лога 24.12: по таблице 90 % времени пати, 2+ мага без заливки 14 %, маги с физами
+- **Проверки (25.12):** ГОТОВО — PARTY MIX TEST ALL OK (66), расчёт на классах лога 24.12: по таблице 90 % времени пати, 2+ мага без заливки 14 %, маги с физами
   5 %; физов с хилом — только 25 % пати: хилов в мире мало. PARTY REPORT SELFTEST 7, POPULAR PLACES 171, GROUP CLAN 101, SIGNS CREW 83, SIGNS PARTY 98, SignsWindow 70, CLAN NEEDS 171,
   WALK 112, HUNT ZONE 85, HUNT FIXES 296, QUEST WORK 173, THRESHOLD 36, PartyProf 20, ManaRest 82, Supply 147, WorldTest 91. Запуск: НЕ ПРОВЕРЕНО — проверка в игре за владельцем сервера.
 - **Проверить второму участнику:** два вопроса владельцу в ADR-0114; в игре — составы пачек, ждут ли Shillien Elder в городе, строки `PARTYMIX`, `PERF`.
