@@ -265,6 +265,16 @@ public final class AiGoals
 		return _trip.debugTrip();
 	}
 
+	/** ADR-0128: the hunt's search for the next monster right after the drop (AiHunt.takeNext), not at the next tick. */
+	synchronized void seekSoon()
+	{
+		final Player me = _bot.getPlayer();
+		if ((me != null) && !me.isDead() && !me.isTeleporting() && (_mode == Mode.HUNT) && !hasStep() && !isOnTrip())
+		{
+			_bot.getHunt().seekNow(me);
+		}
+	}
+
 	public Mode getMode()
 	{
 		return _mode;
@@ -904,6 +914,10 @@ public final class AiGoals
 				_bot.setHunting(true); // Autoplay fights the target with skills.
 				_bot.attack(threat);
 				return;
+			}
+			if (_bot.getHunt().looting().leads())
+			{
+				return; // ADR-0128 (user quiz 25.12): collects the drop of the party by its own timer; the monsters on it - above.
 			}
 			if (idleHunt(me, leader, false))
 			{

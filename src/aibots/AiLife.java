@@ -207,6 +207,10 @@ final class AiLife
 		"# ADR-0108 (owner quiz 24.12): the bots walk as people do - each one off the road by its own drifting shift, short pauses and", //
 		"# short runs in towns, a rare stop in the field (true / false, default true); false - the fixed lanes without pauses, as before.", //
 		"HumanWalk = true", //
+		"# ADR-0128 (user quiz 25.12): the fast hunt - from a dead monster to its drop and to the next monster without standing (true / false,", //
+		"# default true); in a party the healer / recharger collects. false - by the core's autoplay (every 0.7 s) and the 3 s tick, as before.", //
+		"# Works at once after the settings page or //aibot reload.", //
+		"FastHunt = true", //
 		"# ADR-0108 (owner quiz 24.12, round 3): a bots' party on a hunt splits into pairs, each pair on its own monster near the leader", //
 		"# (true / false, default true); false - the whole party on one monster, as before.", //
 		"PartyPairs = true", //
@@ -309,6 +313,7 @@ final class AiLife
 	static final boolean SPOIL_DWARVES_ONLY_DEFAULT = true;
 	static final boolean HUMAN_TARGETS_DEFAULT = true;
 	static final boolean HUMAN_WALK_DEFAULT = true;
+	static final boolean FAST_HUNT_DEFAULT = true;
 	/** ADR-0108 (owner quiz 24.12, round 3): the pairs of a party, the level and the marks over a monster, its drop window; only "false" switches off. */
 	static final boolean PARTY_PAIRS_DEFAULT = true;
 	static final boolean SHOW_MOB_LEVEL_DEFAULT = true;
@@ -349,6 +354,7 @@ final class AiLife
 	private static volatile boolean _spoilDwarvesOnly = SPOIL_DWARVES_ONLY_DEFAULT;
 	private static volatile boolean _humanTargets = HUMAN_TARGETS_DEFAULT;
 	private static volatile boolean _humanWalk = HUMAN_WALK_DEFAULT;
+	private static volatile boolean _fastHunt = FAST_HUNT_DEFAULT;
 	private static volatile boolean _partyPairs = PARTY_PAIRS_DEFAULT;
 	private static volatile boolean _showMobLevel = SHOW_MOB_LEVEL_DEFAULT;
 	private static volatile boolean _showMobAggro = SHOW_MOB_AGGRO_DEFAULT;
@@ -386,6 +392,12 @@ final class AiLife
 	static boolean humanTargets()
 	{
 		return _humanTargets;
+	}
+
+	/** @return life.ini FastHunt (true / false, default true; ADR-0128): the consumer is AiLoot.on */
+	static boolean fastHunt()
+	{
+		return _fastHunt;
 	}
 
 	/** @return life.ini HumanWalk (true / false, default true): the consumer is AiWalkStyle.on */
@@ -609,6 +621,7 @@ final class AiLife
 			boolean spoilDwarvesOnly = SPOIL_DWARVES_ONLY_DEFAULT;
 			boolean humanTargets = HUMAN_TARGETS_DEFAULT;
 			boolean humanWalk = HUMAN_WALK_DEFAULT;
+			boolean fastHunt = FAST_HUNT_DEFAULT;
 			boolean partyPairs = PARTY_PAIRS_DEFAULT;
 			boolean showMobLevel = SHOW_MOB_LEVEL_DEFAULT;
 			boolean showMobAggro = SHOW_MOB_AGGRO_DEFAULT;
@@ -679,6 +692,7 @@ final class AiLife
 					case "spoildwarvesonly" -> spoilDwarvesOnly = !value.equalsIgnoreCase("false");
 					case "humantargets" -> humanTargets = !value.equalsIgnoreCase("false");
 					case "humanwalk" -> humanWalk = !value.equalsIgnoreCase("false");
+					case "fasthunt" -> fastHunt = !value.equalsIgnoreCase("false");
 					case "partypairs" -> partyPairs = !value.equalsIgnoreCase("false");
 					case "showmoblevel" -> showMobLevel = !value.equalsIgnoreCase("false");
 					case "showmobaggro" -> showMobAggro = !value.equalsIgnoreCase("false");
@@ -708,6 +722,7 @@ final class AiLife
 			_spoilDwarvesOnly = spoilDwarvesOnly;
 			_humanTargets = humanTargets;
 			_humanWalk = humanWalk;
+			_fastHunt = fastHunt;
 			_partyPairs = partyPairs;
 			_showMobLevel = showMobLevel;
 			_showMobAggro = showMobAggro;
@@ -732,7 +747,7 @@ final class AiLife
 		}
 		spoilRule(); // ADR-0108: SpoilDwarvesOnly changed - the players' Spoil / Sweeper in the thread pool, not under this lock.
 		mobInfo(); // ADR-0108 (round 3): the level, the marks and the drop window of the monsters follow life.ini.
-		LOGGER.info("AiLife: Seven Signs registration " + (_signsAlwaysOpen ? "kept open (SignsAlwaysOpen)" : "by the core's calendar") + ", outings into the Seven Signs dungeons " + (_signsDungeons ? "on" : "off (SignsDungeons)") + ", to the Festival of Darkness " + (_festival ? "on" : "off (Festival)") + ", Spoil and Sweeper " + (_spoilDwarvesOnly ? "only for the dwarves" : "for every class") + ", human choice of a monster " + (_humanTargets ? "on" : "off") + " (search " + _huntSearchRange + "), human walk " + (_humanWalk ? "on" : "off") + ", pairs in a party " + (_partyPairs ? "on" : "off") + ", over a monster: level " + (_showMobLevel ? "on" : "off") + ", marks " + (_showMobAggro ? "on" : "off") + ", drop window " + (_mobDropInfo ? "on" : "off") + ", class mix " + java.util.Arrays.toString(_classMix) + " (" + String.join(" / ", MIX_GROUPS) + ").");
+		LOGGER.info("AiLife: Seven Signs registration " + (_signsAlwaysOpen ? "kept open (SignsAlwaysOpen)" : "by the core's calendar") + ", outings into the Seven Signs dungeons " + (_signsDungeons ? "on" : "off (SignsDungeons)") + ", to the Festival of Darkness " + (_festival ? "on" : "off (Festival)") + ", Spoil and Sweeper " + (_spoilDwarvesOnly ? "only for the dwarves" : "for every class") + ", human choice of a monster " + (_humanTargets ? "on" : "off") + " (search " + _huntSearchRange + "), human walk " + (_humanWalk ? "on" : "off") + ", fast hunt " + (_fastHunt ? "on" : "off") + ", pairs in a party " + (_partyPairs ? "on" : "off") + ", over a monster: level " + (_showMobLevel ? "on" : "off") + ", marks " + (_showMobAggro ? "on" : "off") + ", drop window " + (_mobDropInfo ? "on" : "off") + ", class mix " + java.util.Arrays.toString(_classMix) + " (" + String.join(" / ", MIX_GROUPS) + ").");
 		LOGGER.info("AiLife: translit to Cyrillic for the model " + (_translit ? "on" : "off") + ", bot chat to Latin " + (_chatTranslit ? "on" : "off") + ", swearing tempers " + (_swearing ? "on" : "off") + ", companions' banter " + (_banterMax == 0 ? "off" : "after " + _banterMin + ".." + _banterMax + " min of the owner's silence") + ".");
 		LOGGER.info("AiLife: chat model " + _chatUrl + " (timeout " + _timeout + " s), background model " + (_lifeUrl.isEmpty() ? "none (shares chat)" : _lifeUrl + " (timeout " + _lifeTimeout + " s)") + ", strategy every " + (_strategyMs / 60_000) + " min, chapter at weight " + _chronicleWeight + ", not sooner than " + (_chronicleMs / 60_000) + " min after the last one, ambient talk " + (_ambientMs / 60_000) + " min, PK " + _pkPerHour + "/h (players: " + _pkPlayers + "), duel " + _duelPerHour + "/h, PvP " + _pvpPerHour + "/h, Class Manager players " + PROFESSION_FEES[0][0] + " / " + PROFESSION_FEES[0][1] + " / " + PROFESSION_FEES[0][2] + ", bots " + PROFESSION_FEES[1][0] + " / " + PROFESSION_FEES[1][1] + " / " + PROFESSION_FEES[1][2] + " adena, bots pay " + _botCraftFeePercent + "% of the crafters' fee, consumables " + _supplyHoursMin + " / " + _supplyHoursBase + " / " + _supplyHoursMax + " h, at most " + _supplySharePercent + "% of the bag a trip, on the chat model: " + (_chatLaneJobs.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(_chatLaneJobs)) + " (" + _chatJobsPerMinute + "/min, quiet " + (_chatJobQuietMs / 1000) + " s after a player)") + ", second slot of the chat model " + (_parallelJobs ? "used when it has one" : "off (ParallelJobs false)") + ".");
 	}

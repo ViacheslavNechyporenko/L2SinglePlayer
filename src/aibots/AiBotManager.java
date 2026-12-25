@@ -291,6 +291,7 @@ public class AiBotManager
 		if ((target != null) && target.isAttackable() && (event.getAttacker() != null) && event.getAttacker().isPlayable() && (event.getAttacker().asPlayer() != null))
 		{
 			AiRival.onMobKilled(target.asAttackable(), event.getAttacker().asPlayer()); // Core 17.11c: a monster taken near a hunting bot.
+			AiLoot.killed(target.asAttackable(), event.getAttacker().asPlayer()); // ADR-0128 (user quiz 25.12): its drop at once, whoever of the party killed it.
 		}
 		if ((target != null) && target.isAttackable() && target.asAttackable().isSpoiled())
 		{
@@ -1740,6 +1741,10 @@ public class AiBotManager
 		if (((type != ChatType.WHISPER) || ((target != null) && AiCompanion.companionsOf(sender.getName()).stream().anyMatch(target.getName()::equalsIgnoreCase))) && AiBanter.request(sender, text))
 		{
 			return; // ADR-0038: "поговорите между собой" - after the code phrases and the puppets' lines; a whisper only to his own companion.
+		}
+		if (AiLoot.onWord(sender, type, text))
+		{
+			return; // ADR-0128 (user quiz 25.12): the living leader's yes / no to "let us share the loot at random".
 		}
 		if (AiSocial.lootRequest(sender, text))
 		{

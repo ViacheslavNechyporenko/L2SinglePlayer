@@ -145,4 +145,5 @@
 | 18zzzw | [18zzzw-sputniki-na-kvest-professii.md](architecture/18zzzw-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
 | 18zzzx | [18zzzx-pravki-po-progonu-obshchej-vetki.md](architecture/18zzzx-pravki-po-progonu-obshchej-vetki.md) | Правки по прогону общей ветки (25.12, ADR-0126) |
 | 18zzzy | [18zzzy-kvesty-pri-vhode-i-zal-krumy.md](architecture/18zzzy-kvesty-pri-vhode-i-zal-krumy.md) | Квесты при входе бота и зал Cruma Tower (25.12, ADR-0127) |
+| 18zzzz | [18zzzz-bystraya-okhota.md](architecture/18zzzz-bystraya-okhota.md) | Быстрая охота (25.12, ADR-0128) |
 <!-- dev-docs:toc end -->

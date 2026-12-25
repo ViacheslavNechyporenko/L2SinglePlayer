@@ -479,18 +479,25 @@ final class AiMove
 		return go(x, y, z, arrive, why, null);
 	}
 
+	/** ADR-0128 (user quiz 25.12): the hunt walks to a monster it has chosen and the autoplay has none - it stood at every hop until the next tick. */
+	private boolean toMob(Player player)
+	{
+		final String why = _why;
+		return AiLoot.on() && (player.getTarget() == null) && (why != null) && why.startsWith(AiHunt.TO_MOB) && !_bot.getHunt().looting().leads();
+	}
+
 	/**
 	 * R4-fix3: called every ~0.6 s by AiBot. The callers order the walk once per 3 s tick, so a bot that reached its hop or road
 	 * point early stood until the next tick (stop-go). If the bot stands, is not busy and somebody still wants this goal, the next
 	 * hop / road point is ordered now.
 	 */
-	synchronized void pump(Player player)
+	synchronized void pump(Player player) // ADR-0128: with the autoplay on - only the walk to a chosen monster (toMob).
 	{
 		if (!_hasGoal || ((System.currentTimeMillis() - _lastCallerCall) > PUMP_WINDOW_MS) || (player == null) || player.isDead() || player.isTeleporting())
 		{
 			return;
 		}
-		if (player.isMoving() || player.isSitting() || player.isCastingNow() || player.isAttackingNow() || player.isAutoPlaying() || player.isMovementDisabled())
+		if (player.isMoving() || player.isSitting() || player.isCastingNow() || player.isAttackingNow() || (player.isAutoPlaying() && !toMob(player)) || player.isMovementDisabled())
 		{
 			return;
 		}
@@ -3465,7 +3472,7 @@ final class AiMove
 		{
 			return false;
 		}
-		if (_bot.isEscaping() || _bot.getHunt().isFleeing() || _bot.getHunt().sweeping() || _bot.getCombat().isFighting() || _bot.getCombat().isFleeing() || _bot.getBuffs().isDealing())
+		if (_bot.isEscaping() || _bot.getHunt().isFleeing() || _bot.getHunt().sweeping() || _bot.getHunt().looting().leads() || _bot.getCombat().isFighting() || _bot.getCombat().isFleeing() || _bot.getBuffs().isDealing())
 		{
 			return false;
 		}

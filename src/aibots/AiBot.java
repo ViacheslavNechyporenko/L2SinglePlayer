@@ -875,6 +875,10 @@ public class AiBot
 				_move.pump(p); // ADR-0123: the walk up to the one it answers.
 				return;
 			}
+			if (_hunt.looting().leads())
+			{
+				return; // ADR-0128: collects the drop by its own timer.
+			}
 			_goals.behaviorPump(); // Core 06.11b: a behaviour skill reacts every 0.6 s.
 			if (AiTacticsPos.huntSpread(this, p))
 			{

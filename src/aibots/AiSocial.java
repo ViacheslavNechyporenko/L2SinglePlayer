@@ -479,13 +479,7 @@ public final class AiSocial
 			say(leader, ChatType.PARTY, "Добычу и так делим " + lootWords(type) + ".");
 			return true;
 		}
-		try
-		{
-			final java.lang.reflect.Field f = Party.class.getDeclaredField("_distributionType");
-			f.setAccessible(true);
-			f.set(party, type);
-		}
-		catch (Exception e)
+		if (!setLoot(party, type))
 		{
 			say(leader, ChatType.PARTY, "Не выходит переделить добычу - собери отряд сам, как тебе удобнее.");
 			return true;
@@ -496,6 +490,22 @@ public final class AiSocial
 			dbg(leader, "PARTY", "loot of the party set to " + type + " (asked by " + human.getName() + ": " + text + ")");
 		}
 		return true;
+	}
+
+	/** The type of a standing party in place (Interlude has no packet for it); the core reads it at every drop. @return {@code false} - not set */
+	static boolean setLoot(Party party, PartyDistributionType type)
+	{
+		try
+		{
+			final java.lang.reflect.Field f = Party.class.getDeclaredField("_distributionType");
+			f.setAccessible(true);
+			f.set(party, type);
+			return true;
+		}
+		catch (Exception e)
+		{
+			return false;
+		}
 	}
 
 	/** Core 17.11d: the loot type asked for in words (it must name loot / drop and a way), or {@code null}. */

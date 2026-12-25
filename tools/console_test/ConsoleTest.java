@@ -360,7 +360,7 @@ public class ConsoleTest
 		{
 			check(js.contains("\t\t" + group + ": ['"), "settings.js: the Russian words of Mix" + group);
 		}
-		for (String key : List.of("SignsAlwaysOpen", "SignsDungeons", "Festival", "SpoilDwarvesOnly", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
+		for (String key : List.of("SignsAlwaysOpen", "SignsDungeons", "Festival", "SpoilDwarvesOnly", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo"))
 		{
 			check(js.contains("\t\t" + key + ": {"), "settings.js: the Russian words of " + key);
 		}
@@ -467,7 +467,7 @@ public class ConsoleTest
 		check("bots".equals(AiConsole.TABS.get("GoalRoads")), "tabs: GoalRoads - bots");
 		check("ai".equals(AiConsole.TABS.get("ChatTranslitToLatin")), "tabs: ChatTranslitToLatin - ai");
 		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival","SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange");
-		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "PartyPairs"));
+		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs"));
 		AiLife.MIX_GROUPS.forEach(g -> bots.add("Mix" + g)); // ADR-0108: the shares of the classes of the new bots.
 		boolean layout = true;
 		for (Map.Entry<String, String> e : AiConsole.TABS.entrySet())
