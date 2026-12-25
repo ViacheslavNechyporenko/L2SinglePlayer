@@ -876,7 +876,7 @@ public class AiBot
 				return;
 			}
 			_goals.behaviorPump(); // Core 06.11b: a behaviour skill reacts every 0.6 s.
-			if (AiTacticsPos.huntSpread(this, p))
+			if (!_hunt.inQueue() && AiTacticsPos.huntSpread(this, p)) // ADR-0131: the queue keeps its line.
 			{
 				return; // ADR-0055 (owner quiz 12.12): a hunting bot outside a party steps out of a heap / runs to the monster by its own way.
 			}
@@ -1416,7 +1416,7 @@ public class AiBot
 		final long now = System.currentTimeMillis();
 		// Core 07.11: a party of bots and an assist of a bot are watched too (not a real player's party / command).
 		final boolean botLed = botsOnly(p);
-		final boolean watched = !_group.waitsForParty(p) && !AiQuestMates.waits(this, p) && !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
+		final boolean watched = !_group.waitsForParty(p) && !AiQuestMates.waits(this, p) && !_hunt.inQueue() && !p.isDead() && !p.isTeleporting() && !AiSiege.busy(this) && !_goals.hasStep() && !AiSocial.isSelling(p) && !_combat.isGroupBusy() && ((((_goals.getMode() == AiGoals.Mode.HUNT) && !p.isInParty()) || (botLed && ((_goals.getMode() == AiGoals.Mode.HUNT) || (_goals.getMode() == AiGoals.Mode.ASSIST) || (_goals.getMode() == AiGoals.Mode.FOLLOW)))));
 		final long exp = p.getExp();
 		final double away = Math.hypot(p.getX() - _wdX, p.getY() - _wdY);
 		// Core 08.11 (08.11 06:52: Kaleth joined Seran and left the same millisecond - "stands 6 min without exp", the window of his

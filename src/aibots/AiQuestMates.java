@@ -817,6 +817,10 @@ final class AiQuestMates
 	/** The item goes to the one who kills: the quest monster is another member's ({@link #leaves}). */
 	static boolean handsOff(Player me, Creature c)
 	{
+		if (AiQuestQueue.handsOff(me, c))
+		{
+			return true; // ADR-0131: the only monster of a quest is the first one's of its queue.
+		}
 		final Pack pack = pack(me);
 		if ((pack == null) || !(c instanceof Monster m) || !pack.mobs.contains(m.getId()))
 		{

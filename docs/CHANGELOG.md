@@ -8,6 +8,18 @@
 
 ---
 
+## 2026-12-26 — Очередь к единственному мобу квеста (ADR-0131)
+
+- **Источник:** прогон 25.12 23:57, Trial of the Challenger; решения пользователя участника 26.12.
+- **Было → стало:** моб возрождается через 180 с, боты уходили через 90 с и бросали квест, дрались у моба → ждут все, моба бьёт первый в
+  очереди, стоят шеренгой через 50, между собой не дерутся; кому моб не нужен, его не трогает.
+- **Файлы:** `src\aibots\AiQuestQueue.java` (новый), врезки в `AiHunt`, `AiQuestMates`, `AiQuest`, `AiBot`, `AiCursed`, `AiRival`; `tools\quest_queue_test`.
+- **Проверки:** ГОТОВО (без игры) — QUEST QUEUE 77, QUEST MATES 985, QUEST WORK 173 + THRESHOLD 36, CURSED HUNT 49, FEUD 119, CONFLICT 45, HUNT PICK 125,
+  HUNT ZONE 96, PARTY PAIRS 74, RUN 1225 67, WAR 59, HEALER HAND 73, FRAIL 246, DEV DOCS CHECK, GUIDE CHECK. НЕ ОЦЕНЕНО — `hunt_fixes_test` (нет
+  `kb\source\datapack.zip`) и пять проверок `walk_test` из 138 (нет исходников ядра в рабочей копии).
+- **Запуск:** НЕ ПРОВЕРЕНО — проверка в игре за владельцем.
+- **Что проверить:** ряд ботов у Shyslassys (Trial of the Challenger); строки `QUEUE` в debug.log, нет `quest place … EMPTY` у #211.
+
 ## 2026-12-25 — Квесты бота при входе в игру; петля на первом этаже Cruma Tower (ADR-0127)
 
 - **Источник:** наблюдение за прогонами 25.12; слово пользователя участника.
