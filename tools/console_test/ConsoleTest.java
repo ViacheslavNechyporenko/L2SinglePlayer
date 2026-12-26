@@ -37,6 +37,11 @@ import org.l2jmobius.gameserver.config.NpcConfig;
  * <li>ADR-0108 (owner quiz 24.12): POST /api/ai/signs/next (the button "next period"), refused while SignsAlwaysOpen is on without a call
  * of the body; "keeper" of the part "signs"; the pure rules of the keeper (AiSigns.keeperActs / keeperLogs / coreChangeDue).
  * Round 3: PartyPairs, ShowMobLevel, ShowMobAggro, MobDropInfo - written, read, put over the core's values by AiMobInfo.</li>
+ * <li>ADR-0134 (owner quiz 26.12): POST /api/ai/world/stop, /restart, /cancel and the part "world" of the state on a model of the core's
+ * countdown thread (FakeWorld): the core is never asked to start while a countdown thread lives; the body reads the fields of the real
+ * class Shutdown. Nothing is ever stopped here: the real start, cancel and player list are not called. The review of 26.12: a saving that
+ * broke off (phase "broken"), two countdown threads at once, a start and a cancel the core did not do, one action at a time without a
+ * queue, the JVM going out under a countdown of ours; no file of the module ends the JVM itself.</li>
  * </ul>
  * Run from an empty folder (it writes data\aibots and log\aibots there; data\aibots\kb - a copy of kb\*.json put by run.ps1): args =
  * src\aibots folder.
@@ -67,6 +72,7 @@ public class ConsoleTest
 	{
 		final Path src = Path.of(args.length > 0 ? args[0] : "src/aibots");
 		AiConsoleSigns.SOURCE = SIGNS; // ADR-0086: the Seven Signs of the core read the database - the harness has its own week.
+		AiConsoleWorld.SOURCE = WORLD; // ADR-0134: nothing real is counted down here.
 		AiPowers.journalFile = Path.of("log", "aibots", "powers.log");
 		Files.createDirectories(Path.of("data", "aibots"));
 		// T2: the KB copy of the run folder (AiTraders.add asks the item base), then traders.json made in the run folder.
@@ -88,6 +94,12 @@ public class ConsoleTest
 		releaseAndBodies();
 		traders();
 		signs(src);
+		worldActions();
+		worldReview();
+		worldBusy();
+		worldState();
+		worldSources(src);
+		worldCore();
 
 		if (bad == 0)
 		{
@@ -162,7 +174,7 @@ public class ConsoleTest
 		check(js.contains("'/api/ai/state'"), "ai.js: reads /api/ai/state");
 		for (String path : AiConsole.PATHS)
 		{
-			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.SIGNS_NEXT_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH) && !path.equals(AiConsole.CRYSTALS_LIST_PATH) && !path.equals(AiConsole.CRYSTALS_SAVE_PATH)) // ADR-0101: the reload button is settings.js's; ADR-0103: the list and the save are crystals.js's
+			if (!path.equals(AiConsole.TRADERS_PATH) && !path.equals(AiConsole.SIGNS_OPEN_PATH) && !path.equals(AiConsole.SIGNS_NEXT_PATH) && !path.equals(AiConsole.CRYSTALS_RELOAD_PATH) && !path.equals(AiConsole.CRYSTALS_LIST_PATH) && !path.equals(AiConsole.CRYSTALS_SAVE_PATH) && !WORLD_PATHS.contains(path)) // ADR-0101: the reload button is settings.js's; ADR-0103: the list and the save are crystals.js's; ADR-0134: the world is stopped by the launcher
 			{
 				check(js.contains("'" + path + "'"), "ai.js: knows " + path);
 			}
@@ -505,7 +517,7 @@ public class ConsoleTest
 			System.out.println("     " + text);
 			return;
 		}
-		for (String part : List.of("cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"))
+		for (String part : List.of("cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs", "world"))
 		{
 			check(s.get(part) != null, "state: part \"" + part + "\" is there");
 		}
@@ -619,6 +631,8 @@ public class ConsoleTest
 		bodies.put(AiConsole.BOTS, obj());
 		bodies.put(AiConsole.AGENT_PATH, obj("act", "approve", "kind", "quest", "id", 212.0));
 		bodies.put(AiConsole.BOTS_SET, obj("name", "Nobody", "cloud", true));
+		WORLD_PATHS.forEach(path -> bodies.put(path, obj())); // ADR-0134: the countdown of the core.
+		final int callsBefore = WORLD.begins + WORLD.aborts + WORLD.waits;
 		final int opensBefore = SIGNS.opens;
 		final int nextsBefore = SIGNS.nexts;
 		check(bodies.keySet().size() == (AiConsole.PATHS.size() - 1), "only POST: every path but the state is tried (" + bodies.size() + ")");
@@ -635,6 +649,7 @@ public class ConsoleTest
 		check(before.equals(world()), "only POST: nothing changed (state, life.ini, journal, companion.json, usage, key folder)");
 		check(!AiCompanion.powers(), "only POST: the mode stayed off");
 		check((SIGNS.opens == opensBefore) && (SIGNS.nexts == nextsBefore), "only POST: the Seven Signs period was not touched by a GET");
+		check((WORLD.begins + WORLD.aborts + WORLD.waits) == callsBefore, "only POST: the core was not asked to stop, restart or cancel by a GET");
 	}
 
 	// ---------------------------------------------------------------- ADR-0086: the Seven Signs block of the tab "server"
@@ -834,6 +849,892 @@ public class ConsoleTest
 		check(Pattern.compile("synchronized \\(PERIOD_LOCK\\)").matcher(body).results().count() == 2, "AiSigns: both callers of the change hold the lock");
 		final String life = Files.readString(src.resolve("AiLife.java"), StandardCharsets.UTF_8);
 		check(life.contains("AiSigns.keepOpen();") && life.contains("if (!_signsAlwaysOpen)"), "AiLife: the keeper runs only while the key is on");
+	}
+
+	// ---------------------------------------------------------------- ADR-0134: the world stopped, restarted, the countdown cancelled
+
+	static final Set<String> WORLD_PATHS = Set.of("/api/ai/world/stop", "/api/ai/world/restart", "/api/ai/world/cancel");
+	static final String HOME = "D:\\Мир \"L2\"\\server\\game";
+
+	/** The countdown thread of the core as a model: alive or not, what it does, the seconds, whose it is; every call is counted. */
+	static final class FakeWorld implements AiConsoleWorld.Source
+	{
+		// The thread.
+		boolean alive;
+		boolean ours;
+		AiConsoleWorld.Mode mode;
+		int left;
+		/** One more countdown thread lives beside it (a double start of the server window). */
+		boolean second;
+		/** The core is through with counting. */
+		boolean finished;
+		/** What the core does instead of the asked start / cancel. */
+		Runnable onBegin;
+		Runnable onAbort;
+		// The rest of the world.
+		String blind;
+		boolean exiting;
+		int players;
+		/** A cancelled thread ends within the wait. */
+		boolean ends = true;
+		/** What happens while a request waits (somebody else's hand). */
+		Runnable meanwhile;
+		Throwable stateFails;
+		Throwable callFails;
+		// The calls since clear().
+		int begins;
+		int aborts;
+		int waits;
+		int seconds;
+		boolean restart;
+		long waitMs;
+		// Of all the scenarios.
+		int allBegins;
+		int allAborts;
+		/** begin() while the thread lives: the one thing that must never happen. */
+		int overLive;
+		/** abort() without a running countdown. */
+		int idleAborts;
+
+		void clear()
+		{
+			alive = false;
+			ours = false;
+			mode = null;
+			left = 0;
+			second = false;
+			finished = false;
+			onBegin = null;
+			onAbort = null;
+			blind = null;
+			exiting = false;
+			players = 0;
+			ends = true;
+			meanwhile = null;
+			stateFails = null;
+			callFails = null;
+			begins = 0;
+			aborts = 0;
+			waits = 0;
+			seconds = -1;
+			restart = false;
+			waitMs = -1;
+		}
+
+		void thread(boolean mine, AiConsoleWorld.Mode what, int secondsLeft)
+		{
+			alive = true;
+			ours = mine;
+			mode = what;
+			left = secondsLeft;
+		}
+
+		boolean calls(int b, int a, int w)
+		{
+			return (begins == b) && (aborts == a) && (waits == w);
+		}
+
+		@Override
+		public AiConsoleWorld.Countdown countdown()
+		{
+			FakeSigns.raise(stateFails);
+			if (blind != null)
+			{
+				return AiConsoleWorld.Countdown.blind(blind);
+			}
+			if (alive || second)
+			{
+				return new AiConsoleWorld.Countdown(null, true, alive && ours && !second, mode, left, finished);
+			}
+			return finished ? AiConsoleWorld.Countdown.BROKEN : AiConsoleWorld.Countdown.NONE;
+		}
+
+		@Override
+		public int players()
+		{
+			return players;
+		}
+
+		@Override
+		public String home()
+		{
+			return HOME;
+		}
+
+		@Override
+		public boolean exiting()
+		{
+			return exiting;
+		}
+
+		@Override
+		public void begin(int secondsLeft, boolean again)
+		{
+			FakeSigns.raise(callFails);
+			begins++;
+			allBegins++;
+			overLive += alive || second ? 1 : 0;
+			seconds = secondsLeft;
+			restart = again;
+			if (onBegin != null)
+			{
+				onBegin.run();
+				return;
+			}
+			thread(true, again ? AiConsoleWorld.Mode.RESTART : AiConsoleWorld.Mode.STOP, secondsLeft);
+		}
+
+		@Override
+		public void abort()
+		{
+			FakeSigns.raise(callFails);
+			aborts++;
+			allAborts++;
+			idleAborts += alive && !finished && (mode != AiConsoleWorld.Mode.ABORT) ? 0 : 1;
+			if (onAbort != null)
+			{
+				onAbort.run();
+				return;
+			}
+			mode = AiConsoleWorld.Mode.ABORT;
+		}
+
+		@Override
+		public void awaitEnd(long ms)
+		{
+			waits++;
+			waitMs = ms;
+			if ((alive || second) && (mode == AiConsoleWorld.Mode.ABORT) && ends)
+			{
+				alive = false;
+				second = false;
+			}
+			if (meanwhile != null)
+			{
+				meanwhile.run();
+			}
+		}
+	}
+
+	static final FakeWorld WORLD = new FakeWorld();
+	/** The source the server runs with (the static order: read before main puts WORLD there). */
+	static final AiConsoleWorld.Source REAL_WORLD = AiConsoleWorld.SOURCE;
+
+	/** The part "world" is this: eight fields in their order; left and players are numbers. */
+	static boolean part(Object world, boolean stop, String phase, String kind, String by, int left, int players)
+	{
+		if (!(world instanceof Map<?, ?> m) || !m.keySet().equals(Set.of("stop", "why", "home", "phase", "kind", "by", "left", "players")))
+		{
+			return false;
+		}
+		return Boolean.valueOf(stop).equals(m.get("stop")) && (stop == (m.get("why") == null)) && HOME.equals(m.get("home")) && java.util.Objects.equals(phase, m.get("phase")) && java.util.Objects.equals(kind, m.get("kind")) && java.util.Objects.equals(by, m.get("by")) && Double.valueOf(left).equals(m.get("left")) && Double.valueOf(players).equals(m.get("players"));
+	}
+
+	static Object worldOf(String answer)
+	{
+		return AiData.get(parse(answer), "world");
+	}
+
+	/** The answer has ok, error and world - with a refusal too. */
+	static boolean shaped(String answer)
+	{
+		return (parse(answer) instanceof Map<?, ?> m) && m.keySet().equals(Set.of("ok", "error", "world")) && (Boolean.TRUE.equals(m.get("ok")) == (m.get("error") == null)) && (m.get("world") instanceof Map<?, ?>);
+	}
+
+	static void worldActions()
+	{
+		final AiConsoleWorld.Mode stop = AiConsoleWorld.Mode.STOP;
+		final AiConsoleWorld.Mode restart = AiConsoleWorld.Mode.RESTART;
+		final AiConsoleWorld.Mode abort = AiConsoleWorld.Mode.ABORT;
+		check((AiConsoleWorld.SECONDS_PLAYERS == 30) && (AiConsoleWorld.SECONDS_EMPTY == 1) && (AiConsoleWorld.LEFT_MIN == 2) && (AiConsoleWorld.WAIT_MS == 3000), "world: 30 s with players, 1 s without, no cancel under 2 s, a wait of 3 s");
+		check(Set.of(AiConsole.WORLD_STOP_PATH, AiConsole.WORLD_RESTART_PATH, AiConsole.WORLD_CANCEL_PATH).equals(WORLD_PATHS) && AiConsole.PATHS.containsAll(WORLD_PATHS), "world: the three paths are the console's");
+
+		// The seconds by the live players, the restart flag; the same request again.
+		for (boolean again : new boolean[]
+		{
+			false,
+			true
+		})
+		{
+			final String path = again ? AiConsole.WORLD_RESTART_PATH : AiConsole.WORLD_STOP_PATH;
+			final String kind = again ? "restart" : "stop";
+			WORLD.clear();
+			WORLD.players = 2;
+			String a = post(path, obj());
+			check(accepted(a) && shaped(a) && WORLD.calls(1, 0, 0) && (WORLD.seconds == 30) && (WORLD.restart == again), "world " + kind + ": a live player - 30 s, the flag restart " + again + ": " + a);
+			check(part(worldOf(a), true, "countdown", kind, "console", 30, 2), "world " + kind + ": the answer carries the countdown of the console");
+			for (int i = 0; i < 4; i++)
+			{
+				a = post(path, obj());
+				check(accepted(a) && shaped(a), "world " + kind + ": the same request again (" + (i + 2) + ") - ok");
+			}
+			check(WORLD.calls(1, 0, 0), "world " + kind + ": five requests - one call of the core");
+			WORLD.left = 0;
+			check(accepted(post(path, obj())) && WORLD.calls(1, 0, 0), "world " + kind + ": the same request while the world is saving - ok, no call");
+			WORLD.clear();
+			a = post(path, obj());
+			check(accepted(a) && WORLD.calls(1, 0, 0) && (WORLD.seconds == 1) && (WORLD.restart == again) && part(worldOf(a), true, "countdown", kind, "console", 1, 0), "world " + kind + ": nobody in the game - 1 s: " + a);
+
+			// The other kind of ours.
+			WORLD.clear();
+			WORLD.thread(true, again ? stop : restart, 20);
+			a = post(path, obj());
+			check(refused(a, again ? AiConsoleWorld.ERR_STOP_GOES : AiConsoleWorld.ERR_RESTART_GOES) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "countdown", again ? "stop" : "restart", "console", 20, 0), "world " + kind + ": the other countdown of ours runs - refused, no call: " + a);
+
+			// Somebody else's countdown of either kind.
+			for (AiConsoleWorld.Mode foreign : List.of(stop, restart))
+			{
+				WORLD.clear();
+				WORLD.thread(false, foreign, 100);
+				a = post(path, obj());
+				check(refused(a, AiConsoleWorld.ERR_FOREIGN) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "countdown", foreign == restart ? "restart" : "stop", "other", 100, 0), "world " + kind + ": a " + foreign + " of the server window runs - refused, no call, by other");
+			}
+
+			// After a cancel (ours or not) the old thread still lives.
+			for (boolean mine : new boolean[]
+			{
+				true,
+				false
+			})
+			{
+				final String whose = mine ? "ours" : "the server window's";
+				WORLD.clear();
+				WORLD.players = 1;
+				WORLD.thread(mine, abort, 12);
+				a = post(path, obj());
+				check(accepted(a) && WORLD.calls(1, 0, 1) && (WORLD.waitMs == AiConsoleWorld.WAIT_MS) && (WORLD.seconds == 30) && (WORLD.restart == again), "world " + kind + ": a cancelled thread (" + whose + ") ends within the wait - one call after it");
+				WORLD.clear();
+				WORLD.thread(mine, abort, 12);
+				WORLD.ends = false;
+				a = post(path, obj());
+				check(refused(a, AiConsoleWorld.ERR_CANCELLING) && shaped(a) && WORLD.calls(0, 0, 1) && part(worldOf(a), true, "cancelling", null, mine ? "console" : "other", 12, 0), "world " + kind + ": a cancelled thread (" + whose + ") does not end - refused after one wait, no call: " + a);
+			}
+			WORLD.clear();
+			WORLD.thread(true, abort, 12);
+			WORLD.meanwhile = () -> WORLD.thread(false, stop, 60);
+			a = post(path, obj());
+			check(refused(a, AiConsoleWorld.ERR_FOREIGN) && WORLD.calls(0, 0, 1), "world " + kind + ": the server window starts its own during the wait - refused, no call");
+			WORLD.clear();
+			WORLD.thread(true, abort, 12);
+			WORLD.meanwhile = () -> WORLD.exiting = true;
+			a = post(path, obj());
+			check(refused(a, AiConsoleWorld.ERR_EXITING) && WORLD.calls(0, 0, 1), "world " + kind + ": the JVM goes out during the wait - refused, no call");
+
+			// The JVM goes out; the core cannot be read; the body fails.
+			WORLD.clear();
+			WORLD.exiting = true;
+			a = post(path, obj());
+			check(refused(a, AiConsoleWorld.ERR_EXITING) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "saving", "stop", "other", 0, 0), "world " + kind + ": the JVM goes out - refused, saving, by other: " + a);
+			WORLD.clear();
+			WORLD.blind = "no fields (NoSuchFieldException)";
+			WORLD.players = 3;
+			a = post(path, obj());
+			check(refused(a, AiConsoleWorld.ERR_BLIND) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), false, null, null, null, 0, 3), "world " + kind + ": blind - refused, no call: " + a);
+			for (Throwable t : List.of(new IllegalStateException("boom"), new NoClassDefFoundError("boom")))
+			{
+				WORLD.clear();
+				WORLD.callFails = t;
+				a = post(path, obj());
+				check(refused(a, null) && shaped(a) && !a.contains("boom") && a.contains(t.getClass().getSimpleName()) && (WORLD.begins == 0), "world " + kind + ": the body fails - refused in words without the text of the exception: " + a);
+			}
+
+			// Any body; the seconds of a body are not taken.
+			for (Object body : new Object[]
+			{
+				null,
+				"text",
+				obj("seconds", 0.0),
+				obj("seconds", 600.0, "restart", !again),
+				List.of(0.0)
+			})
+			{
+				WORLD.clear();
+				WORLD.players = 1;
+				check(accepted(post(path, body)) && WORLD.calls(1, 0, 0) && (WORLD.seconds == 30) && (WORLD.restart == again), "world " + kind + ": the body " + body + " - not read, 30 s");
+			}
+			WORLD.clear();
+			check(refused(AiConsole.handle(path, false, Map.of(), obj()), AiConsole.ERR_ONLY_POST) && WORLD.calls(0, 0, 0), "world " + kind + ": a GET - refused, no call");
+		}
+
+		// The cancel.
+		final String cancel = AiConsole.WORLD_CANCEL_PATH;
+		WORLD.clear();
+		String a = post(cancel, obj());
+		check(accepted(a) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "up", null, null, 0, 0), "world cancel: no countdown - ok, the core is not asked: " + a);
+		for (int left : new int[]
+		{
+			30,
+			2
+		})
+		{
+			for (AiConsoleWorld.Mode mode : List.of(stop, restart))
+			{
+				WORLD.clear();
+				WORLD.thread(true, mode, left);
+				a = post(cancel, obj());
+				check(accepted(a) && shaped(a) && WORLD.calls(0, 1, 1) && (WORLD.waitMs == AiConsoleWorld.WAIT_MS) && part(worldOf(a), true, "up", null, null, 0, 0), "world cancel: a " + mode + " of ours, " + left + " s left - one cancel, the end awaited, the world is up");
+			}
+		}
+		for (int left : new int[]
+		{
+			1,
+			0
+		})
+		{
+			WORLD.clear();
+			WORLD.thread(true, stop, left);
+			a = post(cancel, obj());
+			check(refused(a, AiConsoleWorld.ERR_LATE) && shaped(a) && WORLD.calls(0, 0, 0), "world cancel: " + left + " s left - too late, no call: " + a);
+		}
+		for (AiConsoleWorld.Mode mode : AiConsoleWorld.Mode.values())
+		{
+			WORLD.clear();
+			WORLD.thread(false, mode, 100);
+			a = post(cancel, obj());
+			check(refused(a, AiConsoleWorld.ERR_FOREIGN) && shaped(a) && WORLD.calls(0, 0, 0) && "other".equals(AiData.get(worldOf(a), "by")), "world cancel: a " + mode + " of the server window - refused, no call, by other");
+		}
+		WORLD.clear();
+		WORLD.thread(true, stop, 30);
+		WORLD.ends = false;
+		a = post(cancel, obj());
+		check(accepted(a) && WORLD.calls(0, 1, 1) && part(worldOf(a), true, "cancelling", null, "console", 30, 0), "world cancel: the thread has not ended within the wait - ok, the phase says cancelling: " + a);
+		a = post(cancel, obj());
+		check(accepted(a) && WORLD.calls(0, 1, 2), "world cancel: again while cancelling - ok, only waits");
+		WORLD.clear();
+		WORLD.exiting = true;
+		a = post(cancel, obj());
+		check(refused(a, AiConsoleWorld.ERR_LATE) && shaped(a) && WORLD.calls(0, 0, 0), "world cancel: the JVM goes out - too late: " + a);
+		WORLD.thread(true, stop, 20);
+		check(refused(post(cancel, obj()), AiConsoleWorld.ERR_LATE) && WORLD.calls(0, 0, 0), "world cancel: the JVM goes out during a countdown of ours - too late");
+		WORLD.clear();
+		WORLD.blind = "no fields (NoSuchFieldException)";
+		a = post(cancel, obj());
+		check(refused(a, AiConsoleWorld.ERR_BLIND) && shaped(a) && WORLD.calls(0, 0, 0), "world cancel: blind - refused, no call: " + a);
+		WORLD.clear();
+		WORLD.thread(true, stop, 30);
+		WORLD.callFails = new IllegalStateException("boom");
+		a = post(cancel, obj());
+		check(refused(a, null) && shaped(a) && !a.contains("boom"), "world cancel: the body fails - refused in words without the text of the exception: " + a);
+		for (Object body : new Object[]
+		{
+			null,
+			"text",
+			obj("seconds", 0.0)
+		})
+		{
+			WORLD.clear();
+			WORLD.thread(true, stop, 30);
+			check(accepted(post(cancel, body)) && WORLD.calls(0, 1, 1), "world cancel: the body " + body + " - not read");
+		}
+		WORLD.clear();
+		WORLD.thread(true, stop, 30);
+		check(refused(AiConsole.handle(cancel, false, Map.of(), obj()), AiConsole.ERR_ONLY_POST) && WORLD.calls(0, 0, 0), "world cancel: a GET - refused, no call");
+
+		// One life of the world: stop, cancel, restart at once.
+		WORLD.clear();
+		WORLD.players = 1;
+		check(accepted(post(AiConsole.WORLD_STOP_PATH, null)) && refused(post(AiConsole.WORLD_RESTART_PATH, null), AiConsoleWorld.ERR_STOP_GOES) && accepted(post(cancel, null)) && accepted(post(AiConsole.WORLD_RESTART_PATH, null)) && WORLD.calls(2, 1, 1) && WORLD.restart, "world: stop, restart refused, cancel, restart - two starts, one cancel");
+
+		// Starts: 9 of each kind (players, nobody, 2 after a cancel, 5 bodies) + 2 of the last scenario; cancels: 4 + 1 + 3 bodies + 1.
+		check((WORLD.allBegins == 20) && (WORLD.allAborts == 9), "world: the scenarios started " + WORLD.allBegins + " countdowns, cancelled " + WORLD.allAborts);
+		check(WORLD.overLive == 0, "world: in all the scenarios the core was never asked to start while a countdown thread lives");
+		check(WORLD.idleAborts == 0, "world: in all the scenarios the core was never asked to cancel nothing");
+		WORLD.clear();
+	}
+
+	/** The review of 26.12: what the core does behind our back. */
+	static void worldReview()
+	{
+		final AiConsoleWorld.Mode stop = AiConsoleWorld.Mode.STOP;
+		final AiConsoleWorld.Mode restart = AiConsoleWorld.Mode.RESTART;
+		final AiConsoleWorld.Mode abort = AiConsoleWorld.Mode.ABORT;
+		final String cancel = AiConsole.WORLD_CANCEL_PATH;
+
+		// 1. The saving broke off: no thread, the core will never count again.
+		WORLD.clear();
+		WORLD.finished = true;
+		check(part(statePart(), true, "broken", null, null, 0, 0), "world broken: the countdown is over, its thread is gone, the JVM stays - broken: " + statePart());
+		for (String path : WORLD_PATHS)
+		{
+			final String a = post(path, obj());
+			check(refused(a, AiConsoleWorld.ERR_BROKEN) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "broken", null, null, 0, 0), "world broken: " + path + " - refused, no call: " + a);
+		}
+		WORLD.exiting = true;
+		check(part(statePart(), true, "saving", "stop", "other", 0, 0), "world broken: the JVM goes out (the core's hook saves or the window was closed after all) - saving, not broken");
+		check(refused(post(AiConsole.WORLD_STOP_PATH, null), AiConsoleWorld.ERR_EXITING) && refused(post(cancel, null), AiConsoleWorld.ERR_LATE) && WORLD.calls(0, 0, 0), "world broken: the JVM goes out - the words of a leaving JVM, no call");
+		for (boolean mine : new boolean[]
+		{
+			true,
+			false
+		})
+		{
+			WORLD.clear();
+			WORLD.finished = true;
+			WORLD.thread(mine, restart, 0);
+			check(part(statePart(), true, "saving", "restart", mine ? "console" : "other", 0, 0), "world finished: the thread lives and saves (" + (mine ? "ours" : "the server window's") + ") - saving, not broken");
+			check(refused(post(cancel, null), mine ? AiConsoleWorld.ERR_LATE : AiConsoleWorld.ERR_FOREIGN) && WORLD.calls(0, 0, 0), "world finished: a cancel - refused, no call");
+			WORLD.left = 5; // Somebody's late start wrote the counter: the world is saving all the same.
+			check("saving".equals(AiData.get(statePart(), "phase")) && refused(post(cancel, null), mine ? AiConsoleWorld.ERR_LATE : AiConsoleWorld.ERR_FOREIGN) && WORLD.calls(0, 0, 0), "world finished: the seconds do not matter any more");
+		}
+		WORLD.clear();
+		WORLD.thread(true, abort, 12);
+		WORLD.meanwhile = () -> WORLD.finished = true;
+		check(refused(post(AiConsole.WORLD_STOP_PATH, null), AiConsoleWorld.ERR_BROKEN) && WORLD.calls(0, 0, 1), "world broken: found out after the wait - refused, no call");
+
+		// 2. Two countdown threads live.
+		for (boolean first : new boolean[]
+		{
+			true,
+			false
+		})
+		{
+			final String who = first ? "two threads, the last one ours" : "the last one has ended, an earlier one lives";
+			for (AiConsoleWorld.Mode mode : List.of(stop, restart))
+			{
+				for (String path : WORLD_PATHS)
+				{
+					WORLD.clear();
+					WORLD.thread(true, mode, 40);
+					WORLD.alive = first;
+					WORLD.second = true;
+					final String a = post(path, obj());
+					check(refused(a, AiConsoleWorld.ERR_FOREIGN) && shaped(a) && WORLD.calls(0, 0, 0) && part(worldOf(a), true, "countdown", mode == restart ? "restart" : "stop", "other", 40, 0), "world two: " + who + ", " + mode + " - " + path + " refused, no call, by other");
+				}
+			}
+			for (String path : List.of(AiConsole.WORLD_STOP_PATH, AiConsole.WORLD_RESTART_PATH))
+			{
+				WORLD.clear();
+				WORLD.thread(true, abort, 12);
+				WORLD.alive = first;
+				WORLD.second = true;
+				WORLD.ends = false;
+				check(refused(post(path, null), AiConsoleWorld.ERR_CANCELLING) && WORLD.calls(0, 0, 1), "world two: " + who + ", cancelled - " + path + " waits, one still lives - refused, no call");
+				WORLD.clear();
+				WORLD.thread(true, abort, 12);
+				WORLD.alive = first;
+				WORLD.second = true;
+				WORLD.ends = false;
+				WORLD.meanwhile = () -> WORLD.alive = false; // Only the last one ends.
+				check(refused(post(path, null), AiConsoleWorld.ERR_CANCELLING) && WORLD.calls(0, 0, 1), "world two: " + who + ", cancelled - only the last one ends within the wait - refused, no call");
+				WORLD.clear();
+				WORLD.thread(true, abort, 12);
+				WORLD.alive = first;
+				WORLD.second = true;
+				check(accepted(post(path, null)) && WORLD.calls(1, 0, 1), "world two: " + who + ", cancelled - all ended within the wait - one call after it");
+			}
+			WORLD.clear();
+			WORLD.thread(false, abort, 12);
+			WORLD.alive = first;
+			WORLD.second = true;
+			check(refused(post(cancel, null), AiConsoleWorld.ERR_FOREIGN) && WORLD.calls(0, 0, 0), "world two: " + who + ", cancelled - a cancel is refused, no call");
+		}
+
+		// 3. The core did not begin.
+		for (String path : List.of(AiConsole.WORLD_STOP_PATH, AiConsole.WORLD_RESTART_PATH))
+		{
+			final Map<String, Runnable> odd = new java.util.LinkedHashMap<>();
+			odd.put("no thread", () ->
+			{
+			});
+			odd.put("the thread ended at once, finished", () -> WORLD.finished = true);
+			odd.put("only somebody else's thread", () -> WORLD.thread(false, stop, 60));
+			odd.put("ours and somebody else's", () ->
+			{
+				WORLD.thread(true, stop, 60);
+				WORLD.second = true;
+			});
+			odd.put("cannot be read any more", () -> WORLD.blind = "no fields");
+			for (Map.Entry<String, Runnable> e : odd.entrySet())
+			{
+				WORLD.clear();
+				WORLD.onBegin = e.getValue();
+				final String[] a = new String[1];
+				final List<String> log = logged(() -> a[0] = post(path, null));
+				// A living countdown that is not ours alone: somebody else started one in the same moment - his words, not "the core did not begin".
+				final String words = e.getKey().contains("somebody else's") ? AiConsoleWorld.ERR_FOREIGN : AiConsoleWorld.ERR_NOT_STARTED;
+				check(refused(a[0], words) && shaped(a[0]) && WORLD.calls(1, 0, 0) && log.stream().noneMatch(line -> line.contains("asked from the page:")) && log.stream().anyMatch(line -> line.contains("did not begin")), "world not started: " + path + ", " + e.getKey() + " - refused, the log does not say it was done: " + a[0]);
+			}
+			// The countdown of ours is over by the time it is read again (a pause of the JVM): it has begun all the same.
+			WORLD.clear();
+			WORLD.onBegin = () ->
+			{
+				WORLD.thread(true, path.equals(AiConsole.WORLD_RESTART_PATH) ? restart : stop, 0);
+				WORLD.finished = true;
+			};
+			final String over = post(path, null);
+			check(accepted(over) && WORLD.calls(1, 0, 0) && "saving".equals(AiData.get(worldOf(over), "phase")) && "console".equals(AiData.get(worldOf(over), "by")), "world started: " + path + " - over already when read again, still done: " + over);
+			WORLD.clear();
+			final List<String> log = logged(() -> post(path, null));
+			check((log.size() == 1) && log.get(0).endsWith(" 1 s, 0 live player(s)."), "world started: " + path + " - one line of the log: " + log);
+			check(logged(() -> post(path, null)).isEmpty(), "world started: " + path + " again - no line");
+		}
+
+		// 4. The core did not cancel.
+		final Map<String, Runnable> late = new java.util.LinkedHashMap<>();
+		late.put("the thread counts on", () ->
+		{
+		});
+		late.put("the thread saves already", () ->
+		{
+			WORLD.finished = true;
+			WORLD.left = 0;
+		});
+		late.put("finished and gone", () ->
+		{
+			WORLD.finished = true;
+			WORLD.alive = false;
+		});
+		late.put("the JVM goes out", () ->
+		{
+			WORLD.mode = abort;
+			WORLD.exiting = true;
+		});
+		for (Map.Entry<String, Runnable> e : late.entrySet())
+		{
+			WORLD.clear();
+			WORLD.thread(true, restart, 2);
+			WORLD.onAbort = e.getValue();
+			final String[] a = new String[1];
+			final List<String> log = logged(() -> a[0] = post(cancel, null));
+			check(refused(a[0], AiConsoleWorld.ERR_LATE) && shaped(a[0]) && WORLD.calls(0, 1, 1) && log.isEmpty(), "world not cancelled: " + e.getKey() + " - too late, not \"done\": " + a[0]);
+		}
+		WORLD.clear();
+		WORLD.thread(true, stop, 9);
+		final List<String> log = logged(() -> post(cancel, null));
+		check((log.size() == 1) && log.get(0).contains("stop cancelled from the page, 9 s"), "world cancelled: one line of the log: " + log);
+
+		// 6. The server window closed during a countdown of ours: that restart will not happen.
+		for (AiConsoleWorld.Mode mode : List.of(stop, restart))
+		{
+			WORLD.clear();
+			WORLD.thread(true, mode, 20);
+			WORLD.exiting = true;
+			check(part(statePart(), true, "saving", "stop", "other", 0, 0), "world: the JVM goes out, 20 s of our " + mode + " are left - saving, stop, by other, 0 s");
+			WORLD.finished = true;
+			check(part(statePart(), true, "saving", "stop", "other", 0, 0), "world: the same after the core's hook began to save");
+			WORLD.left = 0;
+			check(part(statePart(), true, "saving", mode == restart ? "restart" : "stop", "console", 0, 0), "world: the JVM goes out at 0 s of our " + mode + " - it is ours");
+		}
+
+		check((WORLD.overLive == 0) && (WORLD.idleAborts == 0), "world review: the core was never asked to start over a living thread (one or two) nor to cancel nothing");
+		WORLD.clear();
+	}
+
+	/** The lines AiConsoleWorld logs while {@code work} runs. */
+	static List<String> logged(Runnable work)
+	{
+		final List<String> out = new ArrayList<>();
+		final java.util.logging.Handler handler = new java.util.logging.Handler()
+		{
+			@Override
+			public void publish(java.util.logging.LogRecord line)
+			{
+				out.add(line.getMessage());
+			}
+
+			@Override
+			public void flush()
+			{
+			}
+
+			@Override
+			public void close()
+			{
+			}
+		};
+		final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(AiConsoleWorld.class.getName());
+		logger.addHandler(handler);
+		try
+		{
+			work.run();
+		}
+		finally
+		{
+			logger.removeHandler(handler);
+		}
+		return out;
+	}
+
+	/** The answer of a POST made by another thread (the lock of the actions belongs to a thread). */
+	static String elsewhere(String path) throws Exception
+	{
+		final java.util.concurrent.FutureTask<String> task = new java.util.concurrent.FutureTask<>(() -> post(path, null));
+		final Thread thread = new Thread(task, "ConsoleTest-other");
+		thread.setDaemon(true);
+		thread.start();
+		return task.get(20, java.util.concurrent.TimeUnit.SECONDS);
+	}
+
+	/** 5. One action at a time, and nobody stands in a queue: two real threads. */
+	static void worldBusy() throws Exception
+	{
+		WORLD.clear();
+		WORLD.thread(true, AiConsoleWorld.Mode.ABORT, 12);
+		final java.util.concurrent.CountDownLatch waiting = new java.util.concurrent.CountDownLatch(1);
+		final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+		WORLD.meanwhile = () ->
+		{
+			waiting.countDown();
+			try
+			{
+				go.await(30, java.util.concurrent.TimeUnit.SECONDS);
+			}
+			catch (InterruptedException e)
+			{
+				Thread.currentThread().interrupt();
+			}
+		};
+		final java.util.concurrent.FutureTask<String> first = new java.util.concurrent.FutureTask<>(() -> post(AiConsole.WORLD_RESTART_PATH, null));
+		final Thread thread = new Thread(first, "ConsoleTest-first");
+		thread.setDaemon(true);
+		thread.start();
+		try
+		{
+			check(waiting.await(20, java.util.concurrent.TimeUnit.SECONDS), "world busy: the first request waits for a cancelled thread");
+			for (String path : WORLD_PATHS)
+			{
+				final String a = elsewhere(path);
+				check(refused(a, AiConsoleWorld.ERR_BUSY) && shaped(a) && WORLD.calls(0, 0, 1) && !first.isDone(), "world busy: " + path + " meanwhile - refused at once, the core not asked, the state is there: " + a);
+			}
+			check((statePart() instanceof Map<?, ?>) && !first.isDone(), "world busy: the state comes meanwhile");
+		}
+		finally
+		{
+			go.countDown();
+		}
+		check(accepted(first.get(20, java.util.concurrent.TimeUnit.SECONDS)) && WORLD.calls(1, 0, 1) && WORLD.restart, "world busy: the first request goes on to its start");
+		check(accepted(elsewhere(AiConsole.WORLD_RESTART_PATH)) && WORLD.calls(1, 0, 1), "world busy: the lock is free after it");
+		WORLD.clear();
+		WORLD.callFails = new IllegalStateException("boom");
+		check(refused(post(AiConsole.WORLD_STOP_PATH, null), null), "world busy: a request that fails");
+		WORLD.callFails = null;
+		check(accepted(elsewhere(AiConsole.WORLD_STOP_PATH)) && WORLD.calls(1, 0, 0), "world busy: the lock is free after a failure too");
+		WORLD.clear();
+	}
+
+	static Object statePart()
+	{
+		return AiData.get(parse(stateText()), "world");
+	}
+
+	static void worldState()
+	{
+		WORLD.clear();
+		WORLD.players = 4;
+		check(part(statePart(), true, "up", null, null, 0, 4), "world state: up - no kind, no by, 0 s, 4 players: " + statePart());
+		check(stateText().contains("\"world\":{\"stop\":true,\"why\":null,\"home\":\"D:\\\\Мир \\\"L2\\\"\\\\server\\\\game\",\"phase\":\"up\",\"kind\":null,\"by\":null,\"left\":0,\"players\":4}"), "world state: the order of the fields, the folder quoted for JSON");
+		WORLD.thread(true, AiConsoleWorld.Mode.STOP, 17);
+		check(part(statePart(), true, "countdown", "stop", "console", 17, 4), "world state: a stop of ours, 17 s");
+		WORLD.thread(false, AiConsoleWorld.Mode.RESTART, 1);
+		check(part(statePart(), true, "countdown", "restart", "other", 1, 4), "world state: a restart of the server window, 1 s");
+		WORLD.thread(true, AiConsoleWorld.Mode.RESTART, 0);
+		check(part(statePart(), true, "saving", "restart", "console", 0, 4), "world state: 0 s - saving");
+		WORLD.thread(true, AiConsoleWorld.Mode.STOP, -1);
+		check(part(statePart(), true, "saving", "stop", "console", 0, 4), "world state: the seconds are never below 0");
+		WORLD.thread(true, AiConsoleWorld.Mode.ABORT, 9);
+		check(part(statePart(), true, "cancelling", null, "console", 9, 4), "world state: cancelled, the thread lives - cancelling");
+		WORLD.exiting = true;
+		check(part(statePart(), true, "saving", "stop", "other", 0, 4), "world state: the JVM goes out after a cancel - saving, by other");
+		WORLD.thread(true, AiConsoleWorld.Mode.RESTART, 0);
+		check(part(statePart(), true, "saving", "restart", "console", 0, 4), "world state: the JVM goes out at the end of our restart - saving, still the console's");
+		WORLD.clear();
+		WORLD.exiting = true;
+		check(part(statePart(), true, "saving", "stop", "other", 0, 0), "world state: the JVM goes out without a countdown - saving, stop, by other");
+		WORLD.exiting = false;
+		WORLD.blind = "no fields (NoSuchFieldException)";
+		check(part(statePart(), false, null, null, null, 0, 0) && "no fields (NoSuchFieldException)".equals(AiData.get(statePart(), "why")), "world state: blind - stop false, why says it, no phase");
+		check(WORLD.calls(0, 0, 0), "world state: reading calls nothing");
+
+		for (Throwable t : List.of(new IllegalStateException("no world"), new NoClassDefFoundError("Shutdown")))
+		{
+			WORLD.clear();
+			WORLD.stateFails = t;
+			final Object whole = parse(stateText());
+			check((whole instanceof Map<?, ?> m) && m.containsKey("world") && (m.get("world") == null) && (m.get("settings") != null) && (m.get("signs") != null), "world state: " + t.getClass().getSimpleName() + " - the part is null, the rest still comes");
+			for (String path : WORLD_PATHS)
+			{
+				final String a = post(path, obj());
+				check(refused(a, null) && ((Map<?, ?>) parse(a)).containsKey("world") && (worldOf(a) == null) && !a.contains("no world") && WORLD.calls(0, 0, 0), "world state: " + t.getClass().getSimpleName() + " - " + path + " refused in words, world null: " + a);
+			}
+		}
+		WORLD.clear();
+	}
+
+	static void worldSources(Path src) throws Exception
+	{
+		final String console = Files.readString(src.resolve("AiConsole.java"), StandardCharsets.UTF_8);
+		for (String line : List.of("case WORLD_STOP_PATH -> AiConsoleWorld.stop();", "case WORLD_RESTART_PATH -> AiConsoleWorld.restart();", "case WORLD_CANCEL_PATH -> AiConsoleWorld.cancel();", "m.put(\"world\", section(\"world\", AiConsoleWorld::state));"))
+		{
+			check(console.contains(line), "AiConsole.java: " + line);
+		}
+		final String logic = Files.readString(src.resolve("AiConsoleWorld.java"), StandardCharsets.UTF_8);
+		check(!logic.contains("import org.l2jmobius") && !logic.contains("Shutdown."), "AiConsoleWorld.java: no import of org.l2jmobius.*, no Shutdown of the core");
+		final String body = Files.readString(src.resolve("AiConsoleWorldBody.java"), StandardCharsets.UTF_8);
+		check(!logic.contains("TODO") && !body.contains("TODO"), "AiConsoleWorld.java, AiConsoleWorldBody.java: no TODO");
+		final List<String> stops = new ArrayList<>();
+		final List<String> exits = new ArrayList<>();
+		final List<String> bodyCallers = new ArrayList<>();
+		final List<String> callers = new ArrayList<>();
+		int files = 0;
+		try (Stream<Path> list = Files.list(src))
+		{
+			for (Path p : list.filter(f -> f.getFileName().toString().endsWith(".java")).toList())
+			{
+				files++;
+				final String name = p.getFileName().toString();
+				final String text = Files.readString(p, StandardCharsets.UTF_8);
+				if (text.contains("Shutdown.getInstance()"))
+				{
+					stops.add(name);
+				}
+				if (text.contains("System.exit(") || Pattern.compile("getRuntime\\(\\)\\s*\\.(halt|exit)\\(").matcher(text).find())
+				{
+					exits.add(name);
+				}
+				if (text.contains("AiConsoleWorldBody.") && !name.equals("AiConsoleWorldBody.java"))
+				{
+					bodyCallers.add(name);
+				}
+				if (Pattern.compile("AiConsoleWorld\\.(stop|restart|cancel)\\(").matcher(text).find())
+				{
+					callers.add(name);
+				}
+			}
+		}
+		check((files > 100) && stops.equals(List.of("AiConsoleWorldBody.java")), "the module (" + files + " files): the shutdown of the core is called only from AiConsoleWorldBody (" + stops + ")");
+		// 7. The page gets "why" in Russian with the class of the exception only; the English words and the exception go to the log.
+		check(body.contains("_blind = \"не читаются поля отсчёта в Shutdown ядра (\" + e.getClass().getSimpleName() + \")\";") && Pattern.compile("LOGGER\\.warning\\(\"AiConsoleWorldBody: the countdown fields[^\\r\\n]*cannot be read \\(\" \\+ e \\+").matcher(body).find(), "AiConsoleWorldBody.java: why there is no countdown - Russian for the page, English for the log");
+		check(exits.isEmpty(),"the module: no file ends the JVM itself - System.exit, Runtime.halt, Runtime.exit (" + exits + ")");
+		check(!body.contains("getAllStackTraces") && logic.contains("LOCK.tryLock()") && !logic.contains("synchronized ("), "the body looks for threads without their stacks; the actions never queue for the lock");
+		check(bodyCallers.equals(List.of("AiConsoleWorld.java")), "AiConsoleWorldBody is called only from AiConsoleWorld (" + bodyCallers + ")");
+		check(callers.equals(List.of("AiConsole.java")), "AiConsoleWorld.stop / restart / cancel are called only from AiConsole (" + callers + ")");
+	}
+
+	static Field coreField(Class<?> c, String name, Class<?> type) throws Exception
+	{
+		final Field f = c.getDeclaredField(name);
+		f.setAccessible(true);
+		check(java.lang.reflect.Modifier.isStatic(f.getModifiers()) && (f.getType() == type), "the core's Shutdown: static " + type.getSimpleName() + " " + name);
+		return f;
+	}
+
+	/** A living thread of the core's class that counts nothing and ends nothing: its run() is not the core's - it only waits to be let go. */
+	static final class StandIn extends org.l2jmobius.gameserver.Shutdown
+	{
+		final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+
+		StandIn()
+		{
+			super(45, false);
+			setDaemon(true);
+		}
+
+		@Override
+		public void run()
+		{
+			try
+			{
+				go.await();
+			}
+			catch (InterruptedException e)
+			{
+				Thread.currentThread().interrupt();
+			}
+		}
+
+		void end() throws InterruptedException
+		{
+			go.countDown();
+			join(20_000);
+		}
+	}
+
+	/** The body looks for the living countdown threads itself: the core remembers only the last one. The caller puts the fields back. */
+	static void worldThreads(Field counter, Field finished, Field seconds, Field mode, int stop) throws Exception
+	{
+		final Field mine = AiConsoleWorldBody.class.getDeclaredField("_mine");
+		mine.setAccessible(true);
+		final StandIn a = new StandIn();
+		final StandIn b = new StandIn();
+		try
+		{
+			mode.setInt(null, stop);
+			seconds.setInt(null, 45);
+			check(AiConsoleWorldBody.countdown() == AiConsoleWorld.Countdown.NONE, "the body: threads nobody started and the core does not remember - no countdown");
+			a.start();
+			counter.set(null, a);
+			mine.set(null, a);
+			check(AiConsoleWorldBody.countdown().equals(new AiConsoleWorld.Countdown(null, true, true, AiConsoleWorld.Mode.STOP, 45, false)), "the body: one living thread, started here - ours (" + AiConsoleWorldBody.countdown() + ")");
+			b.start();
+			check(AiConsoleWorldBody.countdown().alive() && !AiConsoleWorldBody.countdown().ours(), "the body: one more living thread the core does not remember - not ours any more");
+			counter.set(null, b);
+			mine.set(null, b);
+			check(AiConsoleWorldBody.countdown().alive() && !AiConsoleWorldBody.countdown().ours(), "the body: two living threads, the last one started here - not ours");
+			long t = System.nanoTime();
+			AiConsoleWorldBody.awaitEnd(1000);
+			t = (System.nanoTime() - t) / 1_000_000;
+			check((t >= 900) && (t < 1900) && a.isAlive() && b.isAlive(), "the body: the wait for two threads that do not end is one second together, not each (" + t + " ms)");
+			b.end();
+			check(!b.isAlive() && AiConsoleWorldBody.countdown().alive() && !AiConsoleWorldBody.countdown().ours(), "the body: the last one has ended, an earlier one lives - a countdown still goes, not ours");
+			finished.setBoolean(null, true);
+			check(AiConsoleWorldBody.countdown().finished() && AiConsoleWorldBody.countdown().alive(), "the body: finished, the thread lives (it saves)");
+			a.go.countDown();
+			AiConsoleWorldBody.awaitEnd(20_000);
+			check(!a.isAlive() && (AiConsoleWorldBody.countdown() == AiConsoleWorld.Countdown.BROKEN), "the body: the wait takes the earlier thread too; finished and nobody lives - broken");
+			finished.setBoolean(null, false);
+			check(AiConsoleWorldBody.countdown() == AiConsoleWorld.Countdown.NONE, "the body: both have ended - no countdown");
+			check(!AiConsoleWorldBody.leaving() && !REAL_WORLD.exiting(), "the body: the core's shutdown hook does not run - the JVM stays");
+		}
+		finally
+		{
+			mine.set(null, null);
+			a.go.countDown();
+			b.go.countDown();
+		}
+	}
+
+	/** The real class of the core (server\libs): the fields and methods the body needs. Nothing is started, cancelled or listed. */
+	static void worldCore() throws Exception
+	{
+		final Class<?> c = org.l2jmobius.gameserver.Shutdown.class;
+		check(Thread.class.isAssignableFrom(c), "the core's Shutdown is a thread");
+		final Field counter = coreField(c, "_counterInstance", c);
+		final Field seconds = coreField(c, "_secondsShut", int.class);
+		final Field mode = coreField(c, "_shutdownMode", int.class);
+		final Field finished = coreField(c, "_countdownFinished", boolean.class);
+		final int stop = coreField(c, "GM_SHUTDOWN", int.class).getInt(null);
+		final int restart = coreField(c, "GM_RESTART", int.class).getInt(null);
+		final int abort = coreField(c, "ABORT", int.class).getInt(null);
+		check((stop != restart) && (stop != abort) && (restart != abort), "the core's Shutdown: three different modes");
+		check(c.getMethod("getInstance").getReturnType() == c, "the core's Shutdown: getInstance()");
+		final Class<?> player = org.l2jmobius.gameserver.entity.actor.Player.class;
+		check((c.getMethod("startShutdown", player, int.class, boolean.class) != null) && (c.getMethod("abort", player) != null), "the core's Shutdown: startShutdown(Player, int, boolean), abort(Player)");
+
+		check((counter.get(null) == null) && (AiConsoleWorldBody.countdown() == AiConsoleWorld.Countdown.NONE), "the body on the real class: no countdown, not blind (" + AiConsoleWorldBody.countdown() + ")");
+		check((REAL_WORLD != WORLD) && (REAL_WORLD.countdown() == AiConsoleWorld.Countdown.NONE) && !REAL_WORLD.exiting() && REAL_WORLD.home().equals(Path.of("").toAbsolutePath().toString()), "the source of the server: the body's countdown, the JVM stays, the working folder " + REAL_WORLD.home());
+		// A countdown made by somebody else but never started (no thread runs): the modes and the seconds as the body reads them.
+		final int modeBefore = mode.getInt(null);
+		final int secondsBefore = seconds.getInt(null);
+		try
+		{
+			counter.set(null, new org.l2jmobius.gameserver.Shutdown(45, true));
+			check(AiConsoleWorldBody.countdown().equals(new AiConsoleWorld.Countdown(null, true, false, AiConsoleWorld.Mode.RESTART, 45, false)), "the body: a restart of somebody else, 45 s (" + AiConsoleWorldBody.countdown() + ")");
+			mode.setInt(null, stop);
+			check(AiConsoleWorldBody.countdown().mode() == AiConsoleWorld.Mode.STOP, "the body: a stop");
+			mode.setInt(null, abort);
+			seconds.setInt(null, -1);
+			check(AiConsoleWorldBody.countdown().cancelled() && (AiConsoleWorldBody.countdown().left() == 0), "the body: cancelled, the seconds not below 0");
+			counter.set(null, null);
+			worldThreads(counter, finished, seconds, mode, stop);
+		}
+		finally
+		{
+			finished.setBoolean(null, false);
+			counter.set(null, null);
+			mode.setInt(null, modeBefore);
+			seconds.setInt(null, secondsBefore);
+		}
+		check(AiConsoleWorldBody.countdown() == AiConsoleWorld.Countdown.NONE, "the body: no countdown again");
 	}
 
 	// ---------------------------------------------------------------- the key

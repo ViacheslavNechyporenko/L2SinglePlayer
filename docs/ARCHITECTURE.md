@@ -139,4 +139,5 @@
 | 18zzzq | [18zzzq-stranica-rejting.md](architecture/18zzzq-stranica-rejting.md) | Страница «Рейтинг»: топы, статистика, история (24.12, ADR-0105) |
 | 18zzzu | [18zzzu-pati-po-sile-vybor-moba-hodba.md](architecture/18zzzu-pati-po-sile-vybor-moba-hodba.md) | Пати по силе, выбор моба и ходьба «как у людей», Семь Печатей всегда открыты, спойл только гномам, доли классов (24.12, ADR-0108) |
 | 18zzzv | [18zzzv-kraj-mira-otagr-i-sapporty.md](architecture/18zzzv-kraj-mira-otagr-i-sapporty.md) | Край мира, отагр монстра и уязвимые саппорты (25.12, ADR-0117) |
+| 18zzzze | [18zzzze-ostanovka-mira-so-stranicy.md](architecture/18zzzze-ostanovka-mira-so-stranicy.md) | Остановка мира со страницы (26.12, ADR-0134) |
 <!-- dev-docs:toc end -->

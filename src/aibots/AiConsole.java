@@ -67,8 +67,12 @@ final class AiConsole
 	static final String CRYSTALS_LIST_PATH = "/api/ai/crystals/list";
 	/** ADR-0103: the page crystals.html - {@code {"enabled": true / false, "list": [item ids]}} written to data\aibots\crystals.json. */
 	static final String CRYSTALS_SAVE_PATH = "/api/ai/crystals/save";
+	/** ADR-0134 (owner quiz 26.12): the launcher puts the world to sleep, restarts it, cancels its own countdown (AiConsoleWorld; the body is not read). */
+	static final String WORLD_STOP_PATH = "/api/ai/world/stop";
+	static final String WORLD_RESTART_PATH = "/api/ai/world/restart";
+	static final String WORLD_CANCEL_PATH = "/api/ai/world/cancel";
 	/** Every path of the console. */
-	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, BOTS, BOTS_SET, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_NEXT_PATH, SIGNS_OPEN_PATH, AGENT_PATH, CRYSTALS_RELOAD_PATH, CRYSTALS_LIST_PATH, CRYSTALS_SAVE_PATH);
+	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, BOTS, BOTS_SET, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_NEXT_PATH, SIGNS_OPEN_PATH, AGENT_PATH, WORLD_STOP_PATH, WORLD_RESTART_PATH, WORLD_CANCEL_PATH, CRYSTALS_RELOAD_PATH, CRYSTALS_LIST_PATH, CRYSTALS_SAVE_PATH);
 
 	/** The name of the changer in the logs and the journal of powers. */
 	static final String BY = "browser";
@@ -239,6 +243,9 @@ final class AiConsole
 				case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());
 				case CRYSTALS_LIST_PATH -> json(AiCrystal.listForPage());
 				case CRYSTALS_SAVE_PATH -> json(AiCrystal.saveFromPage(body));
+				case WORLD_STOP_PATH -> AiConsoleWorld.stop();
+				case WORLD_RESTART_PATH -> AiConsoleWorld.restart();
+				case WORLD_CANCEL_PATH -> AiConsoleWorld.cancel();
 				default -> null;
 			};
 		}
@@ -252,7 +259,7 @@ final class AiConsole
 
 	// ---------------------------------------------------------------- the state
 
-	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"}}. */
+	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs", "crystals", "world"}}. */
 	static String state()
 	{
 		final Map<String, Object> m = new LinkedHashMap<>();
@@ -280,6 +287,7 @@ final class AiConsole
 		m.put("traders", section("traders", AiTraders::state)); // T2: the goods of the Luxury Shop (settings.html, the tab "Traders")
 		m.put("signs", section("signs", AiConsoleSigns::state)); // ADR-0086: the Seven Signs week (settings.html, the tab "server")
 		m.put("crystals", section("crystals", AiCrystal::state)); // ADR-0101: the owner's crystallization list (settings.html, crystals.html, the tab "bots")
+		m.put("world", section("world", AiConsoleWorld::state)); // ADR-0134: the countdown of the core, the live players (the launcher)
 		return json(m);
 	}
 
@@ -590,17 +598,7 @@ final class AiConsole
 		{
 			return result(false, "«" + name.trim() + "» сейчас не служит");
 		}
-		return releaseCompanion(bot);
-	}
-
-	/** Releases one serving companion ({@code AiCompanion.release}, the same as the release phrase). */
-	private static String releaseCompanion(AiBot bot)
-	{
-		if (!AiCompanion.release(bot.getName(), BY))
-		{
-			return result(false, "«" + bot.getName() + "» сейчас не служит");
-		}
-		return result(true, null);
+		return AiCompanion.release(bot.getName(), BY) ? result(true, null) : result(false, "«" + bot.getName() + "» сейчас не служит");
 	}
 
 	/** {@code {"owner": "...", "name": "..."}} - that animated NPC of the owner goes home; an empty or missing {@code name} - all of his. */
