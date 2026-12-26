@@ -808,7 +808,7 @@ final class AiHunt
 	{
 		if (AiFrail.alone(player))
 		{
-			return AiFrail.losing(attackers, hp);
+			return AiFrail.losing(attackers, hp) || AiFrail.leavesAtOnce(AiFrail.abandoned(player), attackers, player.getKarma());
 		}
 		return (attackers > 0) && ((hp < PANIC_HP) || ((attackers >= PANIC_PACK) && (hp < PANIC_HP_PACK)));
 	}
@@ -842,18 +842,27 @@ final class AiHunt
 			{
 				return true;
 			}
-			final String why = "PANIC: a support alone, " + attackers + " monster(s) on it, HP " + (int) (hp * 100) + "%";
+			final boolean abandoned = AiFrail.abandoned(player);
+			final String who = abandoned ? "a support with no fighter of its party near" : "a support alone";
+			final String why = "PANIC: " + who + ", " + attackers + " monster(s) on it, HP " + (int) (hp * 100) + "%";
 			if (!_bot.leaveFight(why))
 			{
 				return false; // Dead, teleporting.
 			}
-			onDeath(player, target == null ? "?" : target.getName(), target instanceof Creature c ? c.getLevel() : 0, true);
+			if (AiFrail.losing(attackers, hp))
+			{
+				onDeath(player, target == null ? "?" : target.getName(), target instanceof Creature c ? c.getLevel() : 0, true);
+			}
+			else
+			{
+				dropPick(""); // ADR-0133: it left at once, not beaten - no failure of the place for AiCoach.
+			}
 			_bot.stand();
 			if (dbg())
 			{
-				dbg("HUNT", "PANIC at " + AiBot.pos(player) + ": a support alone, HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", " + attackers + " monster(s) on me - roots them, steps away and relogs, or runs from their spawn");
+				dbg("HUNT", "PANIC at " + AiBot.pos(player) + ": " + who + ", HP " + (int) player.getCurrentHp() + "/" + player.getMaxHp() + ", " + attackers + " monster(s) on me - roots them, steps away and relogs, or runs from their spawn");
 			}
-			_bot.event("escape", "один не справляюсь (" + attackers + " мобов на мне, HP " + (int) (hp * 100) + "%) - ухожу");
+			_bot.event("escape", (abandoned ? "бойцов группы рядом нет (" : "один не справляюсь (") + attackers + " мобов на мне, HP " + (int) (hp * 100) + "%) - ухожу");
 			return true;
 		}
 		onDeath(player, target == null ? "?" : target.getName(), target instanceof Creature c ? c.getLevel() : 0, true);
@@ -3364,7 +3373,7 @@ final class AiHunt
 	}
 
 	/** ADR-0075 (owner quiz 16.12): a member of the bot's party is a living player. */
-	private static boolean withLivingPlayer(Player player)
+	static boolean withLivingPlayer(Player player)
 	{
 		final org.l2jmobius.gameserver.entity.groups.Party party = player.getParty();
 		if (party == null)

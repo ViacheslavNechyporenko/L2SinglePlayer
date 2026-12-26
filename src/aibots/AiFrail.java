@@ -113,10 +113,38 @@ final class AiFrail
 		return (p != null) && isClass(p.getPlayerClass().getId());
 	}
 
-	/** A vulnerable support out of a party. */
+	/** A vulnerable support out of a party, or in one with no fighter near ({@link #abandoned}, ADR-0133). */
 	static boolean alone(Player p)
 	{
-		return is(p) && !p.isInParty();
+		return is(p) && (!p.isInParty() || abandoned(p));
+	}
+
+	/**
+	 * ADR-0133 (user 26.12: Halren, a Bishop, ran from two orcs for three minutes and waited for fighters 200 000 away): a vulnerable
+	 * support in a party that has no fighter within {@value #FIGHTER_NEAR}, a live or a dead one - nobody comes to help, nobody is to be
+	 * raised. The relog takes the bot out of its party, so never in a party with a living player, a raid, a siege, the Festival, a dungeon
+	 * of the Seven Signs.
+	 */
+	static boolean abandoned(Player p)
+	{
+		if (!is(p) || !p.isInParty() || !fighters(p, false).isEmpty() || p.isIn7sDungeon() || AiHunt.withLivingPlayer(p))
+		{
+			return false;
+		}
+		final AiBot bot = AiBotManager.getInstance().getBot(p.getName());
+		return (bot != null) && !AiRaid.busy(bot) && !AiSiege.busy(bot) && !AiFestival.busy(bot);
+	}
+
+	/** Out of a party, or a vulnerable support {@link #abandoned} by it: it saves itself. */
+	static boolean onItsOwn(Player p)
+	{
+		return !p.isInParty() || abandoned(p);
+	}
+
+	/** Pure (user 26.12: "leave at once"): a support abandoned by its party does not wait for its HP to fall; a red name - as before. */
+	static boolean leavesAtOnce(boolean abandoned, int attackers, int karma)
+	{
+		return abandoned && (attackers > 0) && (karma <= 0);
 	}
 
 	/** Pure: a vulnerable support alone leaves the fight now. */
@@ -195,6 +223,8 @@ final class AiFrail
 		final double goal;
 		/** Beaten at the same place within {@value #PLACE_MS} ms. */
 		final boolean again;
+		/** ADR-0133: it was in a party when it left the game - the party is lost, the bot hunts by itself after the relog. */
+		volatile boolean party;
 		/** It left the game out of combat, not by the time limit. */
 		volatile boolean calm;
 		private Move _last;
@@ -676,20 +706,26 @@ final class AiFrail
 	 */
 	static boolean fightersDown(Player me)
 	{
+		return fightersDown(fighters(me, true));
+	}
+
+	/** The fighters of the party within {@value #FIGHTER_NEAR} ({@code farDead} - the dead ones wherever they lie too): {@code true} - a dead one. */
+	private static List<Boolean> fighters(Player me, boolean farDead)
+	{
+		final List<Boolean> dead = new ArrayList<>();
 		final Party party = me.getParty();
 		if (party == null)
 		{
-			return false;
+			return dead;
 		}
-		final List<Boolean> dead = new ArrayList<>();
 		for (Player p : party.getMembers())
 		{
-			if ((p != me) && !is(p) && (p.isDead() || (me.calculateDistance2D(p) <= FIGHTER_NEAR)))
+			if ((p != me) && !is(p) && ((farDead && p.isDead()) || (me.calculateDistance2D(p) <= FIGHTER_NEAR)))
 			{
 				dead.add(p.isDead());
 			}
 		}
-		return fightersDown(dead);
+		return dead;
 	}
 
 	/** Pure: the fighters of the party near the bot - {@code true} dead; at least one, and every one dead. */

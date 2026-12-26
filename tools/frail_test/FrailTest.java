@@ -283,6 +283,12 @@ public class FrailTest
 		check(AiFrail.losing(2, 0.69), "two monsters, below 70 %");
 		check(AiFrail.losing(3, 0.6), "three monsters, 60 %");
 		check(!AiFrail.losing(1, 0.6), "one monster, 60 %");
+		// ADR-0133: its party has no fighter near - at once, whatever the HP.
+		check(AiFrail.leavesAtOnce(true, 1, 0), "abandoned, one monster - at once");
+		check(!AiFrail.leavesAtOnce(true, 0, 0), "abandoned, nobody on it - stays");
+		check(!AiFrail.leavesAtOnce(false, 3, 0), "a fighter near or no party at all - by HP");
+		check(!AiFrail.leavesAtOnce(true, 1, 100), "a red name - as before");
+		check(!AiFrail.abandoned(null), "no player is not abandoned");
 		check((AiFrail.PANIC_HP == 0.5) && (AiFrail.PANIC_HP_PACK == 0.7), "the numbers of the quiz");
 
 		leaving();
@@ -414,7 +420,17 @@ public class FrailTest
 		check((AiRevive.HAND_OVER > 0) && (AiRevive.HAND_OVER <= AiRevive.RES_CARRY), "the hand-over is a part of the stock");
 
 		final Path root = Path.of(args[0]);
-		has(root, "AiHunt.java", "if (AiFrail.alone(player))\n\t\t{\n\t\t\treturn AiFrail.losing(attackers, hp);");
+		has(root, "AiHunt.java", "if (AiFrail.alone(player))\n\t\t{\n\t\t\treturn AiFrail.losing(attackers, hp) || AiFrail.leavesAtOnce(AiFrail.abandoned(player), attackers, player.getKarma());");
+		wired(root, "AiFrail.java", "static boolean abandoned(Player p)", "who is not abandoned", "!p.isInParty()", "!fighters(p, false).isEmpty()", "p.isIn7sDungeon()", "AiHunt.withLivingPlayer(p)", "AiRaid.busy(bot)", "AiSiege.busy(bot)", "AiFestival.busy(bot)");
+		has(root, "AiFrail.java", "return is(p) && (!p.isInParty() || abandoned(p));");
+		has(root, "AiFrail.java", "((farDead && p.isDead()) || (me.calculateDistance2D(p) <= FIGHTER_NEAR)))\n\t\t\t{\n\t\t\t\tdead.add(p.isDead());");
+		has(root, "AiBot.java", "AiFrail.onItsOwn(p) && _combat.isFightingMonster() && _hunt.panicDue(p)");
+		has(root, "AiBot.java", "if (AiFrail.onItsOwn(player) && _hunt.panic(player))");
+		has(root, "AiBot.java", "!p.isInsideZone(ZoneId.PEACE) && AiFrail.abandoned(p) && _hunt.panic(p)");
+		wired(root, "AiBot.java", "void relog(String why, AiFrail.Flight flight)", "the party is noted before the bot leaves it", "flight.party = player.isInParty();", "despawn();");
+		wired(root, "AiBot.java", "private void lookAround()", "no lost leader is followed", "if (f.party)", "_goals.setMode(AiGoals.Mode.HUNT, null);");
+		wired(root, "AiBot.java", "private void clearTick(Player p)", "a fighter near again ends the leaving", "if (AiFrail.alone(p))", "if ((_flight != null) && p.isInParty())", "_clearing = false;", "beginReading(");
+		wired(root, "AiHunt.java", "boolean panic(Player player)", "not beaten - not a failure of the place", "if (AiFrail.losing(attackers, hp))", "onDeath(", "dropPick(");
 		has(root, "AiHunt.java", "if (AiFrail.alone(player) && (player.getKarma() <= 0))");
 		wired(root, "AiHunt.java", "boolean panic(Player player)", "the leaving, not the scroll", "if (AiFrail.alone(player) && (player.getKarma() <= 0))", "if (!_bot.leaveFight(why))", "\"PANIC at \"", "_fleeUntil = System.currentTimeMillis() + FLEE_MS;");
 		final String panic = body(src(root, "AiHunt.java"), "boolean panic(Player player)");

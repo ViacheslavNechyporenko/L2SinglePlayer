@@ -731,6 +731,7 @@ public class AiBot
 		}
 		event("escape", flight.calm ? "оторвал" + _persona.g("ся", "ась") + " от мобов и перезаш" + _persona.g("ёл", "ла") + " в игру" : "не смог" + _persona.g("", "ла") + " оторваться от мобов - перезаш" + _persona.g("ёл", "ла") + " в игру");
 		_escapeUntil = 0;
+		flight.party = player.isInParty();
 		_comeBack = flight;
 		_clearing = false;
 		_flight = null;
@@ -772,6 +773,11 @@ public class AiBot
 		{
 			_escapeBroken = true; // A town trip that wanted to read here asks again (AiTrip.readAgain).
 			event("escape", "осмотрел" + _persona.g("ся", "ась") + " - спокойно, дальше по своим делам");
+			if (f.party)
+			{
+				_goals.setMode(AiGoals.Mode.HUNT, null); // ADR-0133: the party went with the relog - its leader is not followed any more.
+				return;
+			}
 			_goals.setMode(_goals.getMode(), _goals.getModePlayer());
 			return;
 		}
@@ -1033,7 +1039,7 @@ public class AiBot
 			{
 				AiClanLife.inFight(this, p); // Core 18.11c: the raid tank takes the boss back, the Destroyer's Frenzy, a Bishop's mana.
 				// 06.11: a fight with a monster (helping a partner) still runs away when about to die, like the hunt does.
-				if ((p != null) && !p.isDead() && !p.isInParty() && _combat.isFightingMonster() && _hunt.panicDue(p))
+				if ((p != null) && !p.isDead() && AiFrail.onItsOwn(p) && _combat.isFightingMonster() && _hunt.panicDue(p))
 				{
 					_combat.abandon("about to die - runs away");
 					_hunt.panic(p);
@@ -1044,6 +1050,10 @@ public class AiBot
 			{
 				_hunt.panic(p); // R4-fix2b: running away from monsters, then SoE / unstuck - whatever mode the bot is in.
 				return;
+			}
+			if ((p != null) && !p.isDead() && !p.isInsideZone(ZoneId.PEACE) && AiFrail.abandoned(p) && _hunt.panic(p))
+			{
+				return; // ADR-0133: hit while its party is far away - it leaves at once, whatever mode it is in.
 			}
 			if ((p != null) && !p.isDead() && _hunt.sweeping())
 			{
@@ -2701,6 +2711,20 @@ public class AiBot
 			}
 			return; // User 25.12: it does not read here - the leaving ends in a relog.
 		}
+		if ((_flight != null) && p.isInParty())
+		{
+			// ADR-0133: a fighter of the party is near again - the support stays with it, neither relogs nor reads.
+			_flight = null;
+			_clearing = false;
+			_escapeBroken = true;
+			_move.reset();
+			if (dbg())
+			{
+				dbg("HUNT", "FRAIL stays: the party is near again after " + ((now - _clearSince) / 1000) + " s");
+			}
+			_goals.setMode(_goals.getMode(), _goals.getModePlayer());
+			return;
+		}
 		_flight = null;
 		final int left = _hunt.clearChasers(p, runOut, now - _clearSince);
 		if (left > 0)
@@ -3254,7 +3278,7 @@ public class AiBot
 		{
 			return;
 		}
-		if (!player.isInParty() && _hunt.panic(player))
+		if (AiFrail.onItsOwn(player) && _hunt.panic(player))
 		{
 			return;
 		}
