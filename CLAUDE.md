@@ -1700,6 +1700,13 @@ ADR-0089; все — раздел 2 п. 3). Чат и «характер» — �
   (`debug.ini` `MaxFiles`); `watch.py clean --logs <папка> --hours 48` удаляет `debug.N.log` старше срока.
 - Проверка разговоров ботов без игры (25.12, ADR-0123): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\bot_talk_test\run.ps1` — минимум торга о
   лоте, шаг подхода, врезки с порчами; 25.12: BOT TALK TEST ALL OK (35). Гонять после правок `AiApproach`, `AiBuffs.drive`, `AiRival` (угрозы), `AiGroup.speak`, болтовни в `AiBotManager`.
+- Проверка памяти поиска пути ядра без игры (30.12, ADR-2020): `powershell -NoProfile -ExecutionPolicy Bypass -File
+  tools\path_buffers_test\run.ps1 [-DepsRoot <папка с tools\jdk-27* и server\>]` — буферы `NodeBuffer` у каждого потока свои и не
+  отдаются (19,2 МБ на поток при строке ядра; потоков пулов — семь на логический процессор), число после `x` в `PathFindBuffers` ядро
+  не читает, другая строка — те же ли пути и сколько памяти; настроек сервера не меняет, пишет только в свою `build`. 30.12: PATH
+  BUFFERS TEST ALL OK (12), около 3 минут. Гонять после смены ядра и геодаты и перед правкой `PathFindBuffers` и `Threads.ini`.
+  Замер у игрока (20 потоков, 101 бот): живые данные кучи 4 132 МБ, из них буферы 2 140 МБ — память сервера зависит от числа
+  потоков процессора, а не только от числа ботов.
 - **Шаг 09 при работающем Java-харнессе падает на выкладке** (20.12): харнесс держит `server\libs\GameServer.jar` открытым
   (`server\libs\*` в его classpath) — `SETUP 09 FAILED: … GameServer.jar … is being used by another process`. Сборку запускать,
   когда ни один харнесс не идёт (и фоновый тоже).
