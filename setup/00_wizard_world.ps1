@@ -5,6 +5,7 @@
 #  Get-L2UpdateState    14.12 (moved from 00_wizard_steps.ps1): the folder against the tips of the main repository
 #  Add-L2TipFacts / Get-L2BranchAge   the tips of the branches against HEAD: no updater, forward / older (the memo of the window)
 #  Add-L2GitLost / Get-L2TipKnowsGit / Add-L2GitNote   14.12: a branch that would not find the MinGit of the project - its paragraph
+#  Add-L2DbLost / Get-L2TipKnowsDb / Add-L2DbNote   30.12: a branch that does not know the database in the game folder - its paragraph
 #  Get-L2WorldState / Get-L2RestoreActs / Test-L2CopyName   the copies for step 9, the return button, a name cmd can carry
 #  Get-L2SwitchAction       the button of a switch: confirm (forward, or not known and no copy) or world (older, or a copy of leaving)
 #  Test-L2LessStable / Add-L2UnstableNote   a switch to a less stable branch: the warning paragraph after the first line of the question
@@ -18,10 +19,11 @@
 # Where the project folder is and how it stands against the tips of the main repository ($Heads of Get-L2RemoteHeads, $null - unknown).
 # Zip - no commit (no .git, or a .git without a commit); Broken - git cannot read the .git (what git said; not a ZIP install - step 23
 # stops on it); Latest / Newer - only for a folder on main / stage / dev; Count - new commits when the tip is already downloaded (-1 -
-# not known without a download); NoUpdater / Age / Behind - Add-L2TipFacts; GitLost - Add-L2GitLost (Get-L2State calls it after this).
+# not known without a download); NoUpdater / Age / Behind - Add-L2TipFacts; GitLost / DbLost -
+# Add-L2GitLost / Add-L2DbLost (Get-L2State calls them after this).
 function Get-L2UpdateState {
   param($RootDir, $Heads)
-  $upd = @{ Zip = $false; Broken = ''; Sha = ''; Branch = ''; Owner = $false; Heads = $Heads; Latest = $false; Newer = $false; Count = -1; NoUpdater = @(); Failed = ''; Age = @{}; Behind = @{}; GitLost = @() }
+  $upd = @{ Zip = $false; Broken = ''; Sha = ''; Branch = ''; Owner = $false; Heads = $Heads; Latest = $false; Newer = $false; Count = -1; NoUpdater = @(); Failed = ''; Age = @{}; Behind = @{}; GitLost = @(); DbLost = @() }
   if (-not (Test-Path -LiteralPath (Join-Path $RootDir '.git'))) { $upd.Zip = $true; return $upd }
   try {
     $probe = Invoke-L2Git $RootDir @('rev-parse', '--git-dir')
@@ -133,6 +135,47 @@ function Add-L2GitNote {
   return "$($Question.Substring(0, $firstEnd))`n`n$note$($Question.Substring($firstEnd))"
 }
 
+# 30.12 (owner's word): $Upd.DbLost - the branches of the main repository whose downloaded tip has no setup\32_local_db_run.ps1, when the
+# database of this folder is in the folder itself ($LocalDb - Get-L2LocalDbState, $null - it is not): the start file of such a branch
+# starts no database of the folder, so the server would not start before the way back. The launcher refuses such a switch; the wizard
+# warns and lets it go. Not listed: the current branch, a branch without the updater (no button), a tip not downloaded or not readable.
+function Add-L2DbLost {
+  param($RootDir, $Upd, $LocalDb)
+  if (-not $Upd) { return }
+  $Upd.DbLost = @()
+  if ((-not $LocalDb) -or (-not $Upd.Heads) -or $Upd.Zip -or $Upd.Broken -or $Upd.Owner -or (-not $Upd.Sha)) { return }
+  foreach ($branchName in 'main', 'stage', 'dev') {
+    $tip = $Upd.Heads[$branchName]
+    if ((-not $tip) -or ($Upd.Branch -ceq $branchName) -or (@($Upd.NoUpdater) -contains $branchName)) { continue }
+    $knows = Get-L2TipKnowsDb $RootDir $tip
+    if (($knows -is [bool]) -and (-not $knows)) { $Upd.DbLost += $branchName }
+  }
+}
+
+# Whether a downloaded tip has the start of the database of the folder, once ($script:TipDbMemo by the SHA, made at the first answer: a
+# commit never changes); $null - git could not answer (the tip is not downloaded), asked again at the next look.
+function Get-L2TipKnowsDb {
+  param($RootDir, $Tip)
+  if (($script:TipDbMemo -is [hashtable]) -and $script:TipDbMemo.ContainsKey("$Tip")) { return $script:TipDbMemo["$Tip"] }
+  $listed = Invoke-L2Git $RootDir @('ls-tree', '--name-only', "$Tip", 'setup/32_local_db_run.ps1')
+  if ($listed.Code -ne 0) { return $null }
+  $knows = [bool]"$($listed.Out)".Trim()
+  if ($script:TipDbMemo -isnot [hashtable]) { $script:TipDbMemo = @{} }
+  $script:TipDbMemo["$Tip"] = $knows
+  return $knows
+}
+
+# The question of a switch to a branch of $Upd.DbLost with the paragraph q_upd_nodb right after its first line, before the other
+# warnings (it is called after them); any other branch - the question as it is.
+function Add-L2DbNote {
+  param($Question, $BranchName, $ToLabel, $Upd)
+  if ((-not $Upd) -or (@($Upd.DbLost) -cnotcontains $BranchName)) { return $Question }
+  $note = T 'q_upd_nodb' $ToLabel
+  $firstEnd = "$Question".IndexOf("`n")
+  if ($firstEnd -lt 0) { return "$Question`n`n$note" }
+  return "$($Question.Substring(0, $firstEnd))`n`n$note$($Question.Substring($firstEnd))"
+}
+
 # Can the name of a copy go on the command line of setup\23_update.bat? Not with " (it ends the quotes) or % (cmd expands it even
 # in quotes) - such a copy is not offered at all.
 function Test-L2CopyName {
@@ -197,7 +240,8 @@ function Get-L2CopyText {
 # the world; not known - the plain question, or the window (q_world_maybe) when a copy made when leaving the branch is there
 # ($LeaveCopy - Get-L2LeaveCopy). The window offers the copy only when there is one. A switch to a less stable branch gets the warning
 # q_upd_unstable in every kind of the question (Add-L2UnstableNote); 14.12: a branch that would not find the MinGit of the project -
-# the paragraph q_upd_nogit after it (Add-L2GitNote), the switch stays allowed.
+# the paragraph q_upd_nogit after it (Add-L2GitNote), the switch stays allowed; 30.12: a branch without the database of the folder -
+# q_upd_nodb before both (Add-L2DbNote), allowed too.
 function Get-L2SwitchAction {
   param($BranchName, $ToLabel, $NowLabel, $UpdateBat, $Upd, $LeaveCopy)
   $plainArgs = "-Branch $BranchName"
@@ -205,7 +249,7 @@ function Get-L2SwitchAction {
   $age = ''
   if ($Upd -and ($Upd.Age -is [hashtable]) -and $Upd.Age.ContainsKey($BranchName)) { $age = "$($Upd.Age[$BranchName])" }
   if (($age -eq 'forward') -or (($age -ne 'older') -and (-not $LeaveCopy))) {
-    return (New-L2Action (T 'a_upd_switch' $ToLabel) $UpdateBat $plainArgs 'confirm' (Add-L2UnstableNote (Add-L2GitNote (T 'q_upd_switch' $NowLabel $ToLabel) $BranchName $ToLabel $Upd) $BranchName $ToLabel $Upd))
+    return (New-L2Action (T 'a_upd_switch' $ToLabel) $UpdateBat $plainArgs 'confirm' (Add-L2DbNote (Add-L2UnstableNote (Add-L2GitNote (T 'q_upd_switch' $NowLabel $ToLabel) $BranchName $ToLabel $Upd) $BranchName $ToLabel $Upd) $BranchName $ToLabel $Upd))
   }
   $act = New-L2Action (T 'a_upd_switch' $ToLabel) $UpdateBat $plainArgs 'world' ''
   if ($age -eq 'older') {
@@ -214,6 +258,7 @@ function Get-L2SwitchAction {
     $act.Question = if ($behind -gt 0) { T 'q_world_older' $NowLabel $ToLabel $behind } else { T 'q_world_older_some' $NowLabel $ToLabel }
   } else { $act.Question = T 'q_world_maybe' $NowLabel $ToLabel }
   $act.Question = Add-L2UnstableNote (Add-L2GitNote $act.Question $BranchName $ToLabel $Upd) $BranchName $ToLabel $Upd
+  $act.Question = Add-L2DbNote $act.Question $BranchName $ToLabel $Upd
   $act.KeepText = T 'world_keep'
   $act.CopyText = ''
   $act.CopyRel = ''
@@ -484,7 +529,8 @@ function Show-L2WorldDialog {
 # -SmokeTest: both windows with the longest texts of this language - a switch to an older branch with a copy (the longest branch label,
 # 99999 commits), a branch not known with a copy, a switch without a copy (all three from dev to stage - no warning), a switch to dev
 # from a branch not known with a copy (the longer of the questions older / not known, with the warning of a less stable branch and,
-# 14.12, the paragraph of a branch that would not find the MinGit of the project), the return with copies of every kind.
+# 14.12, the paragraph of a branch that would not find the MinGit of the project; 30.12, of one without the database of the folder),
+# the return with copies of every kind.
 function Get-L2WorstDialogs {
   param()
   $longLabel = ''
@@ -500,8 +546,8 @@ function Get-L2WorstDialogs {
   $made += @{ Name = 'switch, older, a copy'; Dialog = (New-L2SwitchDialog (Get-L2SwitchAction 'stage' $longLabel $longLabel $Setup $olderUpd $leave)) }
   $made += @{ Name = 'switch, not known, a copy'; Dialog = (New-L2SwitchDialog (Get-L2SwitchAction 'stage' $longLabel $longLabel $Setup @{ Branch = 'dev' } $leave)) }
   $made += @{ Name = 'switch, older, no copy'; Dialog = (New-L2SwitchDialog (Get-L2SwitchAction 'stage' $longLabel $longLabel $Setup $olderUpd $null)) }
-  $unsureActs = @((Get-L2SwitchAction 'dev' $longLabel $longLabel $Setup @{ Branch = ''; GitLost = @('dev') } $leave),
-    (Get-L2SwitchAction 'dev' $longLabel $longLabel $Setup @{ Branch = ''; Age = @{ dev = 'older' }; Behind = @{ dev = 99999 }; GitLost = @('dev') } $leave))
+  $unsureActs = @((Get-L2SwitchAction 'dev' $longLabel $longLabel $Setup @{ Branch = ''; GitLost = @('dev'); DbLost = @('dev') } $leave),
+    (Get-L2SwitchAction 'dev' $longLabel $longLabel $Setup @{ Branch = ''; Age = @{ dev = 'older' }; Behind = @{ dev = 99999 }; GitLost = @('dev'); DbLost = @('dev') } $leave))
   $unsureAct = @($unsureActs | Sort-Object { "$($_.Question)".Length } -Descending)[0]
   $made += @{ Name = 'switch to dev, the branch not known, a copy, the warning'; Dialog = (New-L2SwitchDialog $unsureAct) }
   $world = [pscustomobject]@{ Rel = 'backup\world_20261203_111111'; Dir = ''; Kind = 'world'; Time = '2026-12-03 11:11:11'; FromRef = 'backup\update_20261203_101010'; FromSha = $fakeSha

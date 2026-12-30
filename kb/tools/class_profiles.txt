@@ -61,7 +61,7 @@ ORC_MAGE | орк-шаман-новичок | robe | MAGIC | на 20 - Orc Shama
 ORC_SHAMAN | шаман: баф и дебаф | robe | MAGIC | на 40 - Overlord (клан-бафы, дебафы) или Warcryer (бафы группе)
 OVERLORD | баффер/дебаффер клана | robe/heavy | MAGIC | бафы клану, Seal-дебафы, корни; в группе - поддержка
 WARCRYER | баффер группы | robe | MAGIC | Chant-бафы группе (скорость атаки, бег, защита) - очень ценен
-DWARVEN_FIGHTER | гном-новичок | heavy/light | BLUNT SWORD | на 20 - Scavenger (спойл) или Artisan (крафт); у нас Spoil и Sweeper есть у всех классов
+DWARVEN_FIGHTER | гном-новичок | heavy/light | BLUNT SWORD | на 20 - Scavenger (спойл) или Artisan (крафт); Spoil и Sweeper - умения гномов
 SCAVENGER | спойлер | heavy/light | BLUNT SWORD | Spoil первым ударом, Sweeper после смерти моба; ресурсы продавать или крафтить
 BOUNTY_HUNTER | спойлер-ДД | heavy/light | BLUNT SWORD | спойлит каждого моба, бьёт молотом, станит; деньги - со спойла
 ARTISAN | крафтер | heavy | BLUNT SWORD | крафтит по рецептам, призывает голема; на 40 - Warsmith

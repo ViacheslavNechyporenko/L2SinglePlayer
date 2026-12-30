@@ -602,7 +602,7 @@ final class AiCareer
 		}
 		else if (tier == 2)
 		{
-			lines.add("3-я профессия с 76 уровня (у Менеджера профессий за " + AiBrain.professionFee(2) + " адены): сейчас " + level + (level >= 76 ? " — пора!" : ""));
+			lines.add("3-я профессия с 76 уровня (" + (AiBrain.classManagerOpen() ? "у Менеджера профессий за " + AiBrain.professionFee(2) + " адены" : "за адену не продаётся, только квестами") + "): сейчас " + level + (level >= 76 ? " — пора!" : ""));
 		}
 		final Object[] key = targetClass == null ? null : KEY_MILESTONE.get(targetClass.getId());
 		if (key != null)

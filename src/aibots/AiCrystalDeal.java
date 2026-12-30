@@ -1,11 +1,11 @@
 /*
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * ADR-0101 (owner quiz 23.12: "by order - the bots and the player"): the orders to a crystallizer bot (the Artisan line - Crystallize
- * 248). A bot hands its Low piece to a crystallizer standing next to it when its craft needs the crystals (one call of the body: the
+ * 248). A bot hands its piece of the owner's list to a crystallizer standing next to it when its craft needs the crystals (one call of the body: the
  * trade, the crystallization, the crystals back less the fee); a live player asks a crystallizer bot in words ("разбей", "кристаллизуй",
  * "crystallize") and trades twice - his pieces, then the crystals back; what the bot owes him in between is written to
  * data\aibots\crystal_orders.json (it lives through a restart; the bot reminds him when he is in the game). The crystallizer breaks its
- * own Low pieces itself, without an NPC and a fee. Logic only: no Mobius core API - the getters of Player / Item, World.getPlayer, the
+ * own pieces of the list itself, without an NPC and a fee. Logic only: no Mobius core API - the getters of Player / Item, World.getPlayer, the
  * actions through AiSocial. Reached from outside only through the facade AiCrystal.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -40,7 +40,7 @@ final class AiCrystalDeal
 	static final long REMIND_MS = 10 * 60_000L;
 	/** The tick of a crystallizer (its orders) at most this often, ms. */
 	static final long TICK_MS = 20_000L;
-	/** A crystallizer breaks its own Low pieces at most this often, ms. */
+	/** A crystallizer breaks its own pieces of the list at most this often, ms. */
 	static final long OWN_MS = 10 * 60_000L;
 	static final Path ORDERS_FILE = Path.of("data", "aibots", "crystal_orders.json");
 
@@ -187,7 +187,7 @@ final class AiCrystalDeal
 	// ---------------------------------------------------------------- a bot's own pieces and a bot's order
 
 	/**
-	 * A crystallizer breaks its own Low pieces (no NPC, no fee). @return the candidates left (a crystallizer - the ones above its skill;
+	 * A crystallizer breaks its own pieces of the list (no NPC, no fee). @return the candidates left (a crystallizer - the ones above its skill;
 	 * another bot - all of them: the trip goes through Giran for them)
 	 */
 	static int breakOwn(AiBot bot, Player me, Set<Integer> wish)
@@ -286,7 +286,22 @@ final class AiCrystalDeal
 	/** A live player's line to a crystallizer bot (a whisper, or the bot named aloud). @return handled (the model does not answer) */
 	static boolean onWord(AiBot bot, Player player, String text)
 	{
-		if ((bot == null) || (player == null) || AiBotManager.getInstance().isBot(player) || !order(text))
+		if ((bot == null) || (player == null) || AiBotManager.getInstance().isBot(player))
+		{
+			return false;
+		}
+		// ADR-0103: the answer to "your last piece of the kind - sure?" - his "yes" lets the next trade take it.
+		if ((bot.getPlayer() != null) && AiCrystalAsk.answer(key(bot.getName(), player.getName()), text, System.currentTimeMillis()))
+		{
+			final Order asked = ORDERS.get(key(bot.getName(), player.getName()));
+			if ((asked != null) && (asked.state() == State.ASKED))
+			{
+				ORDERS.replace(key(bot.getName(), player.getName()), asked, new Order(asked.gnome(), asked.player(), State.ASKED, List.of(), Map.of(), List.of(), System.currentTimeMillis(), asked.reminded()));
+			}
+			AiSocial.whisper(bot.getPlayer(), player, AiCrystalAsk.SAY_SURE_OK);
+			return true;
+		}
+		if (!order(text))
 		{
 			return false;
 		}
@@ -336,20 +351,40 @@ final class AiCrystalDeal
 			if ((System.currentTimeMillis() - o.since()) > ASK_MS)
 			{
 				ORDERS.remove(k, o);
+				AiCrystalAsk.forget(k);
 				return false;
 			}
 			// Review 23.12: a piece is held when the bot confirms - before the exchange, not a second after it (the crystallizer's own tick
 			// must not sell, store or put it on in between); the ones that did not come are let go in received.
+			// ADR-0103 (owner quiz 24.12): his last piece of a kind is not taken without his "yes" - it is named after the trade.
 			final Set<Integer> marked = ConcurrentHashMap.newKeySet();
+			final Set<Integer> seen = ConcurrentHashMap.newKeySet();
+			final Map<Integer, String> doubted = new ConcurrentHashMap<>();
 			AiSocial.takeItemsTrade(me, player, item ->
 			{
-				final boolean fits = AiSocial.mayBreak(me, item);
+				boolean fits = AiSocial.mayBreak(me, item);
+				if (fits && !AiCrystalAsk.sure(k, item.getObjectId(), System.currentTimeMillis()) && AiCrystalAsk.lastOne(player, item, seen))
+				{
+					doubted.put(item.getObjectId(), item.getName());
+					fits = false;
+				}
+				seen.add(item.getObjectId());
 				if (fits && marked.add(item.getObjectId()))
 				{
 					HELD.add(item.getObjectId());
 				}
 				return fits;
-			}, ids -> received(bot, me, player, ids, marked));
+			}, ids ->
+			{
+				if ((ids == null) && !doubted.isEmpty())
+				{
+					marked.forEach(HELD::remove); // The trade was cancelled over the doubted pieces: nothing came.
+					AiCrystalAsk.doubt(k, doubted.keySet(), new ArrayList<>(doubted.values()), System.currentTimeMillis());
+					AiSocial.whisper(me, player, AiCrystalAsk.question(k));
+					return;
+				}
+				received(bot, me, player, ids, marked);
+			});
 			return true;
 		}
 		final Order now = settle(me, o);
@@ -420,6 +455,7 @@ final class AiCrystalDeal
 			}
 		}
 		HELD.addAll(ids);
+		AiCrystalAsk.forget(k);
 		final Order o = new Order(bot.getName(), player.getName(), State.OWED, List.copyOf(pieces), Map.of(), List.of(), System.currentTimeMillis(), 0);
 		ORDERS.put(k, o);
 		save(); // Written before anything is broken: a restart finds the pieces (or their crystals) owed.

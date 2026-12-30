@@ -28,8 +28,8 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
  * <li><b>Grievances</b> - per clan pair, decaying: members killed, people poached or pressed out, a raid boss taken from under their
  * nose, a castle / hall / boss wanted by both, race and faith (elves and dark elves) and a cruel or warlike leader. Over the clan's
  * threshold (war-like low, kind high) the leader and officers vote; a declared war is answered by the other clan's vote.</li>
- * <li><b>Fighting</b> - members of a mutual war fight on sight within {@value #SEE} (not outnumbered); the attacked call the clan;
- * hunters (3-5, by the leader or an officer) only after heavy losses or a chief killed. Kills count (titles, boasts, the chronicle).</li>
+ * <li><b>Fighting</b> - members of a mutual war fight on sight within {@value #SEE} (not outnumbered), and join a fight of their people
+ * with a war enemy at once (ADR-0108, {@link #choose}); the attacked call the clan; hunters (3-5, by the leader or an officer) only after heavy losses or a chief killed. Kills count (titles, boasts, the chronicle).</li>
  * <li><b>Peace</b> - at least once a week, at most twice a day: the leaders meet on the square of Giran and say their conditions in the
  * general chat (a ransom, a poached member back, stop the pressure, an apology, an alliance against a stronger enemy); each side's
  * leader and officers vote on the other's conditions; both yes - the conditions are carried out, the war ends.</li>
@@ -346,60 +346,177 @@ final class AiClanWar
 
 	// ---------------------------------------------------------------- fighting
 
-	/** Slow tick of a bot: a war enemy on the same location - fight (not outnumbered, not much stronger). */
+	/**
+	 * ADR-0108: a war enemy around, for {@link #choose}.
+	 * @param distance to the bot
+	 * @param gap his level minus the bot's
+	 * @param fighting a fight is on: he is hitting one of ours, or one of ours is hitting him
+	 * @param yielded the bot gave way to his side (AiConflict.yields)
+	 * @param ready not attacked on sight by this bot lately (AiConflict.warReady)
+	 */
+	record Foe(double distance, int gap, boolean fighting, boolean yielded, boolean ready)
+	{
+	}
+
+	/**
+	 * ADR-0108: the answer of {@link #choose}.
+	 * @param index of the foe in the list, -1 - nobody
+	 * @param call {@code true} - he is not attacked, the clan is called against him
+	 */
+	record Choice(int index, boolean call)
+	{
+	}
+
+	static final Choice NOBODY = new Choice(-1, false);
+
+	/**
+	 * ADR-0108 (owner quiz 24.12, round 3: "a living player as an enemy - like any bot enemy"; pure, harness): which war enemy the bot goes
+	 * for. First the nearest one already fighting our people - without the upper hand, without the pause per enemy and over the bot's own
+	 * truce; else the nearest one that passes the limits of Core 30.11 (was: only the nearest of all was looked at). Too many enemies or
+	 * one too strong - never; the clan is called when the first in line is refused so and they outnumber us.
+	 * While a fight is on, every enemy around counts; otherwise those of a side the bot gave way to do not (as before).
+	 * @param foes the war enemies around, in any order
+	 * @param friends clan / alliance mates around (without the bot)
+	 * @param free the bot is free of the limits (AiConflict.free)
+	 * @param bravery of the bot, 0..1
+	 */
+	static Choice choose(List<Foe> foes, int friends, boolean free, double bravery)
+	{
+		boolean running = false;
+		int open = 0;
+		for (Foe f : foes)
+		{
+			running |= f.fighting();
+			open += f.yielded() ? 0 : 1;
+		}
+		final int enemies = running ? foes.size() : open;
+		if (enemies == 0)
+		{
+			return NOBODY;
+		}
+		final boolean tooMany = enemies > (friends + 2);
+		final int maxGap = 6 + (int) (bravery * 6) + (friends * 2);
+		int first = -1;
+		int best = -1;
+		for (int i = 0; i < foes.size(); i++)
+		{
+			final Foe f = foes.get(i);
+			if (!f.fighting() && f.yielded())
+			{
+				continue;
+			}
+			if ((first < 0) || before(f, foes.get(first)))
+			{
+				first = i;
+			}
+			if (tooMany || (f.gap() > maxGap))
+			{
+				continue;
+			}
+			// Core 30.11 (user quiz 30.11; bug report 29.11 item 5): below Lv 70 / A-grade a war enemy is attacked on sight only with the
+			// upper hand and at most once in 15 minutes per enemy - the war stays, the levelling goes on.
+			final boolean allowed = f.fighting() || free || (AiConflict.superior(friends + 1, enemies, f.gap()) && f.ready());
+			if (allowed && ((best < 0) || before(f, foes.get(best))))
+			{
+				best = i;
+			}
+		}
+		if (best >= 0)
+		{
+			return new Choice(best, false);
+		}
+		return (tooMany || (foes.get(first).gap() > maxGap)) && (enemies > friends) ? new Choice(first, true) : NOBODY;
+	}
+
+	/** The order of {@link #choose}: those already fighting our people first, then by the distance. */
+	private static boolean before(Foe a, Foe b)
+	{
+		return a.fighting() == b.fighting() ? a.distance() < b.distance() : a.fighting();
+	}
+
+	/** {@code a} is hitting {@code b} right now (AiCombat.engage reads it the same way). */
+	private static boolean hits(Player a, Player b)
+	{
+		return (a.getTarget() == b) && (a.isAttackingNow() || a.isCastingNow());
+	}
+
+	/** One clan or one alliance. */
+	private static boolean mates(Player a, Player b)
+	{
+		return ((a.getClanId() > 0) && (a.getClanId() == b.getClanId())) || ((a.getAllyId() > 0) && (a.getAllyId() == b.getAllyId()));
+	}
+
+	/** ADR-0108: a fight with the war enemy {@code o} is on - he is hitting a clan / alliance mate (or the bot), or one of {@code ours} is hitting him. */
+	private static boolean fightOn(Player p, Player o, List<Player> ours)
+	{
+		if (o.isInDuel() || o.isOnEvent() || o.isInOlympiadMode())
+		{
+			return false; // A duel, an event, the Olympiad: he fights by other rules - no war fight to join.
+		}
+		if ((o.getTarget() instanceof Player t) && mates(p, t) && hits(o, t))
+		{
+			return true;
+		}
+		for (Player f : ours)
+		{
+			if (hits(f, o))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Slow tick of a bot: a war enemy on the same location - fight (not outnumbered, not much stronger); who - {@link #choose}. */
 	static void scan(AiBot bot, Player p)
 	{
 		final Clan clan = p.getClan();
-		if ((clan == null) || AiClanCore.wars(clan).isEmpty() || bot.getCombat().isFighting() || p.isInsideZone(ZoneId.PEACE) || (p.getCurrentHpPercent() < 50) || AiRaid.busy(bot) || AiSiege.busy(bot) || !AiClanCore.may(p, AiClanCore.ClanPart.WAR))
+		if ((clan == null) || AiClanCore.wars(clan).isEmpty() || bot.getCombat().isFighting() || bot.getCombat().isFleeing() || p.isInsideZone(ZoneId.PEACE) || (p.getCurrentHpPercent() < 50) || AiRaid.busy(bot) || AiSiege.busy(bot) || !AiClanCore.may(p, AiClanCore.ClanPart.WAR))
 		{
 			return; // ADR-0058 (owner quiz 13.12): an academy pupil goes for no war enemy.
 		}
-		Player target = null;
-		int enemies = 0;
-		int friends = 0;
-		double best = Double.MAX_VALUE;
+		final List<Player> ours = new ArrayList<>();
+		final List<Player> enemies = new ArrayList<>();
 		for (Player o : World.getVisibleObjectsInRange(p, Player.class, SEE))
 		{
 			if (o.isDead() || o.isInsideZone(ZoneId.PEACE))
 			{
 				continue;
 			}
-			if ((o.getClanId() == p.getClanId()) || ((o.getAllyId() > 0) && (o.getAllyId() == p.getAllyId())))
+			if (mates(p, o))
 			{
-				friends++;
+				ours.add(o);
 				continue;
 			}
-			final Clan oc = o.getClan();
-			if ((oc != null) && AiClanCore.warFoes(p, o) && !AiRaid.truce(p, o) && (AiSiege.outsider(p, o) == null) && !AiConflict.yields(bot, o))
+			if ((o.getClan() != null) && AiClanCore.warFoes(p, o) && !AiRaid.truce(p, o) && (AiSiege.outsider(p, o) == null))
 			{
 				// ADR-0058 (owner quiz 13.12): a pupil of the enemy's academy is no war target - the core counts no war on him, his kill gives karma.
-				enemies++;
-				final double d = p.calculateDistance3D(o);
-				if (d < best)
-				{
-					best = d;
-					target = o;
-				}
+				enemies.add(o);
 			}
 		}
-		if (target == null)
+		if (enemies.isEmpty())
 		{
 			return;
 		}
-		final AiPersona.Traits t = bot.getPersona().traits();
-		final int gap = target.getLevel() - p.getLevel();
-		if ((enemies > (friends + 2)) || (gap > (6 + (int) (t.bravery() * 6) + (friends * 2))))
+		final List<Foe> foes = new ArrayList<>(enemies.size());
+		for (Player o : enemies)
 		{
-			if (enemies > friends)
-			{
-				AiClanRecruit.callClan(bot, target, "враги по вару, их много");
-			}
+			foes.add(new Foe(p.calculateDistance3D(o), o.getLevel() - p.getLevel(), fightOn(p, o, ours), AiConflict.yields(bot, o), AiConflict.warReady(bot, o)));
+		}
+		final Choice choice = choose(foes, ours.size(), AiConflict.free(p), bot.getPersona().traits().bravery());
+		if (choice.index() < 0)
+		{
 			return;
 		}
-		// Core 30.11 (user quiz 30.11; bug report 29.11 item 5): below Lv 70 / A-grade a war enemy is attacked on sight only with the
-		// upper hand and at most once in 15 minutes per enemy - the war stays, the levelling goes on.
-		if (!AiConflict.free(p) && (!AiConflict.superior(friends + 1, enemies, gap) || !AiConflict.warReady(bot, target)))
+		final Player target = enemies.get(choice.index());
+		final Clan foeClan = target.getClan();
+		if (foeClan == null)
 		{
+			return; // He left his clan this very moment - no war any more.
+		}
+		if (choice.call())
+		{
+			AiClanRecruit.callClan(bot, target, "враги по вару, их много");
 			return;
 		}
 		AiConflict.warEngaged(bot, target);
@@ -408,11 +525,11 @@ final class AiClanWar
 			AiSocial.sayNear(p, AiClanTalk.pick(new String[]
 			{
 				target.getName() + ", вар есть вар!",
-				"О, " + target.getName() + " из " + target.getClan().getName() + ". Иди сюда.",
+				"О, " + target.getName() + " из " + foeClan.getName() + ". Иди сюда.",
 				"За " + clan.getName() + "!"
 			}));
 		}
-		bot.getCombat().engage(target, "бьёт врага по вару " + target.getName() + " (" + target.getClan().getName() + ")");
+		bot.getCombat().engage(target, "бьёт врага по вару " + target.getName() + " (" + foeClan.getName() + ")");
 	}
 
 	/** A player of a mutual war killed another (AiBotManager.onCreatureDeath): the count, merits, boasts, the chronicle. */

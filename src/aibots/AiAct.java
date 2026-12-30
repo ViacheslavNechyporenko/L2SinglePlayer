@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.l2jmobius.gameserver.data.xml.RecipeData;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Attackable;
@@ -21,10 +22,12 @@ import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.entity.item.recipe.RecipeList;
 import org.l2jmobius.gameserver.handler.BypassHandler;
 import org.l2jmobius.gameserver.handler.IBypassHandler;
 import org.l2jmobius.gameserver.handler.IItemHandler;
 import org.l2jmobius.gameserver.handler.ItemHandler;
+import org.l2jmobius.gameserver.managers.RecipeManager;
 import org.l2jmobius.gameserver.mechanics.skill.Skill;
 import org.l2jmobius.gameserver.network.serverpackets.NpcHtmlMessage;
 import org.l2jmobius.gameserver.network.serverpackets.SocialAction;
@@ -540,10 +543,66 @@ final class AiAct
 		return ok ? "использовал " + item.getName() + (before > 1 ? " (осталось " + Math.max(0, item.getCount()) + ")" : "") : "не использовал " + item.getName() + " (игра не дала: откат, бой или условие)";
 	}
 
+	/**
+	 * ADR-0146 (Q216 cond 6: seven Journeyman Rings, Q221 cond 8: the Key of Titan - the quest gives a recipe and waits for the thing made
+	 * by it): one piece by a recipe of the bot's own book, as a player does - the recipe of the bag is written into the book first (the
+	 * item's handler: Create Item, its level, a free line), then the core's "make" (materials, MP, the level are checked there).
+	 * @param recipeItem the recipe as an item of the bag (3024 Recipe: Journeyman Ring)
+	 * @return what happened; "сделал ..." - the piece is in the bag
+	 */
+	static String makeByRecipe(AiBot bot, int recipeItem)
+	{
+		final Player me = bot.getPlayer();
+		if (me == null)
+		{
+			return "не в игре";
+		}
+		final RecipeList list = RecipeData.getInstance().getRecipeByItemId(recipeItem);
+		final AiKb.Item scroll = AiKb.getItem(recipeItem);
+		if ((list == null) || (scroll == null))
+		{
+			return "не сделал: рецепта " + recipeItem + " нет";
+		}
+		if (!me.hasRecipeList(list.getId()))
+		{
+			final String said = useItem(bot, scroll.name());
+			if (!me.hasRecipeList(list.getId()))
+			{
+				return "не сделал: " + scroll.name() + " не записался в книгу рецептов (" + said + ")";
+			}
+		}
+		if (me.isInCombat() || me.isCrafting() || me.isInStoreMode() || me.isProcessingTransaction())
+		{
+			return "не сделал по " + scroll.name() + ": сейчас не могу (бой, торговля)";
+		}
+		final long before = me.getInventory().getInventoryItemCount(list.getItemId(), -1);
+		RecipeManager.getInstance().requestMakeItem(me, list.getId());
+		final long made = me.getInventory().getInventoryItemCount(list.getItemId(), -1) - before;
+		return made > 0 ? "сделал по " + scroll.name() + " (" + made + " шт.)" : "не сделал по " + scroll.name() + " (игра не дала: материалы, MP или уровень Create Item; MP " + (int) me.getCurrentMp() + ")";
+	}
+
+	/** ADR-0147: puts on an item of the bag (a hair accessory from a quest); false - not in the bag, worn already or the game refused. */
+	static boolean wear(AiBot bot, int itemId)
+	{
+		final Player me = bot.getPlayer();
+		final Item item = me == null ? null : me.getInventory().getItemByItemId(itemId);
+		if ((item == null) || item.isEquipped() || me.isDead())
+		{
+			return false;
+		}
+		me.useEquippableItem(item, true);
+		return item.isEquipped();
+	}
+
 	/** What the bot holds in its hands (for the state: «почему без оружия?»). */
 	static String weaponText(Player me)
 	{
 		final Item weapon = me.getActiveWeaponInstance();
+		final Item fights = AiSocial.fightWeapon(me);
+		if ((fights != null) && !fights.isEquipped())
+		{
+			return (weapon == null ? "ничего" : weapon.getName()) + "; моё оружие " + fights.getName() + " (теневое) в сумке: в городе снимаю, чтобы не тратить его минуты, на выходе надену"; // ADR-0107
+		}
 		if (weapon != null)
 		{
 			return weapon.getName();

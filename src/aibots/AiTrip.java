@@ -118,8 +118,6 @@ final class AiTrip
 	private boolean _shopTravelled;
 	private String _shopWhy = "";
 
-	/** Core 07.11d: Shadow weapons of one coupon held at most (worn + spares; each lasts its minutes of wear, ~3 h for two). */
-	private static final int SHADOW_SPARES = 2;
 	
 	/** Core 07.11d: what the COUPON step does at {@code npc}: take the {@code giver}'s coupon, or trade {@code coupon} for {@code product}. */
 	private record CouponTask(Npc npc, AiData.CouponGiver giver, int coupon, int product)
@@ -142,6 +140,10 @@ final class AiTrip
 	private boolean _escapeWalkLogged;
 	/** Core 07.11d: coupon givers / coupons tried during this trip (a refused giver is not asked again). */
 	private final Set<Integer> _couponTried = new HashSet<>();
+	/** ADR-0107: the town the COUPON step flies to (-1 - none), once a trip; no trip of its own for a coupon before {@code _couponRetryAt}. */
+	private int _couponTown = -1;
+	private boolean _couponTravelled;
+	private long _couponRetryAt;
 	/** NPCs (object ids) the bot could not walk to during this trip. */
 	private final Set<Integer> _unreachable = new HashSet<>();
 	private TripStep _tripStep;
@@ -440,7 +442,7 @@ final class AiTrip
 			_nextTripCheck = now + TRIP_CHECK_MS;
 			_bot.equipBestNow(); // Loot worth wearing needs no trip.
 			final AiBrain.Wish wish = AiBrain.wishlist(AiSocial.snapshot(me, minutesSinceMarket(), Set.of()), _bot.getName(), _bot.getSupply().rates().income()); // Core 06.12c: the jewels by the means.
-			final Set<Integer> zones = AiBrain.wishZones(wish);
+			final Set<Integer> zones = AiBrain.wishZones(wish, AiSpoilRule.canSpoil(me)); // ADR-0108: a place where it is only spoiled - for who knows Spoil.
 			if (!zones.equals(_wishZones))
 			{
 				_wishZones = zones;
@@ -487,6 +489,22 @@ final class AiTrip
 			{
 				plan = plan.withWarehouse("запасная для заточки со склада: " + spareWh.stream().map(it -> it.getTemplate().getName() + " +" + it.getEnchantLevel()).toList());
 			}
+			// ADR-0107 (run 24.12: 439 of 483 bots never traded the 15 coupons of their class change): the coupons stored before come back with
+			// any trip, all at once; in a town the bot always takes a whole spare, outside it goes only when its last weapon runs out (AiBrain.couponDue).
+			if (!AiSocial.couponsInWarehouse(me).isEmpty())
+			{
+				plan = plan.withWarehouse("купоны на оружие со склада");
+			}
+			if (now >= _couponRetryAt)
+			{
+				_couponTried.clear(); // What the last trip tried does not close this one (giverOpen).
+			}
+			final String couponNeed = now < _couponRetryAt ? null : couponNeed(me, me.isInsideZone(ZoneId.PEACE));
+			final boolean couponDue = couponNeed != null;
+			if (couponDue)
+			{
+				plan = plan.withWarehouse(couponNeed);
+			}
 			// R4-fix P3: own trips only by need (supplies running out, full bag); gear, crafts, bank and market go along.
 			// R4-fix2: also gear for an empty slot / a much better weapon, and the death penalty (AiBrain.tripNeed / gearNeed).
 			String need = _forced ? "попросили" : AiBrain.tripNeed(snap, rates);
@@ -507,6 +525,10 @@ final class AiTrip
 			if ((need == null) && !whGear.isEmpty() && (AiSocial.bareSlot(me) || _bot.getEnchant().burntRecently()))
 			{
 				need = "сгорело " + _bot.getEnchant().burnt() + " - на складе есть " + whGear.get(0).getTemplate().getName(); // Core 28.11b
+			}
+			if ((need == null) && couponDue)
+			{
+				need = couponNeed; // ADR-0107
 			}
 			if ((need == null) && craftReady)
 			{
@@ -553,7 +575,7 @@ final class AiTrip
 			// Core 28.11b: a burnt piece (enchant) or a bare weapon / body slot - its replacement does not wait for the hourly trip.
 			// Core 01.12c (bug report 01.12 #1): a bag at 80 %+ of its slots - the unload does not wait for the hourly pause (AiBag.unloadNow).
 			final boolean bagUrgent = AiBag.unloadNow(AiBag.stacks(me), me.getInventoryLimit(), now, _fullIgnoredUntil);
-			final boolean urgent = bagUrgent || AiClanLife.errandUrgent(_bot) || AiBrain.tripUrgent(snap, rates) || _bot.getHunt().diedWithoutSupplies() || (_bot.getHunt().diedUndergeared() && (AiBrain.gearNeed(snap, plan) != null)) || ((_bot.getEnchant().burntRecently() || AiSocial.bareSlot(me)) && (!whGear.isEmpty() || (AiBrain.gearNeed(snap, plan) != null)));
+			final boolean urgent = bagUrgent || couponDue || AiClanLife.errandUrgent(_bot) || AiBrain.tripUrgent(snap, rates) || _bot.getHunt().diedWithoutSupplies() || (_bot.getHunt().diedUndergeared() && (AiBrain.gearNeed(snap, plan) != null)) || ((_bot.getEnchant().burntRecently() || AiSocial.bareSlot(me)) && (!whGear.isEmpty() || (AiBrain.gearNeed(snap, plan) != null)));
 			final boolean weaponDue = AiGearDeal.weaponTripDue(snap, plan.gmGear(), sinceLast); // ADR-0074 (owner quiz 16.12): the money for the weapon is there - at once.
 			final boolean tooSoon = !plan.isEmpty() && !_forced && !cheap && !urgent && !weaponDue && (_lastTripStart > 0) && (sinceLast < TRIP_MIN_INTERVAL_MS);
 			if ((snap.level() >= 40) && (snap.level() < 52) && dbg())
@@ -586,12 +608,12 @@ final class AiTrip
 				// ADR-0087 (owner quiz 19.12, round 5): the GM shop closed - the item of the clan level is at the Luxury trader of Giran.
 				plan = plan.toGiran("за предметом на уровень клана - к торговцу Luxury");
 			}
-			// ADR-0101 (owner quiz 23.12): the Low pieces of the bag become crystals - a crystallizer breaks its own here, the others (and what
+			// ADR-0101 (owner quiz 23.12): the pieces of the owner's list (ADR-0103) become crystals - a crystallizer breaks its own here, the others (and what
 			// is above its skill) go through the Supply Crafter of Giran.
 			final int lowLeft = AiCrystal.breakOwn(_bot, me, wish.items());
 			if ((lowLeft > 0) && !plan.giran())
 			{
-				plan = plan.toGiran("разбить на кристаллы вещи Low: " + lowLeft);
+				plan = plan.toGiran("разбить на кристаллы вещи из списка: " + lowLeft);
 			}
 			_forced = false;
 			_escapeTried = false;
@@ -600,6 +622,9 @@ final class AiTrip
 			_escapeWalkLogged = false;
 			_unreachable.clear();
 			_couponTried.clear();
+			_couponTown = -1;
+			_couponTravelled = false;
+			_couponRetryAt = couponDue ? now + TRIP_MIN_INTERVAL_MS : _couponRetryAt; // ADR-0107: only after a failure - an exchange clears it (couponStep).
 			_gear.reset();
 			_bot.getMove().reset();
 			_trip = plan;
@@ -637,7 +662,7 @@ final class AiTrip
 			}
 		}
 		final boolean holding = ((_tripStep == TripStep.MARKET_SELL) && (_marketUntil > now)) || ((_tripStep == TripStep.BOT_MARKET) && (_sale != null)); // Core 14.11: a bot sale may take 15 min.
-		final long stepTimeout = (_tripStep == TripStep.ESCAPE) || (_tripStep == TripStep.TRAVEL) || (_tripStep == TripStep.RECOVERY) || (_tripStep == TripStep.LUXURY) || ((_tripStep == TripStep.SHOP) && (_shopTown >= 0)) ? WALK_STEP_TIMEOUT_MS : TRIP_STEP_TIMEOUT_MS; // Core 07.12: SHOP flying to a seller's town. ADR-0076: LUXURY walks to three NPCs.
+		final long stepTimeout = (_tripStep == TripStep.ESCAPE) || (_tripStep == TripStep.TRAVEL) || (_tripStep == TripStep.RECOVERY) || (_tripStep == TripStep.LUXURY) || ((_tripStep == TripStep.SHOP) && (_shopTown >= 0)) || ((_tripStep == TripStep.COUPON) && (_couponTown >= 0)) ? WALK_STEP_TIMEOUT_MS : TRIP_STEP_TIMEOUT_MS; // Core 07.12: SHOP flying to a seller's town. ADR-0076: LUXURY walks to three NPCs.
 		if (!holding && (((now - _tripStarted) > TRIP_TIMEOUT_MS) || ((now - _stepStarted) > stepTimeout)))
 		{
 			LOGGER.info("AiBot: " + _bot.getName() + " gives up trip step " + _tripStep + " (timeout).");
@@ -854,7 +879,7 @@ final class AiTrip
 				{
 					if (crafter != null)
 					{
-						// ADR-0101 (owner quiz 23.12): only the Low pieces of their grade (AiCrystal); a crystallizer bot standing here takes them for a
+						// ADR-0101 (owner quiz 23.12): only the pieces of the owner's list (AiCrystal, ADR-0103); a crystallizer bot standing here takes them for a
 						// tenth of the crystals first, the Supply Crafter breaks the rest for its fee.
 						AiCrystal.orderNear(_bot, me, AiCrystal.candidates(me, _wish.items()), _wish.items(), false);
 						for (Item item : AiCrystal.candidates(me, _wish.items()))
@@ -864,7 +889,7 @@ final class AiTrip
 						final int unbroken = AiCrystal.notBroken(me, _wish.items()); // Review 23.12: no new trip through Giran for them (no loop).
 						if (dbg() && (unbroken > 0))
 						{
-							dbg("SHOP", "CRYSTALLIZE: " + unbroken + " Low piece(s) not broken (fee / bag) - sold as junk later, not a reason for Giran");
+							dbg("SHOP", "CRYSTALLIZE: " + unbroken + " piece(s) of the list not broken (fee / bag) - sold as junk later, not a reason for Giran");
 						}
 						final AiData.Recipe shots = AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me)));
 						int made = 0;
@@ -1144,7 +1169,7 @@ final class AiTrip
 				case CRAFT -> _trip.giran();
 				case MARKET_SELL -> false; // Core 15.11e: no private stores (the Market).
 				case WAREHOUSE_IN -> _trip.warehouse() || (_trip.saveAdena() > 0);
-				case COUPON -> (_bot.getPlayer() != null) && (couponTask(_bot.getPlayer()) != null);
+				case COUPON -> (_bot.getPlayer() != null) && ((couponTask(_bot.getPlayer()) != null) || (couponTown(_bot.getPlayer()) >= 0)); // ADR-0107: the flight.
 				default -> true;
 			};
 			if (useful)
@@ -1214,14 +1239,24 @@ final class AiTrip
 				dbg("TRIP", "ESCAPE: no way on foot towards " + AiKb.townName(nearest) + " from " + AiBot.pos(me) + " - reads here");
 			}
 		}
+		final boolean scroll = _bot.useEscapeScroll("town trip ESCAPE step (town " + (int) townDistance + " away)");
+		if (!scroll && !_bot.castUnstuck("town trip ESCAPE step: no Scroll of Escape, town " + (int) townDistance + " away - /unstuck"))
+		{
+			return; // ADR-0119: nothing was read (stunned, asleep...) - not a try, the next tick asks again (the step has its own time limit).
+		}
 		_escapeTried = true;
 		_escapeReads++;
-		if (_bot.useEscapeScroll("town trip ESCAPE step (town " + (int) townDistance + " away)"))
+		if (!scroll)
 		{
-			return; // 10 s of reading, then in town.
+			_bot.event("teleport", "свитков SoE нет - в город через /unstuck");
 		}
-		_bot.event("teleport", "свитков SoE нет - в город через /unstuck");
-		_bot.teleportToTown("town trip ESCAPE step: no Scroll of Escape, town " + (int) townDistance + " away - /unstuck");
+	}
+
+	/** ADR-0119: the bot stands in a town (the landing rule of the escape, AiBot.landsInTown) - only there "nobody sells it here" says something. */
+	static boolean inTown(int x, int y)
+	{
+		final int nearest = AiRoutes.nearestTownAnyDistance(x, y);
+		return (nearest >= 0) && AiBot.landsInTown(Math.hypot(AiData.getTowns().get(nearest).x() - x, AiData.getTowns().get(nearest).y() - y));
 	}
 
 	/** @return {@code true} when standing next to the NPC; otherwise walks towards it (an unreachable NPC is skipped) */
@@ -1253,16 +1288,14 @@ final class AiTrip
 	 * What the coupons give this bot now (user 07.11: "the bots could take Shadow weapons for the coupon, fitting their class - carry
 	 * one as a spare, but take them"): first a coupon to take - a giver of this town (Miss Queen) whose coupon is for the bot's class
 	 * tier and level and was not taken before; then a coupon in the bag to trade at a merchant of its multisell, for the best item of
-	 * the role that beats the bot's lasting gear, while it holds fewer than {@value #SHADOW_SPARES} of them (one of a lasting kind).
+	 * the role that beats the bot's lasting gear, while it holds fewer than {@link AiBrain#SHADOW_SPARES} of them (one of a lasting kind).
 	 * @return the task, or {@code null} if there is nothing to do here
 	 */
 	private CouponTask couponTask(Player me)
 	{
-		final AiBrain.Profile profile = AiSocial.profile(me);
-		final int tier = me.getPlayerClass().level();
 		for (AiData.CouponGiver g : AiData.getCouponGivers())
 		{
-			if ((g.tier() != tier) || (me.getLevel() < g.min()) || (me.getLevel() > g.max()) || (me.getPkKills() > 0) || _couponTried.contains(-g.coupon()) || (me.getInventory().getInventoryItemCount(g.coupon(), -1) > 0) || AiSocial.couponTaken(me, g) || (couponProduct(me, profile, AiData.getCoupon(g.coupon())) == 0))
+			if (!giverOpen(me, g))
 			{
 				continue;
 			}
@@ -1272,75 +1305,159 @@ final class AiTrip
 				return new CouponTask(npc, g, g.coupon(), 0);
 			}
 		}
+		CouponTask task = null;
 		for (AiData.Coupon c : AiData.getCoupons())
 		{
 			if (_couponTried.contains(c.id()) || (me.getInventory().getInventoryItemCount(c.id(), -1) < 1))
 			{
 				continue;
 			}
-			final int product = couponProduct(me, profile, c);
-			if (product == 0)
+			final int product = couponProduct(me, c);
+			if ((product == 0) || ((task != null) && (couponRank(product) <= couponRank(task.product()))))
 			{
-				continue;
+				continue; // ADR-0107: the higher grade first (no D weapon taken by a bot that has C coupons), a lasting weapon before a Shadow one.
 			}
 			final Npc npc = find(me, n -> c.npcs().contains(n.getId()));
 			if (npc != null)
 			{
-				return new CouponTask(npc, null, c.id(), product);
+				task = new CouponTask(npc, null, c.id(), product);
 			}
 		}
-		return null;
+		return task;
+	}
+
+	private static int couponRank(int product)
+	{
+		final AiData.Gear g = AiData.getGear(product);
+		return (g.grade() * 2) + (g.temp() > 0 ? 0 : 1);
 	}
 
 	/**
-	 * @return the item the coupon should buy for this bot - the best of the role ({@link AiBrain#score}: kind of the role, its stat,
-	 *         the grade the level allows) that beats the lasting item of its slot - or 0 (none fits, or enough of them are held)
+	 * @return the item the coupon should buy for this bot ({@link AiSocial#couponProduct}: the one rule of a needed coupon), 0 - none fits or
+	 *         enough of them are held (ADR-0107: a Shadow one nearly worn out is not counted - the bot leaves the town with a fresh spare)
 	 */
-	private static int couponProduct(Player me, AiBrain.Profile profile, AiData.Coupon c)
+	private static int couponProduct(Player me, AiData.Coupon c)
 	{
-		if (c == null)
+		final int best = c == null ? 0 : AiSocial.couponProduct(me, c.id());
+		return (best != 0) && (AiData.getGear(best).temp() > 0 ? AiSocial.freshShadows(me, AiData.getGear(best).grade()) < AiBrain.SHADOW_SPARES : AiSocial.couponItemsHeld(me, c) < 1) ? best : 0;
+	}
+
+	/** ADR-0107: this giver (Miss Queen) has a coupon for the bot that gives something it needs. */
+	private boolean giverOpen(Player me, AiData.CouponGiver g)
+	{
+		return (g.tier() == me.getPlayerClass().level()) && (me.getLevel() >= g.min()) && (me.getLevel() <= g.max()) && (me.getPkKills() <= 0) && !_couponTried.contains(-g.coupon()) && (me.getInventory().getInventoryItemCount(g.coupon(), -1) <= 0) && !AiSocial.couponTaken(me, g) && (couponProduct(me, AiData.getCoupon(g.coupon())) != 0);
+	}
+
+	/**
+	 * ADR-0107: a coupon (of the bag, the warehouse or a giver's) is to be traded now - in a town for the whole spare, outside only when no Shadow
+	 * weapon with minutes is left ({@link AiBrain#couponDue}): a reason for a trip of its own. @return the reason, {@code null} - none
+	 */
+	private String couponNeed(Player me, boolean town)
+	{
+		int id = 0;
+		int grade = 0;
+		for (AiData.Coupon c : AiData.getCoupons())
 		{
-			return 0;
-		}
-		int held = 0;
-		boolean temp = false;
-		for (Item item : me.getInventory().getItems())
-		{
-			if (c.products().contains(item.getId()))
+			final boolean held = (me.getInventory().getInventoryItemCount(c.id(), -1) > 0) || (me.getWarehouse().getInventoryItemCount(c.id(), -1) > 0);
+			final AiData.Gear g = held ? AiData.getGear(AiSocial.couponProduct(me, c.id())) : null;
+			if ((g != null) && (g.grade() > grade))
 			{
-				held++;
+				grade = g.grade();
+				id = g.id();
 			}
 		}
-		int best = 0;
-		long bestScore = 0;
-		for (int id : c.products())
+		for (AiData.CouponGiver giver : AiData.getCouponGivers())
 		{
-			final AiData.Gear g = AiData.getGear(id);
-			final long sc = AiBrain.slotOpen(profile, g) ? AiBrain.score(g, profile, me.getLevel()) : 0; // Core 08.12: not into a slot of the worn set.
-			if (sc > bestScore)
+			final AiData.Gear g = giverOpen(me, giver) ? AiData.getGear(AiSocial.couponProduct(me, giver.coupon())) : null;
+			if ((g != null) && (g.grade() > grade))
 			{
-				bestScore = sc;
-				best = id;
-				temp = g.temp() > 0;
+				grade = g.grade();
+				id = g.id();
 			}
 		}
-		if ((best == 0) || (held >= (temp ? SHADOW_SPARES : 1)))
+		return (id != 0) && AiBrain.couponDue(town, AiSocial.freshShadows(me, grade), grade, AiSocial.lastingGrade(me)) ? "оружие по купону: " + AiBrain.itemName(id) : null;
+	}
+
+	/** ADR-0107: outside a town, the last Shadow weapon runs out and a coupon waits - a bot of a party leaves for it (AiGroup). {@code null} - no. */
+	String weaponRunsOut(Player me)
+	{
+		return me.isInsideZone(ZoneId.PEACE) || (System.currentTimeMillis() < _couponRetryAt) ? null : couponNeed(me, false);
+	}
+
+	/**
+	 * ADR-0107: nobody in this town takes or gives the coupon - once a trip the bot flies by gatekeepers ({@link #hopTowards}) to the nearest town
+	 * where somebody does, the road paid above the reserve; for the whole spare too ({@link #couponNeed}). @return the town, -1 - none
+	 */
+	private int couponTown(Player me)
+	{
+		final int here = AiRoutes.nearestTown(me.getX(), me.getY());
+		if (_couponTravelled || (here < 0) || (couponNeed(me, true) == null))
 		{
-			return 0;
+			return -1;
 		}
-		final AiData.Gear g = AiData.getGear(best);
-		final long[] lasting = AiSocial.lastingScores(me, profile, null);
-		final int slot = AiBrain.worstSlot(g.slot(), lasting);
-		return (slot >= 0) && (bestScore > lasting[slot]) ? best : 0;
+		final Set<Integer> towns = new HashSet<>();
+		for (AiData.CouponGiver g : AiData.getCouponGivers())
+		{
+			if (giverOpen(me, g))
+			{
+				towns.addAll(AiSocial.townsWith(List.of(g.npc())));
+			}
+		}
+		for (AiData.Coupon c : AiData.getCoupons())
+		{
+			if (!_couponTried.contains(c.id()) && (me.getInventory().getInventoryItemCount(c.id(), -1) > 0) && (couponProduct(me, c) != 0))
+			{
+				towns.addAll(AiSocial.townsWith(c.npcs()));
+			}
+		}
+		towns.remove(here);
+		final List<TownOffer> offers = new ArrayList<>();
+		for (int town : new java.util.TreeSet<>(towns))
+		{
+			final List<AiData.Hop> route = AiRoutes.route(here, town);
+			if ((route != null) && !route.isEmpty())
+			{
+				offers.add(new TownOffer(town, route.stream().mapToInt(AiData.Hop::fee).sum(), route.size(), 1, 0));
+			}
+		}
+		final int pick = sellerTown(offers, (long) spendable(me) - AiRoutes.travelReserve(me.getLevel(), me.getX(), me.getY(), me.getAdena()));
+		return pick < 0 ? -1 : offers.get(pick).town();
+	}
+
+	/** ADR-0107: the flight of the COUPON step. @return {@code true} - on the way (this tick is spent) */
+	private boolean travelForCoupon(Player me)
+	{
+		if (_couponTown < 0)
+		{
+			_couponTown = couponTown(me);
+			_couponTravelled = true;
+			if (_couponTown < 0)
+			{
+				return false;
+			}
+			if (dbg())
+			{
+				dbg("TRIP", "COUPON: nobody here takes the coupon - flies to " + AiKb.townName(_couponTown));
+			}
+		}
+		if ((AiRoutes.nearestTown(me.getX(), me.getY()) == _couponTown) || !hopTowards(me, _couponTown))
+		{
+			_couponTown = -1; // There (the next tick looks for the NPC) or no road.
+			return false;
+		}
+		return true;
 	}
 
 	/** Takes the coupon of the giver, or trades coupons for the item (up to the spares), then the next coupon / step. */
 	private void couponStep(Player me)
 	{
-		final CouponTask t = couponTask(me);
+		final CouponTask t = _couponTown >= 0 ? null : couponTask(me); // ADR-0107: on the way to another town - there first.
 		if (t == null)
 		{
-			nextStep();
+			if (!travelForCoupon(me) && (couponTask(me) == null))
+			{
+				nextStep();
+			}
 			return;
 		}
 		if (!walkTo(me, t.npc()))
@@ -1363,12 +1480,13 @@ final class AiTrip
 		_couponTried.add(t.coupon());
 		final AiData.Gear g = AiData.getGear(t.product());
 		int traded = 0;
-		while ((couponProduct(me, AiSocial.profile(me), AiData.getCoupon(t.coupon())) == t.product()) && AiSocial.exchangeCoupon(me, t.coupon(), t.product(), t.npc()))
+		while ((couponProduct(me, AiData.getCoupon(t.coupon())) == t.product()) && AiSocial.exchangeCoupon(me, t.coupon(), t.product(), t.npc()))
 		{
 			traded++;
 		}
 		if (traded > 0)
 		{
+			_couponRetryAt = 0; // ADR-0107: the pause is for a trip that got nothing.
 			LOGGER.info("AiBot: " + _bot.getName() + " traded " + traded + " coupon(s) for " + g.name() + " at " + t.npc().getName() + ".");
 			_bot.event("buy", "обменял" + _bot.getPersona().g("", "а") + " купон на " + g.name() + (g.temp() > 0 ? " (теневое, " + g.temp() + " мин в руках; своё оружие ношу запасным)" : ""));
 		}
@@ -1387,7 +1505,7 @@ final class AiTrip
 		{
 			return mp;
 		}
-		return (gm > 0) && (find(me, npc -> npc.getId() == AiTraders.counterNpc()) != null) ? gm : mp;
+		return (gm >= 0) && (find(me, npc -> npc.getId() == AiTraders.counterNpc()) != null) ? gm : mp; // The review of 29.12 (second look): 0 is a price (given free), -1 - no offer.
 	}
 
 	/** The merchant in reach that sells the item cheapest (KB buylists), or null. */
@@ -1419,7 +1537,7 @@ final class AiTrip
 	{
 		final int gm = AiTraders.counterPrice(itemId); // T1: the counter (the GM shop / the Luxury Shop while it is closed).
 		final Npc m = cheapestMerchant(me, itemId);
-		final Npc gmShop = gm > 0 ? find(me, npc -> npc.getId() == AiTraders.counterNpc()) : null;
+		final Npc gmShop = gm >= 0 ? find(me, npc -> npc.getId() == AiTraders.counterNpc()) : null; // The review of 29.12 (second look): 0 is a price, -1 - no offer.
 		if (m == null)
 		{
 			return gmShop;
@@ -1553,7 +1671,7 @@ final class AiTrip
 		if (target instanceof Merchant)
 		{
 			final int before = AiBag.stacks(me);
-			// ADR-0101 (owner quiz 23.12): going to Giran, only the Low pieces become crystals at the Supply Crafter (AiCrystal); the rest of the junk is sold.
+			// ADR-0101 (owner quiz 23.12): going to Giran, only the pieces of the owner's list become crystals at the Supply Crafter (AiCrystal); the rest of the junk is sold.
 			final Set<Integer> forCrystals = _trip.giran() ? AiCrystal.candidateIds(me, _wish.items()) : Set.of();
 			final Set<Integer> needs = AiMarket.needs(_wish);
 			for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items())) // ADR-0078: a recipe of the goal is no junk.
@@ -1562,7 +1680,7 @@ final class AiTrip
 				{
 					continue; // ADR-0078: a recipe of the bot's own plan or stock (AiMarket.needs) is not sold either.
 				}
-				if (!forCrystals.contains(item.getObjectId())) // Going to Giran: the Low pieces become crystals (ADR-0101).
+				if (!forCrystals.contains(item.getObjectId())) // Going to Giran: the pieces of the owner's list become crystals (ADR-0101, ADR-0103).
 				{
 					sold += AiSocial.sellToNpc(me, item, target);
 				}
@@ -1577,8 +1695,8 @@ final class AiTrip
 			{
 				continue; // Bought from another NPC of this town (cheaper / the only one) - the next visit.
 			}
-			final int price = (npcId == AiTraders.counterNpc()) && (AiTraders.counterPrice(e.getKey()) > 0) ? AiTraders.counterPrice(e.getKey()) : AiBrain.botPrice(e.getKey(), AiKb.shopPrice(npcId, e.getKey()));
-			final int n = Math.min(Math.min(e.getValue(), AiTraders.luxuryAt(npcId) ? AiTraders.MAX_COUNT : Integer.MAX_VALUE), spendable(me) / Math.max(1, price));
+			final int price = (npcId == AiTraders.counterNpc()) && (AiTraders.counterPrice(e.getKey()) >= 0) ? AiTraders.counterPrice(e.getKey()) : AiBrain.botPrice(e.getKey(), AiKb.shopPrice(npcId, e.getKey()));
+			final int n = Math.min(Math.min(e.getValue(), AiTraders.luxuryAt(npcId) ? AiTraders.MAX_COUNT : Integer.MAX_VALUE), price <= 0 ? Integer.MAX_VALUE : spendable(me) / price); // Third look: a free item is taken with an empty purse too.
 			if (dbg() && (n < e.getValue()))
 			{
 				dbg("SHOP", "wants " + AiSupply.name(e.getKey()) + " x" + e.getValue() + " at " + price + " but can afford " + n + " (adena " + me.getAdena() + ")");
@@ -1692,7 +1810,7 @@ final class AiTrip
 	{
 		final Map<Integer, Integer> out = new HashMap<>();
 		final int gm = AiTraders.counterPrice(itemId); // T1: the counter's price (gmTowns - the towns of the counter NPC).
-		if (gm > 0)
+		if (gm >= 0)
 		{
 			for (int town : gmTowns)
 			{
@@ -1876,14 +1994,15 @@ final class AiTrip
 		}
 		final int planned = _trip.supplies().getOrDefault(id, 0);
 		final int want = Math.min(penalty, Math.max(1, planned));
-		final Npc seller = find(me, n -> sup.sellers().contains(n.getId()));
-		if (seller != null)
+		final Npc seller = find(me, n -> AiShotKit.sellsAt(sup, n.getId())); // The review of 29.12 (second look): the GM shop only while it sells it to the bots, at its price.
+		final int unit = seller == null ? -1 : AiShotKit.priceAt(sup, seller.getId());
+		if ((seller != null) && (unit >= 0))
 		{
 			if (!walkTo(me, seller))
 			{
 				return;
 			}
-			if (spendable(me) < sup.price())
+			if (spendable(me) < unit)
 			{
 				final Npc keeper = find(me, Npc::isWarehouse);
 				final long bank = me.getWarehouse().getInventoryItemCount(57, -1);
@@ -1893,13 +2012,13 @@ final class AiTrip
 					{
 						return;
 					}
-					AiSocial.withdraw(me, 57, (int) Math.min(bank, ((long) sup.price() * want) - spendable(me)), keeper);
+					AiSocial.withdraw(me, 57, (int) Math.min(bank, ((long) unit * want) - spendable(me)), keeper);
 					_stepStarted = now;
 					return; // Back to the merchant next tick.
 				}
 			}
-			final int n = Math.min(want, spendable(me) / Math.max(1, sup.price()));
-			if ((n > 0) && AiSocial.buyFromNpc(me, id, n, sup.price(), seller))
+			final int n = unit <= 0 ? want : Math.min(want, spendable(me) / unit); // Third look: a free item is taken with an empty purse too.
+			if ((n > 0) && AiSocial.buyFromNpc(me, id, n, AiShotKit.priceAt(sup, seller.getId()), seller))
 			{
 				LOGGER.info("AiBot: " + _bot.getName() + " bought " + sup.name() + " x" + n + " (death penalty " + penalty + ").");
 				_bot.event("buy", "купил" + _bot.getPersona().g("", "а") + " " + sup.name() + " x" + n + " у " + seller.getName() + " - снимаю штраф смерти " + penalty);
@@ -2345,7 +2464,7 @@ final class AiTrip
 					continue;
 				}
 				final AiData.Supply sup = AiData.getSupply(ing[0]);
-				if ((sup == null) || (AiGmShop.sellers(sup.sellers()).isEmpty() && !AiShotKit.counterSells(sup))) // G1a: what only a closed GM shop sells - S: unless the Luxury Shop does.
+				if ((sup == null) || (AiGmShop.sellers(sup.itemId(), sup.sellers()).isEmpty() && !AiShotKit.counterSells(sup))) // G1a: what only a closed GM shop sells - S: unless the Luxury Shop does.
 				{
 					if (dbg())
 					{
@@ -2458,7 +2577,7 @@ final class AiTrip
 				final AiData.Supply bs = AiData.getSupply(b.getKey());
 				if (AiShotKit.sellsAt(bs, seller.getId()))
 				{
-					if (AiTraders.luxuryAt(seller.getId()) ? AiTraders.buy(me, seller, b.getKey(), b.getValue()) == null : AiSocial.buyFromNpc(me, b.getKey(), b.getValue(), AiBrain.botPrice(b.getKey(), bs.price()), seller)) // S: the Luxury Shop goods only by AiTraders.buy.
+					if (AiTraders.luxuryAt(seller.getId()) ? AiTraders.buy(me, seller, b.getKey(), b.getValue()) == null : AiSocial.buyFromNpc(me, b.getKey(), b.getValue(), AiShotKit.priceAt(bs, seller.getId()), seller)) // S: the Luxury Shop goods only by AiTraders.buy. The review of 29.12 (second look): the price of this very seller, asked again here.
 					{
 						_bot.event("buy", "купил " + bs.name() + " x" + b.getValue() + " у " + seller.getName() + " на " + String.join(", ", _wish.targets()));
 					}
@@ -2548,7 +2667,7 @@ final class AiTrip
 				continue;
 			}
 			final AiData.Supply sup = AiData.getSupply(e.getKey());
-			final Npc seller = sup == null ? null : find(me, n -> sup.sellers().contains(n.getId()));
+			final Npc seller = sup == null ? null : find(me, n -> AiShotKit.priceAt(sup, n.getId()) >= 0); // The review of 29.12 (second look): who sells it to a bot now.
 			if (seller == null)
 			{
 				if (dbg())
@@ -2558,7 +2677,7 @@ final class AiTrip
 				_smithJobs.remove(0);
 				return;
 			}
-			final long need = ((long) AiBrain.botPrice(e.getKey(), sup.price()) * lack) + job.adena();
+			final long need = ((long) AiShotKit.priceAt(sup, seller.getId()) * lack) + job.adena();
 			if (me.getAdena() < need)
 			{
 				final Npc keeper = find(me, Npc::isWarehouse);
@@ -2589,7 +2708,7 @@ final class AiTrip
 			{
 				return;
 			}
-			if (AiSocial.buyFromNpc(me, e.getKey(), lack, AiBrain.botPrice(e.getKey(), sup.price()), seller))
+			if (AiSocial.buyFromNpc(me, e.getKey(), lack, AiShotKit.priceAt(sup, seller.getId()), seller))
 			{
 				_bot.event("buy", "купил " + sup.name() + " x" + lack + " у " + seller.getName() + " (" + job.what() + ")");
 			}

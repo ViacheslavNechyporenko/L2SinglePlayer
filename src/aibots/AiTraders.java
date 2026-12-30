@@ -398,7 +398,17 @@ public final class AiTraders
 		return (g == null) || !g.on() ? -1 : live(g, _adenaRate);
 	}
 
-	/** @return the goods on sale now with their price (empty while the GM shop is open) - the window of the live player */
+	/** @return the ids of the goods on sale now (empty while the GM shop is open) - the window of the live player */
+	private static List<Integer> offerIds()
+	{
+		final List<Integer> out = new ArrayList<>();
+		for (Offer o : offers())
+		{
+			out.add(o.id());
+		}
+		return out;
+	}
+
 	public static List<Offer> offers()
 	{
 		final List<Offer> out = new ArrayList<>();
@@ -677,7 +687,9 @@ public final class AiTraders
 		{
 			return failed;
 		}
+		final List<Integer> before = offerIds();
 		_state = next;
+		AiShopNews.tell("Luxury shop", before, offerIds(), null); // ADR-1005 (owner 28.12): what appeared and what is gone - in the server log.
 		return null;
 	}
 

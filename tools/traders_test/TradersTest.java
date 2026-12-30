@@ -457,7 +457,9 @@ public class TradersTest
 		}
 		out.put("LuxuryGoods.java", norm(Files.readString(root.resolve("src\\datapack\\scripts\\custom\\LuxuryGoods\\LuxuryGoods.java"), StandardCharsets.UTF_8)));
 		out.put("30098.htm", norm(Files.readString(root.resolve("src\\datapack\\html\\merchant\\30098.htm"), StandardCharsets.UTF_8)));
-		final Path stock = root.resolve("server\\game\\data\\html\\merchant\\30098.htm");
+		// 29.12 (owner): the stock file is the core's own one; the server's folder holds our overlay after setup 09 (it compared ours with ours).
+		final Path core = root.resolve("L2J_Mobius\\L2J_Mobius_CT_0_Interlude\\dist\\game\\data\\html\\merchant\\30098.htm");
+		final Path stock = Files.exists(core) ? core : root.resolve("server\\game\\data\\html\\merchant\\30098.htm");
 		out.put("stock 30098.htm", Files.exists(stock) ? norm(Files.readString(stock, StandardCharsets.UTF_8)) : "");
 		return out;
 	}
@@ -543,9 +545,9 @@ public class TradersTest
 		final String clanNeed = body(src.getOrDefault("AiClanLife.java", ""), "static String tripNeed(AiBot bot)");
 		r.put("AiClanLife: a GM shop errand is dropped while the shop is closed, no trip for it", clanNeed.contains("if (gmShopOnly(e) && !AiGmShop.open())") && clanNeed.contains("AiClan.errandDone(") ? "" : "not so");
 		final String chain = src.getOrDefault("AiCraftChain.java", "");
-		r.put("AiCraftChain: readyCost and shopSells count only the sellers of AiGmShop.sellers", body(chain, "static int readyCost(").contains("leafPrice(e.getKey())") && body(chain, "private static boolean shopSells(").contains("leafPrice(itemId)") && body(chain, "private static int leafPrice(").contains("AiGmShop.sellers(sup.sellers())") ? "" : "not so");
+		r.put("AiCraftChain: readyCost and shopSells count only the sellers of AiGmShop.sellers", body(chain, "static int readyCost(").contains("leafPrice(e.getKey())") && body(chain, "private static boolean shopSells(").contains("leafPrice(itemId)") && body(chain, "private static int leafPrice(").contains("AiGmShop.sellers(itemId, sup.sellers())") ? "" : "not so");
 		final String brain = src.getOrDefault("AiBrain.java", "");
-		r.put("AiBrain: want / recovery plan only what can be bought now (buyable)", (count(code(brain), "buyable(") >= 5) && !code(brain).contains("recovery.sellers().isEmpty()") && body(brain, "private static boolean buyable(").contains("AiGmShop.sellers(s.sellers())") ? "" : "not so");
+		r.put("AiBrain: want / recovery plan only what can be bought now (buyable)", (count(code(brain), "buyable(") >= 5) && !code(brain).contains("recovery.sellers().isEmpty()") && body(brain, "private static boolean buyable(").contains("AiGmShop.sellers(s.itemId(), s.sellers())") ? "" : "not so");
 		final String manager = src.getOrDefault("AiBotManager.java", "");
 		final String reload = body(manager, "case \"reload\":");
 		r.put("AiBotManager: AiTraders.load at the start and in //aibot reload", manager.contains("AiTraders.load(adenaRate()); // T1 (owner 14.12)") && reload.contains("AiTraders.load(adenaRate());") ? "" : "not so");
@@ -604,7 +606,7 @@ public class TradersTest
 		spoil(src, "AiTrip.java", "final int gm = AiTraders.counterPrice(itemId); // T1 (owner 14.12)", "final int gm = AiBrain.gmBotPrice(itemId); // T1 (owner 14.12)", "AiTrip: no AiBrain.gmBotPrice left");
 		spoil(src, "30098.htm", "Buy supplies for adena.", "Buy goods for adena.", "the overlay 30098.htm");
 		spoil(src, "AiBotManager.java", "return rate == null ? org.l2jmobius.gameserver.config.RatesConfig.RATE_DEATH_DROP_AMOUNT_MULTIPLIER : rate.doubleValue();", "return rate == null ? 25 : rate.doubleValue();", "AiBotManager.adenaRate");
-		spoil(src, "AiCraftChain.java", "!AiGmShop.sellers(sup.sellers()).isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;", "!sup.sellers().isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;", "AiCraftChain: readyCost and shopSells");
+		spoil(src, "AiCraftChain.java", "!AiGmShop.sellers(itemId, sup.sellers()).isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;", "!sup.sellers().isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;", "AiCraftChain: readyCost and shopSells");
 		spoil(src, "AiClanLife.java", "&& !e.buy.isEmpty() && AiGmShop.open();", "&& !e.buy.isEmpty();", "AiClanLife: no CLAN_SHOP step");
 	}
 }

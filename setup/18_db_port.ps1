@@ -7,14 +7,32 @@
 #  - never reads, prints or logs the password; the old host[:port] (no secrets in it) is kept in server\backup\db_port\url_before.txt;
 #  - refuses to run while the Login / Game server is running;
 #  - -Port N (default 3307); -Undo puts the old host[:port] back.
+#  - 24.12 (owner's quiz "Launcher, local database"; step 32): a folder with the mark database\local_db.json - the port is that of the
+#    local database (database\my.ini, setup\32_local_db_lib.ps1), another -Port is refused, a mark not ready too; the port is not probed
+#    (the local database may sleep until start_server.bat starts it, and a raw probe writes "Aborted connection" into its log). -Undo
+#    as before. No mark - as before.
 param([int]$Port = 3307, [switch]$Undo)
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
 $Server  = Join-Path $Root 'server'
 $State   = Join-Path $Server 'backup\db_port\url_before.txt'
 $LogFile = Join-Path $PSScriptRoot 'logs\18_db_port.log'
+$LocalDb = $null   # 24.12 (step 32): the local database of this folder (Get-L2LocalDbState) - $null: no mark
+. (Join-Path $PSScriptRoot '32_local_db_lib.ps1')
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
+# 24.12 (step 32): the port for a folder with the local database - @{ Refusal; Port }: a mark not ready, no port in database\my.ini or
+# another -Port asked ($Asked - 0 when -Port was not given) - Refusal says why; otherwise the port of database\my.ini.
+function Get-L2LocalPort {
+  param($LocalState, [int]$Asked)
+  $pick = @{ Refusal = ''; Port = 0 }
+  if ($LocalState.State -eq 'creating') { $pick.Refusal = 'step 32 (the local database of this folder) is not finished - run setup\32_local_db.bat. Nothing was changed.'; return $pick }
+  if ($LocalState.State -ne 'ready') { $pick.Refusal = "the mark of the local database (database\local_db.json) cannot be used: $($LocalState.Why) - run setup\32_local_db.bat, its log says what to do. Nothing was changed."; return $pick }
+  if ($LocalState.Port -le 0) { $pick.Refusal = 'database\my.ini of the local database has no line port = N - run setup\32_local_db.bat again. Nothing was changed.'; return $pick }
+  if (($Asked -gt 0) -and ($Asked -ne $LocalState.Port)) { $pick.Refusal = "the local database has one port - database\my.ini ($($LocalState.Port)); run 18_db_port.bat without a port. Nothing was changed."; return $pick }
+  $pick.Port = [int]$LocalState.Port
+  return $pick
+}
 New-Item -ItemType Directory -Force -Path (Split-Path $LogFile) | Out-Null
 Set-Content -Path $LogFile -Value "18_db_port $(Get-Date)" -Encoding UTF8
 # URL = jdbc:mysql://HOST[:PORT]/database?... - groups: 1 prefix, 2 host, 3 port (may be empty), 4 the slash.
@@ -49,14 +67,24 @@ try {
     return
   }
 
-  # 2. The port must answer - otherwise the servers would only fail in another way
-  Log "`n== 1. MariaDB on 127.0.0.1:$Port =="
-  $client = New-Object Net.Sockets.TcpClient
-  try {
-    $wait = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
-    if (-not $wait.AsyncWaitHandle.WaitOne(3000) -or -not $client.Connected) { throw "Nothing listens on 127.0.0.1:$Port - is the MariaDB service running, is the port right? (18_db_port.bat <port>)" }
-    Log "  the port answers"
-  } finally { $client.Close() }
+  # 24.12 (step 32): the local database of this folder - its one port (database\my.ini), not probed.
+  $LocalDb = Get-L2LocalDbState $Root
+  if ($LocalDb) {
+    $localPort = Get-L2LocalPort $LocalDb $(if ($PSBoundParameters.ContainsKey('Port')) { $Port } else { 0 })
+    if ($localPort.Refusal) { throw $localPort.Refusal }
+    $Port = $localPort.Port
+    Log "`n== 1. The local database of this folder: MariaDB $($LocalDb.Version), port $Port (database\my.ini) =="
+    Log "  the port is not probed: the local database may sleep until start_server.bat starts it with the server"
+  } else {
+    # 2. The port must answer - otherwise the servers would only fail in another way
+    Log "`n== 1. MariaDB on 127.0.0.1:$Port =="
+    $client = New-Object Net.Sockets.TcpClient
+    try {
+      $wait = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+      if (-not $wait.AsyncWaitHandle.WaitOne(3000) -or -not $client.Connected) { throw "Nothing listens on 127.0.0.1:$Port - is the MariaDB service running, is the port right? (18_db_port.bat <port>)" }
+      Log "  the port answers"
+    } finally { $client.Close() }
+  }
 
   # 3. URL host[:port] in both files; the value from before the first run is remembered for -Undo
   Log "`n== 2. URL in Database.ini (login + game) =="

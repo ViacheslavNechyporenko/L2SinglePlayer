@@ -220,7 +220,7 @@ final class AiGearDeal
 	/** Core 08.11: Shadow weapons of the grade the GM shop could sell cover the weapon slot for hours - the armor comes first. */
 	private static boolean shadowCovered(AiBrain.Snapshot s)
 	{
-		return AiBrain.shadowHours(s.bag(), Math.min(AiBrain.gradeForLevel(s.level()), 2)) >= AiBrain.SHADOW_COVER_HOURS;
+		return AiBrain.shadowHours(s.bag(), Math.min(AiBrain.gradeForLevel(s.level()), 2)) >= AiBrain.shadowCoverHours();
 	}
 
 	/** ADR-0076: the Luxury Shop's price of a piece for the bot; while its crystals are for the weapon (bought or saved for there), no other piece has one. */
@@ -240,13 +240,13 @@ final class AiGearDeal
 
 	/**
 	 * ADR-0074: the grade of the weapon the bot fights with - the lasting one (Snapshot.worn), the one in its hand (a Shadow weapon too) or, with
-	 * Shadow weapons for {@value AiBrain#SHADOW_COVER_HOURS} h in the bag, their grade (Core 08.11: the armor first then).
+	 * Shadow weapons for {@link AiBrain#shadowCoverHours} hours in the bag, their grade (Core 08.11: the armor first then).
 	 */
 	static int handGrade(AiBrain.Snapshot s)
 	{
 		final int hand = Math.max(AiCraftGrade.weaponGrade(s), s.weaponGrade());
 		final int shop = Math.min(AiBrain.gradeForLevel(s.level()), AiCraft.GRADE_B - 1);
-		return (hand < shop) && (AiBrain.shadowHours(s.bag(), shop) >= AiBrain.SHADOW_COVER_HOURS) ? shop : hand;
+		return (hand < shop) && (AiBrain.shadowHours(s.bag(), shop) >= AiBrain.shadowCoverHours()) ? shop : hand;
 	}
 
 	/**
@@ -743,9 +743,11 @@ final class AiGearDeal
 			// ADR-0084: the C goal a bot of 45+ has over an armor / weapon slot still below D (D is no goal any more) does not close the slot -
 			// the cheap D piece in between is still bought (ADR-0074: "No grade in the hand - a cheap D is a step").
 			final boolean overNoGrade = (si >= 0) && !AiBrain.isJewel(t.slot()) && AiCraftGrade.overNoGrade(s.level(), g.grade(), s.worn()[si]);
+			// ADR-0113: below 45 a D goal over an armor slot in No grade does not close it either.
+			final boolean meanwhile = (si >= 0) && AiCraftGrade.armorMeanwhile(s.level(), g.grade(), t.slot(), s.worn()[si]);
 			// ADR-0074: a hard piece is no goal - bought then. ADR-0084: a goal ahead of the level (a C piece at 32) does not close the slot -
 			// the bot still buys what it can wear today.
-			if ((g != null) && (g.grade() < AiCraft.GRADE_B) && !overNoGrade && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard() && !s.spares().contains(t.item()))
+			if ((g != null) && (g.grade() < AiCraft.GRADE_B) && !overNoGrade && !meanwhile && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard() && !s.spares().contains(t.item()))
 			{
 				out.add(t.slot());
 			}
@@ -784,6 +786,12 @@ final class AiGearDeal
 	{
 		final AiBrain.Profile p = s.profile();
 		final Set<String> crafted = craftSlots(s);
+		// ADR-0112: a mage without the Devotion set - its slots wait for no craft goal and take nothing else.
+		final List<Integer> firstSet = AiFirstSet.due(s);
+		if (!firstSet.isEmpty())
+		{
+			crafted.removeAll(AiFirstSet.slots(p));
+		}
 		final int levelGrade = AiBrain.gradeForLevel(s.level());
 		final boolean firstWeapon = weaponFund > gearFund;
 		final boolean weaponToBuy = weaponToBuy(s); // ADR-0074.
@@ -795,7 +803,7 @@ final class AiGearDeal
 		for (AiData.Gear g : AiData.getAllGear())
 		{
 			final boolean townWeapon = weaponToBuy && g.slot().equals("weapon") && (g.grade() == townGrade); // ADR-0074: saved for beside a craft goal too.
-			if ((g.grade() >= AiCraft.GRADE_B) || (crafted.contains(g.slot()) && !townWeapon) || (townWeapon && !suits(p, g)) || (AiBrain.score(g, p, s.level()) <= 0) || (counts.getOrDefault(g.id(), 0) != 0) || !AiBrain.slotOpen(p, g))
+			if ((g.grade() >= AiCraft.GRADE_B) || (crafted.contains(g.slot()) && !townWeapon) || (townWeapon && !suits(p, g)) || (AiBrain.score(g, p, s.level()) <= 0) || (counts.getOrDefault(g.id(), 0) != 0) || !AiBrain.slotOpen(p, g) || AiFirstSet.waits(p, firstSet, g))
 			{
 				continue;
 			}
@@ -810,6 +818,27 @@ final class AiGearDeal
 		AiBrain.Snapshot left = s; // ADR-0076: without the Luxury Shop once the crystals are spent.
 		int luxury = 0; // ADR-0076: the piece of the Luxury Shop of this trip.
 		int gearCost = 0;
+		// ADR-0112: the whole first set at once, before the other gear and before the saving for a weapon the money does not reach yet (a weapon
+		// it pays for now keeps its price, the profession its fee; the reserve of the trip does not hold it back); a loose D piece in a slot does not matter - the whole set goes on over it (AiOutfitFit.target).
+		long firstCost = 0;
+		for (int id : firstSet)
+		{
+			firstCost += townPrice(AiData.getGear(id));
+		}
+		if (!firstSet.isEmpty() && (firstCost <= (cash - s.professionFund() - hold)))
+		{
+			for (int id : firstSet)
+			{
+				final AiData.Gear g = AiData.getGear(id);
+				final int slotIndex = AiBrain.worstSlot(g.slot(), planned);
+				gm.add(id);
+				boughtSlots.add(g.slot());
+				planned[slotIndex] = Math.max(planned[slotIndex], AiBrain.score(g, p, s.level()));
+				why.append(" buy ").append(g.name());
+			}
+			gearCost += (int) firstCost;
+			why.append(" (the first set of a mage)");
+		}
 		// Core 06.11 (user: "for a mage the weapon always comes before armor"): the weapon may take the whole fund; a mage whose next
 		// weapon is not affordable yet saves for it - no armor for slots already covered, only cheap things (< 1/20 of the weapon).
 		int savingFor = 0;

@@ -44,3 +44,8 @@ vs M (…)», «LOST the fight over … - not worth going on (…): no vote, lea
 **Файлы.** Новые: AiConflict (логика), `tools\conflict_test\ConflictTest.java`. Изменены: AiRival (`Feud.deathsA / deathsB / revenge`, `attack` с признаком мести, `end` →
 boolean, `afterLoss`, `onSteal`, `onWarned`, `dropRevenge`), AiHunt (`onDeath`, `endRevenge`), AiClanWar (`scan`), AiClanRecruit (`onMemberKilled`, `SQUAD_AT`), AiClanDuty
 (`tick`), AiBotManager (`onCreatureDeath`).
+
+### Devil's Isle (26.12, ADR-0138)
+
+`AiConflict.leaveIsle` закрывает на час (`AWAY_MS`) все зоны острова (`onIsle`: круг `ISLE`) и через `AiQuest.leaveIsle` — его квесты, кроме квестов на
+профессию. Зовут `giveWay`, `warDeath` и `isleParty` (две смерти пати за `ISLE_WINDOW_MS`). Запрет личный, в памяти.

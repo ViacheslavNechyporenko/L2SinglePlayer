@@ -27,8 +27,9 @@ import java.util.logging.Logger;
  * within {@code hours}, the batches at least {@code step} minutes apart. Example {@code 400 12 48 15 62}: 62 bots now, 400 more in batches
  * of 1-12 over 48 hours, 462 in all.
  * <ul>
- * <li>The callings go round robin over {@link AiCareer#ROSTER}; the counter is never reset - not between the batches, not by a restart
- * (it is in the file); the bots of "now" take from the same counter.</li>
+ * <li>The counter goes round {@link AiCareer#ROSTER} and is never reset - not between the batches, not by a restart (it is in the file);
+ * the bots of "now" take from the same counter. ADR-0108 (owner quiz 24.12): the calling itself is chosen by the shares of life.ini Mix*
+ * (AiBotManager.newBotByMix), the counter only decides between equal ones.</li>
  * <li>The plan lives in {@code data/aibots/dynamic.json} ({@code "format": 1}) and goes on after a restart. Batches whose time passed
  * while the server was down are caught up one step apart ("now, now + step, ..."), the later ones are shifted to keep the step - the
  * plan may end after its planned end (the status says so).</li>
@@ -167,8 +168,28 @@ final class AiDynamic
 		{
 			return new Build(null, wrong, 0);
 		}
+		return within(total, maxBatch, hours * 60, stepMin, now, startMs, roster, random);
+	}
+
+	/**
+	 * ADR-2015 (owner quiz 29.12): {@link #build} with the window in minutes - the order of the launcher ({@link AiPopulation}) takes less
+	 * than an hour or an odd number of minutes. In the plan and its file the hours are rounded up (at least 1): they are only told.
+	 * @param windowMin minutes from the first batch to the last one; 0 - one batch at once
+	 */
+	static Build within(int total, int maxBatch, int windowMin, int stepMin, int now, long startMs, int roster, Random random)
+	{
+		if ((windowMin < 0) || (windowMin > (MAX_HOURS * 60)))
+		{
+			return new Build(null, "window must be 0-" + (MAX_HOURS * 60) + " minutes (got " + windowMin + ")", 0);
+		}
+		final int hours = Math.max(1, (windowMin + 59) / 60);
+		final String wrong = checkArgs(total, maxBatch, hours, stepMin, now);
+		if (wrong != null)
+		{
+			return new Build(null, wrong, 0);
+		}
 		final int fewest = fewestBatches(total, maxBatch);
-		final int most = mostBatches(hours, stepMin);
+		final int most = (windowMin / stepMin) + 1; // As mostBatches, in minutes.
 		if (fewest > most)
 		{
 			final int need = minHours(total, maxBatch, stepMin);
@@ -177,7 +198,7 @@ final class AiDynamic
 		final List<Integer> sizes = sizes(total, maxBatch, random);
 		enlarge(sizes, most, maxBatch, random);
 		Collections.shuffle(sizes, random);
-		final long[] times = times(sizes.size(), startMs, hours * HOUR_MS, stepMin * MINUTE_MS, random);
+		final long[] times = times(sizes.size(), startMs, windowMin * MINUTE_MS, stepMin * MINUTE_MS, random);
 		final AiDynamic plan = new AiDynamic(total, maxBatch, hours, stepMin, now, startMs);
 		for (int i = 0; i < times.length; i++)
 		{

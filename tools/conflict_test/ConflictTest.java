@@ -84,6 +84,23 @@ public class ConflictTest
 		check(!t.stale(T0 + (30 * MIN)), "a track in truce is kept");
 		check(t.stale(T0 + (200 * MIN)), "long after the truce the track may be dropped");
 
+		// ---- ADR-0108 (owner quiz 24.12, round 3): a death from an enemy of a mutual war - the count is settled, no truce.
+		t = new AiConflict.Track();
+		t.death(T0);
+		check(t.tired(T0), "a war death counts like any other until it is answered");
+		t.settle();
+		check(!t.tired(T0) && !t.tired(T0 + (20 * MIN)), "settled: not tired - AiRival.onSteal does not sign the truce by another door");
+		check(!t.inTruce(T0) && !t.inTruce(T0 + MIN), "settled: no truce, the war goes on");
+		check(t.deaths(T0) == 0, "settled: the count is empty");
+		t.contact(T0 + (5 * MIN));
+		check(!t.tired(T0 + (14 * MIN)) && t.tired(T0 + (16 * MIN)), "the next meeting starts its own 10 minutes");
+		t.death(T0 + (16 * MIN));
+		check(t.deaths(T0 + (16 * MIN)) == 1, "the next death is counted anew");
+		t = new AiConflict.Track();
+		t.truce(T0);
+		t.settle();
+		check(t.inTruce(T0 + MIN), "a truce signed earlier is not broken by a war death");
+
 		// ---- the upper hand in a clan war (ours = the bot + its mates around).
 		check(!AiConflict.superior(1, 1, 0), "1 on 1, the same level - no upper hand");
 		check(AiConflict.superior(2, 1, 0), "2 on 1 - the upper hand");
@@ -101,6 +118,20 @@ public class ConflictTest
 		check(AiConflict.WAR_ENGAGE_GAP_MS == (15 * MIN), "a war enemy on sight once in 15 minutes");
 		check(AiConflict.SQUAD_GAP_MS == (60 * MIN), "a revenge squad of a weak clan once an hour");
 		check((AiConflict.FREE_LEVEL == 70) && (AiConflict.FREE_WEAPON_GRADE == 4), "free from Lv 70 with an A weapon");
+
+		// ---- ADR-0138: Devil's Isle is left as a whole.
+		check(AiConflict.onIsle(43408, 206881), "the isle: the arrival of the gatekeeper");
+		for (int[] z : new int[][] {{48074, 208616}, {41843, 199634}, {50074, 210464}, {44177, 215048}, {52019, 210018}, {50128, 216076}, {55015, 212060}})
+		{
+			check(AiConflict.onIsle(z[0], z[1]), "the isle: the zone at " + z[0] + "," + z[1]);
+		}
+		check(!AiConflict.onIsle(30854, 191240) && !AiConflict.onIsle(83314, 148012), "the isle: not Floran, not Giran");
+		final java.util.Deque<Long> lost = new java.util.ArrayDeque<>();
+		check(!AiConflict.isleLoss(lost, T0), "one death of the party - it stays");
+		check(AiConflict.isleLoss(lost, T0 + (14 * MIN)), "the second one in 15 minutes - it goes");
+		check(!AiConflict.isleLoss(lost, T0 + (15 * MIN)), "the count starts anew");
+		check(!AiConflict.isleLoss(lost, T0 + (31 * MIN)), "deaths 16 minutes apart - it stays");
+		check(AiConflict.AWAY_MS == (60 * MIN), "the isle is left for an hour");
 
 		System.out.println((bad == 0 ? "ALL OK, " : "FAILED " + bad + " of ") + (ok + bad));
 		System.exit(bad == 0 ? 0 : 1);

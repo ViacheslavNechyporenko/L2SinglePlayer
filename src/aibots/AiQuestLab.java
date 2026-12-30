@@ -31,6 +31,10 @@ import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.entity.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.managers.ScriptManager;
+import org.l2jmobius.gameserver.mechanics.script.Quest;
+import org.l2jmobius.gameserver.mechanics.script.QuestState;
+import org.l2jmobius.gameserver.mechanics.script.State;
 
 /**
  * The quest lab ({@code //aibot questlab <id> | all | status | stop | end | clear}, the map editor's "Quests" page; ARCHITECTURE 18zzt):
@@ -200,8 +204,13 @@ final class AiQuestLab
 	 */
 	static List<int[]> kitFor(AiBrain.Profile profile, int level)
 	{
+		return kitFor(profile, level, AiBrain.gradeForLevel(level));
+	}
+
+	/** ADR-0143: the same kit with the gear of a grade the caller names (the dungeon lab: the owner chooses the grade). */
+	static List<int[]> kitFor(AiBrain.Profile profile, int level, int grade)
+	{
 		final List<int[]> out = new ArrayList<>();
-		final int grade = AiBrain.gradeForLevel(level);
 		final AiData.GearPlan plan = profile == null ? null : profile.plan(grade);
 		int weaponGrade = 0;
 		boolean bow = false;
@@ -402,6 +411,7 @@ final class AiQuestLab
 				if ((p != null) && bot.isSpawned())
 				{
 					AiQuestLabRun.observe(name, p.getX(), p.getY(), p.getZ(), p.isDead(), now);
+					AiQuestLabRun.doing(name, bot.getQuest().labNote(p)); // ADR-0146: the last action for the line of the verdict.
 				}
 			}
 			int created = 0;
@@ -430,6 +440,8 @@ final class AiQuestLab
 	}
 
 	// ---------------------------------------------------------------- one bot
+
+	private static final int ADENA_ID = 57;
 
 	/** One test bot: created, its class, level, skills, kit and adena, the best worn, placed in the town of the start NPC, the quest forced. */
 	private static void create(AiQuestLabRun.Action a)
@@ -471,6 +483,29 @@ final class AiQuestLab
 				p.addItem(ItemProcessType.REWARD, item[0], item[1], p, false);
 			}
 			p.addAdena(ItemProcessType.REWARD, adenaFor(p.getLevel()), p, false);
+			// ADR-0147 (owner 28.12: "the lab's bots get at creation as many resources as the whole quest takes - not quest items"): what
+			// the quest's stages would buy of a merchant or on the Market or get by a quest inside it, the adena its talks take.
+			final AiQuestPlan.Extra extra = AiQuestPlan.extra(a.quest());
+			for (int[] item : extra.resources())
+			{
+				if (item[0] == ADENA_ID)
+				{
+					p.addAdena(ItemProcessType.REWARD, item[1], p, false);
+				}
+				else
+				{
+					p.addItem(ItemProcessType.REWARD, item[0], item[1], p, false);
+				}
+			}
+			// ADR-0147: a quest its NPC gives only inside another one (Q33 - Q36 inside Q37) - that one stands at its cond for the lab's bot.
+			final AiQuestPlan.Plan around = extra.inside() == null ? null : AiQuestPlan.get(extra.inside()[0]);
+			final Quest script = around == null ? null : ScriptManager.getInstance().getScript(around.script());
+			if (script != null)
+			{
+				final QuestState qs = script.getQuestState(p, true);
+				qs.setState(State.STARTED);
+				qs.setCond(extra.inside()[1]);
+			}
 			bot.placeAt(placeFor(AiQuestPlan.get(a.quest())));
 			p.storeMe();
 			p.broadcastUserInfo();
@@ -481,7 +516,7 @@ final class AiQuestLab
 				AiQuestLabRun.created(a.quest(), name, "the quest was not forced: " + forced, System.currentTimeMillis());
 				return;
 			}
-			AiQuestLabRun.line(name + " #" + a.quest() + ": " + p.getPlayerClass() + " Lv " + p.getLevel() + ", " + kit.size() + " kit line(s), adena " + adenaFor(p.getLevel()) + ", at " + p.getX() + "," + p.getY() + "," + p.getZ());
+			AiQuestLabRun.line(name + " #" + a.quest() + ": " + p.getPlayerClass() + " Lv " + p.getLevel() + ", " + kit.size() + " kit line(s), " + extra.resources().size() + " quest resource(s), adena " + adenaFor(p.getLevel()) + ", at " + p.getX() + "," + p.getY() + "," + p.getZ());
 			AiQuestLabRun.created(a.quest(), name, null, System.currentTimeMillis()); // Ended by the GM meanwhile: ignored, the bot is in the removals already.
 		}
 		catch (Exception e)
@@ -545,7 +580,7 @@ final class AiQuestLab
 	}
 
 	/** The memory of a lab bot is not kept: its file and the copy AiBotManager.deleteBot archived (data\aibots\archive\<minute>\memory). */
-	private static void forgetMemory(String name, long since)
+	static void forgetMemory(String name, long since)
 	{
 		final String file = name.toLowerCase() + ".json";
 		try

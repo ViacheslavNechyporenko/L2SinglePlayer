@@ -1517,7 +1517,7 @@ public class ReachTest
 				out.add(p);
 			}
 		}
-		else if (("hunt".equals(kind) || "kill".equals(kind)) && (step.spots() != null))
+		else if (("hunt".equals(kind) || "kill".equals(kind) || "meet".equals(kind)) && (step.spots() != null))
 		{
 			for (int[] s : step.spots())
 			{

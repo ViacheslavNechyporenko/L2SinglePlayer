@@ -318,7 +318,7 @@ public final class QuestLogTest
 		check(dialog.contains("AiQuestLog.Ev.TAKEN") && dialog.contains("AiQuestLog.Ev.REFUSED"), "TAKEN and REFUSED - in the NPC dialog");
 		check(body(quest, "private void finished(Player player, AiQuestPlan.Plan plan)").contains("AiQuestLog.Ev.DONE"), "DONE - in finished");
 		check(body(quest, "private void rescueOrDrop(AiRescue.Kind kind, String say, String why, String code)").contains("AiQuestLog.Ev.PROBLEM"), "PROBLEM - where the rescue ladder takes the quest");
-		check(flat(quest).contains("if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, QUEST_TIMEOUT_MS)) { journal(plan, AiQuestLog.Ev.TIMEOUT"), "TIMEOUT - at the bot's own timeout");
+		check(flat(quest).contains("if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, AiQuestWork.questLimit(plan.minutes(), QUEST_TIMEOUT_MS))) { journal(plan, AiQuestLog.Ev.TIMEOUT"), "TIMEOUT - at the bot's own timeout");
 		for (String sig : new String[] {"String force(int questId, boolean strict)", "int forced()", "void unforce()", "String gmDrop(String why)", "void resetBans()", "List<String> status()"})
 		{
 			check(quest.contains("\n\t" + sig + "\n"), "AiQuest." + sig);

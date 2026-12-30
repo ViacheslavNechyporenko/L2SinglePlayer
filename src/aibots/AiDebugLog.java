@@ -115,6 +115,10 @@ public final class AiDebugLog
 	/** @return {@code true} if lines about this bot (or player) are written */
 	public static boolean on(String who)
 	{
+		if (AiDungeonLabState.is(who))
+		{
+			return true; // ADR-0143: a dungeon lab bot always explains itself (to the lab's timeline).
+		}
 		if (!_enabled)
 		{
 			return false;
@@ -141,7 +145,11 @@ public final class AiDebugLog
 	 */
 	public static void log(String who, String category, String message)
 	{
-		if (!on(who))
+		if (AiDungeonLabState.is(who))
+		{
+			AiDungeonLab.intent(who, category, message); // ADR-0143: every line of a dungeon lab bot goes to the lab's timeline, the debug log on or off.
+		}
+		if (!_enabled || !on(who))
 		{
 			return;
 		}

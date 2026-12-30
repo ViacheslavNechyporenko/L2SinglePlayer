@@ -97,9 +97,9 @@ try {
   $cover = Test-PartsCover
   Check "every data\aibots path of the module ($($named.Count)) is in exactly one part, no part names a path the module has not$(if (-not $cover.Ok) { ': twice ' + ($cover.Twice -join ',') + '; in no part ' + ($cover.Outside -join ',') + '; not in the module ' + ($cover.Stale -join ',') })" (($named.Count -ge 25) -and $cover.Ok)
   Check 'the module names the files of the quiz (memory, chronicle.json, market.json, crest_format.json, map_cache, archive, cloud_usage.json, companion.json)' (-not (@('memory', 'chronicle.json', 'market.json', 'crest_format.json', 'map_cache', 'archive', 'cloud_usage.json', 'companion.json') | Where-Object { -not $named.Contains($_) }))
-  $spoiled = Use-Spoiled 'Get-L2WorldParts' "'craftlab.json', 'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json')" "'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json')" { (Test-PartsCover).Ok }
+  $spoiled = Use-Spoiled 'Get-L2WorldParts' "'craftlab.json', 'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')" "'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')" { (Test-PartsCover).Ok }
   Check 'spoil caught (craftlab.json left out of the ledger): a path in no part' ($spoiled -eq $false)
-  $spoiled = Use-Spoiled 'Get-L2WorldParts' "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json')" "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json', 'life.ini')" { (Test-PartsCover).Ok }
+  $spoiled = Use-Spoiled 'Get-L2WorldParts' "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json', 'textbook.json')" "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json', 'textbook.json', 'life.ini')" { (Test-PartsCover).Ok }
   Check 'spoil caught (life.ini in the roads too): a path in two parts' ($spoiled -eq $false)
   $parts = Get-L2WorldParts
   # 04.12 (owner's quiz): keep_items.json (Core 03.12, the dear items of the map tab) is a setting - never comes back from a copy.
@@ -107,7 +107,15 @@ try {
   # 14.12 (owner's quiz): quest_log.json in the soul, hotspots.json in the roads, questlab.json in the ledger, reports\ derived and not copied.
   # 16.12 (owner's quiz): goal_roads_found.json in the roads, dynamic.json (the running plan of new bots) in the ledger, traders.json in the settings.
   # 23.12 (ADR-0101): crystal_orders.json (what a crystallizer bot owes a live player) in the ledger, crystals.json (the owner's rules) in the settings.
-  Check 'the parts of the quiz: soul (quest_log.json in it), roads (hotspots.json, goal_roads_found.json, agent_guides.json), ledger (companion.json, questlab.json, dynamic.json, raid_lessons.json, cloud_bots.json, crystal_orders.json), never (settings + derived, keep_items.json, cloud_usage.json, traders.json and crystals.json in the settings, reports derived), not copied = kb, map, map_cache, agent.ini, reports' ((($parts.Soul -join ',') -eq 'chronicle.json,legacy.json,quest_log.json') -and ($parts.SoulDir -eq 'memory') -and (($parts.Roads -join ',') -eq 'learned_routes.json,route_problems.json,route_edits.json,siege_posts.json,learned_skills.json,route_disputed.json,hotspots.json,goal_roads_found.json,agent_guides.json') -and (($parts.Ledger -join ',') -eq 'active.txt,retired.txt,companion.json,debts.json,clans.json,market.json,gear_gift.json,mana_gift.json,siege_smiths.json,craftlab.json,questlab.json,dynamic.json,raid_lessons.json,cloud_bots.json,crystal_orders.json') -and (($parts.Settings -join ',') -eq 'life.ini,debug.ini,agent.ini,synonyms.txt,door_packet.txt,crest_format.json,keep_items.json,cloud_usage.json,traders.json,crystals.json') -and (($parts.Derived -join ',') -eq 'kb,map,map_cache,web_cache.txt,archive,route_disputed.json.bad,reports') -and (($parts.NotCopied -join ',') -eq 'kb,map,map_cache,agent.ini,reports'))
+  # 24.12 (ADR-0105): rank_history.jsonl (the daily totals of the page "Rating") is derived: copied, never put back.
+  # 25.12 (ADR-0143): dungeon_rooms.json (the rooms the owner showed) in the roads, dungeon_lab.json (the lab's test characters) in the ledger.
+  # 29.12 (ADR-2015): population_order.json, population.json (the bots ordered from the launcher) in the ledger, by the rule of dynamic.json.
+  # 27.12 (ADR-0144): raid_lab.json (the fight plans and rules of the raid lab) in the roads.
+  # 28.12 (ADR-1003): crew_mix.txt (which make-ups of the Seven Signs crews lived) in the roads.
+  # 28.12 (ADR-1005): textbook.json (the rules and the raid plans released to the bots) in the roads.
+  # 28.12 (ADR-1004, the review): buffer_schemes.json (the saved schemes of the players of the NPC buffer - it names characters) in the ledger.
+  # 25.12 (ADR-0114): party_stats.jsonl (what the parties of the bots make an hour) - the same.
+  Check 'the parts of the quiz: soul (quest_log.json in it), roads (hotspots.json, goal_roads_found.json, agent_guides.json), ledger (companion.json, questlab.json, dynamic.json, raid_lessons.json, cloud_bots.json, crystal_orders.json), never (settings + derived, keep_items.json, cloud_usage.json, traders.json, crystals.json, gmshop.json and buffer.json in the settings, reports derived), not copied = kb, map, map_cache, agent.ini, reports' ((($parts.Soul -join ',') -eq 'chronicle.json,legacy.json,quest_log.json') -and ($parts.SoulDir -eq 'memory') -and (($parts.Roads -join ',') -eq 'learned_routes.json,route_problems.json,route_edits.json,siege_posts.json,learned_skills.json,route_disputed.json,dungeon_rooms.json,raid_lab.json,crew_mix.txt,hotspots.json,goal_roads_found.json,agent_guides.json,textbook.json') -and (($parts.Ledger -join ',') -eq 'active.txt,retired.txt,companion.json,debts.json,clans.json,market.json,gear_gift.json,mana_gift.json,siege_smiths.json,dungeon_lab.json,population_order.json,population.json,craftlab.json,questlab.json,dynamic.json,raid_lessons.json,cloud_bots.json,crystal_orders.json,buffer_schemes.json') -and (($parts.Settings -join ',') -eq 'life.ini,debug.ini,agent.ini,synonyms.txt,door_packet.txt,crest_format.json,keep_items.json,cloud_usage.json,traders.json,crystals.json,gmshop.json,buffer.json') -and (($parts.Derived -join ',') -eq 'kb,map,map_cache,web_cache.txt,archive,route_disputed.json.bad,rank_history.jsonl,party_stats.jsonl,party_stats.jsonl.1,reports') -and (($parts.NotCopied -join ',') -eq 'kb,map,map_cache,agent.ini,reports'))
 
   "== Copy-L2WorldData"
   $src = Join-Path $Work 'copy_src'
@@ -319,7 +327,7 @@ try {
     @('the memory folder emptied first (no merge)', '[void][IO.Directory]::CreateDirectory($memoryTo)', '[IO.Directory]::Delete($memoryTo, $true); [void][IO.Directory]::CreateDirectory($memoryTo)', { param($dir) (Read-TestFile (Join-Path $dir 'server\game\data\aibots') 'memory\c.json') -eq 'c now' }),
     @('the ledger always', 'if ($Ledger) { $names += $parts.Ledger } else {', 'if ($true) { $names += $parts.Ledger } else {', { param($dir) (Read-TestFile (Join-Path $dir 'server\game\data\aibots') 'active.txt') -eq 'active now' }),
     @('no copy of the world first', '{ $null = Copy-L2WorldData $worldDir $copyTo }', '{ [void][IO.Directory]::CreateDirectory($copyTo) }', { param($dir) (Read-TestFile (Get-WorldBackups $dir)[0].FullName 'aibots_data\memory\a.json') -eq 'a now' }),
-    @('a setting in the roads', "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json')", "'hotspots.json', 'goal_roads_found.json', 'agent_guides.json', 'life.ini')", { param($dir) (Read-TestFile (Join-Path $dir 'server\game\data\aibots') 'life.ini') -eq 'life now' }),
+    @('a setting in the roads', "'goal_roads_found.json', 'agent_guides.json', 'textbook.json')", "'goal_roads_found.json', 'agent_guides.json', 'textbook.json', 'life.ini')", { param($dir) (Read-TestFile (Join-Path $dir 'server\game\data\aibots') 'life.ini') -eq 'life now' }),
     @('state=done not written', "'world.txt') 'state' 'done'", "'world.txt') 'state' 'started'", { param($dir) (Read-Keys (Join-Path (Get-WorldBackups $dir)[0].FullName 'world.txt')).state -eq 'done' }),
     @('the copy of the world after the return', 'Set-L2WorldKey $keyFile ''copied'' ''yes''', 'Set-L2WorldKey $keyFile ''copied'' ''no''', { param($dir) (Read-Keys (Join-Path (Get-WorldBackups $dir)[0].FullName 'world.txt')).copied -eq 'yes' })
   )
@@ -332,6 +340,17 @@ try {
     $spoiled = Use-Spoiled $functionName $case[1] $case[2] { try { $null = Restore-L2World -RootDir $dir -CopyDir (Join-Path $dir 'backup\update_20200101_100000\aibots_data') -Log $TestLog } catch { }; & $case[3] $dir }
     Check "spoil caught ($($case[0])): the real function passes the check, the spoiled one does not" ($realOk -and ($spoiled -eq $false))
   }
+
+  "== Write-L2WorldKeys: on the disk before the replace (28.12)"
+  $keyPath = Join-Path $Work 'keys_test.txt'
+  Write-L2WorldKeys $keyPath @('a=1', 'b=two words')
+  $keyFirst = [IO.File]::ReadAllText($keyPath)
+  Write-L2WorldKeys $keyPath @('a=2')
+  Check 'the text is as before: a line each with CRLF, no BOM; a second write replaces it; no .tmp left' (($keyFirst -ceq "a=1`r`nb=two words`r`n") -and ([IO.File]::ReadAllBytes($keyPath)[0] -eq 97) -and ([IO.File]::ReadAllText($keyPath) -ceq "a=2`r`n") -and (-not [IO.File]::Exists("$keyPath.tmp")))
+  $flushFirst = { param([string]$ScriptText) $flushAt = $ScriptText.IndexOf('$keyStream.Flush($true)'); ($flushAt -gt 0) -and ($flushAt -lt $ScriptText.IndexOf('$keyStream.Dispose()')) -and ($flushAt -lt $ScriptText.IndexOf('[IO.File]::Replace($temporary')) -and ($flushAt -lt $ScriptText.IndexOf('[IO.File]::Move($temporary')) }
+  $worldText = [IO.File]::ReadAllText($WorldScript)
+  Check 'Flush($true) of the temporary file before Replace and Move' (& $flushFirst $worldText)
+  Check 'spoil caught: Flush() without the disk' (-not (& $flushFirst $worldText.Replace('$keyStream.Flush($true)', '$keyStream.Flush()')))
 
   "== Restore-L2World: a return stopped in the middle, earlier returns of other copies"
   $r2 = New-WorldProject 'r2'
@@ -445,14 +464,14 @@ try {
 
   "== names of variables of the files dot-sourced together (Get-NameClashes of UpdateWizardTest.ps1)"
   Set-Item function:Get-NameClashes (Get-Body (Join-Path $Root 'tools\setup_test\UpdateWizardTest.ps1') 'Get-NameClashes')
-  foreach ($group in @(@('23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_world.ps1', '23_update_overlay.ps1'),@('00_wizard.ps1', '00_wizard_steps.ps1', '19_find_mariadb.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '23_world.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1'))) {
+  foreach ($group in @(@('23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_world.ps1', '23_update_overlay.ps1'),@('00_wizard.ps1', '00_wizard_steps.ps1', '19_find_mariadb.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '23_world.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1'), @('35_world_reset.ps1', '32_local_db_lib.ps1', '23_world.ps1'))) {
     $clashes = @(Get-NameClashes @($group | ForEach-Object { Join-Path $Setup $_ }))
     Check "$($group -join ' + '): no name with two spellings$(if ($clashes) { ': ' + ($clashes -join '; ') })" ($clashes.Count -eq 0)
   }
   $spoiledWorld = Join-Path $Work '23_world.ps1'
   [IO.File]::WriteAllText($spoiledWorld, ([IO.File]::ReadAllText($WorldScript)).Replace('$fromRel = Get-L2WorldRel $RootDir $CopyDir', '$FromRel = Get-L2WorldRel $RootDir $CopyDir'), $Utf8)
   Check 'spoil caught ($FromRel beside $fromRel in one function)' (@(Get-NameClashes @($spoiledWorld)).Count -gt 0)
-  $others = @('00_wizard.ps1', '00_wizard_steps.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1', '19_find_mariadb.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_update_overlay.ps1')
+  $others = @('00_wizard.ps1', '00_wizard_steps.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1', '19_find_mariadb.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_update_overlay.ps1', '35_world_reset.ps1', '32_local_db_lib.ps1')
   $taken = @($others | ForEach-Object { (Get-Tree (Join-Path $Setup $_)).FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name } })
   $twice = @($WorldFunctions | Where-Object { $taken -contains $_ })
   Check "no function of 23_world.ps1 has the name of a function of the step or of the wizard$(if ($twice) { ': ' + ($twice -join ', ') })" ($twice.Count -eq 0)

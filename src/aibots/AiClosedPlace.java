@@ -106,6 +106,59 @@ final class AiClosedPlace
 		return (d == null) || (insideOf(goalX, goalY, goalZ) == d) ? null : d;
 	}
 
+	/** ADR-0120: pure - the bot stands on a floor of the Ivory Tower without a walk out, the goal is elsewhere (a planned journey uses its lift). */
+	static boolean offFloor(int x, int y, int z, int goalX, int goalY, int goalZ)
+	{
+		final int floor = AiRoutes.closedFloor(x, y, z);
+		return (floor != 0) && (floor != AiRoutes.closedFloor(goalX, goalY, goalZ));
+	}
+
+	/**
+	 * ADR-0120 (run 25.12: Faldor stood 41 minutes, Loranne 14 on the two decks by the water of Heine): a swimming bot steps up on such a
+	 * deck, no step leads down again (a flood fill of the geodata 23_24: 1 460 and 1 457 cells, closed). {x from, x to, y from, y to, z from,
+	 * z to}; the water under a deck (z -3786) is not in the box.
+	 */
+	private static final int[][] DECKS =
+	{
+		{
+			113800,
+			114280,
+			222456,
+			223400,
+			-3650,
+			-3520
+		},
+		{
+			113272,
+			114216,
+			216984,
+			217464,
+			-3650,
+			-3520
+		}
+	};
+
+	/** Pure: the closed deck the point lies on, -1 - none. */
+	static int deckOf(int x, int y, int z)
+	{
+		for (int i = 0; i < DECKS.length; i++)
+		{
+			final int[] d = DECKS[i];
+			if ((x >= d[0]) && (x <= d[1]) && (y >= d[2]) && (y <= d[3]) && (z >= d[4]) && (z <= d[5]))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** Pure: the bot stands on a closed deck, the goal is elsewhere. */
+	static boolean offDeck(int x, int y, int z, int goalX, int goalY, int goalZ)
+	{
+		final int deck = deckOf(x, y, z);
+		return (deck >= 0) && (deck != deckOf(goalX, goalY, goalZ));
+	}
+
 	/**
 	 * AiMove.go: the goal is outside the dungeon the bot is in - a Scroll of Escape, else /unstuck, as an outing ends; the caller plans its
 	 * way again from town.
@@ -114,17 +167,19 @@ final class AiClosedPlace
 	static boolean leaveFor(AiBot bot, Player me, int goalX, int goalY, int goalZ, String why)
 	{
 		final AiSignsRules.Dungeon d = closedOff(me.getX(), me.getY(), me.getZ(), goalX, goalY, goalZ);
-		if (d == null)
+		final boolean deck = offDeck(me.getX(), me.getY(), me.getZ(), goalX, goalY, goalZ);
+		if ((d == null) && !deck && !offFloor(me.getX(), me.getY(), me.getZ(), goalX, goalY, goalZ))
 		{
 			return false;
 		}
+		final String place = d != null ? d.name() : deck ? "a closed deck near Heine" : "a closed floor of the Ivory Tower";
 		if (!bot.isEscaping() && !me.isTeleporting())
 		{
 			if (dbg(bot))
 			{
-				dbg(bot, "LEAVES " + d.name() + " at " + AiBot.pos(me) + ": no walk leads out to " + goalX + "," + goalY + "," + goalZ + " (" + why + ")");
+				dbg(bot, "LEAVES " + place + " at " + AiBot.pos(me) + ": no walk leads out to " + goalX + "," + goalY + "," + goalZ + " (" + why + ")");
 			}
-			bot.escapeTrap("inside " + d.name() + ", the goal is outside: " + why);
+			bot.escapeTrap("inside " + place + ", the goal is outside: " + why);
 		}
 		return true;
 	}

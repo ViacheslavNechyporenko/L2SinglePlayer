@@ -1,0 +1,11 @@
+/*
+ * The one navigation bar of every page of the map server (owner 28.12: "a normal navigation menu on top" instead of the row of
+ * arrow links): the same block of links in each .html, the current page marked with class "on". The bar is not sticky - the
+ * pages keep their own sticky headers at the top of the window.
+ */
+.topnav { display: flex; align-items: stretch; gap: 2px; height: 40px; box-sizing: border-box; padding: 0 12px; background: #0e131a; border-bottom: 1px solid #2f3a4a; font: 13px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; overflow-x: auto; white-space: nowrap; }
+.topnav .brand { display: flex; align-items: center; margin-right: 14px; color: #e6e9ee; font-weight: 700; letter-spacing: .3px; text-decoration: none; }
+.topnav a.item { display: flex; align-items: center; padding: 0 12px; color: #8d99aa; text-decoration: none; border-bottom: 2px solid transparent; }
+.topnav a.item:hover { color: #e6e9ee; background: #1a212c; }
+.topnav a.item.on { color: #e6e9ee; border-bottom-color: #22d3ee; background: #1a212c; font-weight: 600; }
+.topnav a.item:focus-visible, .topnav .brand:focus-visible { outline: 2px solid #22d3ee; outline-offset: -2px; }

@@ -2,7 +2,7 @@
 # The server comes with 4 GB. 30.11: with 231 bots it ran out ("OutOfMemoryError: Java heap space" in log\error0.log - first in
 # the bots' path search, then in saving characters); the author ran up to 138 bots on 4 GB.
 # A rough guide (an estimate from those two runs, not a measurement): about 1.5 GB for the world and geodata, then ~60 bots a GB -
-#   4 GB ~ 150 bots, 8 GB ~ 390, 12 GB ~ 630, 16 GB ~ 870. The memory is taken from the PC's RAM only as it is needed.
+#   4 GB ~ 150 bots, 6 GB ~ 270, 8 GB ~ 390, 12 GB ~ 630, 16 GB ~ 870. The memory is taken from the PC's RAM only as it is needed.
 #  - changes only the -Xmx value of server\game\java.cfg; the line from before the first run is kept in
 #    server\backup\server_memory\java_cfg_before.txt;
 #  - refuses to run while the Game server is running (it reads java.cfg only at start);

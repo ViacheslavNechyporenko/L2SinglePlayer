@@ -1,21 +1,23 @@
-# Step 24: the litany layer - the rules for Claude Code in VS Code (hooks, roles, checks), copied from setup\litany into
-# .claude\, docs\litany\ and tools\litany\ of this project (ADR-0029; what the author gets - setup\litany\README.md).
+# Step 24: the litany layer - the rules for Claude Code and Codex in VS Code (hooks, roles, checks), copied from setup\litany into
+# .claude\, .codex\, docs\litany\ and tools\litany\ of this project (ADR-0029; what the author gets - setup\litany\README.md).
 # The payload setup\litany\ is built by the layer owner's script (it is not in this repo); never edit it by hand.
 #  - checks setup\litany\MANIFEST.json and every payload file: SHA-256 of the file bytes with every CRLF turned into LF; a
 #    payload file is .md, .py or .json, strict UTF-8 without NUL bytes, and only a .md file may carry the placeholder (the
-#    raw root D:\X breaks JSON and Python strings);
+#    raw root D:\X breaks JSON and Python strings); a .json file carries {{PROJECT_ROOT_SLASH}} - the root as D:/X (Codex fills
+#    no variable in the commands of .codex\hooks.json) - and must be JSON after the filling;
 #  - checks .claude\litany-install.json before any action in every mode (install, -Propose, -Undo): format 1, every target
-#    a path inside .claude, docs\litany or tools\litany and listed once, the kinds (generated - only the module map), the
+#    a path inside .claude, .codex, docs\litany or tools\litany and listed once, the kinds (generated - only the module map), the
 #    payload paths, the copies only in .claude\litany-base\ and backup\litany\ - a damaged file changes nothing;
 #  - needs Python 3.10+ (the hooks run "python"; the Microsoft Store alias does not count); none (an install only, after every
 #    refusal that does not need Python: payload, state, plan, links; before the check that every file opens for writing) and
 #    setup\27_python.ps1 next to it - runs step 27 (Python 3.15.3 for this user), takes PATH of a new window into this process
 #    only (never written) and checks again; then the log says to reopen VS Code; git is optional: it merges
 #    edited files (git merge-file, no repository needed) and writes the block into .git\info\exclude (a repository needed);
-#    files of the three folders tracked by git are a WARNING in the log (git ls-files; the exclude does not hide them);
+#    files of the four folders tracked by git are a WARNING in the log (git ls-files; the exclude does not hide them);
 #  - a file that was there before and was not put by this step is not touched without -Force; with -Force it goes to
 #    backup\litany\<time>\ and the undo returns it; for an own .claude\settings.json the refusal and the -Force log say to
-#    move the own settings to .claude\settings.local.json (Claude Code merges both files, this step never touches it);
+#    move the own settings to .claude\settings.local.json (Claude Code merges both files, this step never touches it); for an own
+#    .codex\hooks.json - to add the own hooks to the new file by hand; .codex\config.toml is never touched;
 #  - a file edited since the last install is merged with the new version (base - the copy of the last install in
 #    .claude\litany-base\); a conflict installs nothing and leaves the marked file in backup\litany\merge_<time>\;
 #    -Force puts the new version over it and keeps the edited one in backup\litany\<time>\;
@@ -25,9 +27,10 @@
 #    the file refuses the run before its first change (install: every file it writes or deletes - the targets, their copies in
 #    .claude\litany-base, the module map, .claude\litany-install.json, and .claude, .claude\litany-base themselves; -Undo: every
 #    file it removes, moves or returns); a link deeper in .claude\litany-base, off the way of these files, is allowed;
-#  - writes the files with this project root instead of {{PROJECT_ROOT}}, builds the module map, adds the three folders to
+#  - writes the files with this project root instead of {{PROJECT_ROOT}}, builds the module map, adds the four folders to
 #    .git\info\exclude (not in a linked worktree: that file is shared by all worktrees), writes .claude\litany-install.json
-#    again (the hook of session start and the undo read it), then runs the guard self-test and the layer checks;
+#    again (the hook of session start and the undo read it), then runs the self-tests of both guards and the layer checks; the end
+#    of the log tells a Codex user to confirm the hooks (Codex itself is not needed and not looked for);
 #  - an installed file deleted by the author stays deleted while the build does not change it; changed - a conflict;
 #  - -Propose: the edited, new and deleted rule files to setup\litany\proposals\ for the layer owner (files\, PROPOSAL.json,
 #    changes.diff without external diff programs and textconv), the project root put back as {{PROJECT_ROOT}}; skipped and
@@ -37,8 +40,8 @@
 #    backup\litany\proposals_<time>\;
 #  - -Undo: removes the unedited files (unchecked only the module map), moves the edited ones (and an author's file on the
 #    place of a file from before) to backup\litany\undo_<time>\, returns the files from before the install, removes the
-#    exclude block if this step wrote it, then only the folders its removed and moved files left empty, up to .claude,
-#    docs\litany, tools\litany; a junction or a symbolic link is never entered, an empty one is not removed (inside
+#    exclude block if this step wrote it, the records of the start hook in .codex\local, then only the folders its removed and
+#    moved files left empty, up to .claude, .codex, docs\litany, tools\litany; a junction or a symbolic link is never entered, an empty one is not removed (inside
 #    .claude\litany-base it goes as a link); setup\litany\ is not touched.
 # Child processes (python, git) get a closed stdin: nothing waits for input.
 # -PythonExe and -GitExe are for the harness (tools\setup_test\LitanyStepTest.ps1): another python / git, or a missing one.
@@ -54,14 +57,25 @@ $BaseRoot = Join-Path $Root '.claude\litany-base'
 $BackupRoot = Join-Path $Root 'backup\litany'
 $LogFile = Join-Path $PSScriptRoot 'logs\24_litany.log'
 $Placeholder = '{{PROJECT_ROOT}}'
-$LayerRoots = @('.claude', 'docs/litany', 'tools/litany')
+$SlashMark = '{{PROJECT_ROOT_SLASH}}'
+$RootSlash = $RootText.Replace('\', '/')
+$LayerRoots = @('.claude', '.codex', 'docs/litany', 'tools/litany')
+$LayerNames = '.claude, .codex, docs\litany, tools\litany'
 $MapTarget = 'docs/litany/module-map.md'
-$Reserved = @('.claude/litany-install.json', '.claude/litany-base/', $MapTarget)
+$CodexHooks = '.codex/hooks.json'
+$CodexTest = '.codex\hooks\test_codex_guard.py'
+# Written by the start hook of Codex (tools\litany\rules_text.py), removed by -Undo.
+$CodexLocal = '.codex/local'
+$CodexLocalFiles = @('.gitignore', 'rules_seen.json', 'dev_fetch.json')
+$Reserved = @('.claude/litany-install.json', '.claude/litany-base/', $MapTarget, "$CodexLocal/", '.codex/config.toml')
 $ExcludeBegin = '# >>> litany layer (setup 24) >>>'
 $ExcludeEnd = '# <<< litany layer (setup 24) <<<'
-$ExcludeLines = @('/.claude/', '/docs/litany/', '/tools/litany/')
-# Not proposed to the layer owner: the step's own files, the author's local files, generated and cache files.
+$ExcludeLines = @('/.claude/', '/.codex/', '/docs/litany/', '/tools/litany/')
+# Not proposed to the layer owner: the step's own files, the author's local files, generated and cache files; the memory, the
+# backlog, the hand-over and the personal words are of one copy of the project.
 $ProposeSkip = @('.claude/litany-install.json', '.claude/litany-base/**', '.claude/settings.local.json', '.claude/scheduled_tasks.lock',
+  "$CodexLocal/**", '.codex/config.toml',
+  '.claude/rules/memory.md', '.claude/private_words.txt', 'docs/litany/BACKLOG.md', 'docs/litany/memory/**',
   'docs/litany/HANDOFF.md', 'docs/litany/module-map.md', '__pycache__/', '*.pyc')
 # Never proposed, named in the log: the secret names of the guard (.claude\hooks\guard.py), keys, the client's own folders.
 $ProposeSecret = @('Database.ini', 'hexid.txt', 'agent.ini', '.env', '.env.*', '*.cnf', '*.key', '*.pem')
@@ -71,6 +85,7 @@ $ProposeMaxBytes = 262144
 $PayloadExtensions = @('.md', '.py', '.json')
 $SettingsTarget = '.claude/settings.json'
 $SettingsAdvice = 'move your own settings to .claude\settings.local.json - Claude Code merges the hooks and the permission lists of both files, step 24 does not touch that file'
+$CodexAdvice = 'Codex has one hooks file per project - after -Force add your own hooks to the new .codex\hooks.json by hand (the next builds merge them); .codex\config.toml is not touched'
 $PayloadHint = 'take the branch again (git status, git switch) - setup\litany is rebuilt only by the layer owner'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
@@ -109,17 +124,18 @@ function ConvertFrom-LitBytes {
 function Get-LitRendered {
   param([byte[]]$Bytes, [bool]$Fill)
   $text = (ConvertFrom-LitBytes $Bytes).Replace("`r`n", "`n")
-  if ($Fill) { $text = $text.Replace($Placeholder, $RootText) }
+  if ($Fill) { $text = $text.Replace($Placeholder, $RootText).Replace($SlashMark, $RootSlash) }
   return ,$Utf8.GetBytes($text.Replace("`n", "`r`n"))
 }
-# Installed text -> the proposed bytes: the root back to the placeholder (any letter case; D:\X, D:/X and the JSON form D:\\X), CRLF.
-# The caller passes only UTF-8 text (Get-LitProposeSkip).
+# Installed text -> the proposed bytes: the root back to the placeholder (any letter case; D:\X, D:/X and the JSON form D:\\X), CRLF;
+# D:/X in a .json file back to its own placeholder. The caller passes only UTF-8 text (Get-LitProposeSkip).
 function Get-LitProposed {
-  param([byte[]]$Bytes)
+  param([byte[]]$Bytes, [string]$RelPath)
   $text = (ConvertFrom-LitBytes $Bytes).Replace("`r`n", "`n")
   $slash = [string][char]92
-  foreach ($form in @($RootText.Replace($slash, $slash + $slash), $RootText, $RootText.Replace($slash, '/'))) {
-    $text = [regex]::Replace($text, [regex]::Escape($form) + '(?![\w-])', $Placeholder.Replace('$', '$$'), 'IgnoreCase')
+  foreach ($form in @($RootText.Replace($slash, $slash + $slash), $RootText, $RootSlash)) {
+    $mark = if (($form -eq $RootSlash) -and ([IO.Path]::GetExtension($RelPath) -ieq '.json')) { $SlashMark } else { $Placeholder }
+    $text = [regex]::Replace($text, [regex]::Escape($form) + '(?![\w-])', $mark.Replace('$', '$$'), 'IgnoreCase')
   }
   return ,$Utf8.GetBytes($text.Replace("`n", "`r`n"))
 }
@@ -217,7 +233,7 @@ function Remove-LitEmptyDirs {
   if (@([IO.Directory]::GetFileSystemEntries($Folder)).Count -eq 0) { [IO.Directory]::Delete($Folder) }
 }
 # The folders the removed or moved files (relative paths) left empty: from the folder of each up to its layer root (.claude,
-# docs\litany, tools\litany) inclusive, never above; a link is neither removed nor entered.
+# .codex, docs\litany, tools\litany) inclusive, never above; a link is neither removed nor entered.
 function Remove-LitCleared {
   param([string[]]$RelPaths)
   foreach ($rel in @($RelPaths | Where-Object { $_ } | Sort-Object -Unique)) {
@@ -296,14 +312,19 @@ function Test-LitSourceTree {
     throw "this is a worktree of the layer owner's source tree ($($repo.MainTree) has tools\litany\clone_build.py) - step 24 does not run here, not even with -Force"
   }
 }
-# Why a payload file cannot be installed as text, or $null: the extension, a NUL byte, not strict UTF-8, the placeholder outside .md.
+# Why a payload file cannot be installed as text, or $null: the extension, a NUL byte, not strict UTF-8, the placeholder outside .md
+# (a .json file may have $SlashMark instead, and is JSON after the filling).
 function Get-LitPayloadFileProblem {
   param([string]$RelPath, [byte[]]$Bytes, [bool]$Fill)
   $ext = [IO.Path]::GetExtension($RelPath).ToLowerInvariant()
   if ($PayloadExtensions -notcontains $ext) { return "extension '$ext' - a build carries only $($PayloadExtensions -join ', ') (written as UTF-8 text with CRLF)" }
   if ([Array]::IndexOf($Bytes, [byte]0) -ge 0) { return 'a NUL byte - not text' }
   try { [void]$Utf8Strict.GetString($Bytes) } catch { return 'not strict UTF-8' }
-  if ($Fill -and ($ext -ne '.md')) { return "placeholder true in a $ext file - the raw root breaks JSON and Python strings; only .md files carry it" }
+  if ($Fill -and ($ext -ne '.md')) {
+    $marked = ConvertFrom-LitBytes $Bytes
+    if (($ext -ne '.json') -or $marked.Contains($Placeholder) -or (-not $marked.Contains($SlashMark))) { return "placeholder true in a $ext file - the raw root breaks JSON and Python strings; only .md files carry it (a .json file - $SlashMark)" }
+    try { [void](ConvertFrom-Json $marked.Replace($SlashMark, $RootSlash)) } catch { return 'not JSON once the project root is filled in' }
+  }
   return $null
 }
 function Read-LitManifest {
@@ -313,6 +334,7 @@ function Read-LitManifest {
   $problems = New-Object 'System.Collections.Generic.List[string]'
   if ($data.format -ne 1) { $problems.Add("MANIFEST.json format '$($data.format)', 1 expected (a build that did not finish is format 0)") }
   if ($data.placeholder -ne $Placeholder) { $problems.Add("MANIFEST.json placeholder '$($data.placeholder)', '$Placeholder' expected") }
+  if (($null -ne $data.placeholder_slash) -and ($data.placeholder_slash -ne $SlashMark)) { $problems.Add("MANIFEST.json placeholder_slash '$($data.placeholder_slash)', '$SlashMark' expected") }
   $listed = @{}
   $targets = @{}
   foreach ($item in @($data.files | Where-Object { $_ })) {
@@ -445,15 +467,15 @@ function Get-LitGitInfo {
   $script:GitInfo = $info
   return $info
 }
-# Files of the three folders tracked by git: info/exclude does not hide them - a WARNING in the log, not a refusal.
+# Files of the four folders tracked by git: info/exclude does not hide them - a WARNING in the log, not a refusal.
 function Write-LitTrackedWarning {
   param($RepoInfo)
   if (-not ($GitPath -and $RepoInfo.Repo)) { return }
-  $listed = Invoke-LitProcess $GitPath @('-C', $RootText, '-c', 'core.quotepath=false', 'ls-files', '--', '.claude', 'docs/litany', 'tools/litany') $RootText
-  if ($listed.Code -ne 0) { Log "git ls-files failed (exit code $($listed.Code)) - not known whether git tracks files of .claude, docs\litany, tools\litany"; return }
+  $listed = Invoke-LitProcess $GitPath (@('-C', $RootText, '-c', 'core.quotepath=false', 'ls-files', '--') + $LayerRoots) $RootText
+  if ($listed.Code -ne 0) { Log "git ls-files failed (exit code $($listed.Code)) - not known whether git tracks files of $LayerNames"; return }
   $tracked = @($Utf8.GetString($listed.Out).Replace("`r`n", "`n").Split("`n") | Where-Object { $_ })
   if ($tracked.Count -eq 0) { return }
-  Log "WARNING: git tracks $($tracked.Count) file(s) in .claude, docs\litany, tools\litany (the first: $(@($tracked | Select-Object -First 5) -join ', ')) - edits of the layer and the project path in its files will show in git status and in commits; .git\info\exclude does not hide tracked files"
+  Log "WARNING: git tracks $($tracked.Count) file(s) in $LayerNames (the first: $(@($tracked | Select-Object -First 5) -join ', ')) - edits of the layer and the project path in its files will show in git status and in commits; .git\info\exclude does not hide tracked files"
 }
 # Removes the block of this step; with $Add writes it again at the end. Returns $true when the file had the block.
 function Set-LitExclude {
@@ -482,7 +504,7 @@ function Get-LitStateProblems {
   $seen = @{}
   foreach ($entry in @($StateData.files | Where-Object { $_ })) {
     $target = [string]$entry.target
-    if ((-not (Test-LitRel $target)) -or (-not (Test-LitLayerPath $target))) { $problems.Add("files: target '$target' is not a path inside .claude, docs/litany or tools/litany"); continue }
+    if ((-not (Test-LitRel $target)) -or (-not (Test-LitLayerPath $target))) { $problems.Add("files: target '$target' is not a path inside .claude, .codex, docs/litany or tools/litany"); continue }
     if ($seen.ContainsKey($target)) { $problems.Add("files: target '$target' is listed twice"); continue }
     $seen[$target] = $true
     $entryKind = [string]$entry.kind
@@ -497,7 +519,7 @@ function Get-LitStateProblems {
   $seenKept = @{}
   foreach ($kept in @($StateData.backups | Where-Object { $_ })) {
     $target = [string]$kept.target
-    if ((-not (Test-LitRel $target)) -or (-not (Test-LitLayerPath $target))) { $problems.Add("backups: target '$target' is not a path inside .claude, docs/litany or tools/litany"); continue }
+    if ((-not (Test-LitRel $target)) -or (-not (Test-LitLayerPath $target))) { $problems.Add("backups: target '$target' is not a path inside .claude, .codex, docs/litany or tools/litany"); continue }
     if ($seenKept.ContainsKey($target)) { $problems.Add("backups: target '$target' is listed twice"); continue }
     $seenKept[$target] = $true
     $copy = [string]$kept.backup
@@ -634,6 +656,7 @@ function Invoke-LitInstall {
       if ($mergeDir) { $hint = " Conflicts: the marked files are in $(Get-LitRelative $mergeDir)\ - move what you need into your file and run again." }
     }
     if (@($stuck | Where-Object { $_.Target -eq $SettingsTarget }).Count -gt 0) { $hint += " .claude/settings.json: $SettingsAdvice." }
+    if (@($stuck | Where-Object { ($_.Target -eq $CodexHooks) -and $_.Foreign }).Count -gt 0) { $hint += " ${CodexHooks}: $CodexAdvice." }
     throw "nothing installed - $($stuck.Count) file(s) need a decision: $(($stuck | ForEach-Object { "$($_.Target) ($($_.Action)$(if ($_.Note -like 'deleted here*') { ', deleted here' }))" }) -join ', ').$hint -Force puts the new version over them and keeps the old one in backup\litany\<time>\."
   }
 
@@ -669,6 +692,7 @@ function Invoke-LitInstall {
     Copy-LitFile (Get-LitDisk $row.Target) $saved
     Log "Saved before -Force: $($row.Target) -> $(Get-LitRelative $saved)"
     if ($row.Target -eq $SettingsTarget) { Log "  your settings.json is replaced whole - its copy is $(Get-LitRelative $saved); $SettingsAdvice" }
+    if (($row.Target -eq $CodexHooks) -and $row.Foreign) { Log "  your hooks.json is replaced whole - its copy is $(Get-LitRelative $saved); $CodexAdvice" }
     if (-not $row.Foreign) { continue }
     if (@($backups | Where-Object { $_.target -ieq $row.Target }).Count -gt 0) { Log "  an earlier copy of $($row.Target) is recorded for the undo - kept, this one is not recorded"; continue }
     $backups.Add([ordered]@{ target = $row.Target; backup = (Get-LitRelative $saved) })
@@ -716,11 +740,11 @@ function Invoke-LitInstall {
   if ($null -ne $mapSha) { $entries.Add([ordered]@{ target = $MapTarget; path = $null; kind = 'generated'; payload_sha256 = $null; installed_sha256 = $mapSha; proposed_sha256 = $null; base = $null }) }
   $excludeAdded = $false
   if ($repo.Worktree) {
-    Log 'Exclude: linked worktree: .git/info/exclude is shared by all worktrees - not written; keep .claude/, docs/litany/, tools/litany/ out of commits by hand'
+    Log 'Exclude: linked worktree: .git/info/exclude is shared by all worktrees - not written; keep .claude/, .codex/, docs/litany/, tools/litany/ out of commits by hand'
   } elseif ($repo.Exclude) {
     [void](Set-LitExclude $repo.Exclude $true)
     $excludeAdded = $true
-    Log "Exclude: the block for /.claude/, /docs/litany/, /tools/litany/ is in $($repo.Exclude)"
+    Log "Exclude: the block for $($ExcludeLines -join ', ') is in $($repo.Exclude)"
   } else { Log 'Exclude: skipped - no git, or the project root is not the top of a git repository (.git\info\exclude not changed)' }
   Save-LitState ([ordered]@{ format = 1; installed = $NowIso; root = $RootText; payload_built = [string]$manifest.built; payload_commit = [string]$manifest.source_commit
     payload_digest = (Get-LitDigest $manifest.files); exclude_added = $excludeAdded; files = $entries.ToArray(); backups = $backups.ToArray() })
@@ -728,13 +752,27 @@ function Invoke-LitInstall {
 
   $failed = New-Object 'System.Collections.Generic.List[string]'
   if ($mapRun.Code -ne 0) { $failed.Add('tools\litany\module_map.py') }
-  foreach ($check in @(@('.claude\hooks\test_guard.py'), @('tools\litany\team_check.py'), @('tools\litany\module_map.py', '--check'))) {
+  # cmd reads these characters of the path as its own in the guard command of .codex\hooks.json (spaces and brackets are fine).
+  $cmdHostile = $RootText -match '[&^%]'
+  $checkList = @(@('.claude\hooks\test_guard.py'), @('tools\litany\team_check.py'), @('tools\litany\module_map.py', '--check'))
+  $codexRow = @($rows | Where-Object { ($_.Target -eq $CodexTest.Replace('\', '/')) -and [IO.File]::Exists((Get-LitDisk $_.Target)) })
+  $codexOff = -not [IO.File]::Exists((Get-LitDisk $CodexHooks))  # deleted by the developer: he does not want them
+  if ($codexRow -and (-not $codexOff)) { $checkList = @(, @($CodexTest)) + $checkList }
+  if ($codexRow -and $codexOff) { Log "`nNOTE: .codex\hooks.json was deleted here and is not put back - Codex gets neither the rules nor the guard, the self-test of its guard is not run. To have it again: setup\24_litany_undo.bat, then setup\24_litany.bat" }
+  foreach ($check in $checkList) {
     Log "`nCheck: python $($check -join ' ')"
     $run = Invoke-LitProcess $PyPath (@((Join-Path $RootText $check[0])) + @($check | Select-Object -Skip 1)) $RootText
     Write-LitOutput $run
-    if ($run.Code -ne 0) { $failed.Add($check -join ' ') }
+    if ($run.Code -eq 0) { continue }
+    if ($cmdHostile -and ($check[0] -eq $CodexTest)) { Log "WARNING: the path of the project has a character cmd reads as its own (one of & ^ %) - the guard of Codex blocks every command here; Claude Code is not affected. For Codex move the project to a folder without them and run this step again"; continue }
+    $failed.Add($check -join ' ')
   }
   if ($failed.Count -gt 0) { throw "installed, but $($failed -join ', ') failed - run setup\24_litany_undo.bat" }
+  $hooksRow = @($rows | Where-Object { $_.Target -eq $CodexHooks }) | Select-Object -First 1
+  if ($hooksRow -and [IO.File]::Exists((Get-LitDisk $CodexHooks))) {
+    if (($hooksRow.Action -eq 'keep') -or (($hooksRow.Action -eq 'replace') -and ($hooksRow.NewSha -eq $hooksRow.Prev.installed_sha256))) { Log "`nCodex: .codex\hooks.json is the same as before - hooks confirmed earlier stay confirmed, open a new chat." }
+    else { Log "`nCodex (ChatGPT; nothing to do if you do not use it): open a new chat in the project root and confirm the two hooks of this project, SessionStart and PreToolUse - in the VS Code extension in its hooks window, in the terminal codex with the command /hooks. Until then Codex gets neither the rules nor the guard." }
+  }
 }
 
 # --- -Propose ---
@@ -767,8 +805,9 @@ function Find-LitSecret {
     $hit = [regex]::Match($body, $rule[1])
     if ($hit.Success) { return "a secret in the text: $($rule[0]), line $($body.Substring(0, $hit.Index).Split("`n").Count)" }
   }
+  # On one line: "if x in token:" and the code under it are no secret.
   # The value: 8+ characters, not a template ({{X}}, <x>, ${X}, %X%, `x`, (x), [x]) and not code (a call, a dotted name).
-  $assign = '(?i)(?<![A-Za-z0-9])(?:api_key|apikey|key|token|secret|password|passwd)["'']?\s*[:=]\s*["'']?(?![{<$%`(\[])(?<value>(?>[^\s"''`,;()\[\]{}<>]{8,}))(?<call>\()?'
+  $assign = '(?i)(?<![A-Za-z0-9])(?:api_key|apikey|key|token|secret|password|passwd)["'']?[ \t]*[:=][ \t]*["'']?(?![{<$%`(\[])(?<value>(?>[^\s"''`,;()\[\]{}<>]{8,}))(?<call>\()?'
   foreach ($hit in [regex]::Matches($body, $assign)) {
     if ($hit.Groups['call'].Success -or ($hit.Groups['value'].Value -match '^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$')) { continue }
     return "a secret in the text: a key, token or password assignment, line $($body.Substring(0, $hit.Index).Split("`n").Count)"
@@ -794,13 +833,14 @@ function Get-LitProposeSkip {
   $content = [IO.File]::ReadAllBytes($disk)
   if ([Array]::IndexOf($content, [byte]0) -ge 0) { return 'not UTF-8 text (binary)' }
   try { [void]$Utf8Strict.GetString($content) } catch { return 'not UTF-8 text' }
-  $secret = Find-LitSecret (ConvertFrom-LitBytes (Get-LitProposed $content)) $RelPath
+  $secret = Find-LitSecret (ConvertFrom-LitBytes (Get-LitProposed $content $RelPath)) $RelPath
   if ($secret) { return $secret }
   return $null
 }
 function ConvertTo-LitPayloadPath {
   param([string]$TargetRel)
   if ($TargetRel.StartsWith('.claude/')) { return 'claude/' + $TargetRel.Substring(8) }
+  if ($TargetRel.StartsWith('.codex/')) { return 'codex/' + $TargetRel.Substring(7) }
   if ($TargetRel.StartsWith('docs/litany/')) { return 'docs/' + $TargetRel.Substring(12) }
   return 'tools/' + $TargetRel.Substring(13)
 }
@@ -808,7 +848,7 @@ function ConvertTo-LitPayloadPath {
 function Get-LitBaseText {
   param($Record)
   $baseFile = Get-LitBasePath ([string]$Record.path)
-  if ((Get-LitFileSha $baseFile) -eq $Record.installed_sha256) { return ,(ConvertTo-LitLf (Get-LitProposed ([IO.File]::ReadAllBytes($baseFile)))) }
+  if ((Get-LitFileSha $baseFile) -eq $Record.installed_sha256) { return ,(ConvertTo-LitLf (Get-LitProposed ([IO.File]::ReadAllBytes($baseFile)) ([string]$Record.path))) }
   $payloadFile = Join-Path $Payload ([string]$Record.path).Replace('/', '\')
   if ((Get-LitFileSha $payloadFile) -eq $Record.payload_sha256) { return ,(ConvertTo-LitLf ([IO.File]::ReadAllBytes($payloadFile))) }
   return $null
@@ -860,7 +900,7 @@ function Invoke-LitPropose {
   foreach ($item in $items) {
     $sha = $null
     if ($item.Status -ne 'deleted') {
-      $proposed = Get-LitProposed ([IO.File]::ReadAllBytes((Get-LitDisk $item.Target)))
+      $proposed = Get-LitProposed ([IO.File]::ReadAllBytes((Get-LitDisk $item.Target))) $item.Target
       Write-LitBytes (Join-Path $propDir ('files\' + $item.Path.Replace('/', '\'))) $proposed
       Write-LitBytes (Join-Path $diffDir ('b\' + $item.Path.Replace('/', '\'))) (ConvertTo-LitLf $proposed)
       $sha = Get-LitSha $proposed
@@ -901,9 +941,10 @@ function Invoke-LitUndo {
   if (-not $state) { throw 'nothing to undo: .claude\litany-install.json is missing (step 24 was not run, or was undone already)' }
   $script:GitPath = Find-LitGit
   # Before the first change: no file this undo removes, moves or returns (and no copy it returns) is reached through a link;
-  # ".claude/litany-base/-" stands for the folder of the copies itself (.claude and .claude\litany-base are checked).
+  # ".claude/litany-base/-" stands for the folder of the copies itself (.claude and .claude\litany-base are checked),
+  # ".codex/local/-" - for the folder with the records of the start hook.
   $ways = @($state.files | Where-Object { $_ } | ForEach-Object { [string]$_.target }) + @($state.backups | Where-Object { $_ } | ForEach-Object { [string]$_.target; [string]$_.backup })
-  Assert-LitNoLink ($ways + @('.claude/litany-install.json', '.claude/litany-base/-')) 'nothing was undone, nothing was changed'
+  Assert-LitNoLink ($ways + @('.claude/litany-install.json', '.claude/litany-base/-', "$CodexLocal/-")) 'nothing was undone, nothing was changed'
   $cleared = New-Object 'System.Collections.Generic.List[string]'
   $undoDir = $null
   foreach ($entry in @($state.files | Where-Object { $_ })) {
@@ -934,6 +975,15 @@ function Invoke-LitUndo {
   }
   Remove-LitTree $BaseRoot
   [IO.File]::Delete($InstallFile)
+  # The records of the start hook of Codex: only the files it writes (a temporary one is left by a killed hook).
+  $localDir = Get-LitDisk $CodexLocal
+  if ([IO.Directory]::Exists($localDir)) {
+    foreach ($localFile in @([IO.Directory]::GetFiles($localDir))) {
+      $leaf = [IO.Path]::GetFileName($localFile)
+      if (($CodexLocalFiles -contains $leaf) -or ($leaf -like '*.json.*.tmp')) { [IO.File]::Delete($localFile); Log "Removed: $CodexLocal/$leaf" }
+    }
+    $cleared.Add("$CodexLocal/-")
+  }
   $cleared.Add('.claude/litany-base')
   $cleared.Add('.claude/litany-install.json')
   if ($state.exclude_added -eq $true) {

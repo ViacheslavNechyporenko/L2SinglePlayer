@@ -658,6 +658,11 @@ final class AiMeet
 			}
 			return;
 		}
+		if (AiSupplyShare.handed(m.donor, m.asker, got, m.purpose))
+		{
+			end(m, true, "передал " + got + " адены за " + ((now - m.created) / 1000) + " с", false); // User 25.12: a loan for consumables or its repayment.
+			return;
+		}
 		AiSocial.sayNear(donor, pick("Держи " + got + ", удачи с квестом.", "Вот, " + got + ". Не трать на ерунду.", "Лови " + got + ", потом сочтёмся."));
 		AiSocial.sayNear(asker, pick("Спасибо, " + m.donor.getName() + "! Должок за мной.", "Выручил" + m.donor.getPersona().g("", "а") + ", " + m.donor.getName() + ", спасибо!", "Спасибо! Верну, как разбогатею."));
 		m.asker.getPersona().remember(m.donor.getName() + " выручил" + m.donor.getPersona().g("", "а") + " меня деньгами (" + m.purpose + ", " + got + " адены) - вышел" + m.donor.getPersona().g("", "ла") + " навстречу", m.donor.getName());

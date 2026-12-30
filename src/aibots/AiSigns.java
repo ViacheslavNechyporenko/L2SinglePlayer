@@ -585,21 +585,37 @@ final class AiSigns
 	{
 		final SevenSigns ss = SevenSigns.getInstance();
 		final String before = ss.getCurrentPeriodName();
-		try
+		final String why = oneChange("GM " + (gm == null ? "-" : gm.getName()));
+		return why != null ? why : "Seven Signs: " + before + " -> " + ss.getCurrentPeriodName() + ". " + AiSignsRules.periodLine();
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12: "both the switch and the button"): the button "next period" of the settings page - one period change by
+	 * hook H9, as {@link #forcePeriodChange}. Refused while life.ini SignsAlwaysOpen is on: the keeper would open the registration again.
+	 * @param by who asked (the log)
+	 * @return null - the period changed, else why not, in English
+	 */
+	static String nextPeriod(String by)
+	{
+		return AiLife.signsAlwaysOpen() ? KEPT_OPEN : oneChange(by);
+	}
+
+	/** One period change with its line in the server log. @return null - changed, else why not */
+	private static String oneChange(String by)
+	{
+		synchronized (PERIOD_LOCK)
 		{
-			SevenSigns.class.getMethod("aibotsForcePeriodChange").invoke(ss);
+			final SevenSigns ss = SevenSigns.getInstance();
+			final String before = ss.getCurrentPeriodName();
+			final String why = change(ss);
+			if (why != null)
+			{
+				LOGGER.warning("AiSigns: " + by + " did not change the Seven Signs period (" + before + "): " + why);
+				return why;
+			}
+			LOGGER.info("AiSigns: " + by + " changed the Seven Signs period: " + before + " -> " + ss.getCurrentPeriodName());
+			return null;
 		}
-		catch (NoSuchMethodException e)
-		{
-			return "The core has no hook H9 (setup 09 adds it to SevenSigns.java) - run setup 09 and start the server again.";
-		}
-		catch (Exception e)
-		{
-			LOGGER.warning("AiSigns: forced period change failed: " + e);
-			return "The period change failed: " + e;
-		}
-		LOGGER.info("AiSigns: GM " + (gm == null ? "-" : gm.getName()) + " changed the Seven Signs period: " + before + " -> " + ss.getCurrentPeriodName());
-		return "Seven Signs: " + before + " -> " + ss.getCurrentPeriodName() + ". " + AiSignsRules.periodLine();
 	}
 
 	// ---------------------------------------------------------------- ADR-0086: the registration opened from the settings page
@@ -646,39 +662,128 @@ final class AiSigns
 	 */
 	static String openRegistration(String by)
 	{
-		final SevenSigns ss = SevenSigns.getInstance();
-		final String before = ss.getCurrentPeriodName();
-		final int steps = stepsToCompetition(ss.getCurrentPeriod());
-		if (steps < 0)
+		synchronized (PERIOD_LOCK)
 		{
-			return "The core is in a period this module does not know (" + ss.getCurrentPeriod() + ").";
+			final SevenSigns ss = SevenSigns.getInstance();
+			final String before = ss.getCurrentPeriodName();
+			final int steps = stepsToCompetition(ss.getCurrentPeriod());
+			if (steps < 0)
+			{
+				return "The core is in a period this module does not know (" + ss.getCurrentPeriod() + ").";
+			}
+			for (int i = 0; i < steps; i++)
+			{
+				final String why = change(ss);
+				if (why != null)
+				{
+					if (!KEEPER.equals(by)) // The keeper tries again every tick - its own line is limited (keepOpen).
+					{
+						LOGGER.warning("AiSigns: " + by + " did not open the Seven Signs registration (" + ss.getCurrentPeriodName() + "): " + why);
+					}
+					return why;
+				}
+			}
+			if (steps > 0)
+			{
+				LOGGER.info("AiSigns: " + by + " opened the Seven Signs registration: " + before + " -> " + ss.getCurrentPeriodName() + " (" + steps + " period change(s)). " + AiSignsRules.periodLine());
+			}
+			return ss.isCompetitionPeriod() ? null : "The period is " + ss.getCurrentPeriodName() + " after " + steps + " change(s) - press again.";
 		}
-		for (int i = 0; i < steps; i++)
+	}
+
+	/** One period change by hook H9 (the caller holds {@link #PERIOD_LOCK}). @return null - changed, else why not, in English */
+	private static String change(SevenSigns ss)
+	{
+		if (coreChangeDue(ss.getMilliToPeriodChange()))
 		{
-			final int was = ss.getCurrentPeriod();
-			try
-			{
-				SevenSigns.class.getMethod("aibotsForcePeriodChange").invoke(ss);
-			}
-			catch (NoSuchMethodException e)
-			{
-				return "The core has no hook H9 (setup 09 adds it to SevenSigns.java) - run setup 09 and start the server again.";
-			}
-			catch (Exception e)
-			{
-				LOGGER.warning("AiSigns: opening the registration failed at " + ss.getCurrentPeriodName() + ": " + e);
-				return "The period change failed at " + ss.getCurrentPeriodName() + ": " + e;
-			}
-			if (ss.getCurrentPeriod() == was)
-			{
-				// Hook H9 does nothing when the core's own scheduled change is running this very moment.
-				return "The period did not change (" + ss.getCurrentPeriodName() + "): the core is changing it itself right now - press again in a minute.";
-			}
+			return "The core is changing the period itself right now (" + ss.getCurrentPeriodName() + ") - try again in a minute.";
 		}
-		if (steps > 0)
+		final int was = ss.getCurrentPeriod();
+		try
 		{
-			LOGGER.info("AiSigns: " + by + " opened the Seven Signs registration: " + before + " -> " + ss.getCurrentPeriodName() + " (" + steps + " period change(s)). " + AiSignsRules.periodLine());
+			SevenSigns.class.getMethod("aibotsForcePeriodChange").invoke(ss);
 		}
-		return ss.isCompetitionPeriod() ? null : "The period is " + ss.getCurrentPeriodName() + " after " + steps + " change(s) - press again.";
+		catch (NoSuchMethodException e)
+		{
+			return "The core has no hook H9 (setup 09 adds it to SevenSigns.java) - run setup 09 and start the server again.";
+		}
+		catch (Exception e)
+		{
+			return "The period change failed at " + ss.getCurrentPeriodName() + ": " + (e.getCause() == null ? e : e.getCause());
+		}
+		if (ss.getCurrentPeriod() == was)
+		{
+			return "The period did not change (" + ss.getCurrentPeriodName() + ") - try again in a minute.";
+		}
+		return null;
+	}
+
+	// ---------------------------------------------------------------- ADR-0108: the registration kept open (life.ini SignsAlwaysOpen)
+
+	/** The keeper's name in the log. */
+	static final String KEEPER = "keeper (life.ini SignsAlwaysOpen)";
+	/** Why the button "next period" is refused while the keeper is on. */
+	static final String KEPT_OPEN = "The registration is kept open by life.ini SignsAlwaysOpen - switch it off first.";
+	/** Milliseconds between two log lines of the keeper's failures (the tries go on every tick). */
+	static final long KEEPER_LOG_MS = 5 * 60_000L;
+	/** Milliseconds before the core's own scheduled change in which the module changes nothing. */
+	static final long CORE_CHANGE_MS = 60_000L;
+	/** One changer at a time: the keeper, the page and the GM would each count the steps from the same period and go past the competition. */
+	private static final Object PERIOD_LOCK = new Object();
+	/** Time (ms) of the keeper's last failure line, 0 - none since the last success; only the AiLife thread. */
+	private static long _keeperLogged;
+
+	/** ADR-0108 (pure): the keeper acts in every period but the competition (the registration is open there). */
+	static boolean keeperActs(int period)
+	{
+		return stepsToCompetition(period) != 0;
+	}
+
+	/** ADR-0108 (pure): a failure of the keeper goes to the log - the first one, then at most once in {@value #KEEPER_LOG_MS} ms. */
+	static boolean keeperLogs(long now, long lastLogged)
+	{
+		return (lastLogged == 0) || ((now - lastLogged) >= KEEPER_LOG_MS);
+	}
+
+	/**
+	 * ADR-0108 (pure): the core's own scheduled change is about to run or is running (the core sets the time of the next change only at the
+	 * end of a change, so it is in the past meanwhile). Hook H9 may not run then: a running task can still be "cancelled" without being
+	 * stopped, two changes at once would leave two chains of scheduled changes.
+	 */
+	static boolean coreChangeDue(long milliToChange)
+	{
+		return milliToChange < CORE_CHANGE_MS;
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12), life.ini SignsAlwaysOpen: the registration the core's calendar closed (or a restart found closed) is
+	 * opened again. Called by every AiLife tick while the key is on; one look at the period when it is open. Throws nothing.
+	 */
+	static void keepOpen()
+	{
+		String why;
+		try
+		{
+			if (!keeperActs(SevenSigns.getInstance().getCurrentPeriod()))
+			{
+				_keeperLogged = 0;
+				return;
+			}
+			why = openRegistration(KEEPER);
+		}
+		catch (RuntimeException | LinkageError e)
+		{
+			why = e.toString();
+		}
+		final long now = System.currentTimeMillis();
+		if (why == null)
+		{
+			_keeperLogged = 0;
+		}
+		else if (keeperLogs(now, _keeperLogged))
+		{
+			_keeperLogged = now;
+			LOGGER.warning("AiSigns: " + KEEPER + " did not open the Seven Signs registration, tries again: " + why);
+		}
 	}
 }

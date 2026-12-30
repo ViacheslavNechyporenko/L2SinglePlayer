@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"{{PROJECT_ROOT_SLASH}}/.codex/hooks/codex_session_start.py\"",
+            "timeout": 20,
+            "additionalContextLimit": 0
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd /d /s /c \"cd /d {{PROJECT_ROOT_SLASH}}/.codex/hooks && python codex_guard.py || (echo the litany guard failed or did not start - the call is blocked 1>&2 & exit /b 2)\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

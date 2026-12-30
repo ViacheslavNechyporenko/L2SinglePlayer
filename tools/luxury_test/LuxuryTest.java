@@ -482,12 +482,13 @@ public class LuxuryTest
 			eq(AiGearDeal.pickBuys(broke, new HashMap<>(broke.bag()), broke.worn().clone(), 100, 100, 100, new StringBuilder()).luxury() != 0, true, "... the full set of crystals: bought for 0");
 			final AiData.Recipe ready = profile("DUELIST").plan(C).set1().stream().map(AiData::getGear).filter(g -> !g.recipes().isEmpty()).map(g -> AiData.getRecipe(g.recipes().get(0))).findFirst().orElseThrow();
 			final long need = AiGearDeal.weaponPrice(withCraft(snap("DUELIST", 45, D, 0, 0, new int[]{2865, 400}, new int[2], Map.of(), false), ready), C);
-			for (int more = 500_000; more <= 900_000; more += 100_000)
+			// From 600 000 (29.12): at +500 000 the craft fee and the trip supplies leave less than the weapon price, so the bot rightly buys the weapon now.
+			for (int more = 600_000; more <= 900_000; more += 100_000)
 			{
 				final AiBrain.Snapshot bare = withCraft(snap("DUELIST", 45, D, 0, (int) need + more, new int[]{2865, 400}, new int[2], Map.of(), false), ready);
 				final AiBrain.TripPlan waits = AiBrain.planTrip(bare);
 				final long spent = waits.gmGear().stream().mapToLong(id -> AiGearDeal.townPrice(AiData.getGear(id))).sum() + waits.crafts().stream().mapToLong(id -> AiData.getRecipe(id).fee()).sum();
-				check(!waits.crafts().isEmpty() && (waits.luxury() == 0) && ((bare.adena() - spent) >= need), "a craft first, " + more + " above the price of the weapon (" + need + "): it is left for the next trip (gear and fees " + spent + ")");
+				check(!waits.crafts().isEmpty() && (waits.luxury() == 0) && ((bare.adena() - spent) >= need), "a craft first, " + more + " above the price of the weapon (" + need + "): it is left for the next trip (gear and fees " + spent + "; crafts " + waits.crafts() + ", luxury " + waits.luxury() + ", gm gear " + waits.gmGear() + ", left " + (bare.adena() - spent) + ", why: " + waits.reason() + ")");
 			}
 			eq(AiGearDeal.weaponPrice(bot45(0, 0, 0), C), price, "(the price is known, the bot does not save for it)");
 			check(!plan("a mage", snap("NUKER", 45, D, D, 8_000_000, new int[2], new int[2], Map.of(), false)).reason().contains(" in the Luxury Shop"), "a mage with 8 000 000 and no crystals: not the Luxury Shop");

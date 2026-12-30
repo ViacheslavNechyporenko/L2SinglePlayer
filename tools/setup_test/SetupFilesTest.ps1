@@ -639,6 +639,23 @@ function Edit-Spoil($source, $old, $new) {
   if ($at -lt 0) { return $null }
   return $source.Substring(0, $at) + $new + $source.Substring($at + $old.Length)
 }
+# 28.12 (ADR-2011): step 02 asks for the build zip only where it unpacks it; run on temporary folders: a server without the zip goes on,
+# no server and no zip - the same stop as before.
+function Test-Db02ZipGate($ast02) {
+  $zipThrows = @($ast02.FindAll({ param($node) ($node -is [System.Management.Automation.Language.ThrowStatementAst]) -and $node.Extent.Text.Contains('Build zip not found') }, $true))
+  $unpackIf = @($ast02.FindAll({ param($node) ($node -is [System.Management.Automation.Language.IfStatementAst]) -and ($node.Clauses[0].Item1.Extent.Text -eq "Test-Path (Join-Path `$Server 'game')") }, $true))
+  if (($zipThrows.Count -ne 1) -or ($unpackIf.Count -ne 1) -or (-not $unpackIf[0].ElseClause)) { return $false }
+  $elseExtent = $unpackIf[0].ElseClause.Extent
+  if (($zipThrows[0].Extent.StartOffset -lt $elseExtent.StartOffset) -or ($zipThrows[0].Extent.EndOffset -gt $elseExtent.EndOffset)) { return $false }
+  $gateDir = Join-Path ([IO.Path]::GetTempPath()) ("l2zipgate_" + [guid]::NewGuid().ToString('N'))
+  [void][IO.Directory]::CreateDirectory((Join-Path $gateDir 'with\game'))
+  $gateBlock = [scriptblock]::Create("param(`$Server, `$Build)`nfunction Log { }`n" + $unpackIf[0].Extent.Text)
+  $gateSaid = @()
+  try {
+    foreach ($serverName in 'with', 'without') { try { & $gateBlock (Join-Path $gateDir $serverName) (Join-Path $gateDir 'none.zip'); $gateSaid += 'on' } catch { $gateSaid += "$($_.Exception.Message)" } }
+  } finally { [IO.Directory]::Delete($gateDir, $true) }
+  return (($gateSaid[0] -eq 'on') -and ($gateSaid[1] -like 'Build zip not found: *'))
+}
 # A spoiled copy is caught: it applied, still parses, and the check says no.
 function Test-Caught($spoiled, $checkName) {
   if (-not $spoiled) { return $false }
@@ -1532,6 +1549,9 @@ public static class L2FakeDbClient {
   Check "step 02: step headers of the log are 1..8 in order (got $($heads -join ','))" (($heads -join ',') -eq '1,2,3,4,5,6,7,8')
   Check 'step 02: the end lines SETUP 02 FINISHED / SETUP 02 FAILED: (the wizard reads FINISHED)' ($text02.Contains('Log "`nSETUP 02 FINISHED"') -and $text02.Contains('SETUP 02 FAILED: '))
   Check 'step 02: the old guess "else { 0 }" of the table count is gone' ((-not $text02.Contains('$hadTables')) -and (-not $text02.Contains('else { 0 }')))
+  Check '28.12: the build zip is asked for only in the branch that unpacks it (no server\game)' (Test-Db02ZipGate $tree02)
+  $zipLine = [regex]::Match($text02, '(?m)^    if \(-not \(Test-Path \$Build\)\) \{ throw [^\r\n]*\r?\n').Value
+  Check '28.12 caught: the build zip asked for always' ($zipLine -and (Test-Caught (Edit-Spoil (Edit-Spoil $text02 $zipLine '') "  if (Test-Path (Join-Path `$Server 'game')) {" "$zipLine  if (Test-Path (Join-Path `$Server 'game')) {") 'Test-Db02ZipGate'))
   Check 'K4: the server check is in the try, before the first Read-Host' (Test-Db02ServerFirst $tree02)
   Check 'K4 caught: the refusal turned into a log line' (Test-Caught (Edit-Spoil $text02 'throw "Server is running' 'Log "Server is running') 'Test-Db02ServerFirst')
   Check 'K4 caught: a Read-Host before the server check' (Test-Caught ([regex]::new('(?m)^try \{').Replace($text02, "try {`r`n  `$early = Read-Host 'x'", 1)) 'Test-Db02ServerFirst')
@@ -1663,6 +1683,78 @@ public static class L2FakeDbClient {
   Check 'utf8mb4 caught: the stop only logged (three attempts again)' (Test-Caught (Edit-Spoil $text02 'throw (Get-L2TooOldText "The database client $Mysql" $otherDb.Db' 'Log (Get-L2TooOldText "The database client $Mysql" $otherDb.Db') 'Test-Db02Utf8Stop')
   Check 'utf8mb4 caught: the attempt file kept on the stop' (Test-Caught (Edit-Spoil $text02 "      Remove-Item -LiteralPath `$cnf -Force -ErrorAction Stop`r`n      `$otherHow = ''" "      `$otherHow = ''") 'Test-Db02Utf8Stop')
   Check 'utf8mb4 caught: the recognizer not called' (Test-Caught (Edit-Spoil $text02 'elseif (Test-L2NoUtf8mb4 $out) {' 'elseif ($false) {') 'Test-Db02Utf8Stop')
+
+  "== Step 02: the template of start_server.bat - the block of the local database (24.12, step 32; parsed)"
+  # The lines of the template: the string constants of the array assigned to $all (step 8 of step 02), in their order.
+  $tplLines = {
+    param($scriptText)
+    $tree = Get-TextTree $scriptText
+    if (-not $tree) { return $null }
+    $assign = @($tree.FindAll({ param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Left.Extent.Text -eq '$all') }, $true)) | Select-Object -First 1
+    if (-not $assign) { return $null }
+    $arrayNode = @($assign.Right.FindAll({ param($node) $node -is [System.Management.Automation.Language.ArrayLiteralAst] }, $true)) | Select-Object -First 1
+    if (-not $arrayNode) { return $null }
+    return @($arrayNode.Elements | ForEach-Object { "$($_.Value)" })
+  }
+  # What is wrong with the block (an empty list - nothing): it is there (if exist "%~dp0database\local_db.json" ( at column 0), after the
+  # refusal of a second start (its closing ")" after "if defined L2_BUSY (") and before the models (:8080) and run\login.bat; inside -
+  # powershell ... 32_local_db_run.ps1" -Start, then if errorlevel 1 ( with exit /b 1 before its ")"; no ( or ) in an echo of the block;
+  # every line of the template ASCII.
+  $tplProblems = {
+    param($scriptText)
+    $rows = & $tplLines $scriptText
+    if (-not $rows) { return @('the template (the array assigned to $all) is not found') }
+    $found = @()
+    if (@($rows | Where-Object { $_ -match '[^\x00-\x7F]' }).Count -gt 0) { $found += 'a line of the template is not ASCII' }
+    $openAt = [array]::IndexOf([object[]]$rows, 'if exist "%~dp0database\local_db.json" (')
+    if ($openAt -lt 0) { return @($found + 'no line if exist "%~dp0database\local_db.json" (') }
+    $closeAt = -1
+    for ($i = $openAt + 1; $i -lt $rows.Count; $i++) { if ($rows[$i] -ceq ')') { $closeAt = $i; break } }
+    if ($closeAt -lt 0) { return @($found + 'the block of the local database is not closed') }
+    $busyAt = [array]::IndexOf([object[]]$rows, 'if defined L2_BUSY (')
+    $busyEnd = -1
+    if ($busyAt -ge 0) { for ($i = $busyAt + 1; $i -lt $rows.Count; $i++) { if ($rows[$i] -ceq ')') { $busyEnd = $i; break } } }
+    $modelsAt = -1; $loginAt = -1
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+      if (($modelsAt -lt 0) -and ($rows[$i] -match ':8080 ')) { $modelsAt = $i }
+      if (($loginAt -lt 0) -and ($rows[$i] -match 'run\\login\.bat')) { $loginAt = $i }
+    }
+    if (($busyEnd -lt 0) -or ($openAt -lt $busyEnd)) { $found += 'the block is not after the refusal of a second start (ports 2106 / 7777)' }
+    if (($modelsAt -lt 0) -or ($loginAt -lt 0) -or ($closeAt -gt $modelsAt) -or ($closeAt -gt $loginAt)) { $found += 'the block is not before the models and run\login.bat' }
+    $inner = @($rows[($openAt + 1)..($closeAt - 1)])
+    if (@($inner | Where-Object { $_ -match '^\s*powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup\\32_local_db_run\.ps1" -Start$' }).Count -ne 1) { $found += 'no powershell ... setup\32_local_db_run.ps1" -Start in the block' }
+    $errAt = -1
+    for ($i = 0; $i -lt $inner.Count; $i++) { if ($inner[$i] -match '^\s*if errorlevel 1 \($') { $errAt = $i; break } }
+    $exitSeen = $false
+    if ($errAt -ge 0) { for ($i = $errAt + 1; $i -lt $inner.Count; $i++) { if ($inner[$i].Trim() -ceq ')') { break }; if ($inner[$i].Trim() -ceq 'exit /b 1') { $exitSeen = $true } } }
+    if (-not $exitSeen) { $found += 'no exit /b 1 inside if errorlevel 1 ( of the block' }
+    if (@($inner | Where-Object { ($_.Trim() -match '^echo') -and ($_ -match '[()]') }).Count -gt 0) { $found += 'an echo with ( or ) inside the block' }
+    return @($found)
+  }
+  $tplNow = @(& $tplProblems $text02)
+  Check "the template of start_server.bat: the block of the local database after the refusal of a second start, before the models and run\login.bat, powershell ... 32_local_db_run.ps1 -Start, exit /b 1 inside if errorlevel 1, no ( ) in its echo, ASCII$(if ($tplNow) { ': ' + ($tplNow -join '; ') })" ($tplNow.Count -eq 0)
+  $tplRows = & $tplLines $text02
+  Check "the template: the lines before the block of the local database are those of 11.12 (the refusal of a second start), the last three start the models, Login, Game ($(@($tplRows).Count) lines)" ($tplRows -and ($tplRows[3] -ceq 'set "L2_BUSY="') -and ($tplRows[$tplRows.Count - 1] -ceq 'start "" "%~dp0run\game.bat"') -and ($tplRows[$tplRows.Count - 3] -ceq 'start "" "%~dp0run\login.bat"'))
+  $loginRow = "    'start `"`" `"%~dp0run\login.bat`"',`r`n"
+  $tplMoved = Edit-Spoil (Edit-Spoil $text02 $loginRow '') "    'rem 24.12 (step 32)" ($loginRow + "    'rem 24.12 (step 32)")
+  Check 'template caught: run\login.bat started before the block of the local database' ($tplMoved -and (@(& $tplProblems $tplMoved) -contains 'the block is not before the models and run\login.bat'))
+  # The block (from its rem line to the line of the models) moved in front of the refusal of a second start.
+  $blockFrom = $text02.IndexOf("    'rem 24.12 (step 32)")
+  $blockTo = $text02.IndexOf("    'netstat -ano | findstr /c:`":8080 `"")
+  $tplEarly = $null
+  if (($blockFrom -ge 0) -and ($blockTo -gt $blockFrom)) {
+    $blockText = $text02.Substring($blockFrom, $blockTo - $blockFrom)
+    $tplEarly = Edit-Spoil $text02.Remove($blockFrom, $blockTo - $blockFrom) "    'set `"L2_BUSY=`"',`r`n" ($blockText + "    'set `"L2_BUSY=`"',`r`n")
+  }
+  Check 'template caught: the block of the local database before the refusal of a second start ends' ($tplEarly -and (@(& $tplProblems $tplEarly) -contains 'the block is not after the refusal of a second start (ports 2106 / 7777)'))
+  $tplNoExit = Edit-Spoil $text02 "    '    exit /b 1',`r`n" ''
+  Check 'template caught: no exit /b 1 when the local database did not start' ($tplNoExit -and (@(& $tplProblems $tplNoExit) -contains 'no exit /b 1 inside if errorlevel 1 ( of the block'))
+  $tplParen = Edit-Spoil $text02 'echo LOCAL DATABASE DID NOT START - see setup\logs\32_local_db_run.log' 'echo LOCAL DATABASE DID NOT START (see setup\logs\32_local_db_run.log)'
+  Check 'template caught: ( ) in an echo of the block' ($tplParen -and (@(& $tplProblems $tplParen) -contains 'an echo with ( or ) inside the block'))
+  $tplWide = Edit-Spoil $text02 'LOCAL DATABASE DID NOT START -' ('LOCAL DATABASE DID NOT START ' + [char]0x2014)
+  Check 'template caught: a line of the template not ASCII' ($tplWide -and (@(& $tplProblems $tplWide) -contains 'a line of the template is not ASCII'))
+  $tplNoStart = Edit-Spoil $text02 '32_local_db_run.ps1" -Start' '32_local_db_run.ps1"'
+  Check 'template caught: the keeper called without -Start' ($tplNoStart -and (@(& $tplProblems $tplNoStart) -contains 'no powershell ... setup\32_local_db_run.ps1" -Start in the block'))
 
   "== The end of a step: exit code 1 with FAILED (parsed)"
   $setupDir = Join-Path $Root 'setup'

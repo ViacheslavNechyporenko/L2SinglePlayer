@@ -1,0 +1,8 @@
+[package]
+name = "fixture-echo"
+version = "0.0.0"
+description = "Launcher prototype fixture: known stdout / stderr lines, an optional child process, an optional hang"
+edition = "2021"
+publish = false
+
+[dependencies]

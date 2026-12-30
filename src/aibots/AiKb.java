@@ -168,6 +168,7 @@ final class AiKb
 		final Map<Integer, Npc> npcs = new HashMap<>();
 		final Map<Integer, int[][]> spawnPoints = new HashMap<>();
 		final Map<Integer, Integer> spawnTotals = new HashMap<>();
+		final List<int[]> packs = new ArrayList<>(); // User quiz 25.12: where the aggressive monsters stand (AiRoutes.setPacks).
 		for (Object o : list(read("npcs.json"), "npcs"))
 		{
 			final String name = AiData.getString(o, "name", null);
@@ -177,6 +178,7 @@ final class AiKb
 			}
 			final List<?> spawns = AiData.getList(o, "spawns");
 			final Object first = spawns.isEmpty() ? null : spawns.get(0);
+			final int aggro = "Monster".equals(AiData.getString(o, "type", "")) && AiData.getBoolean(o, "aggro", false) ? AiData.getInt(o, "aggro_range") : 0;
 			if (!spawns.isEmpty())
 			{
 				final int[][] kept = new int[Math.min(SPAWNS_KEPT, spawns.size())][];
@@ -186,6 +188,19 @@ final class AiKb
 					final Object sp = spawns.get(i);
 					final int count = Math.max(1, AiData.getInt(sp, "count"));
 					total += count;
+					if (aggro > 0)
+					{
+						packs.add(new int[]
+						{
+							AiData.getInt(sp, "x"),
+							AiData.getInt(sp, "y"),
+							AiData.getInt(sp, "z"),
+							AiData.getInt(sp, "r"),
+							AiData.getInt(o, "level"),
+							count,
+							aggro
+						});
+					}
 					if (i < kept.length)
 					{
 						kept[i] = new int[]
@@ -324,6 +339,7 @@ final class AiKb
 		_sources = Collections.unmodifiableMap(sources);
 		_sellers = new java.util.concurrent.ConcurrentHashMap<>(); // After the data it is built from.
 		_townNames = Collections.unmodifiableMap(towns);
+		AiRoutes.setPacks(packs);
 		_ready = !items.isEmpty();
 		LOGGER.info("AiKb: loaded " + items.size() + " items, " + npcs.size() + " NPCs, " + buylists.size() + " shops, " + quests.size() + " quests, " + towns.size() + " towns, " + _synonyms.size() + " synonym lines in " + (System.currentTimeMillis() - started) + " ms.");
 		if (AiDebugLog.on())

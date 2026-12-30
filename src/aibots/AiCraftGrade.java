@@ -117,6 +117,17 @@ final class AiCraftGrade
 	}
 
 	/**
+	 * ADR-0113 (pure; the participant's user 25.12: bots of 22-44 in starter shirts with 100 000+ adena): below {@link #D_STOP_LEVEL} a D goal
+	 * over an armor slot (the shield too) that is empty or holds a No grade piece does not close it for a purchase - the bot wears what it can
+	 * pay for while it gathers the D piece. The weapon and the jewels are not of this rule.
+	 * @param wornScore the score of the piece worn in the slot (AiBrain.score, 0 - empty)
+	 */
+	static boolean armorMeanwhile(int level, int goalGrade, String slot, long wornScore)
+	{
+		return (level < D_STOP_LEVEL) && (goalGrade == AiCraft.CRAFT_FROM) && List.of(ARMOR).contains(slot) && ((wornScore / 1_000_000_000L) < AiCraft.CRAFT_FROM);
+	}
+
+	/**
 	 * ADR-0084 (pure): the bot holds as many pieces of this slot and grade for its class as the slot has places (ear / finger - 2, the others -
 	 * 1), in the bag and the warehouse - a piece it grows into is bought ahead once a place, not every one on sale (the window is
 	 * {@value #AHEAD_LEVELS} levels for D / C now; was 3 for every grade, with no such check).

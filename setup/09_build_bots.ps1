@@ -335,6 +335,13 @@ try {
   Apply-Hook $cre 'H22a' '(\tprivate boolean _cursorKeyMovement = false;)' "`$1`r`n`t/** An idle monster asks for no new way before this time (ms) - its last one needed the wide path search. */`r`n`tprivate long _aibotsNextSearch; // AIBOTS-HOOK H22a"
   Apply-Hook $cre 'H22b' '(\t+)(// Movement checks\.\r?\n\t+if \(\(GeoEngineConfig\.PATHFINDING > 0\) && !\(this instanceof QuestGuard\)\))' "`${1}if ((_aibotsNextSearch > 0) && isAttackable() && hasAI() && (getAI().getIntention() == Intention.ACTIVE) && (System.currentTimeMillis() < _aibotsNextSearch)) // AIBOTS-HOOK H22b`r`n`${1}{`r`n`${1}`treturn;`r`n`${1}}`r`n`${1}`r`n`${1}`$2"
   Apply-Hook $cre 'H22c' '(\t+)(if \(!found && isAttackable\(\)\)\r?\n\t+\{)' "`${1}`$2`r`n`${1}`t_aibotsNextSearch = System.currentTimeMillis() + 10_000; // AIBOTS-HOOK H22c"
+  # H23a-b (owner 29.12, the third look of PR 83: "what the GM shop gives free or below the core's price is sold to an NPC for 0, by
+  # a human and by a bot"): what an NPC pays for a piece goes through AiGmShop.sellPrice - the sale itself (H23a) and the price the
+  # sell window shows (H23b). No stock of the page "GM shop" saved - the core's price, as before.
+  $rsi = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\clientpackets\RequestSellItem.java'
+  Apply-Hook $rsi 'H23a' '(\t+)final int price = item\.getReferencePrice\(\) / 2;' "`${1}final int price = org.l2jmobius.gameserver.aibots.AiGmShop.sellPrice(item.getId(), item.getReferencePrice() / 2); // AIBOTS-HOOK H23a"
+  $sll = Join-Path $Chron 'java\org\l2jmobius\gameserver\network\serverpackets\SellList.java'
+  Apply-Hook $sll 'H23b' '(\t+)buffer\.writeInt\(item\.getTemplate\(\)\.getReferencePrice\(\) / 2\);' "`${1}buffer.writeInt(org.l2jmobius.gameserver.aibots.AiGmShop.sellPrice(item.getId(), item.getTemplate().getReferencePrice() / 2)); // AIBOTS-HOOK H23b"
   # H3: private messages to bots are delivered (datapack script; repo copy + running server copy).
   foreach ($cw in (Join-Path $Chron 'dist\game\data\scripts\handlers\chat\channels\ChatWhisper.java'), (Join-Path $Server 'game\data\scripts\handlers\chat\channels\ChatWhisper.java')) {
     Apply-Hook $cw 'H3' 'if \(\(receiver\.getClient\(\) == null\) \|\| receiver\.getClient\(\)\.isDetached\(\)\)' 'if (((receiver.getClient() == null) || receiver.getClient().isDetached()) && !org.l2jmobius.gameserver.aibots.AiBotManager.getInstance().isBot(receiver)) // AIBOTS-HOOK H3'

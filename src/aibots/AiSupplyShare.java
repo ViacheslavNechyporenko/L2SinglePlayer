@@ -3,12 +3,15 @@
  * Core 06.12 - the consumables between the bots (Core 05.12, split out of AiSupply on Core 06.12 - the file limit, CLAUDE.md 3.3):
  * a bot short of a consumable asks its party and its clan (sold at the reference price or given), the spare of a donor, the danger of
  * a party (a supply run waits for it), the lots of the Market cheaper than the town.
- * Logic file: no core calls - getters of Player; the deals go through AiSocial (giveItem, giveAdena, say) and AiBazaar (take).
+ * User 25.12 ("may borrow from a clanmate to go and buy the consumables for an hour ahead, and pay the debt back as it farms"): the loan
+ * for an hour of consumables - who lends, the record of the debt, the repayment in parts.
+ * Logic file: no core calls - getters of Player; the deals go through AiSocial (giveItem, giveAdena, say), AiMeet and AiBazaar (take).
  */
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -238,6 +241,320 @@ final class AiSupplyShare
 			}
 		}
 		return false;
+	}
+
+	// ---------------------------------------------------------------- a loan for an hour of consumables (user 25.12)
+
+	/** Keys of the career map of the persona (data\\aibots\\memory), written by this class only: what the bot owes... */
+	static final String DEBT_KEY = "supply.debt";
+	/** ...and what its clanmates owe it ("name:adena;name:adena") - the mirror of their {@link #DEBT_KEY}: the memory of the lender tells it too. */
+	static final String LENT_KEY = "supply.lent";
+	/** Purposes of the meetings of AiMeet: {@link #handed} knows its own by them. */
+	static final String LOAN = "в долг на расходники";
+	static final String REPAY = "возврат долга за расходники";
+	/** The bot asks its clan for a loan at most this often, ms. */
+	static final long LOAN_ASK_MS = 10 * 60_000L;
+	/** A lender at most this far (2D): they walk to each other within AiMeet.MEET_MS (AiRescue takes its donors from as far). */
+	static final int LOAN_RANGE = 15_000;
+	/** So many of the nearest clanmates with the money are looked at closely (a snapshot of the bag each). */
+	private static final int LENDERS_ASKED = 3;
+	/** The lender this near - the debtor goes to pay. */
+	static final int REPAY_RANGE = 3_000;
+	/** A part paid back is at least this share of the loan (1 / n), or all that is left. */
+	static final int REPAY_PARTS = 4;
+	private static final long REPAY_CHECK_MS = 60_000L;
+	/** The lender is not in the game (deleted): the debt is forgotten this long after the loan, ms. */
+	static final long LENDER_GONE_MS = 7 * 24 * 3_600_000L;
+	/** Every change of a debt: the two sides are written together. */
+	private static final Object BOOK = new Object();
+	/** Bot name -> when it may ask for a loan again / looks at its debt again, ms. In memory only. */
+	private static final Map<String, Long> ASK_LOAN = new ConcurrentHashMap<>();
+	private static final Map<String, Long> CHECK_DEBT = new ConcurrentHashMap<>();
+
+	/** What a bot owes a clanmate: to whom, how much is left of the loan and when it was given (ms). */
+	record Debt(String lender, long left, long total, long since)
+	{
+		String text()
+		{
+			return lender + "|" + left + "|" + total + "|" + since;
+		}
+
+		/** @return the debt written by {@link #text}, or {@code null} - none, or not readable */
+		static Debt of(String text)
+		{
+			final String[] f = text == null ? new String[0] : text.split("\\|");
+			if ((f.length != 4) || f[0].isBlank())
+			{
+				return null;
+			}
+			try
+			{
+				final Debt d = new Debt(f[0], Long.parseLong(f[1]), Long.parseLong(f[2]), Long.parseLong(f[3]));
+				return d.left() > 0 ? d : null;
+			}
+			catch (NumberFormatException e)
+			{
+				return null;
+			}
+		}
+
+		/** The same debt after {@code paid} adena; {@code null} - paid off. */
+		Debt after(long paid)
+		{
+			final long rest = left - Math.max(0, paid);
+			return rest > 0 ? new Debt(lender, rest, total, since) : null;
+		}
+	}
+
+	/** Pure: the mirror of the lender ({@link #LENT_KEY}) with what {@code borrower} owes now; 0 - its entry goes. */
+	static String lent(String text, String borrower, long left)
+	{
+		final Map<String, Long> all = new LinkedHashMap<>(lentOf(text));
+		all.remove(borrower);
+		if (left > 0)
+		{
+			all.put(borrower, left);
+		}
+		final StringBuilder sb = new StringBuilder();
+		all.forEach((k, v) -> sb.append(sb.length() == 0 ? "" : ";").append(k).append(':').append(v));
+		return sb.toString();
+	}
+
+	/** Pure: borrower -> adena of {@link #LENT_KEY}; an unreadable entry is left out. */
+	static Map<String, Long> lentOf(String text)
+	{
+		final Map<String, Long> all = new LinkedHashMap<>();
+		for (String e : (text == null ? "" : text).split(";"))
+		{
+			final int at = e.indexOf(':');
+			if ((at > 0) && e.substring(at + 1).matches("\\d{1,18}"))
+			{
+				all.put(e.substring(0, at), Long.parseLong(e.substring(at + 1)));
+			}
+		}
+		return all;
+	}
+
+	/**
+	 * Pure: the adena a lender can part with: what is left in its bag after the road, its own consumables to the full stock and the part of
+	 * its profession fund the bank does not hold.
+	 */
+	static long spareAdena(long adena, long travelReserve, long ownStock, long professionFund, long bank)
+	{
+		return adena - Math.max(0, travelReserve) - Math.max(0, ownStock) - Math.max(0, professionFund - Math.max(0, bank));
+	}
+
+	/**
+	 * Pure: what the debtor pays now. {@code free} - its adena after the road and an hour of its own consumables: all of the debt when that
+	 * is twice as much, else half of it - at least a {@value #REPAY_PARTS}th of the loan a time; 0 - it farms on.
+	 */
+	static long payment(Debt d, long free)
+	{
+		if (free >= (d.left() * 2))
+		{
+			return d.left();
+		}
+		final long part = Math.min(d.left(), free / 2);
+		return part >= Math.max(1, d.total() / REPAY_PARTS) ? part : 0;
+	}
+
+	/** What the bot owes, or {@code null}. */
+	static Debt debt(AiBot bot)
+	{
+		return Debt.of(bot.getPersona().career(DEBT_KEY, ""));
+	}
+
+	/** A bot that lives on its own money: not the companion, not a bot of a laboratory, not a pupil of the academy. */
+	private static boolean ownPurse(AiBot b, Player p)
+	{
+		return !AiCompanion.is(b.getName()) && !AiCompanion.serving(b) && !AiCraftLab.isLab(b.getName()) && !AiQuestLab.is(b.getName()) && (p.getClan() != null) && AiClanCore.may(p, AiClanCore.ClanPart.LOAN);
+	}
+
+	/**
+	 * The bot has no money for an hour of consumables: it asks its clan for exactly what is missing; the nearest clanmate that keeps its own
+	 * profession fund and stock after giving agrees and they meet ({@link AiMeet}, a real trade). One debt at a time.
+	 * @return {@code true} - a lender is on its way
+	 */
+	static boolean borrow(AiBot bot, Player me, AiSupply.Line low, long lack, long now)
+	{
+		if ((lack <= 0) || (lack > Integer.MAX_VALUE) || (me.getKarma() > 0) || (now < ASK_LOAN.getOrDefault(bot.getName(), 0L)) || !ownPurse(bot, me) || bot.getRescue().holds())
+		{
+			return false;
+		}
+		final Debt old = debt(bot);
+		if (old != null)
+		{
+			return false; // One loan at a time.
+		}
+		ASK_LOAN.put(bot.getName(), now + LOAN_ASK_MS);
+		final int sum = (int) lack;
+		AiSocial.say(me, ChatType.CLAN, pick("одолжите кто " + sum + " на расходники? верну, как нафармлю", "не хватает " + sum + " адены на час фарма, займёт кто? отдам частями", "мне бы " + sum + " в долг - " + AiSupply.name(low.itemId()) + " купить, верну"));
+		final AiBot lender = lender(bot, me, sum);
+		if (lender == null)
+		{
+			log(bot, "a loan of " + sum + " adena for an hour of consumables: nobody of the clan can lend");
+			return false;
+		}
+		AiSocial.say(lender.getPlayer(), ChatType.CLAN, pick(bot.getName() + ", займу " + sum + ", иду к тебе", "есть у меня " + sum + ", " + bot.getName() + ", давай навстречу", bot.getName() + ", держись, несу " + sum + ". вернёшь, как сможешь"));
+		log(bot, "a loan of " + sum + " adena for an hour of consumables: " + lender.getName() + " lends, " + (int) me.calculateDistance2D(lender.getPlayer()) + " away");
+		log(lender, "lends " + sum + " adena to " + bot.getName() + " for consumables");
+		AiMeet.start(bot, lender, sum, LOAN);
+		return true;
+	}
+
+	/** The nearest clanmate that is free, near and rich enough ({@link #spareAdena}); not one in debt itself or saving for its weapon. */
+	private static AiBot lender(AiBot bot, Player me, int sum)
+	{
+		final List<AiBot> near = new ArrayList<>();
+		for (AiBot b : AiClan.bots(me.getClan()))
+		{
+			final Player p = b.getPlayer();
+			if ((b != bot) && (p != null) && b.isSpawned() && (p.getAdena() >= sum) && (p.getKarma() <= 0) && (p.calculateDistance2D(me) <= LOAN_RANGE) && ownPurse(b, p) && free(b, p) && (debt(b) == null))
+			{
+				near.add(b);
+			}
+		}
+		near.sort(java.util.Comparator.comparingDouble(b -> distance(b, me)));
+		for (AiBot b : near.subList(0, Math.min(LENDERS_ASKED, near.size())))
+		{
+			final Player p = b.getPlayer();
+			if (p == null)
+			{
+				continue;
+			}
+			final AiBrain.Snapshot s = AiSocial.snapshot(p, 0, Set.of());
+			if (!AiGearDeal.weaponBehind(s) && (spareAdena(s.adena(), s.travelReserve(), AiSupply.cost(s, b.getSupply().rates(), Integer.MAX_VALUE), s.professionFund(), s.bank()) >= sum))
+			{
+				return b;
+			}
+		}
+		return null;
+	}
+
+	private static double distance(AiBot b, Player to)
+	{
+		final Player p = b.getPlayer();
+		return p == null ? Double.MAX_VALUE : p.calculateDistance2D(to);
+	}
+
+	/** Free to walk to somebody: on its own, no order, no trip, no deal, no meeting, no quest being rescued. */
+	private static boolean free(AiBot b, Player p)
+	{
+		return !p.isInParty() && !b.getRescue().holds() && b.getGroup().freeForQuestPack(p);
+	}
+
+	/**
+	 * AiMeet and {@link #repayTick}: {@code got} adena went from {@code donor} to {@code receiver}; a loan or a repayment is written on both
+	 * sides and thanked for in words of its own. @return {@code false} - another purpose, nothing done
+	 */
+	static boolean handed(AiBot donor, AiBot receiver, int got, String purpose)
+	{
+		final boolean loan = LOAN.equals(purpose);
+		if ((!loan && !REPAY.equals(purpose)) || (got <= 0))
+		{
+			return false;
+		}
+		final AiBot debtor = loan ? receiver : donor;
+		final AiBot lender = loan ? donor : receiver;
+		final long left;
+		synchronized (BOOK)
+		{
+			final Debt old = debt(debtor);
+			if (!loan && ((old == null) || !old.lender().equals(lender.getName())))
+			{
+				return false;
+			}
+			final Debt d = loan ? new Debt(lender.getName(), got, got, System.currentTimeMillis()) : old.after(got);
+			left = d == null ? 0 : d.left();
+			debtor.getPersona().setCareer(DEBT_KEY, d == null ? "" : d.text());
+			lender.getPersona().setCareer(LENT_KEY, lent(lender.getPersona().career(LENT_KEY, ""), debtor.getName(), left));
+		}
+		final AiPersona d = debtor.getPersona();
+		final AiPersona l = lender.getPersona();
+		if (loan)
+		{
+			AiSocial.sayNear(lender.getPlayer(), pick("Держи " + got + ", вернёшь, как нафармишь.", "Вот " + got + " на расходники. Не горит, отдашь частями."));
+			AiSocial.sayNear(debtor.getPlayer(), pick("Спасибо, " + lender.getName() + "! Верну с фарма.", "Выручил" + l.g("", "а") + ". Отдам частями, как пойдёт адена."));
+			d.remember(lender.getName() + " занял" + l.g("", "а") + " мне " + got + " адены на расходники - надо вернуть", lender.getName());
+			d.adjust(lender.getName(), 5, 5, null);
+			l.remember("занял" + l.g("", "а") + " " + debtor.getName() + " " + got + " адены на расходники", debtor.getName());
+			debtor.getGroup().restock(); // With the money - to town, not in ten minutes.
+		}
+		else
+		{
+			AiSocial.sayNear(debtor.getPlayer(), left > 0 ? pick("Возвращаю часть: " + got + ", осталось " + left + ".", "Держи " + got + " в счёт долга, ещё " + left + " за мной.") : pick("Держи " + got + ", мы в расчёте. Спасибо!", "Вот остаток, " + got + ". Больше ничего не " + d.g("должен", "должна") + "."));
+			AiSocial.sayNear(lender.getPlayer(), left > 0 ? pick("Принял" + l.g("", "а") + ", спасибо.", "Ок, остальное не горит.") : pick("В расчёте.", "Приятно иметь дело."));
+			l.remember(debtor.getName() + " вернул" + d.g("", "а") + " " + got + " адены долга" + (left > 0 ? ", осталось " + left : ", всё отдал" + d.g("", "а")), debtor.getName());
+			l.adjust(debtor.getName(), left > 0 ? 1 : 5, left > 0 ? 1 : 5, null);
+		}
+		debtor.event("supply", loan ? "занял" + d.g("", "а") + " у " + lender.getName() + " " + got + " адены на расходники" : "вернул" + d.g("", "а") + " " + lender.getName() + " " + got + " адены долга" + (left > 0 ? ", осталось " + left : ""));
+		lender.event("supply", loan ? "занял" + l.g("", "а") + " " + debtor.getName() + " " + got + " адены" : debtor.getName() + " вернул" + d.g("", "а") + " " + got + " адены долга" + (left > 0 ? ", осталось " + left : ""));
+		log(debtor, (loan ? "LOAN: got " + got + " adena from " + lender.getName() : "REPAID " + got + " adena to " + lender.getName()) + ", owes " + left);
+		log(lender, (loan ? "LOAN: gave " + got + " adena to " + debtor.getName() : "REPAID: got " + got + " adena from " + debtor.getName()) + ", is owed " + left);
+		LOGGER.info("AiBot: " + debtor.getName() + (loan ? " borrowed " : " paid back ") + got + " adena " + (loan ? "from " : "to ") + lender.getName() + " for consumables, owes " + left + ".");
+		return true;
+	}
+
+	/**
+	 * AiGroup.slowTick: the debtor pays a part of its debt ({@link #payment}) when the lender is next to it, or goes to one that is near
+	 * and free. @return {@code true} - it goes to the lender now
+	 */
+	static boolean repayTick(AiBot bot, Player me, long now)
+	{
+		if (now < CHECK_DEBT.getOrDefault(bot.getName(), 0L))
+		{
+			return false;
+		}
+		CHECK_DEBT.put(bot.getName(), now + REPAY_CHECK_MS);
+		final Debt d = debt(bot);
+		if ((d == null) || me.isDead())
+		{
+			return false;
+		}
+		final AiBot lender = AiBotManager.getInstance().getBot(d.lender());
+		if (lender == null)
+		{
+			if ((now - d.since()) > LENDER_GONE_MS)
+			{
+				synchronized (BOOK)
+				{
+					bot.getPersona().setCareer(DEBT_KEY, "");
+				}
+				log(bot, "the lender " + d.lender() + " is no more - the debt of " + d.left() + " adena is forgotten");
+			}
+			return false;
+		}
+		final Player lp = lender.getPlayer();
+		if ((lp == null) || !lender.isSpawned() || lp.isDead() || (me.calculateDistance3D(lp) > REPAY_RANGE) || bot.isUnderAttack() || lender.isUnderAttack())
+		{
+			return false;
+		}
+		final AiBrain.Snapshot s = AiSocial.snapshot(me, 0, Set.of());
+		final int pay = (int) Math.min(Integer.MAX_VALUE, payment(d, (long) s.adena() - s.travelReserve() - AiSupply.cost(s, bot.getSupply().rates(), AiSupply.PARTY_STOCK_MIN)));
+		if (pay <= 0)
+		{
+			return false;
+		}
+		if (me.calculateDistance3D(lp) <= HAND_OVER_RANGE)
+		{
+			handed(bot, lender, AiSocial.giveAdena(me, lp, pay), REPAY);
+			return false;
+		}
+		if (!free(bot, me) || !free(lender, lp))
+		{
+			return false; // In a party or busy: at the next chance.
+		}
+		log(bot, "goes to pay back " + pay + " of " + d.left() + " adena to " + lender.getName());
+		AiMeet.start(lender, bot, pay, REPAY);
+		return true;
+	}
+
+	static void log(AiBot bot, String text)
+	{
+		if (AiDebugLog.on(bot.getName()))
+		{
+			AiDebugLog.log(bot.getName(), "SUPPLY", text);
+		}
 	}
 
 	// ---------------------------------------------------------------- the Market

@@ -58,6 +58,8 @@ final class AiRaidReview
 	static final int WORSE_PCT = 15;
 	/** The mana of the healers is waited for at the start at most this long over the buffs (ms). */
 	static final long MANA_WAIT_MS = 90_000;
+	/** ADR-0118 (user 25.12: "90 %"; run 25.12: 6 healers of 12 began below half): every raid starts with this much mana of its healers (percent). */
+	static final int START_MANA = 90;
 	/** The first line of the talk, and the gap between the lines (ms). */
 	private static final int TALK_FIRST_MS = 9000;
 	private static final int TALK_GAP_MS = 7000;
@@ -70,7 +72,7 @@ final class AiRaidReview
 	 * @param healers healers wanted in a squad (1..3)
 	 * @param tanks tanks wanted (1..2): the second one holds the guards
 	 * @param waitMs the damage waits this long after the tank's first hit (ms)
-	 * @param manaPct the healers' mana the start waits for (percent, 0 - it does not wait)
+	 * @param manaPct the healers' mana the start waits for (percent, {@value #START_MANA} at least)
 	 * @param retreatDead this many dead - the raid retreats (0 - half of the raid)
 	 * @param margin the squad should be this many levels stronger than at the failure (0..4)
 	 * @param bossFirst the damage takes the boss first, not its guards
@@ -80,7 +82,7 @@ final class AiRaidReview
 	}
 
 	/** Without a lesson: as the raids went before (2 healers wanted, a tank, 4 seconds, the guards first). */
-	static final Plan BASE = new Plan(2, 1, 4000, 0, 0, 0, false);
+	static final Plan BASE = new Plan(2, 1, 4000, START_MANA, 0, 0, false);
 
 	/** What the record shows; the words - for the talk and the models. */
 	enum Cause
@@ -266,7 +268,7 @@ final class AiRaidReview
 				case SECOND_TANK -> tanks++;
 				case MORE_HEALERS -> healers++;
 				case WAIT_TANK -> wait += 3000;
-				case FULL_MANA -> mana = 85;
+				case FULL_MANA -> mana = START_MANA;
 				case RETREAT_EARLY -> retreat = retreat == 0 ? 4 : retreat - 1;
 				case FIGHT_ON -> retreat = retreat == 0 ? 6 : retreat + 1;
 				case GUARDS_FIRST -> bossFirst = false;
@@ -278,7 +280,7 @@ final class AiRaidReview
 				}
 			}
 		}
-		return new Plan(clamp(healers, 1, 3), clamp(tanks, 1, 2), clamp(wait, 4000, 13_000), clamp(mana, 0, 90), retreat == 0 ? 0 : clamp(retreat, 3, Math.max(4, size - 2)), clamp(margin, 0, 4), bossFirst);
+		return new Plan(clamp(healers, 1, 3), clamp(tanks, 1, 2), clamp(wait, 4000, 13_000), clamp(mana, START_MANA, 100), retreat == 0 ? 0 : clamp(retreat, 3, Math.max(4, size - 2)), clamp(margin, 0, 4), bossFirst);
 	}
 
 	private static int clamp(int v, int min, int max)
@@ -312,8 +314,25 @@ final class AiRaidReview
 		{
 			load();
 			final Entry e = LESSONS.get(key(clanId, bossId));
-			return e == null ? BASE : e.plan;
+			return e == null ? start(bossId) : e.plan;
 		}
+	}
+
+	/**
+	 * ADR-1005 (owner's quiz 28.12: "a plan that worked becomes the starting one for every clan against this boss; then the clan
+	 * corrects it by its own lessons"): what a clan with no lesson of its own starts from - the plan of the released textbook
+	 * for the boss, else {@link #BASE}.
+	 */
+	static Plan start(int bossId)
+	{
+		final AiTextbook.Raid r = AiTextbook.raid(bossId);
+		return r == null ? BASE : new Plan(r.healers(), r.tanks(), r.waitMs(), r.manaPct(), r.retreatDead(), r.margin(), r.bossFirst());
+	}
+
+	/** ADR-1005: the plan a clan won with goes into the draft of the textbook - the owner's button releases it to all the clans. */
+	static void learned(int bossId, Plan won, String from)
+	{
+		AiTextbook.setRaid(bossId, new AiTextbook.Raid(won.healers(), won.tanks(), won.waitMs(), won.manaPct(), won.retreatDead(), won.margin(), won.bossFirst(), from));
 	}
 
 	static double penalty(int clanId, int bossId, double avg)
@@ -359,6 +378,12 @@ final class AiRaidReview
 			}
 		}
 		return false;
+	}
+
+	/** ADR-0118: a healer sits before the fight - not full enough and nobody fights it. */
+	static boolean rests(double mp, double maxMp, boolean inCombat)
+	{
+		return !inCombat && ((mp * 100) < (maxMp * START_MANA));
 	}
 
 	static boolean guard(Monster m, Npc boss)
@@ -505,15 +530,26 @@ final class AiRaidReview
 		final Plan was;
 		final Plan now;
 		final boolean back;
+		final boolean toHand;
 		synchronized (LESSONS)
 		{
 			load();
-			final Entry e = LESSONS.computeIfAbsent(key(r.clanId, r.bossId), k -> new Entry());
+			final Entry e = LESSONS.computeIfAbsent(key(r.clanId, r.bossId), k ->
+			{
+				final Entry fresh = new Entry();
+				fresh.plan = start(r.bossId); // ADR-1005: the first try was fought by the textbook's plan - the lesson corrects that one.
+				return fresh;
+			});
 			was = e.plan;
 			back = !won && (e.before != null) && worse(e.lastPct, f.bossPct());
 			final Plan from = back ? e.before : e.plan;
+			// Owner 29.12 (third look): the first try went by the plan a clan won with and it failed this crew - it takes the plan
+			// the owner wrote by hand (when there is one, and another one); after that - its own lessons, as before.
+			final AiTextbook.Raid hand = !won && (e.tries == 0) && (AiTextbook.won(r.bossId) != null) ? AiTextbook.hand(r.bossId) : null;
+			final Plan byHand = hand == null ? null : new Plan(hand.healers(), hand.tanks(), hand.waitMs(), hand.manaPct(), hand.retreatDead(), hand.margin(), hand.bossFirst());
+			toHand = (byHand != null) && !byHand.equals(e.plan);
 			e.before = won ? null : from;
-			e.plan = won ? e.plan : change(from, own, r.roles.size());
+			e.plan = won ? e.plan : toHand ? byHand : change(from, own, r.roles.size());
 			e.tries++;
 			e.wins += won ? 1 : 0;
 			e.lastPct = f.bossPct();
@@ -523,7 +559,11 @@ final class AiRaidReview
 			now = e.plan;
 			save();
 		}
-		dbg(r, (won ? "WON " : "LOST ") + f + ", causes " + causes + ", changes " + own + (back ? ", the last changes made it worse - taken back" : "") + ", plan " + was + " -> " + now);
+		if (won)
+		{
+			learned(r.bossId, was, "the win of a clan, " + r.roles.size() + " in the raid"); // ADR-1005: into the draft; nothing reaches the other clans before the owner's button.
+		}
+		dbg(r, (won ? "WON " : "LOST ") + f + ", causes " + causes + ", changes " + own + (back ? ", the last changes made it worse - taken back" : "") + (toHand ? ", the plan a clan won with failed - the owner's plan of the textbook is taken" : "") + ", plan " + was + " -> " + now);
 		final List<AiBot> talkers = won ? List.of() : talkers(r, speaker);
 		if (talkers.isEmpty())
 		{

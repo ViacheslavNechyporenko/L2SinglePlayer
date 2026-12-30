@@ -13,18 +13,19 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * ADR-0101 harness (owner quiz 23.12): the bots break into crystals only the Low gear of its grade.
+ * ADR-0101 / ADR-0103 harness (owner quiz 24.12): the bots break into crystals by themselves only the pieces of the owner's list.
  * <ul>
- * <li>G - kb\gear_tier.json of kb\tools\gen_gear_tier.py on the real knowledge base: fresh, every grade has Low / Mid / Top, the class
- * table and the top marks are never Low, a variant has the tier of its base, the hand corrections;</li>
- * <li>V - the one rule AiCrystal.refusal (Top / Mid / no tier / enchanted / augmented / special ability / never / always_low / grades / off);</li>
- * <li>C - the owner's config data\aibots\crystals.json: written at the first start, read, broken files;</li>
+ * <li>V - the one rule AiCrystal.refusal (in the list / not / No grade / off; a special ability weapon follows its base);</li>
+ * <li>C - the owner's list data\aibots\crystals.json: written empty at the first start, read, the old format, broken files;</li>
+ * <li>P - the page crystals.html on the real knowledge base: the rows (grades, categories, no nameless and no special ability rows),
+ * the save and what it writes, the icons of the project for every row;</li>
+ * <li>A - the question to a live player about his last piece of a kind (AiCrystalAsk);</li>
  * <li>O - the words of an order to a crystallizer and the lines that are not one; the fee, the grade of the skill;</li>
  * <li>F - the record data\aibots\crystal_orders.json through a restart, what the second trade leaves owed;</li>
  * <li>W - the wiring by the text of the sources, with spoils (a broken copy of the text must fail a check).</li>
  * </ul>
- * No game, no database. Run by run.ps1 in its own working folder: args = the project root, the copy of src\aibots, the generator's
- * output folder. The last line: "CRYSTAL TEST ALL OK (N)" or "CRYSTAL TEST FAILED (...)".
+ * No game, no database. Run by run.ps1 in its own working folder (a copy of kb\*.json in data\aibots\kb): args = the project root, the
+ * copy of src\aibots. The last line: "CRYSTAL TEST ALL OK (N)" or "CRYSTAL TEST FAILED (...)".
  */
 public class CrystalTest
 {
@@ -52,10 +53,11 @@ public class CrystalTest
 		{
 			final Path root = Path.of(args.length > 0 ? args[0] : ".");
 			final Path src = args.length > 1 ? Path.of(args[1]) : root.resolve("src").resolve("aibots");
-			final Path gen = args.length > 2 ? Path.of(args[2]) : root.resolve("tools").resolve("crystal_test").resolve("build").resolve("gen");
-			generator(root, gen);
+			AiData.loadKb();
 			verdict();
 			config();
+			page(root);
+			ask();
 			words();
 			orders();
 			wiring(root, src);
@@ -75,299 +77,262 @@ public class CrystalTest
 		return new String(Files.readAllBytes(file), StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n');
 	}
 
-	// ---------------------------------------------------------------- G
+	// ---------------------------------------------------------------- V
 
-	static Map<?, ?> items(Object root)
+	static AiCrystal.Config list(Integer... ids)
 	{
-		return AiData.get(root, "items") instanceof Map<?, ?> m ? m : Map.of();
+		return new AiCrystal.Config(true, Set.of(ids), null);
 	}
 
-	static String tierOf(Map<?, ?> items, int id)
+	static int gearByName(String name)
 	{
-		return AiData.getString(items.get(String.valueOf(id)), "tier", null);
-	}
-
-	static int idByName(Map<?, ?> items, String name)
-	{
-		for (Map.Entry<?, ?> e : items.entrySet())
+		for (AiData.Gear g : AiData.getAllGear())
 		{
-			if (name.equals(AiData.getString(e.getValue(), "name", "")))
+			if (name.equals(g.name()))
 			{
-				return Integer.parseInt(String.valueOf(e.getKey()));
+				return g.id();
 			}
 		}
 		return -1;
 	}
 
-	static void ids(List<?> list, Set<Integer> out)
-	{
-		for (Object o : list)
-		{
-			if (o instanceof Double d)
-			{
-				out.add(d.intValue());
-			}
-		}
-	}
-
-	/** The ids the class table names, "grade|id" (the same walk as gen_gear_tier.py table_ids: a piece is named in the row of a grade). */
-	static Set<String> tableIds(Object cg)
-	{
-		final Set<String> out = new HashSet<>();
-		if (AiData.get(cg, "plan") instanceof Map<?, ?> plan)
-		{
-			for (Object grades : plan.values())
-			{
-				if (!(grades instanceof Map<?, ?> gm))
-				{
-					continue;
-				}
-				for (Map.Entry<?, ?> row : gm.entrySet())
-				{
-					final Set<Integer> ids = new HashSet<>();
-					final Object pl = row.getValue();
-					ids(AiData.getList(pl, "weapons"), ids);
-					ids(AiData.getList(pl, "shields"), ids);
-					if (AiData.get(pl, "jewels") instanceof Map<?, ?> jw)
-					{
-						for (Object l : jw.values())
-						{
-							ids(l instanceof List<?> x ? x : List.of(), ids);
-						}
-					}
-					for (Object s : AiData.getList(pl, "sets"))
-					{
-						ids(AiData.getList(s, "parts"), ids);
-					}
-					ids.forEach(i -> out.add(row.getKey() + "|" + i));
-				}
-			}
-		}
-		if (AiData.get(cg, "class_plan") instanceof Map<?, ?> cp)
-		{
-			for (Object entry : cp.values())
-			{
-				if (!(AiData.get(entry, "grades") instanceof Map<?, ?> gm))
-				{
-					continue;
-				}
-				for (Map.Entry<?, ?> row : gm.entrySet())
-				{
-					final Set<Integer> ids = new HashSet<>();
-					for (Object a : AiData.getList(row.getValue(), "armor"))
-					{
-						ids(AiData.getList(a, "parts"), ids);
-					}
-					for (Object w : AiData.getList(row.getValue(), "weapons"))
-					{
-						ids(AiData.getList(w, "ids"), ids);
-					}
-					ids.forEach(i -> out.add(row.getKey() + "|" + i));
-				}
-			}
-		}
-		if (AiData.get(cg, "jewels_common") instanceof Map<?, ?> jc)
-		{
-			for (Map.Entry<?, ?> row : jc.entrySet())
-			{
-				final Set<Integer> ids = new HashSet<>();
-				for (Object l : row.getValue() instanceof List<?> x ? x : List.of())
-				{
-					ids(l instanceof List<?> y ? y : List.of(), ids);
-				}
-				ids.forEach(i -> out.add(row.getKey() + "|" + i));
-			}
-		}
-		return out;
-	}
-
-	static void generator(Path root, Path gen) throws IOException
-	{
-		System.out.println("G kb\\gear_tier.json on the real knowledge base");
-		final String kbText = read(root.resolve("kb").resolve("gear_tier.json"));
-		final Object tiers = AiData.parseJson(kbText);
-		final Map<?, ?> items = items(tiers);
-		check(AiData.getInt(tiers, "format") == AiCrystal.FORMAT, "format " + AiCrystal.FORMAT);
-		check(AiData.get(tiers, "_meta") instanceof Map<?, ?> m && !AiData.getList(m, "sources").isEmpty() && AiData.getString(m, "generator", "").contains("gen_gear_tier.py"), "_meta names the generator and the sources");
-		check(read(gen.resolve("plain").resolve("gear_tier.json")).equals(kbText), "kb\\gear_tier.json is fresh (the generator gives the same file now)");
-		check(items.size() > 1000, "every D-S piece has a tier (" + items.size() + ")");
-		final Map<String, int[]> counts = new LinkedHashMap<>();
-		for (String g : List.of("D", "C", "B", "A", "S"))
-		{
-			counts.put(g, new int[3]);
-		}
-		boolean known = true;
-		for (Object v : items.values())
-		{
-			final int[] c = counts.get(AiData.getString(v, "grade", ""));
-			final String t = AiData.getString(v, "tier", "");
-			final int k = "Low".equals(t) ? 0 : "Mid".equals(t) ? 1 : "Top".equals(t) ? 2 : -1;
-			if ((c == null) || (k < 0))
-			{
-				known = false;
-				continue;
-			}
-			c[k]++;
-		}
-		check(known, "every piece is of a grade D-S and Low / Mid / Top");
-		counts.forEach((g, c) -> check((c[0] > 0) && (c[1] > 0) && (c[2] > 0), g + ": Low " + c[0] + ", Mid " + c[1] + ", Top " + c[2] + " - each tier has pieces"));
-		counts.forEach((g, c) -> check(c[0] < (c[0] + c[1] + c[2]) / 2, g + ": Low is the smaller part (" + c[0] + " of " + (c[0] + c[1] + c[2]) + ")"));
-		final Set<String> table = tableIds(AiData.parseJson(read(root.resolve("kb").resolve("class_gear.json"))));
-		int named = 0;
-		int low = 0;
-		int top = 0;
-		final List<String> lows = new ArrayList<>();
-		final Set<Integer> seen = new HashSet<>();
-		for (String key : table)
-		{
-			final String grade = key.substring(0, key.indexOf('|'));
-			final int id = Integer.parseInt(key.substring(key.indexOf('|') + 1));
-			final String t = tierOf(items, id);
-			if ((t == null) || !grade.equals(AiData.getString(items.get(String.valueOf(id)), "grade", "")) || !seen.add(id))
-			{
-				continue; // No grade, or named in the row of another grade (a D earring in the No grade row) - the rule of its own grade.
-			}
-			named++;
-			if ("Low".equals(t))
-			{
-				low++;
-				lows.add(String.valueOf(id));
-			}
-			if ("Top".equals(t))
-			{
-				top++;
-			}
-		}
-		check((named > 300) && (low == 0), "the class table (" + named + " D-S pieces) is never Low" + (lows.isEmpty() ? "" : ": " + lows));
-		check(top >= (named * 9) / 10, "the class table is Top (" + top + " of " + named + "; the rest - sealed / coupon pieces)");
-		int marked = 0;
-		int markedLow = 0;
-		for (Object g : AiData.getList(AiData.parseJson(read(root.resolve("kb").resolve("gear.json"))), "items"))
-		{
-			if (Boolean.TRUE.equals(AiData.get(g, "top")) && (tierOf(items, AiData.getInt(g, "id")) != null))
-			{
-				marked++;
-				markedLow += "Low".equals(tierOf(items, AiData.getInt(g, "id"))) ? 1 : 0;
-			}
-		}
-		check((marked > 50) && (markedLow == 0), "gear.json top (" + marked + ") is never Low");
-		int variants = 0;
-		boolean sameAsBase = true;
-		for (Object v : items.values())
-		{
-			if (AiData.get(v, "base") instanceof Double b)
-			{
-				variants++;
-				sameAsBase &= AiData.getString(v, "tier", "").equals(tierOf(items, b.intValue())) || "override".equals(AiData.getString(v, "why", ""));
-			}
-		}
-		check((variants > 100) && sameAsBase, "a special ability weapon has the tier of its base (" + variants + ")");
-		boolean sealedNotLow = true;
-		for (Object v : items.values())
-		{
-			if ("sealed".equals(AiData.getString(v, "why", "")))
-			{
-				sealedNotLow &= !"Low".equals(AiData.getString(v, "tier", ""));
-			}
-		}
-		check(sealedNotLow, "a sealed piece is never Low");
-		// The hand corrections of the harness (run.ps1): by name, any case of the tier, bad lines reported.
-		final Object over = AiData.parseJson(read(gen.resolve("over").resolve("gear_tier.json")));
-		final Map<?, ?> oi = items(over);
-		final int saber = idByName(oi, "Saber");
-		final int dle = idByName(oi, "Dark Legion's Edge");
-		check((saber > 0) && "Top".equals(tierOf(oi, saber)) && "override".equals(AiData.getString(oi.get(String.valueOf(saber)), "why", "")), "a correction by name: Saber = Top");
-		check((dle > 0) && "Low".equals(tierOf(oi, dle)), "a correction with the tier in small letters: Dark Legion's Edge = low");
-		boolean variantFollows = false;
-		for (Object v : oi.values())
-		{
-			if ((AiData.get(v, "base") instanceof Double b) && (b.intValue() == dle))
-			{
-				variantFollows = true;
-				check("Low".equals(AiData.getString(v, "tier", "")), "a corrected base takes its variants along: " + AiData.getString(v, "name", ""));
-				break;
-			}
-		}
-		check(variantFollows, "Dark Legion's Edge has a special ability variant");
-		final List<?> problems = AiData.get(over, "_meta") instanceof Map<?, ?> m ? AiData.getList(m, "problems") : List.of();
-		check(problems.size() == 3, "three bad lines of the corrections reported (" + problems + ")");
-		check(problems.toString().contains("No Such Thing Anywhere") && problems.toString().contains("no \"=\"") && problems.toString().contains("Low, Mid or Top"), "the problems name the line: no item, no \"=\", a bad tier");
-		// The reader.
-		check(AiCrystal.loadTiers(tiers) == null, "AiCrystal.loadTiers reads the file");
-		check((AiCrystal.tier(saber) != null) && AiCrystal.tier(saber).name().equalsIgnoreCase(tierOf(items, saber)), "AiCrystal.tier = the file (Saber " + tierOf(items, saber) + ")");
-		final Map<String, Object> wrong = new HashMap<>();
-		wrong.put("format", 2.0);
-		wrong.put("items", Map.of());
-		check((AiCrystal.loadTiers(wrong) != null) && (AiCrystal.tier(saber) == null), "another format: refused, nothing is Low");
-		check((AiCrystal.loadTiers(null) != null) && (AiCrystal.tier(saber) == null), "no file: refused, nothing is Low");
-		AiCrystal.loadTiers(tiers);
-	}
-
-	// ---------------------------------------------------------------- V
-
 	static void verdict()
 	{
 		System.out.println("V the one rule AiCrystal.refusal");
-		final AiCrystal.Config d = AiCrystal.Config.DEFAULT;
-		final AiCrystal.Tier low = AiCrystal.Tier.LOW;
-		check(AiCrystal.refusal(1, "Saber", 1, 0, false, false, false, low, d) == null, "Low D, plain: broken");
-		check(AiCrystal.refusal(1, "X", 5, 0, false, false, false, low, d) == null, "Low S, plain: broken");
-		check("mid".equals(AiCrystal.refusal(1, "X", 2, 0, false, false, false, AiCrystal.Tier.MID, d)), "Mid: kept (the Market)");
-		check("top".equals(AiCrystal.refusal(1, "X", 3, 0, false, false, false, AiCrystal.Tier.TOP, d)), "Top: kept");
-		check("top".equals(AiCrystal.refusal(1, "X", 3, 0, false, false, true, low, d)), "a top mark of the server over a Low tier: kept");
-		check("no tier".equals(AiCrystal.refusal(1, "X", 2, 0, false, false, false, null, d)), "no tier in the file: kept");
-		check("enchanted +1".equals(AiCrystal.refusal(1, "X", 2, 1, false, false, false, low, d)), "enchanted +1: kept");
-		check("augmented".equals(AiCrystal.refusal(1, "X", 2, 0, true, false, false, low, d)), "augmented: kept");
-		check("special ability".equals(AiCrystal.refusal(1, "X", 2, 0, false, true, false, low, d)), "special ability: kept");
-		check("grade not broken".equals(AiCrystal.refusal(1, "X", 0, 0, false, false, false, low, d)), "No grade: not broken");
-		check("grade not broken".equals(AiCrystal.refusal(1, "X", 6, 0, false, false, false, low, d)), "a grade above S: not broken");
-		final AiCrystal.Config owner = AiCrystal.parseConfig("{\"never\": [7, \"Saber\"], \"always_low\": [8, \"Big Sword\", 9]}");
-		check("never (crystals.json)".equals(AiCrystal.refusal(7, "X", 1, 0, false, false, false, low, owner)), "never by id");
-		check("never (crystals.json)".equals(AiCrystal.refusal(1, "SABER", 1, 0, false, false, false, low, owner)), "never by name, any case");
-		check(AiCrystal.refusal(8, "X", 2, 0, false, false, false, AiCrystal.Tier.MID, owner) == null, "always_low by id over Mid: broken");
-		check(AiCrystal.refusal(1, "big sword", 2, 0, false, false, true, AiCrystal.Tier.TOP, owner) == null, "always_low by name over Top: broken (the owner's word)");
-		check("enchanted +3".equals(AiCrystal.refusal(8, "X", 2, 3, false, false, false, low, owner)), "always_low does not break an enchanted piece");
-		final AiCrystal.Config both = AiCrystal.parseConfig("{\"never\": [9], \"always_low\": [9]}");
-		check("never (crystals.json)".equals(AiCrystal.refusal(9, "X", 2, 0, false, false, false, low, both)), "never goes over always_low");
-		check("crystallization off (crystals.json)".equals(AiCrystal.refusal(1, "X", 1, 0, false, false, false, low, AiCrystal.parseConfig("{\"enabled\": false}"))), "enabled false: nothing broken");
-		final AiCrystal.Config onlyD = AiCrystal.parseConfig("{\"grades\": [\"D\"]}");
-		check((AiCrystal.refusal(1, "X", 1, 0, false, false, false, low, onlyD) == null) && "grade not broken".equals(AiCrystal.refusal(1, "X", 2, 0, false, false, false, low, onlyD)), "grades [D]: D broken, C not");
-		check("grade not broken".equals(AiCrystal.refusal(1, "X", 1, 0, false, false, false, low, AiCrystal.parseConfig("{\"grades\": []}"))), "grades []: nothing broken");
+		check("not in the owner's list".equals(AiCrystal.refusal(1, 1, AiCrystal.Config.DEFAULT)), "an empty list (the first start): nothing is broken");
+		check(AiCrystal.refusal(7, 1, list(7)) == null, "a D piece of the list: broken");
+		check(AiCrystal.refusal(7, 5, list(7, 8)) == null, "an S piece of the list: broken");
+		check("not in the owner's list".equals(AiCrystal.refusal(9, 2, list(7, 8))), "a piece outside the list: kept (only by a live player's order)");
+		check("grade not broken".equals(AiCrystal.refusal(7, 0, list(7))), "No grade: not broken, listed or not");
+		check("grade not broken".equals(AiCrystal.refusal(7, 6, list(7))), "a grade above S: not broken");
+		check("crystallization off (crystals.json)".equals(AiCrystal.refusal(7, 1, new AiCrystal.Config(false, Set.of(7), null))), "enabled false: nothing broken");
+		// A special ability weapon follows its base (owner 24.12: "whatever SA stands on it").
+		int base = -1;
+		int variant = -1;
+		for (AiData.Gear g : AiData.getAllGear())
+		{
+			final AiData.Bestow b = AiData.bestowOf(g.id());
+			if ((b != null) && (AiData.getGear(b.weapon()) != null))
+			{
+				base = b.weapon();
+				variant = g.id();
+				break;
+			}
+		}
+		check((base > 0) && (variant != base), "the knowledge base has a special ability weapon (" + variant + " of " + base + ")");
+		check((AiCrystal.baseOf(variant) == base) && (AiCrystal.baseOf(base) == base), "baseOf: the variant - its base weapon, a plain piece - itself");
+		check(AiCrystal.refusal(AiCrystal.baseOf(variant), 2, list(base)) == null, "the base in the list: its special ability variant is broken too");
+		check(AiCrystal.refusal(AiCrystal.baseOf(variant), 2, list(variant)) != null, "the list holds bases only: a variant's own id does nothing");
 	}
 
 	// ---------------------------------------------------------------- C
 
 	static void config() throws IOException
 	{
-		System.out.println("C the owner's config data\\aibots\\crystals.json");
-		final AiCrystal.Config def = AiCrystal.parseConfig(AiCrystal.DEFAULT_CONFIG);
-		check(def.enabled() && def.grades().equals(Set.of(1, 2, 3, 4, 5)) && def.never().isEmpty() && def.alwaysLow().isEmpty() && (def.error() == null), "the text written at the first start reads as the defaults, without an error");
-		check(AiCrystal.DEFAULT_CONFIG.contains("\"comment\"") && AiCrystal.DEFAULT_CONFIG.contains("always_low") && AiCrystal.DEFAULT_CONFIG.contains("Перечитать"), "the text explains itself (comment, the keys, the button)");
+		System.out.println("C the owner's list data\\aibots\\crystals.json");
+		final String empty = AiCrystal.text(AiCrystal.Config.DEFAULT);
+		final AiCrystal.Config def = AiCrystal.parseConfig(empty);
+		check(def.enabled() && def.list().isEmpty() && (def.error() == null), "the text written at the first start: on, an empty list, no error");
+		check(empty.contains("\"format\": 2") && empty.contains("\"comment\"") && empty.contains("crystals.html") && empty.contains("\"list\": []"), "the text explains itself (format 2, comment, the page)");
+		final AiCrystal.Config some = new AiCrystal.Config(false, Set.of(30, 4, 1200, 17, 5, 6, 7, 8, 9, 10, 11, 12), null);
+		final String text = AiCrystal.text(some);
+		final AiCrystal.Config back = AiCrystal.parseConfig(text);
+		check(!back.enabled() && back.list().equals(some.list()) && (back.error() == null), "text -> parse: the same config");
+		check(text.indexOf(" 4,") < text.indexOf(" 5,") && text.indexOf("30") < text.indexOf("1200") && text.equals(AiCrystal.text(back)), "the ids are written sorted, the text is stable");
+		check(AiData.parseJson(text) instanceof Map<?, ?>, "the text is JSON");
 		final AiCrystal.Config off = AiCrystal.parseConfig("{\"enabled\": false}");
-		check(!off.enabled() && off.grades().equals(Set.of(1, 2, 3, 4, 5)) && (off.error() == null), "a key that is not there - its default");
+		check(!off.enabled() && off.list().isEmpty() && (off.error() == null), "a key that is not there - its default");
+		final AiCrystal.Config old = AiCrystal.parseConfig("{\"format\": 1, \"enabled\": false, \"grades\": [\"D\"], \"never\": [7], \"always_low\": [8, \"Saber\"]}");
+		check(!old.enabled() && old.list().isEmpty() && (old.error() == null), "the file of ADR-0101 (format 1): only enabled is taken, the list is empty, no error");
 		final AiCrystal.Config broken = AiCrystal.parseConfig("{ enabled: tru");
-		check(broken.enabled() && broken.grades().equals(Set.of(1, 2, 3, 4, 5)) && (broken.error() != null), "not JSON: the defaults with the error (never half-applied)");
+		check(broken.list().isEmpty() && (broken.error() != null), "not JSON: an empty list with the error (never half-applied)");
 		check(AiCrystal.parseConfig("[1, 2]").error() != null, "not an object: the error");
-		final AiCrystal.Config mixed = AiCrystal.parseConfig("{\"grades\": [\"d\", \"X\"], \"never\": [1, \"Saber\", \"\"], \"always_low\": [\"2\"]}");
-		check(mixed.grades().equals(Set.of(1)) && mixed.never().equals(Set.of(1)) && mixed.neverNames().equals(Set.of("saber")) && mixed.alwaysLow().equals(Set.of(2)), "grades by letter (any case), ids as numbers or text, names in lower case");
-		check((mixed.error() != null) && mixed.error().contains("grade X") && mixed.error().contains("empty"), "an unknown grade and an empty name are named in the error: " + mixed.error());
+		final AiCrystal.Config mixed = AiCrystal.parseConfig("{\"list\": [1, \"2\", \"Saber\", -3, 1.5, 0, null]}");
+		check(mixed.list().equals(Set.of(1, 2)) && (mixed.error() != null) && mixed.error().contains("Saber"), "ids as numbers or text; a name, a negative, a fraction, a zero are skipped and named: " + mixed.error());
 		final AiCrystal.Config yes = AiCrystal.parseConfig("{\"enabled\": \"yes\"}");
 		check(!yes.enabled() && (yes.error() != null), "enabled is true / false only: \"yes\" - off with the error");
-		check(AiCrystal.parseConfig("{\"format\": 2}").error() != null, "another format is named");
+		check(AiCrystal.parseConfig("{\"format\": 3}").error() != null, "another format is named");
+		check((AiCrystal.idOf(5.0) == 5) && (AiCrystal.idOf("12") == 12) && (AiCrystal.idOf("x") == null) && (AiCrystal.idOf(1.5) == null) && (AiCrystal.idOf(-1.0) == null) && (AiCrystal.idOf(null) == null), "idOf: a whole positive number or its text");
 		// The file in the working folder of the run (a server's data\aibots).
 		Files.deleteIfExists(AiCrystal.CONFIG_FILE);
-		check(AiCrystal.reloadConfig() == null, "no file: written with the defaults and read");
-		check(Files.exists(AiCrystal.CONFIG_FILE) && read(AiCrystal.CONFIG_FILE).equals(AiCrystal.DEFAULT_CONFIG), "the file is the default text");
-		Files.writeString(AiCrystal.CONFIG_FILE, "{\"enabled\": false, \"grades\": [\"C\"]}", StandardCharsets.UTF_8);
-		check((AiCrystal.reloadConfig() == null) && !AiCrystal.config().enabled() && AiCrystal.config().grades().equals(Set.of(2)), "an edited file: read again by the button (reloadConfig)");
+		// The default list of the project (kb\crystals_default.json, the owner's choice of 24.12) - the run copies kb\*.json next to the code.
+		final Path keptDefault = AiCrystal.DEFAULT_FILE.resolveSibling("crystals_default.kept");
+		check(Files.exists(AiCrystal.DEFAULT_FILE), "kb\\crystals_default.json is in the knowledge base of the run");
+		final String defText = read(AiCrystal.DEFAULT_FILE);
+		final AiCrystal.Config defFile = AiCrystal.parseConfig(defText);
+		final Set<Integer> defaults = AiCrystal.defaultsOf(defText);
+		check((defFile.error() == null) && defFile.enabled() && (defaults.size() > 100), "the default file: format 2, on, no error, " + defaults.size() + " ids");
+		check(AiCrystal.defaultsOf(null).isEmpty() && AiCrystal.defaultsOf("{ broken").isEmpty(), "defaultsOf: no text or a broken one - no defaults");
+		check(AiCrystal.firstConfig(Set.of(3, 4)).equals(new AiCrystal.Config(true, Set.of(3, 4), null)), "firstConfig: on, the default list");
+		check(AiCrystal.reloadConfig() == null, "no file: written from the default list and read");
+		check(Files.exists(AiCrystal.CONFIG_FILE) && read(AiCrystal.CONFIG_FILE).equals(AiCrystal.text(AiCrystal.firstConfig(defaults))) && AiCrystal.config().list().equals(defaults), "the first file is the default list");
+		final Set<Integer> pageIds = new java.util.HashSet<>();
+		AiCrystal.rows().forEach(r -> pageIds.add(r.id()));
+		check(!pageIds.isEmpty() && pageIds.containsAll(defaults), "every default id is a row of the page (" + pageIds.size() + " rows)");
+		check((AiCrystal.listForPage().get("defaults") instanceof List<?> dl) && (dl.size() == defaults.size()) && Double.valueOf(defaults.stream().min(Integer::compare).get()).equals(dl.get(0)), "POST /api/ai/crystals/list carries the defaults, sorted");
+		// No default file (an old knowledge base): the first file is empty, the page has no defaults.
+		Files.move(AiCrystal.DEFAULT_FILE, keptDefault, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		Files.deleteIfExists(AiCrystal.CONFIG_FILE);
+		check((AiCrystal.reloadConfig() == null) && read(AiCrystal.CONFIG_FILE).equals(empty) && ((List<?>) AiCrystal.listForPage().get("defaults")).isEmpty(), "no default file: the first file is the empty list");
+		Files.move(keptDefault, AiCrystal.DEFAULT_FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		Files.writeString(AiCrystal.CONFIG_FILE, empty, StandardCharsets.UTF_8);
+		check((AiCrystal.reloadConfig() == null) && AiCrystal.config().list().isEmpty(), "an existing empty list stays empty (the default never overwrites the owner's file)");
+		Files.writeString(AiCrystal.CONFIG_FILE, "{\"enabled\": false, \"list\": [5, 6]}", StandardCharsets.UTF_8);
+		check((AiCrystal.reloadConfig() == null) && !AiCrystal.config().enabled() && AiCrystal.config().list().equals(Set.of(5, 6)), "a file edited by hand: read again by the button (reloadConfig)");
 		final Map<String, Object> page = AiCrystal.reloadFromPage();
-		check(Boolean.TRUE.equals(page.get("ok")) && (page.get("error") == null) && (page.get("crystals") instanceof Map<?, ?> st) && Boolean.FALSE.equals(st.get("enabled")) && List.of("C").equals(st.get("grades")), "POST /api/ai/crystals/reload: ok, the state as read");
+		check(Boolean.TRUE.equals(page.get("ok")) && (page.get("error") == null) && (page.get("crystals") instanceof Map<?, ?> st) && Boolean.FALSE.equals(st.get("enabled")) && Double.valueOf(2).equals(st.get("listed")), "POST /api/ai/crystals/reload: ok, the state as read");
 		Files.writeString(AiCrystal.CONFIG_FILE, "{ broken", StandardCharsets.UTF_8);
-		check((AiCrystal.reloadConfig() != null) && AiCrystal.config().enabled(), "a broken file: the defaults with the error, not the old half");
-		final Map<String, Object> st = AiCrystal.state();
-		check((st.get("error") != null) && (st.get("tiers") instanceof Map<?, ?> t) && (t.get("LOW") instanceof Double l) && (l > 0), "the state shows the error and the tiers");
-		Files.writeString(AiCrystal.CONFIG_FILE, AiCrystal.DEFAULT_CONFIG, StandardCharsets.UTF_8);
+		check((AiCrystal.reloadConfig() != null) && AiCrystal.config().list().isEmpty(), "a broken file: an empty list with the error, not the old half");
+		check(AiCrystal.state().get("error") != null, "the state shows the error");
+		Files.writeString(AiCrystal.CONFIG_FILE, empty, StandardCharsets.UTF_8);
 		AiCrystal.reloadConfig();
+	}
+
+	// ---------------------------------------------------------------- P
+
+	static void page(Path root) throws IOException
+	{
+		System.out.println("P the page crystals.html on the real knowledge base");
+		final List<AiCrystal.Row> rows = AiCrystal.rows();
+		check(rows.size() > 500, "the rows: every D-S piece of the knowledge base (" + rows.size() + ")");
+		final Map<String, Integer> byGrade = new LinkedHashMap<>();
+		final Map<String, Integer> byCat = new LinkedHashMap<>();
+		boolean named = true;
+		boolean plain = true;
+		boolean kept = true;
+		final Set<Integer> ids = new HashSet<>();
+		for (AiCrystal.Row r : rows)
+		{
+			byGrade.merge(r.grade(), 1, Integer::sum);
+			byCat.merge(r.grade() + " " + r.cat(), 1, Integer::sum);
+			named &= (r.name().length() > 1) && r.name().chars().anyMatch(Character::isLetter);
+			plain &= AiData.bestowOf(r.id()) == null;
+			kept &= ids.add(r.id()) && (AiData.getGear(r.id()) != null) && (AiData.getGear(r.id()).temp() == 0);
+		}
+		check(byGrade.keySet().equals(new java.util.LinkedHashSet<>(List.of("D", "C", "B", "A", "S"))) && new ArrayList<>(byGrade.keySet()).equals(List.of("D", "C", "B", "A", "S")), "the grades D, C, B, A, S in this order: " + byGrade);
+		for (String g : List.of("D", "C", "B", "A", "S"))
+		{
+			check((byCat.getOrDefault(g + " weapon", 0) > 0) && (byCat.getOrDefault(g + " armor", 0) > 0) && (byCat.getOrDefault(g + " jewel", 0) > 0), g + ": weapons " + byCat.get(g + " weapon") + ", armor " + byCat.get(g + " armor") + ", jewels " + byCat.get(g + " jewel"));
+		}
+		check(named, "no nameless row (\"0\", \"_\")");
+		check(plain, "no special ability row (it follows its base weapon)");
+		check(kept, "every row once, a piece of gear, no Shadow item");
+		check("weapon".equals(AiCrystal.category("weapon")) && "jewel".equals(AiCrystal.category("neck")) && "jewel".equals(AiCrystal.category("ear")) && "jewel".equals(AiCrystal.category("finger")) && "armor".equals(AiCrystal.category("chest")) && "armor".equals(AiCrystal.category("shield")) && "armor".equals(AiCrystal.category(null)), "category: weapon / armor / jewel by the slot");
+		boolean ordered = true;
+		for (int i = 1; i < rows.size(); i++)
+		{
+			final AiCrystal.Row x = rows.get(i - 1);
+			final AiCrystal.Row y = rows.get(i);
+			ordered &= AiData.GRADES.indexOf(x.grade()) <= AiData.GRADES.indexOf(y.grade());
+		}
+		check(ordered, "the rows go by grade");
+		// The save of the page.
+		final int a = rows.get(0).id();
+		final int b = rows.get(rows.size() - 1).id();
+		final AiCrystal.Config was = new AiCrystal.Config(true, Set.of(a), null);
+		final Map<String, Object> body = new HashMap<>();
+		body.put("list", List.of((double) a, (double) b, 99_999_999.0, "x"));
+		final AiCrystal.Config got = AiCrystal.fromPage(body, was, ids);
+		check(got.list().equals(Set.of(a, b)) && got.enabled() && (got.error() != null) && got.error().startsWith("2 "), "fromPage: the rows are taken, two strangers are skipped and counted; enabled kept");
+		final Map<String, Object> onlyOff = new HashMap<>();
+		onlyOff.put("enabled", false);
+		final AiCrystal.Config offNow = AiCrystal.fromPage(onlyOff, was, ids);
+		check(!offNow.enabled() && offNow.list().equals(Set.of(a)) && (offNow.error() == null), "fromPage: only enabled - the list is kept");
+		check((AiCrystal.fromPage("x", was, ids).error() != null) && AiCrystal.fromPage("x", was, ids).list().equals(was.list()), "fromPage: not an object - the error, nothing changed");
+		Files.deleteIfExists(AiCrystal.CONFIG_FILE);
+		AiCrystal.reloadConfig();
+		final Map<String, Object> saved = AiCrystal.saveFromPage(body);
+		check(Boolean.TRUE.equals(saved.get("ok")) && (saved.get("error") != null) && AiCrystal.config().list().equals(Set.of(a, b)), "POST /api/ai/crystals/save: taken at once, the strangers named");
+		check(AiCrystal.parseConfig(read(AiCrystal.CONFIG_FILE)).list().equals(Set.of(a, b)) && (AiCrystal.parseConfig(read(AiCrystal.CONFIG_FILE)).error() == null), "the file holds the saved list");
+		check((AiCrystal.reloadConfig() == null) && AiCrystal.config().list().equals(Set.of(a, b)), "the restart: the list is read back");
+		final Map<String, Object> bad = new HashMap<>();
+		bad.put("enabled", "yes");
+		bad.put("list", List.of());
+		final Map<String, Object> refused = AiCrystal.saveFromPage(bad);
+		check(Boolean.FALSE.equals(refused.get("ok")) && (refused.get("error") != null) && AiCrystal.config().list().equals(Set.of(a, b)), "a bad body: refused, the list as it was");
+		check(Boolean.FALSE.equals(AiCrystal.saveFromPage(null).get("ok")), "no body: refused");
+		final Map<String, Object> forPage = AiCrystal.listForPage();
+		int on = 0;
+		final List<?> items = forPage.get("items") instanceof List<?> l ? l : List.of();
+		for (Object o : items)
+		{
+			on += Boolean.TRUE.equals(AiData.get(o, "on")) ? 1 : 0;
+		}
+		check(Boolean.TRUE.equals(forPage.get("ok")) && (items.size() == rows.size()) && (on == 2) && (forPage.get("crystals") instanceof Map<?, ?>), "POST /api/ai/crystals/list: every row, two marked, the state");
+		check((AiData.get(items.get(0), "name") instanceof String) && (AiData.get(items.get(0), "grade") instanceof String) && (AiData.get(items.get(0), "cat") instanceof String) && (AiData.get(items.get(0), "id") instanceof Double), "a row carries id, name, grade, cat");
+		final Map<String, Object> clear = new HashMap<>();
+		clear.put("list", List.of());
+		clear.put("enabled", true);
+		check(Boolean.TRUE.equals(AiCrystal.saveFromPage(clear).get("ok")) && AiCrystal.config().list().isEmpty() && (AiCrystal.saveFromPage(clear).get("error") == null), "an empty list is saved (nothing broken by the bots themselves)");
+		// The icons of the project (kb\tools\gen_item_icons.py): every row has its picture.
+		final Path icons = root.resolve("src").resolve("aibots").resolve("web").resolve("icons");
+		final Object index = AiData.parseJson(read(icons.resolve("index.json")));
+		final Map<?, ?> byId = AiData.get(index, "icons") instanceof Map<?, ?> m ? m : Map.of();
+		int withIcon = 0;
+		int files = 0;
+		final Set<String> seen = new HashSet<>();
+		for (AiCrystal.Row r : rows)
+		{
+			final Object name = byId.get(String.valueOf(r.id()));
+			if (name instanceof String n)
+			{
+				withIcon++;
+				if (seen.add(n) && Files.isRegularFile(icons.resolve(n + ".png")) && (Files.size(icons.resolve(n + ".png")) > 100))
+				{
+					files++;
+				}
+			}
+		}
+		check((AiData.getInt(index, "format") == 1) && (withIcon == rows.size()), "icons\\index.json names an icon for every row (" + withIcon + " of " + rows.size() + ")");
+		check(files == seen.size(), "every named icon is a PNG file of the project (" + files + " of " + seen.size() + ")");
+		final byte[] one = Files.readAllBytes(icons.resolve(seen.iterator().next() + ".png"));
+		check((one.length > 24) && (one[1] == 'P') && (one[2] == 'N') && (one[3] == 'G') && (one[19] == 32) && (one[23] == 32), "an icon is a 32 x 32 PNG");
+	}
+
+	// ---------------------------------------------------------------- A
+
+	static AiCrystalAsk.Piece piece(String slot, boolean full, int grade, int price)
+	{
+		return new AiCrystalAsk.Piece(slot, full, grade, price);
+	}
+
+	static void ask()
+	{
+		System.out.println("A the question about a live player's last piece (AiCrystalAsk)");
+		final AiCrystalAsk.Piece sword = piece("weapon", false, 2, 1000);
+		check(AiCrystalAsk.lastOne(sword, List.of()), "nothing else in the bag: the last one");
+		check(AiCrystalAsk.lastOne(sword, List.of(piece("chest", false, 3, 9000), piece("finger", false, 5, 9000))), "only pieces of other places: the last one");
+		check(!AiCrystalAsk.lastOne(sword, List.of(piece("weapon", false, 3, 10))), "a weapon of a higher grade is kept: no question");
+		check(!AiCrystalAsk.lastOne(sword, List.of(piece("weapon", false, 2, 1000))), "the same grade and price (a twin): no question");
+		check(!AiCrystalAsk.lastOne(sword, List.of(piece("weapon", false, 2, 5000))), "the same grade, dearer: no question");
+		check(AiCrystalAsk.lastOne(sword, List.of(piece("weapon", false, 2, 999))), "the same grade, cheaper: the better one is leaving - the question");
+		check(AiCrystalAsk.lastOne(sword, List.of(piece("weapon", false, 1, 999_999))), "a lower grade, whatever its price: the question");
+		check(!AiCrystalAsk.lastOne(piece("legs", false, 2, 500), List.of(piece("chest", true, 2, 800))), "legs against a full body armor kept: no question");
+		check(AiCrystalAsk.lastOne(piece("legs", false, 2, 500), List.of(piece("chest", false, 2, 800))), "legs against a plain chest: the question");
+		check(!AiCrystalAsk.lastOne(piece("chest", true, 2, 500), List.of(piece("legs", false, 3, 100))), "a full body armor against better legs kept: no question");
+		check(AiCrystalAsk.samePlace(piece("ear", false, 1, 1), piece("ear", false, 1, 1)) && !AiCrystalAsk.samePlace(piece("ear", false, 1, 1), piece("neck", false, 1, 1)), "samePlace: the slot");
+		// The memory of a question on the harness's own clock.
+		final long t = 1_000_000L;
+		final String k = "gnomy|player1";
+		AiCrystalAsk.forget(k);
+		check((AiCrystalAsk.question(k) == null) && !AiCrystalAsk.sure(k, 501, t) && !AiCrystalAsk.answer(k, "да", t), "no question waits: a \"yes\" is not an answer");
+		AiCrystalAsk.doubt(k, Set.of(501, 502), List.of("Saber", "Bone Helmet"), t);
+		final String q = AiCrystalAsk.question(k);
+		check((q != null) && q.contains("Saber") && q.contains("Bone Helmet") && q.contains("«да»"), "the question names the pieces and the word: " + q);
+		check(!AiCrystalAsk.sure(k, 501, t + 1), "asked, not answered: the piece is not taken");
+		check(!AiCrystalAsk.answer(k, "а сколько кристаллов выйдет?", t + 10) && !AiCrystalAsk.sure(k, 501, t + 11), "another line is not the answer, the question stays");
+		check(AiCrystalAsk.answer(k, "да", t + 20) && AiCrystalAsk.sure(k, 501, t + 21) && AiCrystalAsk.sure(k, 502, t + 21), "\"да\": both pieces may be taken by the next trade");
+		check(!AiCrystalAsk.sure(k, 503, t + 21), "another piece was not asked about: not sure");
+		check(!AiCrystalAsk.sure("gnomy|player2", 501, t + 21), "another player: not sure");
+		check(AiCrystalAsk.question(k) == null, "answered: no question waits");
+		check(!AiCrystalAsk.sure(k, 501, t + 20 + AiCrystalAsk.SURE_MS + 1), "the \"yes\" goes old in 5 minutes");
+		AiCrystalAsk.doubt(k, Set.of(501), List.of("Saber"), t);
+		check(!AiCrystalAsk.answer(k, "да", t + AiCrystalAsk.SURE_MS + 1) && (AiCrystalAsk.question(k) == null), "a \"yes\" to an old question is not an answer (and the question is dropped)");
+		AiCrystalAsk.doubt(k, Set.of(501), List.of("Saber"), t);
+		check(AiCrystalAsk.answer(k, "yes", t + 5) && AiCrystalAsk.sure(k, 501, t + 6), "\"yes\" in English");
+		AiCrystalAsk.forget(k);
+		check(!AiCrystalAsk.sure(k, 501, t + 7), "the order is over: forgotten");
+		check(AiCrystalAsk.SAY_SURE.contains("запасной нет") && AiCrystalAsk.SAY_SURE_OK.contains("трейд"), "the lines: no spare; open the trade");
 	}
 
 	// ---------------------------------------------------------------- O
@@ -448,7 +413,7 @@ public class CrystalTest
 		check(!Files.exists(broken), "a file read without errors is not copied aside");
 		Files.deleteIfExists(AiCrystalDeal.ORDERS_FILE);
 		AiCrystalDeal.forgetForTest();
-		// Review 23.12: a Low piece a trip through Giran left unbroken rests 6 hours - no candidate, no loop to Giran.
+		// Review 23.12: a piece a trip through Giran left unbroken rests 6 hours - no candidate, no loop to Giran.
 		final long t = System.currentTimeMillis();
 		check(!AiCrystal.resting(3001, t), "a piece never tried does not rest");
 		AiCrystal.restForTest(3001, t);
@@ -486,14 +451,14 @@ public class CrystalTest
 		final String manager = src.get("AiBotManager.java");
 		final String bot = src.get("AiBot.java");
 		final String console = src.get("AiConsole.java");
-		r.put("AiData.loadKb reads kb\\gear_tier.json into AiCrystal", data.contains("AiCrystal.load(readKb(\"gear_tier.json\"));"));
+		r.put("AiData.loadKb reads the owner's list (AiCrystal.load), no tier file", data.contains("AiCrystal.load();") && !data.contains("gear_tier.json"));
 		final String crys = block(trip, "case CRYSTALLIZE:\n\t\t\t{", "case CRAFT:");
 		r.put("AiTrip CRYSTALLIZE: only the candidates of AiCrystal at the Supply Crafter", crys.contains("for (Item item : AiCrystal.candidates(me, _wish.items()))") && crys.contains("AiSocial.crystallize(me, item.getObjectId(), crafter);") && !crys.contains("canCrystallize") && !crys.contains("AiSocial.junk("));
 		r.put("AiTrip CRYSTALLIZE: a crystallizer bot standing there first", crys.contains("AiCrystal.orderNear(_bot, me, AiCrystal.candidates(me, _wish.items()), _wish.items(), false);"));
 		final String shop = block(trip, "final Set<Integer> forCrystals", "AiSocial.sellToNpc(me, item, target)");
-		r.put("AiTrip SHOP: only the Low pieces stay for the crystals", shop.contains("_trip.giran() ? AiCrystal.candidateIds(me, _wish.items()) : Set.of()") && shop.contains("if (!forCrystals.contains(item.getObjectId()))"));
+		r.put("AiTrip SHOP: only the pieces of the list stay for the crystals", shop.contains("_trip.giran() ? AiCrystal.candidateIds(me, _wish.items()) : Set.of()") && shop.contains("if (!forCrystals.contains(item.getObjectId()))"));
 		final String start = block(trip, "if (AiClanLife.luxuryWork(_bot))", "_trip = plan;");
-		r.put("AiTrip start: a crystallizer breaks its own, the rest send the trip through Giran", start.contains("final int lowLeft = AiCrystal.breakOwn(_bot, me, wish.items());") && start.contains("plan = plan.toGiran(\"разбить на кристаллы вещи Low: \" + lowLeft);"));
+		r.put("AiTrip start: a crystallizer breaks its own, the rest send the trip through Giran", start.contains("final int lowLeft = AiCrystal.breakOwn(_bot, me, wish.items());") && start.contains("plan = plan.toGiran(\"разбить на кристаллы вещи из списка: \" + lowLeft);"));
 		r.put("AiCrystal.candidates: only out of AiSocial.sortBag, its SELL and TRADE", crystal.contains("return candidates(p, AiSocial.sortBag(p, AiSocial.profile(p), wish));") && crystal.contains("for (AiBrain.Use u : List.of(AiBrain.Use.SELL, AiBrain.Use.TRADE))"));
 		r.put("AiCrystal.refusal: the companion's kit, an order's piece, a dear item kept", crystal.contains("if (AiCompanion.keeps(p, item) || AiCrystalDeal.held(item.getObjectId()) || AiBag.expensive(item.getId()))"));
 		r.put("AiCrystal.reloadConfig: the config field written once", block(crystal, "static String reloadConfig()", END).contains("_config = c; // One write after the whole file was read."));
@@ -513,8 +478,8 @@ public class CrystalTest
 		r.put("AiSocial.takeItemsTrade / giveItemsTrade: an error still reports, once", taking.contains("report.run();\n\t\t\t\t}") && block(social, "static void giveItemsTrade(", "\n\t/**").contains("report.run();\n\t\t\t\t}") && taking.contains("if (state[2])"));
 		r.put("AiTrip CRYSTALLIZE: what the crafter did not break rests (no loop to Giran)", crys.contains("AiCrystal.notBroken(me, _wish.items());"));
 		r.put("AiCrystal.candidates: a resting piece is no candidate", crystal.contains("&& !resting(item.getObjectId(), now) && low(p, item)"));
-		r.put("AiSocial.sortBag: a Low piece is not held for the Market", sort.contains("&& !AiCrystal.low(player, item) && AiBazaarBot.holdForMarket("));
-		r.put("AiSocial.tradeGear: a Low piece is not listed", block(social, "public static List<Item> tradeGear(", END).contains("&& !AiCrystal.low(player, it))"));
+		r.put("AiSocial.sortBag: a piece of the list is not held for the Market", sort.contains("&& !AiCrystal.low(player, item) && AiBazaarBot.holdForMarket("));
+		r.put("AiSocial.tradeGear: a piece of the list is not listed", block(social, "public static List<Item> tradeGear(", END).contains("&& !AiCrystal.low(player, it))"));
 		r.put("AiSocial.countsAsGear: an order's piece is not the crystallizer's gear", block(social, "public static boolean countsAsGear(Player player, Item item)", END).contains("if (!item.isEquipped() && AiCrystal.held(item.getObjectId()))"));
 		final String best = block(social, "public static int equipBest(Player player, AiBrain.Profile profile)", END);
 		r.put("AiSocial.equipBest: an order's piece is not put on; the jewels watched", best.contains("!AiCrystal.held(item.getObjectId()) && wearable(player, item)") && best.contains("jewelWatch(player, profile, tried, equipped >= 15);"));
@@ -530,7 +495,14 @@ public class CrystalTest
 		r.put("AiCrystalDeal: the companion on service and the labs' bots take no orders", block(deal, "static boolean crystallizer(AiBot bot, Player p)", END).contains("!AiCompanion.serving(bot) && !lab(bot.getName())") && block(deal, "static boolean lab(String name)", END).contains("AiCraftLab.isLab(name) || AiQuestLab.is(name)"));
 		final String received = block(deal, "static void received(AiBot bot, Player me, Player player, List<Integer> ids)\n", END);
 		r.put("AiCrystalDeal.received: the record written before anything is broken", before(received, "save(); // Written before anything is broken", "final Order done = settle(me, o);"));
-		r.put("AiCrystalDeal.onWord: a live player's words only", block(deal, "static boolean onWord(AiBot bot, Player player, String text)", END).contains("AiBotManager.getInstance().isBot(player) || !order(text)"));
+		final String word = block(deal, "static boolean onWord(AiBot bot, Player player, String text)", END);
+		r.put("AiCrystalDeal.onWord: a live player's words only", word.contains("AiBotManager.getInstance().isBot(player))") && word.contains("if (!order(text))"));
+		r.put("AiCrystalDeal.onWord: the \"yes\" to the last-piece question before the words of an order", before(word, "AiCrystalAsk.answer(key(bot.getName(), player.getName()), text, System.currentTimeMillis())", "if (!order(text))"));
+		r.put("AiCrystalDeal.onTradeRequest: the last piece of a kind is not taken without the \"yes\"; the question after the trade", req.contains("!AiCrystalAsk.sure(k, item.getObjectId(), System.currentTimeMillis()) && AiCrystalAsk.lastOne(player, item, seen)") && req.contains("AiCrystalAsk.doubt(k, doubted.keySet()") && req.contains("AiSocial.whisper(me, player, AiCrystalAsk.question(k));"));
+		r.put("AiCrystal.refusal: the list by the base weapon, nothing else", crystal.contains("return refusal(baseOf(item.getId()), g.grade(), _config);") && crystal.contains("return c.list().contains(baseId) ? null : \"not in the owner's list\";") && !crystal.contains("Tier"));
+		r.put("AiCrystal.saveFromPage: written before it is taken", before(block(crystal, "static synchronized Map<String, Object> saveFromPage(Object body)", END), "AiChronicle.writeAtomic(CONFIG_FILE, text(clean));", "_config = clean;"));
+		r.put("AiConsole: the page's two paths are POST handles", console.contains("case CRYSTALS_LIST_PATH -> json(AiCrystal.listForPage());") && console.contains("case CRYSTALS_SAVE_PATH -> json(AiCrystal.saveFromPage(body));") && console.contains("CRYSTALS_RELOAD_PATH, CRYSTALS_LIST_PATH, CRYSTALS_SAVE_PATH);"));
+		r.put("crystals.html / crystals.js: the page posts the list and the save", src.get("crystals.js").contains("post(LIST_PATH, {})") && src.get("crystals.js").contains("post(SAVE_PATH,") && src.get("crystals.js").contains("'X-AiMap': '1'") && src.get("crystals.html").contains("crystals.js") && src.get("settings.html").contains("href=\"crystals.html\""));
 		r.put("AiBotManager.onTradeRequest: the crystal order first", before(manager, "AiCrystal.onTradeRequest(bot, requester)", "bot.getShots().onTradeRequest(requester)"));
 		r.put("AiBotManager.heard: a whisper of an order before the model", before(manager, "AiCrystal.onWord(_bots.get(target.getName().toLowerCase()), sender, text)", "ask(_bots.get(target.getName().toLowerCase()), sender.getName(), true, ChatType.WHISPER"));
 		r.put("AiBotManager.heard: an order aloud to the named bot", manager.contains("if (!party && AiCrystal.onNear(sender, text, named))"));
@@ -538,7 +510,7 @@ public class CrystalTest
 		r.put("AiBot.tick: the crystallizer's tick and the gear watch", bot.contains("AiCrystal.tick(this, p);") && bot.contains("gearWatch(p, System.currentTimeMillis());"));
 		r.put("AiConsole: the button's path and the state part", console.contains("case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());") && console.contains("m.put(\"crystals\", section(\"crystals\", AiCrystal::state));") && console.contains("CRYSTALS_RELOAD_PATH = \"/api/ai/crystals/reload\""));
 		r.put("settings.js / settings.html: the button posts the reload", src.get("settings.js").contains("post(CRYSTALS_RELOAD_PATH, {})") && src.get("settings.js").contains("renderCrystals(s.crystals);") && src.get("settings.html").contains("id=\"crystalsReloadBtn\""));
-		r.put("setup\\23_world.ps1: crystal_orders.json in the ledger, crystals.json in the settings", src.get("23_world.ps1").contains("'cloud_bots.json', 'crystal_orders.json')") && src.get("23_world.ps1").contains("'traders.json', 'crystals.json')"));
+		r.put("setup\\23_world.ps1: crystal_orders.json in the ledger, crystals.json in the settings", src.get("23_world.ps1").contains("'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')") && src.get("23_world.ps1").contains("'traders.json', 'crystals.json', 'gmshop.json', 'buffer.json')"));
 		return r;
 	}
 
@@ -552,13 +524,21 @@ public class CrystalTest
 		}
 		src.put("settings.js", read(root.resolve("src").resolve("aibots").resolve("web").resolve("settings.js")));
 		src.put("settings.html", read(root.resolve("src").resolve("aibots").resolve("web").resolve("settings.html")));
+		src.put("crystals.js", read(root.resolve("src").resolve("aibots").resolve("web").resolve("crystals.js")));
+		src.put("crystals.html", read(root.resolve("src").resolve("aibots").resolve("web").resolve("crystals.html")));
 		src.put("23_world.ps1", read(root.resolve("setup").resolve("23_world.ps1")));
 		final Map<String, Boolean> base = wires(src);
 		base.forEach((name, ok) -> check(ok, name));
 		System.out.println("S the spoils: a broken copy of the text fails a check");
 		final String[][] spoils =
 		{
-			{"AiData.java", "AiCrystal.load(readKb(\"gear_tier.json\"));", ""},
+			{"AiData.java", "AiCrystal.load();", ""},
+			{"AiCrystalDeal.java", " && AiCrystalAsk.lastOne(player, item, seen)", " && false"},
+			{"AiCrystalDeal.java", "AiSocial.whisper(me, player, AiCrystalAsk.question(k));", ""},
+			{"AiCrystal.java", "return refusal(baseOf(item.getId()), g.grade(), _config);", "return refusal(item.getId(), g.grade(), _config);"},
+			{"AiCrystal.java", "return c.list().contains(baseId) ? null : \"not in the owner's list\";", "return null;"},
+			{"AiConsole.java", "case CRYSTALS_SAVE_PATH -> json(AiCrystal.saveFromPage(body));", "case CRYSTALS_SAVE_PATH -> null;"},
+			{"crystals.js", "'X-AiMap': '1'", "'X-Other': '1'"},
 			{"AiTrip.java", "for (Item item : AiCrystal.candidates(me, _wish.items()))", "for (Item item : AiSocial.junk(me, AiSocial.profile(me), _wish.items()))"},
 			{"AiTrip.java", "if (!forCrystals.contains(item.getObjectId()))", "if (true)"},
 			{"AiTrip.java", "final int lowLeft = AiCrystal.breakOwn(_bot, me, wish.items());", "final int lowLeft = 0;"},
@@ -587,7 +567,7 @@ public class CrystalTest
 			{"AiBotManager.java", "out.addAll(AiCrystal.wipe(bot.getName(), bp));", ""},
 			{"AiBot.java", "AiCrystal.tick(this, p);", ""},
 			{"AiConsole.java", "case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());", "case CRYSTALS_RELOAD_PATH -> null;"},
-			{"23_world.ps1", "'cloud_bots.json', 'crystal_orders.json')", "'cloud_bots.json')"},
+			{"23_world.ps1", "'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')", "'cloud_bots.json', 'buffer_schemes.json')"},
 		};
 		for (String[] sp : spoils)
 		{

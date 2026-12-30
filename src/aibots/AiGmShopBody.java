@@ -59,6 +59,12 @@ final class AiGmShopBody
 		AiGmShop.applied(open);
 	}
 
+	/** ADR-1002 (AiGmShop.listsChanged): the lists of the shop were made again - an open window shows the old ones. */
+	static int dropWindows()
+	{
+		return closeWindows();
+	}
+
 	/** The NPCs of the GM shop in the world now. */
 	private static List<Npc> shops()
 	{

@@ -1,11 +1,13 @@
 # Harness of step 28 (setup\28_git.ps1 - MinGit into tools\git, 14.12 owner's quiz), its find file (setup\28_git_find.ps1) and of the
 # Git part of steps 01 and 23: real runs of the steps on copies in temporary projects, never on this project and never with a network.
+#  - The download (30.12, setup\36_download_lib.ps1) breaks off, stands still, answers nothing at a small file server on 127.0.0.1 - the
+#    one of ClientGeodataStepTest.ps1, taken out of it by its text. In the copies of the library a new try waits 0 s, not 5.
 #  - Fakes built here: fake_git.exe (Add-Type, ConsoleApplication) - by <exe>.cfg: version=<v> ("git version <v>" for --version, 0
 #    for anything else), sleep_ms=<n>, proxy=<a real git.exe> (every call goes to that git, its exit code back); "--busy <ms>" only
 #    sleeps (a program running from tools\git); each run is a line in <exe>.runs. Fake MinGit archives (System.IO.Compression):
 #    cmd\git.exe (the fake) + its cfg, etc\gitconfig, mingw64\bin, usr\, LICENSE.txt - good, wrong version, zip-slip ('..\' and full
 #    path names, last in the archive); a wrong size and a wrong SHA-256 are given by the parameters of the step.
-#  - Every run of step 28 gets -ArchiveUrl (a local path or file:// - the harness refuses http / https / ftp), -ArchiveSha256 /
+#  - Every run of step 28 gets -ArchiveUrl (a local path, file:// or that server - any other http / https / ftp is refused), -ArchiveSha256 /
 #    -ArchiveBytes of the fake, -RegistryRoots / -KnownDirs / -MachinePath / -UserPath 'none' (or a stand-in) and PATH of its process
 #    = the folders of the case + System32; the target, the record, the archive folder, the log and the lock are the defaults of the
 #    copy (its own project folder).
@@ -13,6 +15,9 @@
 #    fails); step 01 with Invoke-WebRequest replaced by a refusal (put right after its param block, found by the parser); step 23
 #    through a wrapper that answers "no java server runs", against a local bare repository built here with the real git of PATH
 #    (its tools\git\cmd\git.exe is a proxy to that git).
+#  - No process started here inherits MSYSTEM (Invoke-Exe): the steps are started from a .bat, which never has it. A harness started
+#    from Git Bash passes MSYSTEM=MINGW64 on, PATH of Git Bash gives mingw64\bin\git.exe (not the cmd\git.exe wrapper of a player), and
+#    that git with MSYSTEM and without usr\bin in PATH (as here) dies in a fetch from a folder: 0xC0000005, not a word (29.12).
 #  - A fix is proven by a "mutant": a copy with that fix taken back - the check that passes on the step must fail on it.
 #  - The texts of the steps are read with every line end made CRLF (the checks and the mutants do not depend on the line ends).
 # -RealArchive <path to MinGit-2.56.1.2-64-bit.zip>: the real archive unpacked by the real step into the temporary root (file://,
@@ -26,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $StepSrc = Join-Path $Root 'setup\28_git.ps1'
 $FindSrc = Join-Path $Root 'setup\28_git_find.ps1'
+$GetSrc = Join-Path $Root 'setup\36_download_lib.ps1'
 $Step01Src = Join-Path $Root 'setup\01_setup.ps1'
 $Step23Src = Join-Path $Root 'setup\23_update.ps1'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -143,9 +149,27 @@ function Get-NameClashes {
   }
   return @($clashes | Sort-Object -Unique)
 }
-# A program with its output: @{ Code; Out } (no window, stdin closed; PATH of the process = $PathText when given).
+# The ls-files pathspecs the leftovers query of a ZIP install gives to git: Get-L2Extras of $TreeText runs here with a git that only
+# writes down what it is asked (nothing - no such function, or no query over the whole folder).
+function Get-ZipPathspecs {
+  param([string]$TreeText)
+  $extrasFn = Get-Body $TreeText 'Get-L2Extras'
+  if (-not $extrasFn) { return @() }
+  $asked = New-Object 'System.Collections.Generic.List[object]'
+  function Invoke-L2Git { param($Dir, [string[]]$GitArgs, [int]$TimeoutMs = 0, [hashtable]$ExtraEnv = $null) $asked.Add($GitArgs); return @{ Code = 0; Out = ''; Err = '' } }
+  function Split-L2Zero { param($Text) return @() }
+  . ([scriptblock]::Create($extrasFn.Extent.Text))
+  [void](Get-L2Extras $TempRoot 'no-index' 'zip')
+  foreach ($query in $asked) {
+    $dash = [Array]::IndexOf($query, '--')
+    if (($query[0] -ceq 'ls-files') -and ($dash -gt 0) -and ($query[$dash + 1] -ceq '.')) { return @($query[($dash + 1)..($query.Count - 1)]) }
+  }
+  return @()
+}
+# A program with its output: @{ Code; Out } (no window, stdin closed; PATH of the process = $PathText when given; no MSYSTEM). $During gets the
+# process as soon as it runs.
 function Invoke-Exe {
-  param([string]$FilePath, [string[]]$ExeArgs, [string]$WorkDir = '', [string]$PathText = '', [int]$TimeoutMs = 240000)
+  param([string]$FilePath, [string[]]$ExeArgs, [string]$WorkDir = '', [string]$PathText = '', [int]$TimeoutMs = 240000, [scriptblock]$During = $null)
   $info = New-Object System.Diagnostics.ProcessStartInfo
   $info.FileName = $FilePath
   $info.Arguments = (@($ExeArgs | ForEach-Object { ConvertTo-Arg $_ }) -join ' ')
@@ -158,18 +182,20 @@ function Invoke-Exe {
   $info.StandardErrorEncoding = $Utf8
   if ($WorkDir) { $info.WorkingDirectory = $WorkDir }
   if ($PathText) { $info.EnvironmentVariables['PATH'] = $PathText }
+  $info.EnvironmentVariables.Remove('MSYSTEM')
   $proc = [Diagnostics.Process]::Start($info)
   $proc.StandardInput.Close()
   $outTask = $proc.StandardOutput.ReadToEndAsync()
   $errTask = $proc.StandardError.ReadToEndAsync()
+  if ($During) { & $During $proc }
   if (-not $proc.WaitForExit($TimeoutMs)) { try { $proc.Kill() } catch { }; return @{ Code = -1; Out = '' } }
   [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outTask, $errTask), 30000)
   return @{ Code = $proc.ExitCode; Out = ($outTask.Result + $errTask.Result).Replace("`r`n", "`n") }
 }
 # A script in powershell.exe as the .bat does, PATH of the process = $PathDirs + System32: @{ Code; Out }.
 function Invoke-PsOut {
-  param([string]$ScriptPath, [string[]]$ScriptArgs, [string[]]$PathDirs)
-  return (Invoke-Exe $PsExe (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + @($ScriptArgs)) '' ((@($PathDirs) + $BasePath) -join ';'))
+  param([string]$ScriptPath, [string[]]$ScriptArgs, [string[]]$PathDirs, [scriptblock]$During = $null)
+  return (Invoke-Exe $PsExe (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + @($ScriptArgs)) '' ((@($PathDirs) + $BasePath) -join ';') 240000 $During)
 }
 # The real git of PATH of this harness (it builds the repositories): the output; a failure throws.
 function Invoke-RealGit {
@@ -249,15 +275,17 @@ function Set-FakeGit {
   if ($Version -or $More) { Write-Text ($exeAt + '.cfg') ($(if ($Version) { "version=$Version`n" } else { '' }) + $More) }
   return $exeAt
 }
-# A fake MinGit archive: the tree of MinGit in small (cmd\git.exe answering $Version) and then the names of $BadNames.
+# A fake MinGit archive: the tree of MinGit in small (cmd\git.exe answering $Version) and then the names of $BadNames. $Noise - so many
+# bytes that no zip makes smaller are in it too.
 function New-FakeArchive {
-  param([string]$ZipPath, [string]$Version, [string[]]$BadNames = @())
+  param([string]$ZipPath, [string]$Version, [string[]]$BadNames = @(), [int]$Noise = 0)
   [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ZipPath))
   $zipStream = [IO.File]::Open($ZipPath, [IO.FileMode]::Create)
   $zip = New-Object IO.Compression.ZipArchive($zipStream, [IO.Compression.ZipArchiveMode]::Create)
   try {
     $parts = [ordered]@{ 'cmd/git.exe' = [IO.File]::ReadAllBytes($FakeGit); 'cmd/git.exe.cfg' = $Utf8.GetBytes("version=$Version`n")
       'etc/gitconfig' = $Utf8.GetBytes("[core]`n`tautocrlf = true`n"); 'mingw64/bin/readme.txt' = $Utf8.GetBytes('mingw64'); 'LICENSE.txt' = $Utf8.GetBytes('GPLv2') }
+    if ($Noise) { $parts['mingw64/bin/readme.txt'] = New-Object byte[] $Noise; (New-Object Random 28).NextBytes($parts['mingw64/bin/readme.txt']) }
     foreach ($dirName in 'cmd/', 'usr/', 'usr/bin/') { [void]$zip.CreateEntry($dirName) }
     foreach ($partName in @($parts.Keys) + @($BadNames)) {
       $bytes = if ($parts.Contains($partName)) { $parts[$partName] } else { $Utf8.GetBytes('escaped') }
@@ -275,13 +303,27 @@ $AbsZip = New-FakeArchive (Join-Path $Arc 'abs.zip') $Pinned @('C:/l2gst_abs_esc
 $GoodSha = Get-Sha $GoodZip
 $GoodBytes = (New-Object IO.FileInfo($GoodZip)).Length
 $GoodUri = ([Uri]$GoodZip).AbsoluteUri
+$BigZip = New-FakeArchive (Join-Path $Arc 'big.zip') $Pinned @() 400000
+$BigSha = Get-Sha $BigZip
+$BigData = [IO.File]::ReadAllBytes($BigZip)
+# The library in the copies: no waiting between two tries.
+$PauseText = '$RetryPauseSec = 5 '
+$GetText = Read-Crlf $GetSrc
+if ($GetText.Split([string[]]@($PauseText), 'None').Count -ne 2) { "FAILED - the pause between two tries is not in 36_download_lib.ps1 as this harness knows it"; exit 1 }
+$GetText = $GetText.Replace($PauseText, '$RetryPauseSec = 0 ')
+# The file server: http://127.0.0.1:<port>/<key> gives $Server.Files[<key>], what goes wrong is in $Server.Modes[<key>].
+$serverTree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'ClientGeodataStepTest.ps1'), [ref]$null, [ref]$null)
+$serverNode = $serverTree.Find({ param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) -and ($node.Left.Extent.Text -eq '$FileServerCode') }, $true)
+Add-Type -TypeDefinition $serverNode.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true).Value
+$Server = New-Object L2DriveServer
+$Server.Start()
 "== Fakes: fake_git.exe; good.zip $GoodBytes bytes, SHA-256 $GoodSha; real git of PATH: $(if ($RealGit) { $RealGit } else { 'none' })"
 $baseHits = @($BasePath | ForEach-Object { $hit = Join-Path $_ 'git.exe'; if ([IO.File]::Exists($hit)) { $hit } })
 Check "the base PATH of the step processes (System32, WindowsPowerShell, Wbem) has no git.exe$(if ($baseHits) { ': ' + ($baseHits -join ', ') })" ($baseHits.Count -eq 0)
 Check "a real git in PATH of this harness (it builds the repositories of the step 23 cases): $RealGit" ([bool]$RealGit)
 if (($baseHits.Count -gt 0) -or (-not $RealGit)) { "FAILED - the harness cannot control what the steps find"; exit 1 }
 
-# A case: a project copy with setup\28_git.ps1 and 28_git_find.ps1; the target, the record, the archive folder, the log and the lock
+# A case: a project copy with setup\28_git.ps1, 28_git_find.ps1 and 36_download_lib.ps1; the target, the record, the archive folder, the log and the lock
 # are the defaults of that copy.
 function New-GitCase {
   param([string]$Name, [string]$ProjName = 'p')
@@ -290,28 +332,58 @@ function New-GitCase {
   [void][IO.Directory]::CreateDirectory($setupDir)
   Copy-Item -LiteralPath $StepSrc -Destination (Join-Path $setupDir '28_git.ps1')
   Copy-Item -LiteralPath $FindSrc -Destination (Join-Path $setupDir '28_git_find.ps1')
+  Write-Text (Join-Path $setupDir '36_download_lib.ps1') $GetText
   return [pscustomobject]@{ Dir = (Join-Path $TempRoot $Name); Proj = $projDir; Setup = $setupDir; Step = (Join-Path $setupDir '28_git.ps1'); Find = (Join-Path $setupDir '28_git_find.ps1')
     Target = (Join-Path $projDir 'tools\git'); Exe = (Join-Path $projDir 'tools\git\cmd\git.exe'); ArcDir = (Join-Path $projDir 'backup\git')
     ArcFile = (Join-Path $projDir "backup\git\$ArchiveName"); Staging = (Join-Path $projDir 'backup\git\MinGit-2.56.1.2-64-bit.unpack')
     State = (Join-Path $setupDir 'logs\28_git_state.json'); Log = (Join-Path $setupDir 'logs\28_git.log'); Lock = (Join-Path $setupDir 'logs\28_git.lock')
     PathDirs = @(); Machine = 'none'; User = 'none' }
 }
-# Refuses a real download: only a local path or file:// goes to step 28.
+# Refuses a real download: only a local path, file:// or the server of this harness goes to step 28.
 function Assert-LocalUrl {
   param([string]$Url)
-  if ($Url -match '^\s*(?i)(https?|ftp)://') { throw "REFUSED: the harness never starts step 28 with the address $Url (a real download)" }
+  if (($Url -match '^\s*(?i)(https?|ftp)://') -and (-not $Url.StartsWith("http://127.0.0.1:$($Server.Port)/"))) { throw "REFUSED: the harness never starts step 28 with the address $Url (a real download)" }
   if (-not $Url) { throw 'REFUSED: no -ArchiveUrl - step 28 would take the GitHub address' }
 }
 function Invoke-Step28 {
-  param($Case, [string[]]$Extra = @(), [string]$Url = $GoodZip, [string]$Sha = $GoodSha, [long]$Bytes = $GoodBytes, [switch]$Pinned)
+  param($Case, [string[]]$Extra = @(), [string]$Url = $GoodZip, [string]$Sha = $GoodSha, [long]$Bytes = $GoodBytes, [switch]$Pinned, [scriptblock]$During = $null)
   Assert-LocalUrl $Url
   $stepArgs = @('-ArchiveUrl', $Url)
   if (-not $Pinned) { $stepArgs += @('-ArchiveSha256', $Sha, '-ArchiveBytes', "$Bytes") }
   $stepArgs += @('-RegistryRoots', 'none', '-KnownDirs', 'none', '-MachinePath', $Case.Machine, '-UserPath', $Case.User) + @($Extra)
-  $run = Invoke-PsOut $Case.Step $stepArgs $Case.PathDirs
+  $run = Invoke-PsOut $Case.Step $stepArgs $Case.PathDirs $During
   $logText = Read-Text $Case.Log
   $endLine = @($logText.Split("`n") | Where-Object { $_ -match '^SETUP 28 ' }) | Select-Object -Last 1
   return @{ Code = $run.Code; End = "$endLine"; Log = $logText; Out = $run.Out }
+}
+# Step 28 of the case downloads big.zip from the server; $Mode - what goes wrong there. Asked - the first byte of every request.
+function Invoke-Download {
+  param($Case, [string]$Key, [string]$Mode, [scriptblock]$During = $null)
+  $Server.Files[$Key] = $BigData
+  $Server.Modes[$Key] = $Mode
+  $Server.Forget($Key)
+  $run = Invoke-Step28 -Case $Case -Url "http://127.0.0.1:$($Server.Port)/$Key/$ArchiveName" -Sha $BigSha -Bytes $BigData.Length -During $During
+  $run.Asked = @($Server.Asked($Key))
+  $run.Part = if ([IO.File]::Exists($Case.ArcFile + '.part')) { (New-Object IO.FileInfo($Case.ArcFile + '.part')).Length } else { 0 }
+  return $run
+}
+# Kills the step alone when curl has written something of the archive, and looks for 3 s whether that curl ends with it; one that stays is
+# stopped here.
+$KillStep = {
+  param($proc)
+  $script:Orphans = @{ Curls = 0; Alive = 0 }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while (($clock.Elapsed.TotalSeconds -lt 60) -and (-not $proc.HasExited)) {
+    if ([IO.File]::Exists($KillPart)) { $live = [IO.File]::Open($KillPart, 'Open', 'Read', 'ReadWrite, Delete'); try { if ($live.Length -gt 1000) { break } } finally { $live.Dispose() } }
+    Start-Sleep -Milliseconds 100
+  }
+  $curls = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($proc.Id) AND Name = 'curl.exe'" | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })
+  $proc.Kill()
+  $clock.Restart()
+  while ((@($curls | Where-Object { -not $_.HasExited }).Count -gt 0) -and ($clock.Elapsed.TotalSeconds -lt 3)) { Start-Sleep -Milliseconds 100 }
+  $alive = @($curls | Where-Object { -not $_.HasExited })
+  $script:Orphans = @{ Curls = $curls.Count; Alive = $alive.Count }
+  foreach ($orphan in $alive) { try { $orphan.Kill() } catch { } }
 }
 function Read-State {
   param($Case)
@@ -338,6 +410,11 @@ $noTrace = { param($Case) (-not [IO.Directory]::Exists($Case.Target)) -and (-not
 
 $pathKeep = $env:PATH
 try {
+  $msysKeep = $env:MSYSTEM
+  $env:MSYSTEM = 'MINGW64'
+  $msysSeen = (Invoke-Exe (Join-Path $env:SystemRoot 'System32\cmd.exe') @('/c', 'set', 'MSYSTEM')).Out
+  $env:MSYSTEM = $msysKeep
+  Check "the processes started here do not get MSYSTEM of a harness started from Git Bash$(if ($msysSeen -match 'MSYSTEM=') { ': ' + $msysSeen.Trim() })" ($msysSeen -notmatch 'MSYSTEM=')
   "== Static: step 28 and the find file - nothing outside the project, no installer left"
   $stepText = Read-Crlf $StepSrc
   $findText = Read-Crlf $FindSrc
@@ -373,14 +450,14 @@ try {
     Check "step 28: $lockFn is the same text as in 23_update.ps1" ((Get-Body $stepText $lockFn).Extent.Text -ceq (Get-Body $text23 $lockFn).Extent.Text)
   }
   "== Names of variables: no two spellings of one name (case-blind PowerShell) in the scripts and the files loaded with them"
-  foreach ($group in @(@('28_git.ps1', '28_git_find.ps1'), @('01_setup.ps1', '28_git_find.ps1'), @('23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_world.ps1', '23_update_overlay.ps1', '28_git_find.ps1'), @('07_external_toolkit.ps1', '28_git_find.ps1'), @('00_check.ps1', '28_git_find.ps1'))) {
+  foreach ($group in @(@('28_git.ps1', '28_git_find.ps1', '36_download_lib.ps1'), @('01_setup.ps1', '28_git_find.ps1'), @('23_update.ps1', '23_update_tree.ps1', '23_update_restore.ps1', '23_world.ps1', '23_update_overlay.ps1', '28_git_find.ps1'), @('07_external_toolkit.ps1', '28_git_find.ps1'), @('00_check.ps1', '28_git_find.ps1'))) {
     $clashes = @(Get-NameClashes @($group | ForEach-Object { Join-Path $Root "setup\$_" }))
     Check "$($group -join ' + '): no name with two spellings$(if ($clashes) { ': ' + ($clashes -join '; ') })" ($clashes.Count -eq 0)
   }
   $clashSpoil = Join-Path $TempRoot 'clash_spoil.ps1'
   Write-Text $clashSpoil ($findText + "`r`nfunction Get-L2GitSpoil {`r`n  param()`r`n  `$found = 1`r`n  `$Found = 2`r`n  return `$found`r`n}`r`n")
   Check 'names (proof): a function with $found and $Found is caught' (@(Get-NameClashes @($clashSpoil)).Count -gt 0)
-  $changed = @($StepSrc, $FindSrc, $Step01Src, $Step23Src, (Join-Path $Root 'setup\23_update_tree.ps1'), (Join-Path $Root 'setup\07_external_toolkit.ps1'), (Join-Path $Root 'setup\00_check.ps1'))
+  $changed = @($StepSrc, $FindSrc, $GetSrc, $Step01Src, $Step23Src, (Join-Path $Root 'setup\23_update_tree.ps1'), (Join-Path $Root 'setup\07_external_toolkit.ps1'), (Join-Path $Root 'setup\00_check.ps1'))
   foreach ($parsed in $changed) {
     $errs = $null; $tokens = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($parsed, [ref]$tokens, [ref]$errs)
@@ -390,7 +467,13 @@ try {
     Check "$([IO.Path]::GetFileName($asciiFile)): ASCII only" (-not ([IO.File]::ReadAllBytes($asciiFile) | Where-Object { $_ -gt 127 } | Select-Object -First 1))
   }
   Check '.gitignore: tools/git/ is ignored' ((Read-Crlf (Join-Path $Root '.gitignore')) -match '(?m)^tools/git/\r?$')
-  Check '23_update_tree.ps1: the ZIP leftovers query leaves out tools/git' ((Read-Crlf (Join-Path $Root 'setup\23_update_tree.ps1')).Contains("':(exclude)setup/tmp') + @(':(exclude)tools/git'))"))
+  $treeText = Read-Crlf (Join-Path $Root 'setup\23_update_tree.ps1')
+  $zipSpecs = @(Get-ZipPathspecs $treeText)
+  Check "23_update_tree.ps1: the ZIP leftovers query leaves out tools/git ($($zipSpecs -join ' '))" (($zipSpecs.Count -gt 1) -and ($zipSpecs -ccontains ':(exclude)tools/git'))
+  $specCode = "':(exclude)tools/git'"
+  $specSpoils = @($treeText.Replace($specCode, "':(exclude)tools/gitx'"), $treeText.Replace("@($specCode)", "@() <# $specCode #>"), $treeText.Replace("(`$Policy -eq 'zip')", "(`$Policy -eq 'git')"))
+  $specMissed = @($specSpoils | Where-Object { ($_ -ceq $treeText) -or (-not (Get-Body $_ 'Get-L2Extras')) -or (@(Get-ZipPathspecs $_) -ccontains ':(exclude)tools/git') })
+  Check "23_update_tree.ps1 (proof): another folder left out, tools/git only in a comment, no query for a ZIP install - each is caught ($($specMissed.Count) missed of $($specSpoils.Count))" (($specSpoils.Count -eq 3) -and ($specMissed.Count -eq 0))
 
   "== The functions of 28_git_find.ps1 (a copy in a temporary project, dot-sourced here)"
   $pf = Join-Path $TempRoot 'pure'
@@ -531,7 +614,7 @@ try {
   $run = Invoke-Step28 $c1 @() $GoodUri
   $rec1 = Read-State $c1
   Check "1: FINISHED, MinGit in tools\git (end '$($run.End)')" (($run.Code -eq 0) -and ($run.End -ceq "SETUP 28 FINISHED: MinGit 2.56.1 (git version $Pinned) is in $($c1.Target)") -and [IO.File]::Exists($c1.Exe))
-  Check '1: the log - the download, the check, the unpack, the move, the record, the archive deleted' ($run.Log.Contains("Downloading $GoodUri -> backup\git\$ArchiveName.part") -and $run.Log.Contains("Archive: backup\git\$ArchiveName, $GoodBytes bytes, SHA-256 $GoodSha (pinned)") -and $run.Log.Contains('Unpacked 5 files into backup\git\MinGit-2.56.1.2-64-bit.unpack') -and $run.Log.Contains('Moved backup\git\MinGit-2.56.1.2-64-bit.unpack -> tools\git') -and $run.Log.Contains("Deleted the archive backup\git\$ArchiveName"))
+  Check '1: the log - the download, the check, the unpack, the move, the record, the archive deleted' ($run.Log.Contains("Downloading $ArchiveName (0 MB)...") -and $run.Log.Contains(' MB needed, ') -and $run.Log.Contains("Archive: backup\git\$ArchiveName, $GoodBytes bytes, SHA-256 $GoodSha (pinned)") -and $run.Log.Contains('Unpacked 5 files into backup\git\MinGit-2.56.1.2-64-bit.unpack') -and $run.Log.Contains('Moved backup\git\MinGit-2.56.1.2-64-bit.unpack -> tools\git') -and $run.Log.Contains("Deleted the archive backup\git\$ArchiveName"))
   Check '1: the record - format 2, mingit, version, archive, sha256, target_dir, the print of cmd\git.exe, made_utc' ($rec1 -and ($rec1.format -eq 2) -and ($rec1.kind -eq 'mingit') -and ($rec1.version -eq $Pinned) -and ($rec1.archive -eq $ArchiveName) -and ($rec1.sha256 -eq $GoodSha) -and ($rec1.target_dir -eq $c1.Target) -and ($rec1.git_exe_print -eq (Get-FilePrint $c1.Exe)) -and ($rec1.made_utc -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'))
   Check '1: the tree of the archive in tools\git (etc\gitconfig as shipped, usr\bin), no archive, no .part, no staging folder' ([IO.File]::Exists((Join-Path $c1.Target 'etc\gitconfig')) -and [IO.Directory]::Exists((Join-Path $c1.Target 'usr\bin')) -and ((Read-Text (Join-Path $c1.Target 'etc\gitconfig')) -ceq "[core]`n`tautocrlf = true`n") -and (-not [IO.File]::Exists($c1.ArcFile)) -and (-not [IO.File]::Exists($c1.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c1.Staging)))
   Check '1: the log says a new window does not find this Git (not in PATH)' $run.Log.Contains('A new window does not find this Git by the command git (it is not put in PATH)')
@@ -580,12 +663,12 @@ try {
   Write-Text (Join-Path $c5.Staging 'cmd\half.txt') 'half'
   Write-Text ($c5.ArcFile + '.part') 'cut'
   $run = Invoke-Step28 $c5
-  Check "5: the staging folder of a killed run removed and unpacked anew, the .part replaced - FINISHED (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains('backup\git\MinGit-2.56.1.2-64-bit.unpack is there - left by a run that was stopped; it is removed and the archive unpacked anew.') -and [IO.File]::Exists($c5.Exe) -and (-not [IO.File]::Exists((Join-Path $c5.Target 'cmd\half.txt'))) -and (-not [IO.File]::Exists($c5.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c5.Staging)))
+  Check "5: the staging folder of a killed run removed and unpacked anew, the .part that is no archive replaced - FINISHED (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains('backup\git\MinGit-2.56.1.2-64-bit.unpack is there - left by a run that was stopped; it is removed and the archive unpacked anew.') -and $run.Log.Contains("$ArchiveName.part is not the beginning of an archive - deleted.") -and [IO.File]::Exists($c5.Exe) -and (-not [IO.File]::Exists((Join-Path $c5.Target 'cmd\half.txt'))) -and (-not [IO.File]::Exists($c5.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c5.Staging)))
   $c5b = New-GitCase 'c5b'
   [void][IO.Directory]::CreateDirectory($c5b.ArcDir)
   Copy-Item -LiteralPath $GoodZip -Destination $c5b.ArcFile
   $run = Invoke-Step28 $c5b @() (Join-Path $c5b.Dir 'nowhere.zip')
-  Check "5: a good archive already there - used without a download (the address is not even there) (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains("Archive: backup\git\$ArchiveName is there, SHA-256 $GoodSha matches") -and (-not $run.Log.Contains('Downloading')) -and [IO.File]::Exists($c5b.Exe))
+  Check "5: a good archive already there - used without a download (the address is not even there) (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains("$ArchiveName is downloaded already.") -and $run.Log.Contains("Archive: backup\git\$ArchiveName, $GoodBytes bytes, SHA-256 $GoodSha (pinned)") -and (-not $run.Log.Contains('Downloading')) -and [IO.File]::Exists($c5b.Exe))
 
   "== 6. tools\git is there and does not answer"
   $c6 = New-GitCase 'c6'
@@ -621,20 +704,62 @@ try {
   "== 7. The pinned archive: SHA-256, size, the download"
   $c7 = New-GitCase 'c7'
   $run = Invoke-Step28 $c7 @() $GoodZip ('0' * 64)
-  Check "7: a wrong SHA-256 - FAILED, the file deleted, nothing unpacked (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -ceq "SETUP 28 FAILED: the downloaded file is not the pinned $ArchiveName (SHA-256 $GoodSha, expected $('0' * 64); $GoodBytes bytes, expected $GoodBytes). The file was deleted, nothing was unpacked. If a second run says the same - tell the developers and do not use that file.") -and (-not [IO.File]::Exists($c7.ArcFile)) -and (-not [IO.File]::Exists($c7.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c7.Target)))
+  Check "7: a wrong SHA-256 - downloaded once more, FAILED, the file deleted, nothing unpacked (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -ceq "SETUP 28 FAILED: the downloaded $ArchiveName is not the pinned file twice in a row (SHA-256 $GoodSha, expected $('0' * 64)) - it was deleted. Run this step again later; the same again - tell the developers. Nothing was unpacked. You may also install Git for Windows yourself (https://git-scm.com).") -and (-not [IO.File]::Exists($c7.ArcFile)) -and (-not [IO.File]::Exists($c7.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c7.Target)))
   $c7b = New-GitCase 'c7b'
-  $run = Invoke-Step28 $c7b @() $GoodZip $GoodSha ($GoodBytes + 1)
-  Check "7: a wrong size - FAILED, deleted (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: the downloaded file is not the pinned $ArchiveName (*; $GoodBytes bytes, expected $($GoodBytes + 1)).*") -and (-not [IO.File]::Exists($c7b.ArcFile)) -and (-not [IO.Directory]::Exists($c7b.Target)))
+  $run = Invoke-Step28 $c7b @() $GoodZip $GoodSha ($GoodBytes - 1)
+  Check "7: a file longer than the pinned one - FAILED, deleted (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: cannot download ${ArchiveName}: * - the server gives another file ($GoodBytes bytes, $($GoodBytes - 1) expected).*") -and (-not [IO.File]::Exists($c7b.ArcFile)) -and (-not [IO.File]::Exists($c7b.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c7b.Target)))
+  $c7s = New-GitCase 'c7s'
+  $run = Invoke-Step28 $c7s @() $GoodZip $GoodSha ($GoodBytes + 1)
+  Check "7: a file shorter than the pinned one - FAILED, never given the name of the archive (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: cannot download ${ArchiveName}: *") -and (-not [IO.File]::Exists($c7s.ArcFile)) -and (-not [IO.Directory]::Exists($c7s.Target)))
   $c7c = New-GitCase 'c7c'
   [void][IO.Directory]::CreateDirectory($c7c.ArcDir)
   Copy-Item -LiteralPath $OldZip -Destination $c7c.ArcFile
   $run = Invoke-Step28 $c7c
-  Check "7: a wrong archive already there - deleted, FAILED, the next run downloads (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: the downloaded file is not the pinned $ArchiveName*") -and (-not [IO.File]::Exists($c7c.ArcFile)) -and (-not [IO.Directory]::Exists($c7c.Target)))
-  $run = Invoke-Step28 $c7c
-  Check "7: ... the next run - FINISHED (end '$($run.End)')" (($run.Code -eq 0) -and [IO.File]::Exists($c7c.Exe))
+  Check "7: a wrong archive already there - deleted, the pinned one downloaded in the same run, FINISHED (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains("Downloading $ArchiveName (") -and ((Read-State $c7c).sha256 -eq $GoodSha) -and [IO.File]::Exists($c7c.Exe) -and (-not [IO.File]::Exists($c7c.ArcFile)))
   $c7d = New-GitCase 'c7d'
   $run = Invoke-Step28 $c7d @() (Join-Path $c7d.Dir 'nowhere\MinGit.zip')
-  Check "7: no source - FAILED cannot download, no .part (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like 'SETUP 28 FAILED: cannot download *nowhere\MinGit.zip: *. Nothing was unpacked. Check the internet connection*') -and (-not [IO.File]::Exists($c7d.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c7d.Target)))
+  Check "7: no source - FAILED cannot download, no .part (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: cannot download ${ArchiveName}: *. Check the internet connection and run this step again (nothing is downloaded yet). Nothing was unpacked. *") -and (-not [IO.File]::Exists($c7d.ArcFile + '.part')) -and (-not [IO.Directory]::Exists($c7d.Target)))
+  $c7n = New-GitCase 'c7n'
+  [IO.File]::Delete((Join-Path $c7n.Setup '36_download_lib.ps1'))
+  $run = Invoke-Step28 $c7n
+  Check "7: no 36_download_lib.ps1 next to the step - FAILED naming it (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like 'SETUP 28 FAILED: setup\36_download_lib.ps1 was not found*Nothing was downloaded.') -and (-not [IO.Directory]::Exists($c7n.Target)))
+
+  "== 7a. The download is broken off, stands still, does not come (the file server of the harness, $($BigData.Length) bytes)"
+  # The piece an older version of the step left: the same file, so it is gone on with. No connection - the piece stays.
+  $setPiece = { param($Case) $piece = New-Object byte[] 100000; [Array]::Copy($BigData, $piece, $piece.Length); [void][IO.Directory]::CreateDirectory($Case.ArcDir); [IO.File]::WriteAllBytes($Case.ArcFile + '.part', $piece) }
+  $c7e = New-GitCase 'c7e'
+  $run = Invoke-Download $c7e 'e' 'pieces'
+  Check "7a: broken off again and again - each time on from the same place, FINISHED (asked from $($run.Asked -join ', '))" (($run.Code -eq 0) -and ($run.Asked.Count -ge 4) -and (($run.Asked -join ',') -ceq (@($run.Asked | Sort-Object -Unique) -join ',')) -and [IO.File]::Exists($c7e.Exe) -and (-not [IO.File]::Exists($c7e.ArcFile + '.part')))
+  $c7f = New-GitCase 'c7f'
+  & $setPiece $c7f
+  $run = Invoke-Download $c7f 'f' 'drop'
+  Check "7a: no connection - FAILED cannot download, the .part stays as it was ($($run.Part) bytes; end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like "SETUP 28 FAILED: cannot download ${ArchiveName}: 127.0.0.1 - *the part is kept). Nothing was unpacked. *") -and ($run.Part -eq 100000) -and (-not [IO.Directory]::Exists($c7f.Target)))
+  $run = Invoke-Download $c7f 'f' ''
+  Check "7a: ... the next run goes on from it, FINISHED (asked from $($run.Asked -join ', '))" (($run.Code -eq 0) -and (($run.Asked -join ',') -eq '100000') -and [IO.File]::Exists($c7f.Exe))
+  $c7fm = New-GitCase 'c7fm'
+  Set-Mutant $StepSrc $c7fm.Step 'the .part thrown away before the download' @("  [void][IO.Directory]::CreateDirectory(`$ArchiveDir)`r`n  if (-not (Find-Archive", "  [IO.File]::Delete(`$ArchiveFile + '.part')`r`n  [void][IO.Directory]::CreateDirectory(`$ArchiveDir)`r`n  if (-not (Find-Archive")
+  & $setPiece $c7fm
+  $run = Invoke-Download $c7fm 'fm' ''
+  Check "7a (proof): ... then the file is asked from its beginning ($($run.Asked -join ', '))" (($run.Asked -join ',') -eq '0')
+  $c7g = New-GitCase 'c7g'
+  $KillPart = $c7g.ArcFile + '.part'
+  $run = Invoke-Download $c7g 'g' 'slow' $KillStep
+  Check "7a: the step is killed while it downloads - its curl ends with it (curl: $($Orphans.Curls), left $($Orphans.Alive); .part $($run.Part) bytes)" ((-not $run.End) -and ($Orphans.Curls -eq 1) -and ($Orphans.Alive -eq 0) -and ($run.Part -gt 1000))
+  $run = Invoke-Download $c7g 'g' ''
+  Check "7a: ... the next run goes on from what it has brought, FINISHED (asked from $($run.Asked -join ', '))" (($run.Code -eq 0) -and ($run.Asked.Count -eq 1) -and ($run.Asked[0] -gt 1000))
+  $c7gm = New-GitCase 'c7gm'
+  Set-Mutant (Join-Path $c7gm.Setup '36_download_lib.ps1') (Join-Path $c7gm.Setup '36_download_lib.ps1') 'the job of a program does not die' @('(_eachDies && !Dies(job)) || ', '')
+  $KillPart = $c7gm.ArcFile + '.part'
+  $run = Invoke-Download $c7gm 'gm' 'slow' $KillStep
+  Check "7a (proof): ... then the curl of the killed step goes on (left $($Orphans.Alive))" (($Orphans.Curls -eq 1) -and ($Orphans.Alive -eq 1))
+  # The piece is not left behind when Git is there without it.
+  & $setPiece $c1
+  $run = Invoke-Step28 $c1
+  Check "7a: a .part left and tools\git answers - deleted (end '$($run.End)')" (($run.Code -eq 0) -and $run.Log.Contains("Deleted the archive backup\git\$ArchiveName.part left by a run that was stopped") -and (-not [IO.File]::Exists($c1.ArcFile + '.part')))
+  $c7h = New-GitCase 'c7h'
+  Set-Mutant (Join-Path $c7h.Setup '36_download_lib.ps1') (Join-Path $c7h.Setup '36_download_lib.ps1') 'the disk is full (not a fix taken back)' @('return (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($Root))).AvailableFreeSpace', 'return [long]($ArchiveBytes + $ReserveBytes - 1)')
+  $run = Invoke-Download $c7h 'h' ''
+  Check "7a: one byte less on the disk than needed - FAILED before anything is asked (end '$($run.End)')" (($run.Code -eq 1) -and ($run.End -like 'SETUP 28 FAILED: not enough space on the disk *Nothing was downloaded.') -and ($run.Asked.Count -eq 0))
 
   "== 8. The names of the archive (zip-slip) and its git"
   $c8 = New-GitCase 'c8'
@@ -763,6 +888,8 @@ try {
   "== 14. Step 01 (a copy with a stand-in step 28; nothing is downloaded)"
   $standIn = "# A stand-in of step 28 (GitStepTest): says it ran; with stand_code.txt 0 puts a fake MinGit into tools\git of its project.`r`n" +
     "Set-Content -LiteralPath (Join-Path `$PSScriptRoot 'stand_ran.txt') -Value `$args.Count`r`n" +
+    "`$saysFile = Join-Path `$PSScriptRoot 'stand_says.txt'`r`n" +
+    "if ([IO.File]::Exists(`$saysFile)) { [void][IO.Directory]::CreateDirectory((Join-Path `$PSScriptRoot 'logs')); [IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'logs\28_git.log'), [IO.File]::ReadAllText(`$saysFile)) }`r`n" +
     "`$standCode = [int](Get-Content -LiteralPath (Join-Path `$PSScriptRoot 'stand_code.txt'))`r`n" +
     "if (`$standCode -eq 0) { `$gitDir = Join-Path (Split-Path -Parent `$PSScriptRoot) 'tools\git\cmd'; New-Item -ItemType Directory -Force -Path `$gitDir | Out-Null; Copy-Item -LiteralPath (Join-Path `$PSScriptRoot 'stand_git.exe') -Destination (Join-Path `$gitDir 'git.exe'); Copy-Item -LiteralPath (Join-Path `$PSScriptRoot 'stand_git.exe.cfg') -Destination (Join-Path `$gitDir 'git.exe.cfg') }`r`n" +
     "exit `$standCode`r`n"
@@ -785,7 +912,11 @@ try {
     Write-Text (Join-Path $setupDir '01_setup.ps1') ($text01.Substring(0, $paramEnd) + "`r`n" + $noDownload + $text01.Substring($paramEnd))
     Copy-Item -LiteralPath $FindSrc -Destination (Join-Path $setupDir '28_git_find.ps1')
     Set-StandIn $setupDir $StandCode "version=$Pinned`n"
-    foreach ($made in 'tools\jdk-27-stub\bin', 'tools\apache-ant-1.10.15') { [void][IO.Directory]::CreateDirectory((Join-Path $ProjDir $made)) }
+    # Step 01 looks whether java and ant of tools\ answer (29.12): an empty folder is "not whole".
+    foreach ($made in 'tools\jdk-27-stub\bin\java.cmd', 'tools\apache-ant-1.10.15\bin\ant.cmd') {
+      [void][IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $ProjDir $made)))
+      Write-Text (Join-Path $ProjDir $made) "@echo off`r`necho stand-in`r`nexit /b 0`r`n"
+    }
     return [pscustomobject]@{ Proj = $ProjDir; Step = (Join-Path $setupDir '01_setup.ps1'); Setup = $setupDir; Git = (Join-Path $ProjDir 'tools\git\cmd\git.exe') }
   }
   $none01 = @('-GitRegistryRoots', 'none', '-GitKnownDirs', 'none', '-GitMachinePath', 'none', '-GitUserPath', 'none')
@@ -796,6 +927,30 @@ try {
   $s14b = New-Step01Case (Join-Path $TempRoot 's01_notfound\proj') '1'
   $run = Invoke-PsOut $s14b.Step $none01 @()
   Check "14: no git and step 28 exits 1 - SETUP 01 FAILED, the problem names step 28, MinGit and its log (code $($run.Code))" (($run.Code -eq 1) -and $run.Out.Contains('  - Git is not installed (the server core is downloaded with it) and step 28 did not download MinGit into tools\git - the reason is at the end of setup\logs\28_git.log; run setup\28_git.bat, then this step again.') -and $run.Out.Contains('SETUP 01 FAILED: the install cannot go on: 1 problem(s) above'))
+  # Why step 28 failed stands in the end line of step 01: the launcher shows only that one.
+  $says14 = "28_git 12/30/2026 10:00:00`r`nSETUP 28 FAILED: not this one`r`nDownloading...`r`n`r`nSETUP 28 FAILED: cannot download ${ArchiveName}: github.com - curl: (6) Could not resolve host: github.com. Check the internet connection`r`nand run this step again.`r`n"
+  $want14 = "SETUP 01 FAILED: the install cannot go on: 1 problem(s) above - fix them and run this step again. JDK, Ant and the server core were not downloaded. Step 28 said: cannot download ${ArchiveName}: github.com - curl: (6) Could not resolve host: github.com. Check the internet connection and run this step again."
+  $end01 = { param($Case) $run = Invoke-PsOut $Case.Step $none01 @(); return "$(@($run.Out.Split("`n") | Where-Object { $_ -like 'SETUP 01 *' }) | Select-Object -Last 1)" }
+  $s14g = New-Step01Case (Join-Path $TempRoot 's01_why\proj') '1'
+  Write-Text (Join-Path $s14g.Setup 'stand_says.txt') $says14
+  $end14 = & $end01 $s14g
+  Check "14: step 28 fails for the net - the end line of step 01 has its last reason, on one line ('$end14')" ($end14 -ceq $want14)
+  $why01 = Join-Path $TempRoot 'why01.ps1'
+  Set-Mutant $Step01Src $why01 'the reason of step 28 is not looked for' @('if ($step28Code -ne 0) { $gitWhy = Get-L2GitStepReason $step28Began }', '')
+  $s14gm = New-Step01Case (Join-Path $TempRoot 's01m_why\proj') '1' $why01
+  Write-Text (Join-Path $s14gm.Setup 'stand_says.txt') $says14
+  Check '14 (proof): ... then the end line does not say cannot download' (-not (& $end01 $s14gm).Contains('cannot download'))
+  # A step 28 that finds another one at work leaves the log alone: the reason in it is of another day.
+  $setOldLog = { param($Case) $oldLog = Join-Path $Case.Setup 'logs\28_git.log'; Write-Text $oldLog $says14; [IO.File]::SetLastWriteTimeUtc($oldLog, [DateTime]::UtcNow.AddMinutes(-5)) }
+  $s14h = New-Step01Case (Join-Path $TempRoot 's01_oldlog\proj') '1'
+  & $setOldLog $s14h
+  $end14 = & $end01 $s14h
+  Check "14: the log of step 28 is of an earlier run - its reason is not told ('$end14')" ($end14.EndsWith('JDK, Ant and the server core were not downloaded.'))
+  $old01 = Join-Path $TempRoot 'old01.ps1'
+  Set-Mutant $Step01Src $old01 'the time of the log is not looked at' @("    if ([IO.File]::GetLastWriteTimeUtc(`$gitLog) -lt `$since.AddSeconds(-2)) { return '' }`r`n", '')
+  $s14hm = New-Step01Case (Join-Path $TempRoot 's01m_oldlog\proj') '1' $old01
+  & $setOldLog $s14hm
+  Check '14 (proof): ... then the old reason is told' ((& $end01 $s14hm).Contains('Step 28 said: '))
   $s14c = New-Step01Case (Join-Path $TempRoot 's01 space\proj') '0'
   $run = Invoke-PsOut $s14c.Step $none01 @()
   Check "14: a project folder with a space - step 28 not started, two problems (code $($run.Code))" (($run.Code -eq 1) -and (-not [IO.File]::Exists((Join-Path $s14c.Setup 'stand_ran.txt'))) -and $run.Out.Contains('has a space in its path') -and $run.Out.Contains('once the problems above are fixed, this step downloads MinGit into tools\git by step 28') -and $run.Out.Contains('2 problem(s) above'))
@@ -808,7 +963,7 @@ try {
   $run = Invoke-PsOut $s14e.Step $none01 @()
   Check "14: tools\git already there - step 28 not started, git found (project) (code $($run.Code))" ((-not [IO.File]::Exists((Join-Path $s14e.Setup 'stand_ran.txt'))) -and $run.Out.Contains("  git found (project): $($s14e.Git)") -and $run.Out.Contains("  git: git version $Pinned"))
   $mutant01 = Join-Path $TempRoot 'mutant01.ps1'
-  Set-Mutant $Step01Src $mutant01 'no second look after step 28' @("    ""  step 28 ended with code `$LASTEXITCODE""`r`n    `$gitSeen = Use-L2GitInPath -RegistryRoots `$GitRegistryRoots -KnownDirs `$GitKnownDirs -MachinePath `$GitMachinePath -UserPath `$GitUserPath`r`n", "    ""  step 28 ended with code `$LASTEXITCODE""`r`n")
+  Set-Mutant $Step01Src $mutant01 'no second look after step 28' @("Get-L2GitStepReason `$step28Began }`r`n    `$gitSeen = Use-L2GitInPath -RegistryRoots `$GitRegistryRoots -KnownDirs `$GitKnownDirs -MachinePath `$GitMachinePath -UserPath `$GitUserPath`r`n", "Get-L2GitStepReason `$step28Began }`r`n")
   $s14m = New-Step01Case (Join-Path $TempRoot 's01m_found\proj') '0' $mutant01
   $run = Invoke-PsOut $s14m.Step $none01 @()
   Check '14 (proof): without the second look the MinGit step 28 put is not used - the step stops' ($run.Out.Contains('step 28 did not download MinGit') -and (-not $run.Out.Contains('01_core_pin.ps1 not found')))
@@ -877,6 +1032,7 @@ try {
   Check 'step 23 (parsed): step 28 runs as its own powershell.exe, alone in its pipeline (no pipe), only without -RestoreWorld' ($alone23 -and $text23.Contains("if ((-not `$RestoreWorld) -and (Get-Command Use-L2GitInPath -CommandType Function -ErrorAction SilentlyContinue)) {"))
 } finally {
   $env:PATH = $pathKeep
+  $Server.Stop()
   foreach ($leftProc in $script:Started) { try { if (-not $leftProc.HasExited) { $leftProc.Kill(); [void]$leftProc.WaitForExit(5000) } } catch { } }
   Remove-Item -LiteralPath 'Env:\L2GITTEST_USER' -ErrorAction SilentlyContinue
 }

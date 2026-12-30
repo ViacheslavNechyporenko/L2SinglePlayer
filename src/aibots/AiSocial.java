@@ -306,6 +306,30 @@ public final class AiSocial
 		}
 	}
 
+	/** ADR-0143: one of the two is a bot of the dungeon lab and the other is a bot of the world (a live player may join the lab's party to watch). */
+	static boolean labApart(Player a, Player b)
+	{
+		final boolean la = AiDungeonLab.is(a.getName());
+		final boolean lb = AiDungeonLab.is(b.getName());
+		return (la != lb) && AiBotManager.getInstance().isBot(la ? b : a);
+	}
+
+	/**
+	 * ADR-0143: a line of the dungeon lab to a live player, shown as a whisper from a name no character bears ("Claude"); cut and
+	 * transliterated like a bot's line ({@link #parts}).
+	 */
+	static void labLine(Player to, String from, String text)
+	{
+		if ((to == null) || (text == null) || text.isBlank())
+		{
+			return;
+		}
+		for (String part : parts(text))
+		{
+			to.sendPacket(new CreatureSay(to, ChatType.WHISPER, from, part));
+		}
+	}
+
 	/**
 	 * ADR-0039 (voice): a system line to a live player (a refused voice whisper: "Чтобы шепнуть, укажите имя"), transliterated like a bot's
 	 * line - the NA client has no Cyrillic glyphs.
@@ -479,13 +503,7 @@ public final class AiSocial
 			say(leader, ChatType.PARTY, "Добычу и так делим " + lootWords(type) + ".");
 			return true;
 		}
-		try
-		{
-			final java.lang.reflect.Field f = Party.class.getDeclaredField("_distributionType");
-			f.setAccessible(true);
-			f.set(party, type);
-		}
-		catch (Exception e)
+		if (!setLoot(party, type))
 		{
 			say(leader, ChatType.PARTY, "Не выходит переделить добычу - собери отряд сам, как тебе удобнее.");
 			return true;
@@ -496,6 +514,22 @@ public final class AiSocial
 			dbg(leader, "PARTY", "loot of the party set to " + type + " (asked by " + human.getName() + ": " + text + ")");
 		}
 		return true;
+	}
+
+	/** The type of a standing party in place (Interlude has no packet for it); the core reads it at every drop. @return {@code false} - not set */
+	static boolean setLoot(Party party, PartyDistributionType type)
+	{
+		try
+		{
+			final java.lang.reflect.Field f = Party.class.getDeclaredField("_distributionType");
+			f.setAccessible(true);
+			f.set(party, type);
+			return true;
+		}
+		catch (Exception e)
+		{
+			return false;
+		}
 	}
 
 	/** Core 17.11d: the loot type asked for in words (it must name loot / drop and a way), or {@code null}. */
@@ -574,6 +608,10 @@ public final class AiSocial
 		{
 			return "A quest lab bot plays its quest alone - no party."; // ADR-0059: the test of a quest is not helped and helps nobody.
 		}
+		if (labApart(bot, requestor))
+		{
+			return "A dungeon lab bot parties only with the lab's own bots."; // ADR-0143.
+		}
 		if (hitBy(bot, requestor))
 		{
 			return bot.getName() + " was attacked by " + requestor.getName() + " lately - no party.";
@@ -636,6 +674,10 @@ public final class AiSocial
 		if (AiQuestLab.is(bot.getName()) || AiQuestLab.is(target.getName()))
 		{
 			return "бот лаборатории квестов - без пати"; // ADR-0059: the test of a quest is not helped and helps nobody.
+		}
+		if (labApart(bot, target))
+		{
+			return "бот лаборатории подземелий - пати только со своими"; // ADR-0143.
 		}
 		if (hitBy(bot, target) || hitBy(target, bot))
 		{
@@ -862,11 +904,25 @@ public final class AiSocial
 	 */
 	static int giveItem(Player donor, Player receiver, int itemId, int count)
 	{
+		return giveItem(donor, receiver, itemId, count, false);
+	}
+
+	/**
+	 * ADR-0117 (owner 25.12: "the dead lying on the ground can hand their scrolls to the survivors"): {@link #giveItem} from a dead
+	 * donor - the same trade, the same guards. Only AiRevive.handOver asks, only for resurrection scrolls.
+	 */
+	static int giveFromDead(Player donor, Player receiver, int itemId, int count)
+	{
+		return giveItem(donor, receiver, itemId, count, true);
+	}
+
+	private static int giveItem(Player donor, Player receiver, int itemId, int count, boolean deadDonor)
+	{
 		if (AiCompanion.keeps(donor, itemId))
 		{
 			return 0; // ADR-0089 (owner quiz 20.12): a thing of the companion's kit is never traded away.
 		}
-		if ((donor == null) || (receiver == null) || (count <= 0) || donor.isDead() || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName()))) // ADR-0059: the quest lab's items do not leave its bots, nor come to them.
+		if ((donor == null) || (receiver == null) || (count <= 0) || (donor.isDead() != deadDonor) || receiver.isDead() || donor.isProcessingTransaction() || receiver.isProcessingTransaction() || (donor.calculateDistance3D(receiver) > TRADE_RANGE) || (AiQuestLab.is(donor.getName()) != AiQuestLab.is(receiver.getName()))) // ADR-0059: the quest lab's items do not leave its bots, nor come to them.
 		{
 			return 0;
 		}
@@ -1128,7 +1184,7 @@ public final class AiSocial
 	public static int junkCrystals(Player player, int crystalId, java.util.Set<Integer> wish)
 	{
 		int sum = 0;
-		for (Item item : AiCrystal.candidates(player, wish)) // ADR-0101: what the CRYSTALLIZE step breaks - only the Low pieces (ADR-0078: the same wish).
+		for (Item item : AiCrystal.candidates(player, wish)) // ADR-0101: what the CRYSTALLIZE step breaks - only the pieces of the owner's list, ADR-0103 (ADR-0078: the same wish).
 		{
 			if (canCrystallize(item) && (item.getTemplate().getCrystalItemId() == crystalId))
 			{
@@ -1873,6 +1929,84 @@ public final class AiSocial
 		return got;
 	}
 
+	/** ADR-0107: the item this coupon should buy for the bot now ({@link AiBrain#couponProduct}), 0 - no coupon or of no use. */
+	static int couponProduct(Player player, int couponId)
+	{
+		final AiData.Coupon c = AiData.getCoupon(couponId);
+		if (c == null)
+		{
+			return 0;
+		}
+		final AiBrain.Profile profile = profile(player);
+		return AiBrain.couponProduct(profile, player.getLevel(), player.getPkKills(), c, lastingScores(player, profile, null));
+	}
+
+	/** ADR-0107: the coupons of the warehouse the bot needs (stored by the bots of the runs before). */
+	static List<Item> couponsInWarehouse(Player player)
+	{
+		final List<Item> out = new ArrayList<>();
+		for (AiData.Coupon c : AiData.getCoupons())
+		{
+			final Item it = player.getWarehouse().getItemByItemId(c.id());
+			if ((it != null) && (couponProduct(player, c.id()) != 0))
+			{
+				out.add(it);
+			}
+		}
+		return out;
+	}
+
+	/** ADR-0107: the items of a coupon the bot holds, worn or in the bag; a Shadow one nearly worn out ({@link AiBrain#SHADOW_FRESH_MIN}) is not counted. */
+	static int couponItemsHeld(Player player, AiData.Coupon c)
+	{
+		int held = 0;
+		for (Item item : player.getInventory().getItems())
+		{
+			if (c.products().contains(item.getId()) && (!item.isShadowItem() || (item.getMana() >= AiBrain.SHADOW_FRESH_MIN)))
+			{
+				held++;
+			}
+		}
+		return held;
+	}
+
+	/** ADR-0107: the Shadow weapons of {@code minGrade} or higher with enough minutes left that beat the lasting weapon (worn or in the bag). */
+	static int freshShadows(Player player, int minGrade)
+	{
+		final AiBrain.Profile profile = profile(player);
+		final long lasting = lastingScores(player, profile, null)[0];
+		int n = 0;
+		for (Item item : player.getInventory().getItems())
+		{
+			if (shadowWeapon(item) && (item.getMana() >= AiBrain.SHADOW_FRESH_MIN) && (AiData.getGear(item.getId()).grade() >= minGrade) && (AiBrain.score(AiData.getGear(item.getId()), profile, player.getLevel()) > lasting))
+			{
+				n++;
+			}
+		}
+		return n;
+	}
+
+	/** ADR-0107: the grade of the lasting weapon - the worn one, under a Shadow weapon the best of the bag; 0 - No grade or none. */
+	static int lastingGrade(Player player)
+	{
+		final Item worn = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		if (!shadowWeapon(worn))
+		{
+			return gradeOf(worn);
+		}
+		final AiBrain.Profile profile = profile(player);
+		int grade = 0;
+		for (Item item : player.getInventory().getItems())
+		{
+			final AiData.Gear g = item.isEquipped() || item.isShadowItem() ? null : AiData.getGear(item.getId());
+			if ((g != null) && "weapon".equals(g.slot()) && countsAsGear(player, item) && (AiBrain.score(g, profile, player.getLevel()) > 0))
+			{
+				grade = Math.max(grade, g.grade());
+			}
+		}
+		return grade;
+	}
+
 	/** @return {@code true} if the bot took this giver's coupon before (the script's own mark, e.g. Miss Queen "reward_1") */
 	public static boolean couponTaken(Player player, AiData.CouponGiver giver)
 	{
@@ -1913,7 +2047,7 @@ public final class AiSocial
 		return true;
 	}
 
-	/** Sells an item to an NPC merchant for half of its reference price (the Interlude shop rule). */
+	/** Sells an item to an NPC merchant for half of its reference price (the Interlude shop rule); what the GM shop gives free or below that - for 0 (AiGmShop.sellPrice). */
 	public static int sellToNpc(Player player, Item item, WorldObject npc)
 	{
 		if (AiCompanion.keeps(player, item))
@@ -1924,7 +2058,7 @@ public final class AiSocial
 		{
 			return 0;
 		}
-		final int price = (int) Math.min(Integer.MAX_VALUE / 2, ((long) item.getTemplate().getReferencePrice() / 2) * item.getCount());
+		final int price = (int) Math.min(Integer.MAX_VALUE / 2, ((long) AiGmShop.sellPrice(item.getId(), item.getTemplate().getReferencePrice() / 2)) * item.getCount());
 		final int sellCount = item.getCount();
 		if (!player.destroyItem(ItemProcessType.SELL, item, npc, false))
 		{
@@ -2147,17 +2281,122 @@ public final class AiSocial
 		return scores;
 	}
 
-	/** @return grade (0..5) of the equipped weapon, 0 without a weapon */
+	/** ADR-0107: a Shadow weapon of the KB (its minutes of wear - {@code Item#getMana}). */
+	static boolean shadowWeapon(Item item)
+	{
+		final AiData.Gear g = (item == null) || !item.isShadowItem() ? null : AiData.getGear(item.getId());
+		return (g != null) && "weapon".equals(g.slot());
+	}
+
+	/** ADR-0107: in a peace zone and out of a fight nobody puts a Shadow weapon on ({@link #equipBest}); AiBot.shadowWatch takes the worn one off. */
+	static boolean shadowRests(Player player)
+	{
+		return player.isInsideZone(org.l2jmobius.gameserver.entity.zone.ZoneId.PEACE) && !player.isInCombat();
+	}
+
+	/** ADR-0107: the Shadow weapon of the bag to wear now - it beats the weapon in the hand; the begun one before a whole one ({@link AiBrain#shadowFirst}). */
+	static Item shadowReady(Player player)
+	{
+		if (player.getInventory().getItems().stream().noneMatch(it -> !it.isEquipped() && shadowWeapon(it)))
+		{
+			return null; // Most bots, cheap.
+		}
+		final AiBrain.Profile profile = profile(player);
+		final long worn = equippedScores(player, profile)[0];
+		Item best = null;
+		for (Item item : player.getInventory().getItems())
+		{
+			if (item.isEquipped() || !shadowWeapon(item) || !countsAsGear(player, item) || !mayChange(player, item))
+			{
+				continue;
+			}
+			final AiData.Gear g = AiData.getGear(item.getId());
+			final long sc = AiBrain.slotOpen(profile, g) ? AiBrain.score(g, profile, player.getLevel()) : 0;
+			if ((sc > worn) && ((best == null) || AiBrain.shadowFirst(g.grade(), item.getMana(), AiData.getGear(best.getId()).grade(), best.getMana())))
+			{
+				best = item;
+			}
+		}
+		return best;
+	}
+
+	/**
+	 * ADR-0107: the weapon the bot fights with - the one in the hand, in a town the Shadow weapon it took off to spare its mana: the shots, the
+	 * plans and the "weapon behind" go by it, not by the old weapon the hand holds meanwhile.
+	 */
+	static Item fightWeapon(Player player)
+	{
+		final Item worn = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		if (shadowWeapon(worn) || !shadowRests(player))
+		{
+			return worn;
+		}
+		final Item shadow = shadowReady(player);
+		return shadow == null ? worn : shadow;
+	}
+
+	/** ADR-0107: takes the worn Shadow weapon off (it goes on again outside the town - AiBot.shadowWatch). @return {@code true} if taken off */
+	static boolean restShadow(Player player)
+	{
+		final Item worn = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		if (!shadowWeapon(worn) || !mayChange(player, worn))
+		{
+			return false;
+		}
+		player.getInventory().unEquipItemInSlot(Inventory.PAPERDOLL_RHAND);
+		return !worn.isEquipped();
+	}
+
+	/** @return grade (0..5) of the weapon the bot fights with ({@link #fightWeapon}), 0 without a weapon */
 	public static int weaponGrade(Player player)
 	{
-		final Item w = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		return gradeOf(fightWeapon(player));
+	}
+
+	/** ADR-1005: the lowest grade of the armor worn - chest, legs (not under a full armor), head, gloves, feet; -1 - a piece is missing. */
+	static int armorGrade(Player player)
+	{
+		final Item chest = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+		final boolean full = (chest != null) && (chest.getTemplate().getBodyPart() == BodyPart.FULL_ARMOR);
+		int min = 9;
+		for (int slot : new int[]
+		{
+			Inventory.PAPERDOLL_CHEST,
+			Inventory.PAPERDOLL_LEGS,
+			Inventory.PAPERDOLL_HEAD,
+			Inventory.PAPERDOLL_GLOVES,
+			Inventory.PAPERDOLL_FEET
+		})
+		{
+			if ((slot == Inventory.PAPERDOLL_LEGS) && full)
+			{
+				continue;
+			}
+			final Item i = player.getInventory().getPaperdollItem(slot);
+			if (i == null)
+			{
+				return -1;
+			}
+			min = Math.min(min, gradeOf(i));
+		}
+		return min;
+	}
+
+	/** ADR-0107: the grade of the weapon in the hand now - what the auto shots must fit. */
+	static int handGrade(Player player)
+	{
+		return gradeOf(player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND));
+	}
+
+	private static int gradeOf(Item w)
+	{
 		final AiData.Gear g = w == null ? null : AiData.getGear(w.getId());
 		return g == null ? 0 : g.grade();
 	}
 	
 	public static boolean hasBow(Player player)
 	{
-		final Item w = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final Item w = fightWeapon(player); // ADR-0107
 		final AiData.Gear g = w == null ? null : AiData.getGear(w.getId());
 		return (g != null) && "BOW".equals(g.kind());
 	}
@@ -2196,7 +2435,7 @@ public final class AiSocial
 		final List<Item> out = new ArrayList<>();
 		for (Item it : sortBag(player, profile, wish, null, null).get(AiBrain.Use.TRADE))
 		{
-			if (!it.isStackable() && it.isTradeable() && (AiData.getGear(it.getId()) != null) && !AiCrystal.low(player, it)) // ADR-0101: a Low piece is broken, not listed.
+			if (!it.isStackable() && it.isTradeable() && (AiData.getGear(it.getId()) != null) && !AiCrystal.low(player, it)) // ADR-0101, ADR-0103: a piece of the owner's list is broken, not listed.
 			{
 				out.add(it);
 			}
@@ -2221,6 +2460,7 @@ public final class AiSocial
 		final AiBag.Context bagCtx = AiBag.context(player, profile, whFull); // Core 28.11b: what of the unknown items the bot keeps.
 		final java.util.Set<Integer> spares = AiEnchantSpare.spareObjects(player); // A3 (owner quiz 14.12 evening): the enchant spare is kept.
 		final int pkSpare = pkSpare(player, profile); // ADR-0086 (owner quiz 19.12): the weapon for the day the core takes the coupon one off.
+		final java.util.Set<Integer> firstSet = firstSetKept(player, profile); // ADR-0112: the parts of a mage's first set it does not wear yet.
 		final java.util.Set<Integer> clanHeld = AiClanStock.heldForClan(player); // ADR-0088: a piece borrowed from the clan, one carried to a live player.
 		final java.util.Set<Integer> kit = AiCompanion.kitObjects(player); // ADR-0089: the pieces of the companion's kit (empty for anybody else).
 		final java.util.Set<Integer> owedCrystals = AiCrystal.owedBy(player.getName()).keySet(); // Review 23.12: a crystallizer's crystals owed to a live player.
@@ -2268,6 +2508,7 @@ public final class AiSocial
 				better |= (sc == 0) && (AiBrain.score(g, profile, 99) > 0) && (g.grade() == (AiBrain.gradeForLevel(player.getLevel()) + 1));
 				better |= spares.contains(item.getObjectId()); // A3: the copy of a worn piece kept for the enchant ladder - not sold, listed or stored.
 				better |= item.getObjectId() == pkSpare; // ADR-0086: the spare under a PK-limited weapon - not sold, listed or stored either.
+				better |= firstSet.contains(item.getObjectId()); // ADR-0112: a part under a loose D piece waits for the rest of the set - it was sold and bought again.
 			}
 			// A2 (owner quiz 14.12 evening): a piece the bot would keep but cannot put on (a datapack condition - the PK count of the Traveler's
 			// weapons) lies in the warehouse, not in the bag (it is not counted - countsAsGear).
@@ -2289,7 +2530,7 @@ public final class AiSocial
 			// Core 15.11g (user 15.11: "I don't see the bots selling the weapons, armor and jewelry they no longer use"): outgrown gear goes
 			// to the market first - kept in the bag while its lot is up (48 h) or it waits to be listed; then the merchant, as before.
 			// Core 28.11b: a piece not listed yet waits only while the bag has room (AiBag.ROOM_HOLD free slots).
-			// ADR-0101 (owner quiz 23.12): a Low piece of its grade is not held for the Market - it is broken into crystals (AiCrystal).
+			// ADR-0101 (owner quiz 23.12): a piece of the owner's list (ADR-0103) is not held for the Market - it is broken into crystals (AiCrystal).
 			if ((use == AiBrain.Use.SELL) && (g != null) && AiBag.mayHold(roomy, listed.contains(item.getObjectId()), unloading) && !AiCrystal.low(player, item) && AiBazaarBot.holdForMarket(player, item, listed, heldWeight))
 			{
 				use = AiBrain.Use.KEEP;
@@ -2378,6 +2619,45 @@ public final class AiSocial
 			}
 		}
 		return best == null ? 0 : best.getObjectId();
+	}
+
+	/**
+	 * ADR-0112 (run of 25.12: Ludgar sold the Stockings of Devotion 4 times in 47 minutes and bought them again): the unworn parts of the first
+	 * set of a mage it is owed to (AiFirstSet.keeps) - one copy of each part the bot does not wear, the bag before the warehouse, the highest
+	 * enchant first. Not sold, listed, swapped or stored ({@link #sortBag}, AiBazaarBot); one in the warehouse is taken out ({@link #warehouseGear}).
+	 * @return the object ids
+	 */
+	static java.util.Set<Integer> firstSetKept(Player player, AiBrain.Profile profile)
+	{
+		final long[] worn = lastingScores(player, profile, null);
+		final java.util.Set<Integer> owed = AiFirstSet.owed(profile, player.getLevel(), worn);
+		if (owed.isEmpty())
+		{
+			return java.util.Set.of(); // Most bots, cheap.
+		}
+		final java.util.Set<Integer> held = new java.util.HashSet<>(wornArmor(player).values());
+		final java.util.Set<Integer> out = new java.util.HashSet<>();
+		for (Iterable<Item> place : List.<Iterable<Item>> of(player.getInventory().getItems(), player.getWarehouse().getItems()))
+		{
+			final List<Item> pieces = new ArrayList<>();
+			for (Item item : place)
+			{
+				if (owed.contains(item.getId()) && !item.isEquipped() && countsAsGear(player, item))
+				{
+					pieces.add(item);
+				}
+			}
+			pieces.sort((a, b) -> Integer.compare(b.getEnchantLevel(), a.getEnchantLevel()));
+			for (Item item : pieces)
+			{
+				if (AiFirstSet.keeps(profile, player.getLevel(), worn, item.getId(), held::contains))
+				{
+					held.add(item.getId());
+					out.add(item.getObjectId());
+				}
+			}
+		}
+		return out;
 	}
 
 	/**
@@ -2574,18 +2854,25 @@ public final class AiSocial
 	/**
 	 * Core 28.11b (user quiz 28.11: "a burnt weapon - put on another one from the warehouse or the bag; the same for a piece of the set"):
 	 * the warehouse's gear better than the piece worn in its slot (an empty slot after a burn, the old set under a gift) - the best one per
-	 * slot.
+	 * slot. ADR-0112: and the parts of a mage's first set the bag has not ({@link #firstSetKept}), whatever loose piece holds their slot.
 	 */
 	public static List<Item> warehouseGear(Player player, AiBrain.Profile profile)
 	{
 		final long[] worn = lastingScores(player, profile, null);
 		final Map<Integer, Item> best = new HashMap<>();
 		final Map<Integer, Long> bestScore = new HashMap<>();
+		final java.util.Set<Integer> firstSet = firstSetKept(player, profile);
+		final List<Item> parts = new ArrayList<>();
 		for (Item it : player.getWarehouse().getItems())
 		{
 			final AiData.Gear g = AiData.getGear(it.getId());
 			if ((g == null) || it.isStackable() || (g.temp() > 0) || !countsAsGear(player, it)) // A2: what the bot cannot put on stays there.
 			{
+				continue;
+			}
+			if (firstSet.contains(it.getObjectId()))
+			{
+				parts.add(it); // ADR-0112: worn on the spot (AiFirstSet.gain), or it waits in the bag for the rest of the set.
 				continue;
 			}
 			final long sc = AiBrain.score(g, profile, player.getLevel());
@@ -2596,13 +2883,15 @@ public final class AiSocial
 				bestScore.put(slot, sc);
 			}
 		}
-		return new ArrayList<>(best.values());
+		final List<Item> out = new ArrayList<>(best.values());
+		out.addAll(parts);
+		return out;
 	}
 
 	/** Core 28.11b: a slot of the weapon or the body armor is empty (a burnt piece) - its replacement does not wait for the hourly trip. */
 	public static boolean bareSlot(Player player)
 	{
-		return (player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND) == null) || (player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST) == null);
+		return (fightWeapon(player) == null) || (player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST) == null);
 	}
 
 	/**
@@ -2621,6 +2910,14 @@ public final class AiSocial
 			if (player.getWarehouse().transferItem(ItemProcessType.TRANSFER, it.getObjectId(), 1, player.getInventory(), player, keeper) != null)
 			{
 				out.add(it.getTemplate().getName() + (it.getEnchantLevel() > 0 ? " +" + it.getEnchantLevel() : ""));
+			}
+		}
+		for (Item it : couponsInWarehouse(player)) // ADR-0107: the COUPON step ahead trades them.
+		{
+			final int count = it.getCount();
+			if (player.getInventory().validateCapacity(1) && (player.getWarehouse().transferItem(ItemProcessType.TRANSFER, it.getObjectId(), count, player.getInventory(), player, keeper) != null))
+			{
+				out.add(it.getTemplate().getName() + " x" + count);
 			}
 		}
 		int scrolls = 0;
@@ -2998,6 +3295,7 @@ public final class AiSocial
 			equipped += dressSet(player, t);
 		}
 		Item blocked = null;
+		final Item shadow = shadowRests(player) ? null : shadowReady(player); // ADR-0107: none goes on in a town; outside the begun one, the spare stays whole.
 		final int[] keptOut = new int[1];
 		while (equipped < 15) // One item per round: each change (e.g. a full armor) changes what the other slots are worth.
 		{
@@ -3006,7 +3304,7 @@ public final class AiSocial
 			for (Item item : player.getInventory().getItems())
 			{
 				// ADR-0055: a holder of a cursed weapon gets no weapon and no shield as a candidate - its hands are locked.
-				if (!item.isEquipped() && !tried.contains(item.getObjectId()) && !AiCrystal.held(item.getObjectId()) && wearable(player, item) && mayChange(player, item) && (AiData.getGear(item.getId()) != null) && !AiClanBring.carried(item.getObjectId()))
+				if (!item.isEquipped() && !tried.contains(item.getObjectId()) && ((item == shadow) || !shadowWeapon(item)) && !AiCrystal.held(item.getObjectId()) && wearable(player, item) && mayChange(player, item) && (AiData.getGear(item.getId()) != null) && !AiClanBring.carried(item.getObjectId()))
 				{
 					items.add(item);
 				}
@@ -3021,7 +3319,9 @@ public final class AiSocial
 				slots[i] = g.slot();
 				scores[i] = AiBrain.score(g, profile, player.getLevel());
 			}
-			final int at = AiOutfitFit.upgrade(worn, ids, slots, scores, t, keptOut); // Core 08.12: the pure round (tools\outfit_test).
+			// Core 08.12: the pure round (tools\outfit_test); ADR-0112: a mage's first set holds its slots (tools\first_set_test).
+			final java.util.Set<Integer> firstSet = AiFirstSet.owed(profile, player.getLevel(), worn);
+			final int at = AiOutfitFit.upgrade(worn, ids, slots, scores, t, keptOut, firstSet, wornArmor(player));
 			blocked = (blocked == null) && (keptOut[0] >= 0) ? items.get(keptOut[0]) : blocked;
 			if (at < 0)
 			{
@@ -3033,7 +3333,7 @@ public final class AiSocial
 			tried.add(best.getObjectId());
 			if (dbg(player))
 			{
-				dbg(player, "EQUIP", "equips " + best.getTemplate().getName() + "(" + best.getId() + ") score gain " + bestGain);
+				dbg(player, "EQUIP", "equips " + best.getTemplate().getName() + "(" + best.getId() + ") score gain " + bestGain + (firstSet.contains(best.getId()) ? " (the first set of a mage)" : ""));
 			}
 			final int pdoll = PAPERDOLL[bestSlot];
 			if (((pdoll == Inventory.PAPERDOLL_LEAR) || (pdoll == Inventory.PAPERDOLL_REAR) || (pdoll == Inventory.PAPERDOLL_LFINGER) || (pdoll == Inventory.PAPERDOLL_RFINGER)) && (player.getInventory().getPaperdollItem(pdoll) != null))

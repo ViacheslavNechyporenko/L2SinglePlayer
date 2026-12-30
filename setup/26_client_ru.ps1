@@ -10,13 +10,14 @@
 #      (L2Font-r.SmallFont-r) plus the glyph tables system\SmallFont-r.gly / LargeFont-r.gly
 #      (pure data, kept in tools\client_ru_font\files).
 # The step patches nwindow.dll and Localization.ini in place (originals go to client\backups\ru_font)
-# and copies the two .gly tables in. The l2font-r.utx texture must already sit in systextures
+# and copies the two .gly tables in; a table of the same name that was there and is another file goes to
+# client\backups\ru_font first, and the undo puts it back. The l2font-r.utx texture must already sit in systextures
 # (it does in this project); if it is missing, the step takes it from client_ru_patch\systextures.
 # tools\client_ru_font\gen_ru_font.py and check.py belong to the older bake-glyphs-into-L2Font-e
 # approach; they are kept for reference and are no longer called.
 # GameGuard is not involved: the system folder is NoGG and the Mobius server never checks client files.
 # Run:   26_client_ru.bat            (patch; close the game first)
-# Undo:  26_client_ru_undo.bat       (restores nwindow.dll and Localization.ini, removes the .gly tables)
+# Undo:  26_client_ru_undo.bat       (restores nwindow.dll and Localization.ini, removes the .gly tables or puts the client's own back)
 # Check: 26_client_ru.bat -Check     (only reads; prints one state line)
 # -ClientDir: another client folder (a harness works on a temporary copy).
 # -LogFile:   another log file (default setup\logs\26_client_ru.log).
@@ -147,7 +148,13 @@ try {
     Log "Restored $IniPath"
     foreach ($n in $GlyNames) {
       $p = Join-Path $Sys $n
-      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -Confirm:$false; Log "Removed $p" }
+      $ownGly = Join-Path $BackupDir $n
+      if (Test-Path -LiteralPath $ownGly) {
+        # The copy goes with it: the next "turn on" keeps the table that is there then.
+        Copy-Item -LiteralPath $ownGly -Destination $p -Force
+        Remove-Item -LiteralPath $ownGly -Force -Confirm:$false
+        Log "Restored $p"
+      } elseif (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -Confirm:$false; Log "Removed $p" }
     }
     Log "Note: $TexPath is left in place - with the stock Localization.ini the client never loads it."
     Log "`nSETUP 26 FINISHED: the client is English-only again."
@@ -170,8 +177,16 @@ try {
       }
     } else { Log 'l2font-r.utx is already in systextures.' }
 
-    # 2. glyph tables (pure data; overwrite is safe - the source of truth is tools\client_ru_font\files)
+    # 2. glyph tables (pure data; the source of truth is tools\client_ru_font\files). Another table of this name is the player's own:
+    #    kept first, by way of a temporary name - a copy cut in the middle must not look like the whole one.
     foreach ($n in $GlyNames) {
+      $p = Join-Path $Sys $n
+      $ownGly = Join-Path $BackupDir $n
+      if ((Test-Path -LiteralPath $p) -and (-not (Test-Path -LiteralPath $ownGly)) -and ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $SrcDir $n) -Algorithm SHA256).Hash)) {
+        Copy-Item -LiteralPath $p -Destination "$ownGly.part" -Force
+        [System.IO.File]::Move("$ownGly.part", $ownGly)
+        Log "Copied the client's own $n to $ownGly"
+      }
       Copy-Item -LiteralPath (Join-Path $SrcDir $n) -Destination (Join-Path $Sys $n) -Force
       Log "Installed $n"
     }

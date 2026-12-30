@@ -63,3 +63,11 @@
 (`FEUD_MAX_MS`, `noAnswer`), AiConflict (`DEATHS`, `MAX_CONFLICT_MS`), AiClanDuty (`leftWhite`), AiHunt (`karmaHunt`, `loot`), AiAct (`pickup`), AiMove (`threats`, `guards`,
 город красного, дорога без городов), AiRoutes (`plan(…, avoidTowns)`, `townNodes`, `dijkstra` с запретными узлами), AiMeet (`Bring`, `startBring`, `afterBring`, `prepare`),
 AiTrip (`askSupplies`), AiBot (`AiPkDrop.tick`), AiBotManager (`AiPkDrop.onPlayerDeath`), `setup\10_server_rules.ps1` (раздел 12), `tools\conflict_test\ConflictTest.java`.
+
+### Белый враг и остальные (26.12, ADR-0142)
+
+- Белый не цель ни для одной смены цели в бою: `AiTacticsFight.barred` (своя сторона или `AiCombat.white`) — в `focus`, `better`, `awake`,
+  `nearestEnemy` и `AiTacticsPos.visibleOther`. Свой первый удар по белому (`engage`) по-прежнему разрешён: бот держит выбранную цель.
+- `AiCombat.whiteStop`: враг побелел — `AiTacticsFight.nextFighting` ищет ближайшего, кто бьёт бота либо, будучи на стороне белого, бьёт наших;
+  нашёлся — `goOnWith` меняет цель без `endFight`, охота не включается. Нет такого — конец боя, как раньше.
+- Проверка без игры: `tools\white_focus_test\run.ps1`.

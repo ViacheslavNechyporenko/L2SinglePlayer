@@ -49,6 +49,73 @@ public class NamesTest
 		return names;
 	}
 
+	/** ADR-0128: the real nicknames - the file, whom a nickname goes to, one nickname for one bot. */
+	static void nicknames(java.nio.file.Path file)
+	{
+		final java.util.List<AiNames.Nick> all = AiNames.load(file);
+		check(all.size() >= 1_800, all.size() + " real nicknames (two worlds of 770 bots, at least 1800)");
+		final Set<Integer> bases = Set.of(0, 10, 18, 25, 31, 38, 44, 49, 53);
+		final Set<String> low = new HashSet<>();
+		String wrong = "";
+		for (AiNames.Nick n : all)
+		{
+			final String l = n.name().toLowerCase();
+			low.add(l);
+			// A device name of Windows would break the memory file of the bot (<nick>.json).
+			if (!AiBot.isValidName(n.name()) || l.matches("con|nul|aux|prn|com\\d|lpt\\d") || !bases.containsAll(n.bases()) || (n.tier() < 1) || (n.tier() > 3))
+			{
+				wrong += " " + n.name();
+			}
+		}
+		check(wrong.isEmpty(), "every nickname is a character name and a file name, known classes and tiers" + wrong);
+		check(low.size() == all.size(), "no nickname repeats in another letter case");
+		// Words of the chat and of the game a player says to everybody: a bot must not take them for its name.
+		String caught = "";
+		for (String w : "привет пати баф бафы хил хилка спойл босс рейд клан помоги супер стой бей иди сюда спасибо шаман маг танк лук меч аден гиран руна фарм кач квест сервер игра друг люди давай ладно хорошо понял Claude Клод".split(" "))
+		{
+			for (AiNames.Nick n : all)
+			{
+				if (AiNameMatch.exact(w.toLowerCase(), n.name()) || AiNameMatch.close(w, n.name(), false))
+				{
+					caught += " " + w + "=" + n.name();
+				}
+			}
+		}
+		check(caught.isEmpty(), "no word of the chat sounds like a nickname" + caught);
+
+		AiNames.useForTest(all);
+		for (int base : bases)
+		{
+			final java.util.List<AiNames.Nick> order = AiNames.nicksFor(base);
+			boolean sorted = order.size() == all.size();
+			for (int i = 1; i < order.size(); i++)
+			{
+				sorted &= AiNames.rank(order.get(i - 1), base) <= AiNames.rank(order.get(i), base);
+			}
+			check(sorted && order.get(0).bases().contains(base) && (order.get(0).tier() == 1), "class " + base + ": every nickname once, first a hero of this class (" + order.get(0).name() + ")");
+		}
+		check(!AiNames.nicksFor(0).equals(AiNames.nicksFor(0)), "the order is drawn anew for every bot");
+		// A world of 770 bots, nine classes in turn: nobody gets a nickname of another class.
+		final Set<String> used = new HashSet<>();
+		int foreign = 0;
+		final Integer[] ids = bases.toArray(new Integer[0]);
+		for (int i = 0; i < 770; i++)
+		{
+			final int base = ids[i % ids.length];
+			for (AiNames.Nick n : AiNames.nicksFor(base))
+			{
+				if (used.add(n.name()))
+				{
+					foreign += AiNames.rank(n, base) > 20 ? 1 : 0;
+					break;
+				}
+			}
+		}
+		check((used.size() == 770) && (foreign == 0), "770 bots: " + used.size() + " different nicknames, " + foreign + " of another class");
+		check(AiNames.take("Testlady", true) && !AiNames.take("testlady", false) && AiNames.sexOf("Testlady", false), "a nickname is held by one bot until it is created");
+		check(AiNames.load(file.resolveSibling("no_such_file.json")).isEmpty(), "no file - no nicknames, no failure");
+	}
+
 	public static void main(String[] args)
 	{
 		final String[] races =
@@ -136,11 +203,19 @@ public class NamesTest
 		check(AiNames.sexOf("GmTyped", true) && !AiNames.sexOf("GmTyped", false), "a name not drawn here - the caller's own choice");
 		check(!AiNames.sexOf(null, false), "no name - the caller's own choice");
 
+		final java.nio.file.Path list = java.nio.file.Path.of(args[0], "kb", "nicknames.json");
+		AiNames.useForTest(AiNames.load(list.resolveSibling("no_such_file.json")));
+		check(AiNames.nicksFor(0).isEmpty() && (AiNames.make(AiNames.raceOf(0), true, 0) != null), "no list of names - no nicknames, a name of syllables");
+		if (java.nio.file.Files.exists(list)) // the list is optional and is not a part of the project
+		{
+			nicknames(list);
+		}
+
 		// An unknown people falls back to the human table instead of failing.
 		check(!draw("KAMAEL", false, 0, 2_000, new int[1]).isEmpty(), "an unknown people still gets names");
 
 		System.out.println("samples: " + sample("HUMAN", false) + ", " + sample("HUMAN", true) + ", " + sample("ELF", false) + ", " + sample("ELF", true) + ", " + sample("DARK_ELF", false) + ", " + sample("DARK_ELF", true) + ", " + sample("ORC", false) + ", " + sample("ORC", true) + ", " + sample("DWARF", false) + ", " + sample("DWARF", true));
-		System.out.println((bad == 0 ? "ALL OK, " : "FAILED " + bad + " of ") + (ok + bad));
+		System.out.println(bad == 0 ? "NAMES TEST ALL OK (" + ok + ")" : "NAMES TEST FAILED: " + bad + " of " + (ok + bad));
 		System.exit(bad == 0 ? 0 : 1);
 	}
 

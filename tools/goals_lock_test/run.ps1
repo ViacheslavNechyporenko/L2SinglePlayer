@@ -34,7 +34,7 @@ Push-Location $workDir
 try
 {
 	# stderr of java (the module's log warnings) is merged into stdout inside cmd - nothing is swallowed.
-	cmd /c "`"$javaExe`" -Xmx1g -Dstdout.encoding=UTF-8 -cp `"$classPath`" org.l2jmobius.gameserver.aibots.GoalsLockTest 2>&1"
+	cmd /c "`"$javaExe`" -Xmx1g -Dstdout.encoding=UTF-8 -cp `"$classPath`" org.l2jmobius.gameserver.aibots.GoalsLockTest `"$projectDir`" 2>&1"
 	$runCode = $LASTEXITCODE
 }
 finally

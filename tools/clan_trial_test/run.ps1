@@ -134,11 +134,13 @@ foreach ($variant in $variants)
 	Test-L2Check ((Test-Path $requestFile) -and ((Get-Item $requestFile).Length -gt 1000)) "[$variant] TradeRequest.java taken"
 	Test-L2Check ((Test-Path $doneFile) -and ((Get-Item $doneFile).Length -gt 1000)) "[$variant] TradeDone.java taken"
 	$texts = @{ trq = [IO.File]::ReadAllText($requestFile); tdn = [IO.File]::ReadAllText($doneFile) }
-	Test-L2Check (-not ($texts.trq -match 'AIBOTS-HOOK H19')) "[$variant] no H19 before"
+	# 29.12 (owner): the working tree of a machine where setup 09 has run carries the hooks already - that is its normal state, not a failure.
+	$treeHooked = ($variant -eq 'tree') -and ($texts.trq -match 'AIBOTS-HOOK H19')
+	Test-L2Check ($treeHooked -or -not ($texts.trq -match 'AIBOTS-HOOK H19')) "[$variant] no H19 before$(if ($treeHooked) { ' (the tree is hooked by setup 09 already)' })"
 	foreach ($hookItem in $hookList)
 	{
 		$applied = Invoke-L2HookCopy $texts[$hookItem.FileVar] $hookItem
-		Test-L2Check (($applied.Status -eq 'inserted') -and ($applied.Found -eq 1)) "[$variant][$($hookItem.Id)] the anchor found exactly once: $($applied.Status) $($applied.Found)"
+		Test-L2Check ((($applied.Status -eq 'inserted') -and ($applied.Found -eq 1)) -or ($treeHooked -and ($applied.Status -eq 'present'))) "[$variant][$($hookItem.Id)] the anchor found exactly once: $($applied.Status) $($applied.Found)"
 		$texts[$hookItem.FileVar] = $applied.Text
 	}
 	$firstRequest = $texts.trq

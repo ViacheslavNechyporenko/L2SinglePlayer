@@ -6,10 +6,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
 </head>
 <body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item on" aria-current="page">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
 <header class="top">
-	<a class="back" href="index.html">← Карта</a>
 	<h1>Настройки сервера</h1>
 	<span id="conn" role="status" aria-live="polite">загрузка…</span>
 </header>
@@ -31,9 +44,11 @@
 		<div id="signsLine" class="line" role="status"></div>
 		<div class="btns">
 			<button type="button" id="signsOpenBtn" class="primary" disabled>Открыть запись</button>
+			<button type="button" id="signsNextBtn" disabled>Следующий период</button>
 			<span id="signsRes" class="res" role="status"></span>
 		</div>
-		<p class="note">Жрецы Рассвета и Заката записывают только в период состязания. Кнопка сразу переводит неделю в состязание: идущий период закрывается так же, как при обычной смене, — стороны, печати и счёт прошлой недели обнуляются. Состязание продлится до ближайшей смены по календарю сервера (понедельник, 18:00). Боты записываются с 20 уровня, когда окажутся в городе; катакомбы и некрополи в состязание открыты всем записавшимся.</p>
+		<div id="signsNextNote" class="note" role="status"></div>
+		<p class="note">Жрецы Рассвета и Заката записывают только в период состязания. «Открыть запись» сразу переводит неделю в состязание: идущий период закрывается так же, как при обычной смене, — стороны, печати и счёт прошлой недели обнуляются. Срок следующей смены считает ядро — он показан в строке состояния выше; после перезапуска сервера ядро пересчитывает его на ближайший понедельник, 18:00. Боты записываются с 20 уровня, когда окажутся в городе; катакомбы и некрополи в состязание открыты всем записавшимся. «Следующий период» делает один шаг: набор → состязание → подсчёт итогов → подтверждение печатей → снова набор. Срок после шага ядро считает от прежнего срока, поэтому следующая смена сама может наступить не скоро (и «подсчёт итогов» — тоже): нужен следующий период сразу — нажмите ещё раз. Чтобы запись не закрывалась по календарю, включите выше «Запись Семи Печатей открыта всегда».</p>
 	</section>
 
 	<section class="card wide tabpane" id="pane-traders" data-pane="traders" aria-labelledby="tradersTitle" hidden>
@@ -64,13 +79,17 @@
 		<p class="note">Жизнь и хозяйство ботов. Переключатель сохраняется сразу по щелчку; число и текст — кнопкой «Сохранить» или Enter. Часть параметров применяется после <code>//aibot reload</code> или перезапуска сервера.</p>
 		<div id="botsErr" class="err" role="alert"></div>
 		<div id="botsList" class="opts"></div>
+		<h3 id="mixTitle">Доли классов новых ботов</h3>
+		<p class="note">Вес группы от 0 до 1000: доля группы = вес / сумма весов, внутри группы профессии делят её поровну; все нули — все профессии поровну. Действует на <code>//aibot roster</code> и <code>//aibot dynamic</code>; уже созданных ботов не меняет.</p>
+		<div id="mixErr" class="err" role="alert"></div>
+		<div id="mixList" class="opts"></div>
 		<h3 id="crystalsTitle">Кристаллизация</h3>
 		<div id="crystalsLine" class="line" role="status"></div>
 		<div class="btns">
 			<button type="button" id="crystalsReloadBtn" class="primary" disabled>Перечитать</button>
 			<span id="crystalsRes" class="res" role="status"></span>
 		</div>
-		<p class="note">Боты бьют на кристаллы только вещи уровня Low своего грейда (таблица <code>kb\gear_tier.json</code>); топовое и хорошее идёт на Рынок, заточенное, аугментированное и с SA не бьётся никогда. Правила владельца — файл <code>server\game\data\aibots\crystals.json</code>: <code>enabled</code> (бить ли вообще), <code>grades</code> (какие грейды), <code>never</code> (id или имена, которые не бить), <code>always_low</code> (id или имена, которые бить). Правьте файл в блокноте и нажмите «Перечитать» — сервер прочтёт его сразу, без перезапуска.</p>
+		<p class="note">Боты сами бьют на кристаллы только вещи из вашего списка — он составляется на странице <a href="crystals.html">«Кристаллизация: что боты бьют сами»</a> (по грейдам, с иконками). Всё, что не в списке, бьётся только по заказу живого игрока. Список лежит в файле <code>server\game\data\aibots\crystals.json</code>; кнопка «Перечитать» нужна, только если файл правили руками.</p>
 	</section>
 
 	<section class="card wide tabpane" id="pane-phantoms" data-pane="phantoms" aria-labelledby="phantomsTitle" hidden>

@@ -6,7 +6,7 @@
 # Compiles the module (src\aibots) and HuntZoneTest.java with JDK 27 against server\libs into tools\hunt_zone_test\build\classes and runs
 # it in tools\hunt_zone_test\build\work (copies of kb\*.json in data\aibots\kb). Writes nothing outside tools\hunt_zone_test\build.
 #  -DepsRoot <folder>  where tools\jdk-27* and server\libs are (a git worktree has none of its own); the project root by default.
-#  -FromHead           the module from git HEAD with AiHunt.java and AiRoutes.java of the working tree on top (others are editing the rest).
+#  -FromHead           the module from git HEAD with AiHunt.java, AiHuntPick.java, AiLife.java and AiRoutes.java of the working tree on top.
 # The last line: "HUNT ZONE TEST ALL OK (N)" or "HUNT ZONE TEST FAILED ...". Exit code 0 = all ok, 1 = a failure.
 param([string]$DepsRoot = '', [switch]$FromHead)
 $ErrorActionPreference = 'Stop'
@@ -37,9 +37,10 @@ if ($FromHead)
 	& git -C $projectDir archive --format=zip -o $headZip HEAD src/aibots
 	if ($LASTEXITCODE -ne 0) { Write-Output 'HUNT ZONE TEST FAILED: git archive'; exit 1 }
 	Expand-Archive -LiteralPath $headZip -DestinationPath $headDir
-	foreach ($ownName in @('AiHunt.java', 'AiRoutes.java')) { Copy-Item (Join-Path $srcDir $ownName) (Join-Path $headDir 'src\aibots') -Force }
+	# ADR-0108: AiHunt.java needs AiHuntPick.java and the two keys of AiLife.java (the latter of the same change; if it needs more, run without -FromHead).
+	foreach ($ownName in @('AiHunt.java', 'AiHuntPick.java', 'AiLife.java', 'AiRoutes.java')) { Copy-Item (Join-Path $srcDir $ownName) (Join-Path $headDir 'src\aibots') -Force }
 	$srcDir = Join-Path $headDir 'src\aibots'
-	Write-Output 'the module: git HEAD + AiHunt.java, AiRoutes.java of the working tree'
+	Write-Output 'the module: git HEAD + AiHunt.java, AiHuntPick.java, AiLife.java, AiRoutes.java of the working tree'
 }
 $sources = @(Get-ChildItem (Join-Path $srcDir '*.java') | ForEach-Object { $_.FullName })
 $sources += (Join-Path $PSScriptRoot 'HuntZoneTest.java')

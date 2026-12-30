@@ -45,6 +45,10 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
 final class AiRival
 {
 	static final int SEE_RANGE = 1200;
+	/** ADR-0123 (user 25.12): the one threatened comes this close to the warner to answer. */
+	static final int ANSWER_RANGE = 600;
+	/** ADR-0123: an answer later than this is no answer. */
+	private static final long ANSWER_LATE_MS = 60_000;
 	static final int MOB_LEVEL_BAND = 6;
 	static final long STEAL_WINDOW_MS = 10 * 60_000L;
 	static final double CHANCE_BASE = 0.05;
@@ -171,7 +175,7 @@ final class AiRival
 	private String _warned;
 	private long _warnedAt;
 	private boolean _warnedHuman;
-	private long _lastDispute;
+	private volatile long _lastDispute;
 	private volatile Player _pending;
 	private volatile String _pendingReason;
 	private volatile long _pendingSince;
@@ -354,7 +358,7 @@ final class AiRival
 
 	private static boolean quarrel(Player me, Player other)
 	{
-		return quarrelHere(me.isInsideZone(ZoneId.PEACE), other.isInsideZone(ZoneId.PEACE)) && dividesPlace(me.getLevel(), other.getLevel());
+		return !AiQuestQueue.together(me, other) && quarrelHere(me.isInsideZone(ZoneId.PEACE), other.isInsideZone(ZoneId.PEACE)) && dividesPlace(me.getLevel(), other.getLevel());
 	}
 
 	private void onSteal(Player killer, Attackable mob)
@@ -364,9 +368,9 @@ final class AiRival
 		{
 			return;
 		}
-		if (!dividesPlace(me.getLevel(), killer.getLevel()))
+		if (!dividesPlace(me.getLevel(), killer.getLevel()) || AiQuestQueue.together(me, killer))
 		{
-			return; // ADR-0055: newcomers share their ground.
+			return; // ADR-0055: newcomers share their ground. ADR-0131: so does the queue for a quest monster.
 		}
 		if ((Math.abs(mob.getLevel() - me.getLevel()) > MOB_LEVEL_BAND) || ((killer.getLevel() - me.getLevel()) >= LEVEL_GAP) || killer.isInsideZone(ZoneId.PEACE))
 		{
@@ -411,12 +415,53 @@ final class AiRival
 		{
 			_lastDispute = now;
 			_steals.remove(side);
-			if (outnumbered(me, killer))
+			if (AiSignsWalk.givesWay(_bot, me, killer.getName()) || outnumbered(me, killer))
 			{
-				return;
+				return; // ADR-1005 (owner 28.12): inside a dungeon a free room is tried first - a quarrel only when every room is taken.
 			}
 			warn(me, killer, side);
 		}
+	}
+
+	/**
+	 * ADR-0108 (owner quiz 24.12, round 3): the brazen bot strikes the lone upstart who holds the monster it was going for - a bot or a living
+	 * player alike - instead of the monster (AiHunt decides by AiHuntPick.strikes). The guards of {@link #onSteal} and: both alone, he is not
+	 * stronger, no lab bot, no serving companion, nobody of its own side, neither in another fight over a place; the pause of the disputes is
+	 * one for both. The fight - the usual one over a place ({@link #attack}).
+	 * @return {@code true} - the fight has started
+	 */
+	boolean upstart(Player me, Player holder)
+	{
+		if ((me == null) || (holder == null) || (me == holder) || me.isDead() || holder.isDead() || !quarrel(me, holder))
+		{
+			return false;
+		}
+		if (_bot.getGoals().isOnTrip() || _bot.getCombat().isGroupBusy() || _bot.getCombat().isFighting() || (feudOf(me) != null) || (feudOf(holder) != null))
+		{
+			return false;
+		}
+		if (me.isInParty() || holder.isInParty() || (holder.getLevel() > me.getLevel()) || AiCombat.own(me, holder))
+		{
+			return false;
+		}
+		if (AiCompanion.serving(_bot) || AiCompanion.serving(holder.getName()) || AiCraftLab.isLab(_bot.getName()) || AiCraftLab.isLab(holder.getName()) || AiQuestLab.is(_bot.getName()) || AiQuestLab.is(holder.getName()))
+		{
+			return false;
+		}
+		final long now = System.currentTimeMillis();
+		if (AiConflict.yields(_bot, holder) || (!AiConflict.freeSide(me) && AiConflict.tired(_bot, holder)) || ((now - _lastDispute) < DISPUTE_GAP_MS) || AiSignsWalk.givesWay(_bot, me, holder.getName())) // ADR-1005: inside a dungeon - to a free room first.
+		{
+			return false;
+		}
+		_lastDispute = now;
+		final String n = holder.getName();
+		say(me, pick(n + ", это был мой зверь! Сейчас узнаешь, чья здесь охота.", "Шустро хватаешь чужое, " + n + ". Придётся проучить!", "Нет, " + n + ", сперва разберёмся с тобой, а потом с добычей."));
+		if (dbg())
+		{
+			dbg("UPSTART " + n + " Lv" + holder.getLevel() + " holds the monster I was going for - strikes him, not the monster");
+		}
+		attack(me, holder, "занял моба, на которого шёл");
+		return true;
 	}
 
 	/**
@@ -474,8 +519,21 @@ final class AiRival
 		if (ab != null)
 		{
 			final Player warner = me;
-			ThreadPool.schedule(() -> ab.getRival().onWarned(warner, killer), 3000 + Rnd.get(3000));
+			ThreadPool.schedule(() -> ab.getRival().answerWarning(warner, killer), 3000 + Rnd.get(3000));
 		}
+	}
+
+	/** ADR-0123 (user 25.12): comes closer to the warner and answers there; one that cannot come answers from its place. */
+	private void answerWarning(Player warner, Player taker)
+	{
+		final long heard = System.currentTimeMillis();
+		AiApproach.start(_bot, warner, ANSWER_RANGE, false, near ->
+		{
+			if (near || ((System.currentTimeMillis() - heard) < ANSWER_LATE_MS))
+			{
+				onWarned(warner, taker);
+			}
+		});
 	}
 
 	/** This bot (or its party) was warned off the place: leave it for an hour, or refuse - then the warner attacks. */

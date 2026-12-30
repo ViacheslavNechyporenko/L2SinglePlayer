@@ -2,13 +2,24 @@
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * Core 30.11c (bug report 29.11 item 9, user quiz 30.11): names of the bots by their people and sex. Data and logic only - no core
  * calls; whether a name is free is checked by AiBotManager.
+ * ADR-0128: the optional list of names of this server (kb\nicknames.json, not a part of the project) goes first; without it - the syllables.
  */
 package org.l2jmobius.gameserver.aibots;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
 /**
@@ -103,8 +114,109 @@ final class AiNames
 	/** Lower-case name -> the sex chosen with it, until the character is created. */
 	private static final Map<String, Boolean> RESERVED = new ConcurrentHashMap<>();
 
+	private static final Logger LOGGER = Logger.getLogger(AiNames.class.getName());
+	/** ADR-0128: the real nicknames, in the KB folder. */
+	static final String FILE = "nicknames.json";
+	/** The format of {@link #FILE} this code reads. */
+	static final int FORMAT = 1;
+
+	/**
+	 * A real nickname.
+	 * @param bases base classes it fits (the class its owner was a hero with, or a word in it); empty - anybody
+	 * @param female {@code true} / {@code false} - the nickname itself says the sex; {@code null} - either
+	 * @param tier 1 - a hero of an official server, 2 - a clan leader, 3 - the top of an open rating
+	 */
+	record Nick(String name, Set<Integer> bases, Boolean female, int tier)
+	{
+	}
+
+	private static volatile List<Nick> _nicks;
+
 	private AiNames()
 	{
+	}
+
+	/** Reads the nicknames again ({@code //aibot reload}). */
+	static void reload()
+	{
+		_nicks = load(AiData.KB_DIR.resolve(FILE));
+	}
+
+	/** The harness only: the nicknames without the KB folder of the server. */
+	static void useForTest(List<Nick> nicks)
+	{
+		_nicks = nicks;
+	}
+
+	/** The nicknames of a file; no file - an empty list, a broken one - an empty list and one warning (the bots get names of syllables then). */
+	static List<Nick> load(Path file)
+	{
+		if (!Files.exists(file))
+		{
+			return List.of(); // the list is optional: names of syllables
+		}
+		final List<Nick> out = new ArrayList<>();
+		try
+		{
+			final Object root = AiData.parseJson(Files.readString(file, StandardCharsets.UTF_8));
+			final int format = AiData.getInt(root, "format");
+			if (format != FORMAT)
+			{
+				LOGGER.warning("AiNames: " + file + " has format " + format + ", this code reads " + FORMAT + " - no real nicknames.");
+				return List.of();
+			}
+			final Set<String> seen = new HashSet<>();
+			for (Object o : AiData.getList(root, "nicks"))
+			{
+				final String name = AiData.getString(o, "nick", "");
+				if (!AiBot.isValidName(name) || !seen.add(name.toLowerCase(Locale.ROOT)))
+				{
+					LOGGER.warning("AiNames: nickname '" + name + "' skipped - not a character name or a repeat.");
+					continue;
+				}
+				final Set<Integer> bases = new HashSet<>();
+				for (Object b : AiData.getList(o, "base"))
+				{
+					bases.add(((Number) b).intValue());
+				}
+				final String sex = AiData.getString(o, "sex", "");
+				out.add(new Nick(name, Set.copyOf(bases), sex.isEmpty() ? null : Boolean.valueOf("f".equals(sex)), AiData.getInt(o, "tier")));
+			}
+		}
+		catch (Exception e)
+		{
+			LOGGER.warning("AiNames: " + file + " cannot be read (" + e + ") - no real nicknames.");
+			return List.of();
+		}
+		LOGGER.info("AiNames: " + out.size() + " real nicknames.");
+		return List.copyOf(out);
+	}
+
+	/** Every nickname in the order a new character of {@code baseClassId} tries them (random inside a rank, see {@link #rank}). */
+	static List<Nick> nicksFor(int baseClassId)
+	{
+		List<Nick> all = _nicks;
+		if (all == null)
+		{
+			synchronized (AiNames.class)
+			{
+				if (_nicks == null)
+				{
+					reload();
+				}
+				all = _nicks;
+			}
+		}
+		final List<Nick> out = new ArrayList<>(all);
+		Collections.shuffle(out, ThreadLocalRandom.current());
+		out.sort(Comparator.comparingInt(n -> rank(n, baseClassId)));
+		return out;
+	}
+
+	/** Its own class first (heroes, leaders, ratings), then a nickname that fits anybody, last - one of another class. */
+	static int rank(Nick nick, int baseClassId)
+	{
+		return (nick.bases().contains(baseClassId) ? 0 : nick.bases().isEmpty() ? 10 : 20) + nick.tier();
 	}
 
 	/** The people of a base class (0 / 10 human, 18 / 25 elf, 31 / 38 dark elf, 44 / 49 orc, 53 dwarf - AiBot.BASE_CLASS_IDS). */
@@ -157,6 +269,12 @@ final class AiNames
 			RESERVED.clear(); // Names drawn and never used (a failed creation) do not pile up for ever.
 		}
 		RESERVED.put(name.toLowerCase(Locale.ROOT), female);
+	}
+
+	/** {@link #reserve} only when nobody else holds the name: two bots created at once never draw the same nickname. */
+	static boolean take(String name, boolean female)
+	{
+		return RESERVED.putIfAbsent(name.toLowerCase(Locale.ROOT), female) == null;
 	}
 
 	/** The sex chosen with the name, or {@code otherwise} for a name that was not drawn here (a GM's own "//aibot spawn Name"). */

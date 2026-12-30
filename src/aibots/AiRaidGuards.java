@@ -22,10 +22,12 @@ import java.util.logging.Logger;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.npc.AISkillScope;
+import org.l2jmobius.gameserver.entity.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.mechanics.effects.AbstractEffect;
@@ -155,6 +157,20 @@ final class AiRaidGuards
 		return memberLevel > (npcLevel + AiRaid.CURSE_GAP);
 	}
 
+	/**
+	 * ADR-0118 (run 25.12: 4 raids of 9 - a tank and the mages petrified by the guards, two healers silent for the whole fight): the level the
+	 * raid curse is counted from is the lowest of the boss and its guards - a heal beside a guard 9 levels below is cursed too (Creature.java).
+	 */
+	static int curseLevel(int bossLevel, Collection<Integer> guardLevels)
+	{
+		int low = bossLevel;
+		for (int l : guardLevels)
+		{
+			low = Math.min(low, l);
+		}
+		return low;
+	}
+
 	/** The order of the guards for one damage dealer: healers, then the danger (higher first), then the HP (lower first); cursing ones out. */
 	static <T> List<T> order(Collection<Guard<T>> guards)
 	{
@@ -265,6 +281,24 @@ final class AiRaidGuards
 	static boolean curses(Player me, Creature c)
 	{
 		return (c != null) && !NpcConfig.RAID_DISABLE_CURSE && c.isRaid() && c.giveRaidCurse() && curses(me.getLevel(), c.getLevel());
+	}
+
+	/** {@link #curseLevel(int, Collection)} of a living boss: the guards by its template - the dead ones respawn during the fight. */
+	static int curseLevel(Npc boss)
+	{
+		final List<Integer> guards = new ArrayList<>();
+		if (boss.giveRaidCurse())
+		{
+			for (MinionHolder h : boss.getTemplate().getParameters().getMinionList("Privates"))
+			{
+				final NpcTemplate t = NpcData.getInstance().getTemplate(h.getId());
+				if (t != null)
+				{
+					guards.add((int) t.getLevel());
+				}
+			}
+		}
+		return curseLevel(boss.getLevel(), guards);
 	}
 
 	/** The boss's own minions alive now (its minion list; a boss without one is not given one). */

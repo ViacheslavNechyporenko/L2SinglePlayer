@@ -261,11 +261,25 @@ def call_stripped(words: list[str]) -> list[str]:
     return [word for word in words if word]
 
 
+def closes_name(word: str) -> bool:
+    """The ')' at the end closes a '(' of a file name ("D:/Project (1)", copy(2)), not a wrapper ($(x), @(x), -Path:(x), f(a/b))."""
+    depth = 0
+    for index in range(len(word) - 1, 0, -1):
+        depth += {")": 1, "(": -1}.get(word[index], 0)
+        if depth == 0:
+            before, inside = word[index - 1], word[index + 1:-1]
+            return (before.isalnum() or before in " _-./\\") and not any(char in inside for char in "/\\$")
+    return False
+
+
 def strip_tail(word: str, chars: str) -> str:
     """The word without the closing wrappers at its end ($(x), { gc $_ }, `x`); a '}' that closes a '{' of the word stays
-    (server/{login,game} is a brace word, ${env:x} a variable)."""
+    (server/{login,game} is a brace word, ${env:x} a variable), and so does a ')' of a file name: the project may live in
+    "D:/Project (1)", and a root without its last character is not recognised as the root."""
     while word and word[-1] in chars:
         if word[-1] == "}" and word.count("{") >= word.count("}"):
+            break
+        if word[-1] == ")" and closes_name(word):
             break
         word = word[:-1]
     return word

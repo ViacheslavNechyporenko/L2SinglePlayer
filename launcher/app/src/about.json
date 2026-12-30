@@ -1,0 +1,28 @@
+{
+  "links": [
+    { "id": "project", "url": "https://github.com/ViacheslavNechyporenko/L2SinglePlayer" },
+    { "id": "guide", "url": "https://github.com/ViacheslavNechyporenko/L2SinglePlayer/blob/main/docs/GUIDE.md" },
+    { "id": "telegram", "url": "https://t.me/L2SinglePlayer" }
+  ],
+  "people": [],
+  "support": [
+    {
+      "id": "support-tips",
+      "name": { "ru": "Чаевые для игроков из СНГ", "en": "Tips, for the CIS" },
+      "note": { "ru": "Откроется страница CloudTips в браузере", "en": "The page of CloudTips opens in the browser" },
+      "url": "https://pay.cloudtips.ru/p/bdf46ba9"
+    },
+    {
+      "id": "support-card",
+      "name": { "ru": "Карта VISA для Европы", "en": "VISA card for Europe" },
+      "note": { "ru": "Получатель: Olena Skurska", "en": "Recipient: Olena Skurska" },
+      "number": "4441 1110 4688 1383"
+    },
+    {
+      "id": "support-crypto",
+      "name": { "ru": "Криптокошелёк", "en": "Crypto wallet" },
+      "note": { "ru": "Только сеть TRC20", "en": "Network TRC20 only" },
+      "number": "TYAhWi4kEGaRd3W8Qd2kR9Lu9foPjtFvRb"
+    }
+  ]
+}

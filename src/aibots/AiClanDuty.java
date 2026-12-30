@@ -241,6 +241,7 @@ final class AiClanDuty
 		if (dist <= arrive)
 		{
 			WALKS.remove(k);
+			bot.getMove().settle(me, arrive); // Owner 28.12: it stops here - the order given before led every member on to the one point.
 			return 1;
 		}
 		final long now = System.currentTimeMillis();
@@ -259,7 +260,7 @@ final class AiClanDuty
 			}
 			return r == AiMove.Result.ARRIVED ? 1 : 0;
 		}
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), bot.getName());
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena() - 20_000), bot.escapeArrival()), x, y, z);
 		if (!plan.exists())
 		{
@@ -274,9 +275,9 @@ final class AiClanDuty
 			{
 				WALKS.remove(k);
 			}
-			return r == AiMove.Result.ARRIVED ? 1 : r == AiMove.Result.BLOCKED ? -1 : 0;
+			return r == AiMove.Result.ARRIVED ? 1 : (r == AiMove.Result.BLOCKED) && !bot.getMove().anotherWay(x, y) ? -1 : 0; // User quiz 25.12: deadly monsters on this way - another one next tick.
 		}
 		WALKS.remove(k);
-		return AiJourney.advance(bot, me, plan, "к " + what) == AiJourney.Step.FAILED ? -1 : 0;
+		return (AiJourney.advance(bot, me, plan, "к " + what) == AiJourney.Step.FAILED) && !bot.getMove().anotherWay(x, y) ? -1 : 0;
 	}
 }

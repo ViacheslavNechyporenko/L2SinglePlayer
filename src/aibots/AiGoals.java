@@ -265,6 +265,16 @@ public final class AiGoals
 		return _trip.debugTrip();
 	}
 
+	/** ADR-0129: the hunt's search for the next monster right after the drop (AiHunt.takeNext), not at the next tick. */
+	synchronized void seekSoon()
+	{
+		final Player me = _bot.getPlayer();
+		if ((me != null) && !me.isDead() && !me.isTeleporting() && (_mode == Mode.HUNT) && !hasStep() && !isOnTrip())
+		{
+			_bot.getHunt().seekNow(me);
+		}
+	}
+
 	public Mode getMode()
 	{
 		return _mode;
@@ -311,6 +321,12 @@ public final class AiGoals
 	void forceTrip()
 	{
 		_trip.force();
+	}
+
+	/** ADR-0107: the last Shadow weapon runs out in the field and a coupon waits ({@link AiTrip#weaponRunsOut}). */
+	String weaponRunsOut(org.l2jmobius.gameserver.entity.actor.Player me)
+	{
+		return _trip.weaponRunsOut(me);
 	}
 
 	/** Core 27.11e: drops a running town trip (a siege duty). */
@@ -899,6 +915,10 @@ public final class AiGoals
 				_bot.attack(threat);
 				return;
 			}
+			if (_bot.getHunt().looting().leads())
+			{
+				return; // ADR-0129 (user quiz 25.12): collects the drop of the party by its own timer; the monsters on it - above.
+			}
 			if (idleHunt(me, leader, false))
 			{
 				return; // Core 18.11: still on the monster picked while the leader is calm.
@@ -962,6 +982,18 @@ public final class AiGoals
 	 */
 	private boolean idleHunt(Player me, Player leader, boolean pick)
 	{
+		if (AiHunt.pairMob(me, leader) != null)
+		{
+			// ADR-0108 (owner quiz 24.12, round 3): its pair has a monster - no other one, and the target stays (a mystic with a live pet waits for
+			// the autoplay's socket to give it); a tired one still sits down.
+			_idlePrey = null;
+			if (pick || _assistResting || (_bot.getHunt().manaStep(me) == AiMana.Step.SIT))
+			{
+				return false;
+			}
+			_bot.setHunting(true);
+			return true;
+		}
 		if (_bot.getGroup().supportOnly() || !AiBotManager.getInstance().isBot(leader) || AiHunt.partyTired(me))
 		{
 			_idlePrey = null;

@@ -571,7 +571,7 @@ public final class GoalRoadsPierceTest
 		final boolean g = given.contains("AiGoalRoads.request(_gx, _gy, _gz, _npcId, _npcName, null, _bot.getName(), \"given up: \"") && given.contains(", true);");
 		final int r = repeated.indexOf("AiGoalRoads.request(_gx, _gy, _gz, _npcId, _npcName, null, _bot.getName(), \"REPEATED: \"");
 		final boolean rep = (r > 0) && (r < repeated.indexOf("givenUp(player);"));
-		final boolean budget = afterGeo.contains("if (t.budget)") && afterGeo.contains("\"out of budget: \" + _why, null, false);");
+		final boolean budget = afterGeo.contains("if (t.budget && t.deadly.isEmpty())") && afterGeo.contains("\"out of budget: \" + _why, null, false);");
 		return three && g && rep && budget && arrived.contains("AiGoalRoads.arrived(_gx, _gy, _gz, effort.trail, _bot.getName());");
 	}
 
@@ -612,7 +612,7 @@ public final class GoalRoadsPierceTest
 		// Corruptions of copies: every one must be caught.
 		check(!moveWired(move.replace("\t\tAiGoalRoads.request(_gx, _gy, _gz, _npcId, _npcName, null, _bot.getName(), \"REPEATED: \"", "\t\t// (")), "corruption caught: REPEATED without a request");
 		check(!moveWired(move.replace("AiGoalRoads.arrived(_gx, _gy, _gz, effort.trail, _bot.getName());", "")), "corruption caught: an arrival not counted");
-		check(!moveWired(move.replace("if (t.budget)", "if (false)")), "corruption caught: out of budget without a request");
+		check(!moveWired(move.replace("if (t.budget && t.deadly.isEmpty())", "if (false)")), "corruption caught: out of budget without a request");
 		check(!pierceWired(pierce.replace("_sleep.accept(Math.max(0, a.ms()) * PAUSE_FACTOR);", "_sleep.accept(Math.max(0, a.ms()));")), "corruption caught: no pause x3");
 		check(!pierceWired(pierce.replace("_daemon.setPriority(Thread.MIN_PRIORITY);", "")), "corruption caught: the daemon of normal priority");
 		check(!pierceWired(pierce.replace("_lab.test(r.bot()) || _sick.getAsBoolean()", "_sick.getAsBoolean()")), "corruption caught: a lab bot queues a goal");

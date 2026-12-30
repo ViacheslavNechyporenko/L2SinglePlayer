@@ -8,6 +8,7 @@
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -15,15 +16,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.l2jmobius.gameserver.data.SpawnTable;
+import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.entity.actor.instance.Monster;
+import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.entity.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.entity.spawns.Spawn;
 import org.l2jmobius.gameserver.managers.ScriptManager;
 import org.l2jmobius.gameserver.mechanics.script.Quest;
@@ -52,6 +58,7 @@ final class AiQuest
 	private static final int NPC_INTERACT = 150;
 	/** Beyond this the bot travels like to a hunting zone (road / gatekeeper); nearer it walks to the NPC itself. */
 	private static final int NEAR_NPC = 1800;
+	private static final int MEET_RANGE = 2500; // ADR-0137: the queue at the monster is up to 1 200 long (AiQuestQueue.REACH).
 	private static final int NEAR_NPC_MARGIN = 900;
 	/** Core 06.11b: the quest NPC the bot walks to by itself (within {@value #NEAR_NPC} + margin), 0 = none. */
 	private int _nearNpc;
@@ -154,6 +161,7 @@ final class AiQuest
 	/** ADR-0056: an NPC gave / took a quest item with the cond unchanged - the other NPCs are asked again, at most this many times a cond. */
 	private static final int REASKS_PER_COND = 6;
 	private final Map<Integer, Long> _banned = new ConcurrentHashMap<>();
+	private volatile long _isleUntil; // ADR-0138: the bot has left Devil's Isle - its quests there wait (set by the thread of the death).
 	private volatile long _nextChoose; // ADR-0059: the GM's thread writes it too (force, unforce, resetBans).
 	private volatile Boolean _profByQuest; // Decision for the current tier: earn (true) or buy (false); null = not decided.
 	private volatile int _profTier = -1;
@@ -304,9 +312,12 @@ final class AiQuest
 		final int tier = player.getPlayerClass().level();
 		// Core 03.12 (user quiz 03.12): no "the fee is in the bag - buy it" any more (Core 07.11) - the class quests first up to the
 		// profession level +PROF_QUEST_GRACE whatever the bag holds, then the fee (saved for, the warehouse too: AiBrain.professionFund).
-		if ((tier == _profTier) && (_profByQuest != null))
+		// ADR-1001 (owner 28.12): the Class Manager closed - "buy it" is no way out: such a decision is made again and none of the
+		// give-ups below turns the bot to the fee.
+		final boolean sold = AiBrain.classManagerOpen();
+		if ((tier == _profTier) && (_profByQuest != null) && (_profByQuest || sold))
 		{
-			if (_profByQuest && (player.getLevel() >= (AiBrain.professionLevel(tier) + PROF_QUEST_GRACE)))
+			if (sold && _profByQuest && (player.getLevel() >= (AiBrain.professionLevel(tier) + PROF_QUEST_GRACE)))
 			{
 				final AiQuestPlan.Change c = targetChange(player);
 				if ((c == null) || !hasAll(player, c.items()))
@@ -381,6 +392,10 @@ final class AiQuest
 		final int tier = player.getPlayerClass().level();
 		final AiQuestPlan.Change change = targetChange(player);
 		final int fee = AiBrain.professionFee(tier);
+		if ((change != null) && !AiBrain.classManagerOpen())
+		{
+			return "Следующая профессия " + PlayerClass.getPlayerClass(change.to()) + " с " + change.level() + " уровня — только классовыми квестами: за адену профессии не продаются.";
+		}
 		if ((change == null) || (fee < 0))
 		{
 			return tier >= 2 ? "Следующая профессия — только квестами Саги с 76 уровня." : "Для следующей профессии нет данных.";
@@ -424,6 +439,37 @@ final class AiQuest
 		_partyAsked = null;
 	}
 
+	/** ADR-0122: the step the bot is at; {@code collected} - the items of the hunt are in the bag. */
+	record StepNow(AiQuestPlan.Plan plan, int cond, boolean hunt, boolean collected, String title)
+	{
+	}
+
+	/** ADR-0122: the quest and the step now, {@code null} - no quest under way (read by other bots too: from the core's quest state). */
+	StepNow stepNow()
+	{
+		final AiQuestPlan.Plan plan = _active;
+		final Player player = _bot.getPlayer();
+		final QuestState qs = (plan == null) || (player == null) ? null : player.getQuestState(plan.script());
+		if ((qs == null) || !qs.isStarted())
+		{
+			return null;
+		}
+		final AiQuestPlan.Step step = plan.step(qs.getCond());
+		final boolean hunt = (step != null) && ("hunt".equals(step.kind()) || "kill".equals(step.kind()) || "meet".equals(step.kind()));
+		return new StepNow(plan, qs.getCond(), hunt, hunt && collected(player, step), step == null ? "" : step.title());
+	}
+
+	/** ADR-0122: the call for companions, heard by live players too (AiBot.helpTick shouts it); {@code null} - the call is over. */
+	void callMates(String what)
+	{
+		_helpNeed = what;
+		_helpNeedAt = System.currentTimeMillis();
+		_helpTarget = null;
+		_helpTargetName = null;
+		_helpFee = 0;
+		_helpGuide = false;
+	}
+
 	boolean isPartyQuest()
 	{
 		return _partyQuest;
@@ -435,6 +481,42 @@ final class AiQuest
 	String activity()
 	{
 		return _activity;
+	}
+
+	/**
+	 * ADR-0146 (audit of the quest lab 27.12: "keep the reason of the stop and the last action apart; for a collection - the counters"):
+	 * one line for the lab's log - what the bot was at: its action, the stage, the items of the step against the bag, why the hunt is blocked.
+	 */
+	String labNote(Player player)
+	{
+		final AiQuestPlan.Plan plan = _active;
+		if ((plan == null) || (player == null))
+		{
+			return "no active quest";
+		}
+		final String act = _activity;
+		final StringBuilder sb = new StringBuilder(act == null ? "no action" : act);
+		AiQuestPlan.Step step = plan.step(_cond);
+		if (step != null)
+		{
+			final List<AiQuestPlan.Stage> stages = step.more().stages();
+			final int at = _stage;
+			if ((at >= 0) && (at < stages.size()))
+			{
+				sb.append("; stage ").append(at + 1).append('/').append(stages.size()).append(" - ").append(stages.get(at).name());
+				step = stages.get(at).step();
+			}
+			if (!step.items().isEmpty())
+			{
+				sb.append("; items ").append(needText(player, step));
+			}
+		}
+		final String blocked = _bot.getHunt().questBlockReason();
+		if (!blocked.isEmpty())
+		{
+			sb.append("; blocked: ").append(blocked);
+		}
+		return sb.append("; ").append((System.currentTimeMillis() - _condSince) / 60_000).append(" min at this step").toString();
 	}
 
 	/** Core 06.11b (GM panel): the quest the engine works on now - "#402 «Path to a Human Knight», cond 3: ...", or "". */
@@ -498,18 +580,44 @@ final class AiQuest
 			// travel-only quest place): the party hunts a real zone; the quest place comes back when the bot is on its own.
 			_bot.getHunt().setQuestTarget(null, null, false);
 		}
+		if ((player != null) && !strictOn(_active) && _bot.getGroup().waitsForParty(player) && !AiQuestMates.callsInTown(_bot, player))
+		{
+			// ADR-0130: in town, at a hunt of the profession quest, she goes on to AiQuestMates.holds and calls - before it she stood there silent.
+			// ADR-0114: a Shillien Elder without a party goes alone only for her profession - the other quests wait, their timers too.
+			_activeSince += dt;
+			_condSince += dt;
+			_bot.getHunt().setQuestTarget(null, null, false);
+			return false;
+		}
 		if ((player == null) || player.isDead() || player.isTeleporting() || (player.isInParty() && !_partyQuest) || AiQuestPlan.all().isEmpty() || (player.getKarma() > 0))
 		{
 			return false; // Core 16.11: no quest (no profession run, no new quest) with a red name.
 		}
 		try
 		{
+			if ((_active != null) && _bot.getHunt().inQueue())
+			{
+				_activeSince += dt; // ADR-0131: the queue for the only monster of the step is not a stuck quest.
+				_condSince += dt;
+			}
 			if (_bot.isUnderAttack())
 			{
 				return false; // Fight first (AiHunt).
 			}
 			if (profession(player))
 			{
+				return true;
+			}
+			if (AiQuestMates.holds(_bot, player))
+			{
+				// ADR-0122 (user 25.12): died 3-4 times alone at the quest of the 2nd profession - calls for companions in town, the timers wait.
+				_activeSince += dt;
+				_condSince += dt;
+				_activity = "квест «" + _active.name() + "»: ищешь спутников, один не прошёл";
+				if (player.isAutoPlaying())
+				{
+					_bot.setHunting(false);
+				}
 				return true;
 			}
 			if ((_active != null) && _bot.getRescue().holds())
@@ -549,6 +657,16 @@ final class AiQuest
 						break;
 					}
 				}
+			}
+			if ((_active != null) && (_forced != _active.id()) && isleWaits(_active))
+			{
+				_bot.event("quest", "откладываю квест «" + _active.name() + "» на час - на острове меня убивают");
+				if (dbg())
+				{
+					dbg("QUEST #" + _active.id() + " " + _active.name() + ": put aside - the bot has left Devil's Isle for " + ((_isleUntil - System.currentTimeMillis()) / 60_000) + " min");
+				}
+				end();
+				_bot.getHunt().setQuestTarget(null, null, false);
 			}
 			if ((_active != null) && !strictOn(_active) && !_active.kinds().contains("prof1") && !_active.kinds().contains("prof2") && (proofPick(player) != null))
 			{
@@ -654,17 +772,20 @@ final class AiQuest
 			_asked.clear();
 			_probe.reset();
 			_reasks = 0;
+			_stage = -1;
+			_placeMisses = 0;
+			_huntMobs = null;
 			scriptOver();
 		}
 		progress(player, plan, now);
-		if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, QUEST_TIMEOUT_MS))
+		if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, AiQuestWork.questLimit(plan.minutes(), QUEST_TIMEOUT_MS)))
 		{
 			journal(plan, AiQuestLog.Ev.TIMEOUT, cond, AiQuestLog.CODE_TIMEOUT, (now - _condSince) >= STEP_TIMEOUT_MS ? "step " + ((now - _condSince) / 60_000) + " min" : "quest " + ((now - _activeSince) / 60_000) + " min");
 			rescueOrDrop(AiRescue.Kind.CONFUSED, "слишком долго не выходит шаг " + cond, "timeout at cond " + cond, AiQuestLog.CODE_TIMEOUT);
 			return false;
 		}
 		final AiAgentGuides.Fix fix = AiAgentGuides.fix(_bot.getName(), plan.id(), cond); // ADR-0095: what the agent has found out about this step.
-		if ((fix != null) && !fix.run().isEmpty() && script(plan, fix))
+		if ((fix != null) && !fix.run().isEmpty() && script(plan, fix.run()))
 		{
 			_activity = "по квесту «" + plan.name() + "» делаешь по гайду: " + (fix.text().isEmpty() ? "шаг " + cond : fix.text());
 			return true;
@@ -684,6 +805,29 @@ final class AiQuest
 		{
 			step = new AiQuestPlan.Step(cond, "ask", 0, null, List.of(), Set.of(), new int[0][], "", 0);
 		}
+		// ADR-0145: a cond of several chains - the stage the bag asks for now; then the weapon the script counts the kill with.
+		final AiQuestPlan.Stage stage = stageNow(player, plan, step, now);
+		if (stage != null)
+		{
+			if (!stage.run().isEmpty())
+			{
+				return stageRun(plan, stage);
+			}
+			if (stage.make() > 0)
+			{
+				return stageMake(player, plan, stage, now);
+			}
+			if (stage.buy() != null)
+			{
+				return stageMarket(player, plan, stage, now);
+			}
+			if (stage.quests() != null)
+			{
+				return stageQuests(player, plan, stage);
+			}
+			step = stage.step();
+		}
+		questWeapon(player, plan, step);
 		if (_probe.mob() != 0)
 		{
 			return probeHunt(player, plan);
@@ -695,7 +839,13 @@ final class AiQuest
 				_activity = "по квесту «" + plan.name() + "» идёшь к NPC (" + step.title() + ")";
 				if (!_asked.contains(step.npc()))
 				{
-					return talkTo(player, plan, step.npc(), step.xyz(), step.title());
+					final int[] at = (stage == null) || (stage.places().length == 0) ? step.xyz() : placeOf(player, stage, step);
+					if (at == null)
+					{
+						drop("не нашёл нужного NPC ни в одном из его мест", "roaming NPC " + step.npc() + " was at none of its " + stage.places().length + " places (" + AiQuestWork.PLACE_ROUNDS + " rounds)", AiQuestLog.CODE_OTHER);
+						return false;
+					}
+					return talkTo(player, plan, step.npc(), at, stage == null ? step.title() : stage.name());
 				}
 				return ask(player, plan); // Talked to him and nothing changed: the other NPCs of the quest.
 			}
@@ -723,6 +873,11 @@ final class AiQuest
 				_activity = "по квесту «" + plan.name() + "» (шаг: " + step.title() + ") охотишься" + targetText(step);
 				return huntFor(player, plan, step);
 			}
+			case "meet":
+			{
+				_activity = "по квесту «" + plan.name() + "» (шаг: " + step.title() + ") ждёшь NPC, который появится, когда моб убит" + targetText(step);
+				return meet(player, plan, step);
+			}
 			default:
 			{
 				_activity = "по квесту «" + plan.name() + "» расспрашиваешь NPC";
@@ -740,9 +895,278 @@ final class AiQuest
 	private long _scriptEnded;
 	private boolean _scriptBusy;
 	private boolean _questGear;
+	private int _met; // ADR-0137: the object id of the NPC of a "meet" step already talked to (each kill brings a new one).
+	private int _stage = -1; // ADR-0145: the stage of the cond the bot is at, -1 - none.
+	private int _placeMisses; // ADR-0145: the places of a roaming NPC found empty in this stage.
+	private long _weaponTried; // ADR-0145: when the quest weapon was last put on (not every tick).
+	/** ADR-0145: a monster the quest weapon is for is "in sight" within this distance. */
+	private static final int QUEST_WEAPON_RANGE = 1500;
+	private static final long QUEST_WEAPON_AGAIN_MS = 10_000;
+
+	// ---------------------------------------------------------------- ADR-0145: stages of a cond, the quest weapon, a roaming NPC
+
+	/**
+	 * Quest lab 27.12 (Q216 cond 5, Q221 cond 1: the script keeps the cond while the items go from NPC to NPC - the bot talked to the
+	 * NPC of the plan and walked round the others): the stage whose items fit the bag. A new stage is progress: the step timer starts
+	 * again, every NPC may be talked to again, the hunt gets a new place.
+	 * @return the stage, {@code null} - the step itself
+	 */
+	private AiQuestPlan.Stage stageNow(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Step step, long now)
+	{
+		final List<AiQuestPlan.Stage> stages = step.more().stages();
+		final int at = AiQuestWork.stage(stages, id -> (int) Math.min(Integer.MAX_VALUE, player.getInventory().getInventoryItemCount(id, -1)));
+		if (at != _stage)
+		{
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": cond " + step.cond() + " stage " + (at < 0 ? "none (the step itself)" : (at + 1) + "/" + stages.size() + " - " + stages.get(at).name()));
+			}
+			_stage = at;
+			_condSince = now;
+			_asked.clear();
+			_placeMisses = 0;
+			_makeFails = 0;
+			_marketSince = 0;
+			scriptOver();
+			_bot.getHunt().setQuestTarget(null, null, false);
+		}
+		return at < 0 ? null : stages.get(at);
+	}
+
+	/** A stage of commands (a purchase): done like the commands of a guide; they changed nothing in every try - the quest is left. */
+	private boolean stageRun(AiQuestPlan.Plan plan, AiQuestPlan.Stage stage)
+	{
+		_activity = "по квесту «" + plan.name() + "» делаешь: " + stage.name();
+		if (script(plan, stage.run()))
+		{
+			return true;
+		}
+		if ((_scriptTries >= SCRIPT_TRIES) && ((System.currentTimeMillis() - _scriptEnded) >= SCRIPT_AGAIN_MS))
+		{
+			rescueOrDrop(AiRescue.Kind.CONFUSED, "не вышло: " + stage.name(), "the commands of stage '" + stage.name() + "' changed nothing in " + SCRIPT_TRIES + " tries", AiQuestLog.CODE_STUCK_STEP);
+		}
+		return false;
+	}
+
+	/** ADR-0146: {item, count} the quest wants from the Market right now, fresh until {@link #_marketNeedUntil} ({@link #marketNeeds}). */
+	private volatile int[] _marketNeed;
+	private volatile long _marketNeedUntil;
+	private long _marketSince; // When the Market stage began (0 - not in one).
+	/** ADR-0146: a Market stage waits this long for a seller, then the quest is left. */
+	private static final long MARKET_WAIT_MS = 2 * 60 * 60_000L;
+	private static final long MARKET_FRESH_MS = 60_000;
+
+	/**
+	 * ADR-0146 (owner quiz 28.12, Q221: 100 Animal Skin for Maryse - "it can simply be bought on the market"): a stage whose item no NPC
+	 * sells. The bot says what it lacks ({@link #marketNeeds}; AiBazaarBot takes the lots and posts an order) and lives on - hunts by its
+	 * level; the step timer waits. No seller in {@value #MARKET_WAIT_MS} ms - the quest is left.
+	 */
+	private boolean stageMarket(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Stage stage, long now)
+	{
+		final int held = (int) Math.min(Integer.MAX_VALUE, player.getInventory().getInventoryItemCount(stage.buy()[0], -1));
+		final int[] need = AiQuestWork.marketNeed(stage.buy(), held);
+		_bot.getHunt().setQuestTarget(null, null, false);
+		if (need == null)
+		{
+			return false; // Enough in the bag: the next stage takes over on the next tick (its "have" names the count).
+		}
+		if (_marketSince == 0)
+		{
+			_marketSince = now;
+			_bot.getBazaar().lookSoon();
+			_bot.event("quest", "квест «" + plan.name() + "»: " + stage.name() + " - куплю на рынке (" + need[1] + " шт.), пока охочусь");
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": stage '" + stage.name() + "' - " + need[1] + " of item " + need[0] + " from the Market, the bot hunts meanwhile");
+			}
+		}
+		if ((now - _marketSince) > MARKET_WAIT_MS)
+		{
+			_marketNeed = null;
+			rescueOrDrop(AiRescue.Kind.CONFUSED, "на рынке так и не продали: " + stage.name(), "stage '" + stage.name() + "': no seller on the Market in " + (MARKET_WAIT_MS / 60_000) + " min, still " + need[1] + " of " + need[0] + " short", AiQuestLog.CODE_STUCK_STEP);
+			return false;
+		}
+		_marketNeed = need;
+		_marketNeedUntil = now + MARKET_FRESH_MS;
+		_condSince = now; // Waiting for a seller is not a stuck step.
+		_activity = "по квесту «" + plan.name() + "» ждёшь товар с рынка: " + stage.name() + " (не хватает " + need[1] + ")";
+		return false;
+	}
+
+	private volatile int _resume; // ADR-0147: the quest that waits for the one taken inside it (0 - none).
+
+	/**
+	 * ADR-0147 (owner 28.12: "the ears quest and the other accessories"): a stage whose item is the reward of another quest that its NPC
+	 * gives only now (Q37 cond 6: the cloth, the jewels and the sewing kit by Q34 - Q36; cond 7: the shoes by Q33). This quest is put
+	 * aside as it stands - the game keeps its cond - and the next of those quests is taken as the "next quest"; when it is done the bot
+	 * comes back here ({@link #finished}). None of them is open to the bot - this quest is left. The quest lab (a strict forced quest)
+	 * never comes here: its bot holds the rewards from its creation.
+	 */
+	private boolean stageQuests(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Stage stage)
+	{
+		_bot.getHunt().setQuestTarget(null, null, false);
+		if (_forcedStrict)
+		{
+			_activity = "по квесту «" + plan.name() + "» нужно: " + stage.name();
+			return false;
+		}
+		final Set<Integer> closed = new HashSet<>(_banned.keySet());
+		for (int id : stage.quests())
+		{
+			final AiQuestPlan.Plan q = AiQuestPlan.get(id);
+			final QuestState qs = q == null ? null : player.getQuestState(q.script());
+			if ((q == null) || ((qs != null) && qs.isCompleted()))
+			{
+				closed.add(id);
+			}
+		}
+		final int next = AiQuestWork.nextInside(stage.quests(), closed);
+		if (next == 0)
+		{
+			drop("не выходит: " + stage.name(), "stage '" + stage.name() + "': no quest of " + Arrays.toString(stage.quests()) + " is open to the bot", AiQuestLog.CODE_OTHER);
+			return false;
+		}
+		final AiQuestPlan.Plan sub = AiQuestPlan.get(next);
+		_bot.event("quest", "квест «" + plan.name() + "»: " + stage.name() + " - сначала квест «" + sub.name() + "»");
+		if (dbg())
+		{
+			dbg("QUEST #" + plan.id() + " " + plan.name() + ": stage '" + stage.name() + "' - put aside at cond " + _cond + " for quest #" + sub.id() + " " + sub.name());
+		}
+		end();
+		_resume = plan.id();
+		_forcedOver = false;
+		_forcedStrict = false;
+		_forced = next; // Last: the tick reads _forced first.
+		return false;
+	}
+
+	/** ADR-0146: what the active quest wants from the Market now (item -> count), for AiBazaarBot; empty - nothing. */
+	Map<Integer, Integer> marketNeeds()
+	{
+		final int[] need = _marketNeed;
+		return (need == null) || (System.currentTimeMillis() > _marketNeedUntil) ? Map.of() : Map.of(need[0], need[1]);
+	}
+
+	private Set<Integer> _huntMobs; // ADR-0146: the monsters of the items still missing the hunt was last sent to (huntFor).
+	private long _makeAt; // ADR-0146: when the next piece may be made.
+	private int _makeFails;
+	private static final long MAKE_NEXT_MS = 3_000;
+	private static final long MAKE_AGAIN_MS = 30_000;
+	/** ADR-0146: so many tries in a row gave nothing ({@value #MAKE_AGAIN_MS} ms apart, the bot sits for its MP) - the quest is left. */
+	private static final int MAKE_TRIES = 12;
+
+	/**
+	 * ADR-0146: a stage of the bot's own craft (Q216 cond 6, Q221 cond 8) - a piece every {@value #MAKE_NEXT_MS} ms while the stage holds
+	 * (the materials are in the bag). A try that gave nothing: the bot sits (100 MP a piece) and tries again later.
+	 */
+	private boolean stageMake(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Stage stage, long now)
+	{
+		_activity = "по квесту «" + plan.name() + "» делаешь по рецепту: " + stage.name();
+		_bot.getHunt().setQuestTarget(null, null, false);
+		_bot.getHunt().setHunting(false);
+		if (now < _makeAt)
+		{
+			return true;
+		}
+		final String said = AiAct.makeByRecipe(_bot, stage.make());
+		final boolean made = said.startsWith("сделал");
+		if (dbg())
+		{
+			dbg("QUEST #" + plan.id() + " " + plan.name() + ": stage '" + stage.name() + "' - " + said + (made ? "" : " (" + (_makeFails + 1) + "/" + MAKE_TRIES + ")"));
+		}
+		if (made)
+		{
+			_makeFails = 0;
+			_makeAt = now + MAKE_NEXT_MS;
+			_bot.stand();
+			return true;
+		}
+		_makeAt = now + MAKE_AGAIN_MS;
+		if (++_makeFails >= MAKE_TRIES)
+		{
+			rescueOrDrop(AiRescue.Kind.CONFUSED, "не вышло сделать по рецепту: " + stage.name(), "stage '" + stage.name() + "': " + said, AiQuestLog.CODE_STUCK_STEP);
+			return false;
+		}
+		if (!player.isInCombat())
+		{
+			_bot.sit();
+		}
+		return true;
+	}
+
+	/**
+	 * The weapon the script counts a kill with (Q212 cond 2: Knight's Tear only when the Spirit of Sir Herod dies by the Old Knight Sword
+	 * in the right hand; the bot killed the spirit with its own sword and the step timed out). For monsters the script brings - taken
+	 * while one of them is in sight and put away after; otherwise held for the whole step ({@link #scriptOver} puts the own things on).
+	 */
+	private void questWeapon(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Step step)
+	{
+		final int weapon = step.more().equip();
+		if ((weapon <= 0) || (player.getInventory().getInventoryItemCount(weapon, -1) <= 0))
+		{
+			return;
+		}
+		final Set<Integer> rare = step.more().equipFor();
+		final boolean due = rare.isEmpty() || (World.getNearestVisibleObjectInRange(player, Monster.class, QUEST_WEAPON_RANGE, m -> rare.contains(m.getId()) && !m.isAlikeDead()) != null);
+		final Item hand = player.getInventory().getPaperdollItem(Inventory.PAPERDOLL_RHAND);
+		final boolean worn = (hand != null) && (hand.getId() == weapon);
+		final long now = System.currentTimeMillis();
+		if (due && !worn && ((now - _weaponTried) >= QUEST_WEAPON_AGAIN_MS))
+		{
+			_weaponTried = now;
+			_questGear = true;
+			final AiKb.Item known = AiKb.getItem(weapon);
+			final String said = known == null ? "no such item" : AiAct.equip(_bot, known.name());
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": the weapon of cond " + step.cond() + " (" + weapon + ") - " + said);
+			}
+		}
+		else if (!due && worn && _questGear)
+		{
+			_questGear = false;
+			_bot.gearAgain();
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": the weapon of cond " + step.cond() + " (" + weapon + ") put away - none of " + rare + " in sight");
+			}
+		}
+	}
+
+	/**
+	 * An NPC a script moves about (Q221: Toma stands at one of three places and is moved every 30 minutes): seen near - he is there;
+	 * else the next place not found empty yet.
+	 * @return where to go, {@code null} - every place was tried {@link AiQuestWork#PLACE_ROUNDS} times
+	 */
+	private int[] placeOf(Player player, AiQuestPlan.Stage stage, AiQuestPlan.Step step)
+	{
+		final Npc seen = World.getNearestVisibleObjectInRange(player, Npc.class, NEAR_NPC + 1500, n -> n.getId() == step.npc());
+		if (seen != null)
+		{
+			return new int[]
+			{
+				seen.getX(),
+				seen.getY(),
+				seen.getZ()
+			};
+		}
+		final int[][] places = stage.places();
+		int at = AiQuestWork.place(places.length, _placeMisses);
+		if ((at >= 0) && (Math.hypot(places[at][0] - player.getX(), places[at][1] - player.getY()) <= NEAR_NPC))
+		{
+			_placeMisses++;
+			if (dbg())
+			{
+				dbg("QUEST: cond " + _cond + ", NPC " + step.npc() + " is not at " + places[at][0] + "," + places[at][1] + " (" + _placeMisses + ") - the next place");
+			}
+			_bot.getHunt().setQuestTarget(null, null, false); // The same NPC at another place is a new place for the travel.
+			at = AiQuestWork.place(places.length, _placeMisses);
+		}
+		return at < 0 ? null : places[at];
+	}
 
 	/** The commands of the guide one after another. @return {@code true} while they lead the bot */
-	private boolean script(AiQuestPlan.Plan plan, AiAgentGuides.Fix fix)
+	private boolean script(AiQuestPlan.Plan plan, List<String> run)
 	{
 		if (_scriptBusy)
 		{
@@ -758,7 +1182,7 @@ final class AiQuest
 			_bot.getHunt().setQuestTarget(null, null, false);
 			_bot.getHunt().setHunting(false);
 			_script = new AiAgentRun(_bot, "", "", plan.id(), AiAgentRun.Right.HONEST);
-			_script.order(fix.run());
+			_script.order(run);
 		}
 		_scriptBusy = true;
 		try
@@ -836,6 +1260,17 @@ final class AiQuest
 				for (AiQuestPlan.Need n : s.items())
 				{
 					ids.add(n.id());
+				}
+				for (AiQuestPlan.Stage g : s.more().stages()) // ADR-0145: what a stage collects or waits for is progress too.
+				{
+					for (AiQuestPlan.Need n : g.step().items())
+					{
+						ids.add(n.id());
+					}
+					for (int[] t : g.have())
+					{
+						ids.add(t[0]);
+					}
 				}
 			}
 			_sigItems = List.copyOf(ids);
@@ -925,7 +1360,7 @@ final class AiQuest
 	}
 
 	/** Spots {x, y, z, count} of the monsters by their spawns, the nearest to {@code anchor} first, every kind covered. */
-	private static int[][] spotsOf(Set<Integer> mobs, int[] anchor)
+	static int[][] spotsOf(Set<Integer> mobs, int[] anchor)
 	{
 		final List<int[][]> byMob = new ArrayList<>();
 		for (int id : mobs)
@@ -1143,7 +1578,8 @@ final class AiQuest
 		{
 			// ADR-0056 (run 12.12, quest 162: bones in full, not one skull - the plan's spots stand at the monsters of the bones): the
 			// monsters of the items still missing, at their own spawns.
-			final Set<Integer> useful = AiQuestWork.useful(mobs, step.items(), id -> (int) Math.min(Integer.MAX_VALUE, player.getInventory().getInventoryItemCount(id, -1)));
+			// ADR-0145: the plan's own monsters of every item count as known before the first drop (quest 217).
+			final Set<Integer> useful = AiQuestWork.useful(mobs, step.items(), id -> (int) Math.min(Integer.MAX_VALUE, player.getInventory().getInventoryItemCount(id, -1)), AiQuestWork.drops(step.more().sources()));
 			if (useful != mobs)
 			{
 				final int[][] own = spotsOf(useful, spots[0]);
@@ -1152,10 +1588,27 @@ final class AiQuest
 					mobs = useful;
 					spots = own;
 					zoneId = -300_000 - plan.id();
+					// ADR-0146 (quest lab 27.12, Q222: Drone's Chitin 10/10, nine other counters at 0 - the bot stayed where the drones are; Q219,
+					// Q220 the same): one more item is full - the place is a new one for the hunt (its spot, its empty spots, "in the zone").
+					if ((_huntMobs != null) && !_huntMobs.equals(useful))
+					{
+						_bot.getHunt().setQuestTarget(null, null, false);
+						if (dbg())
+						{
+							dbg("QUEST #" + plan.id() + " " + plan.name() + ": the monsters still needed changed " + _huntMobs + " -> " + useful + " - a new place, " + own.length + " spot(s), the first " + own[0][0] + "," + own[0][1] + "," + own[0][2]);
+						}
+					}
+					_huntMobs = Set.copyOf(useful);
 				}
 			}
 		}
 		AiQuestWork.noteHunting(plan.id(), _bot.getName(), System.currentTimeMillis());
+		final AiData.Zone together = AiQuestMates.place(player, plan, step);
+		if (together != null)
+		{
+			_bot.getHunt().setQuestTarget(together, AiQuestMates.mobs(player), false); // ADR-0122: one place for the whole pack.
+			return false;
+		}
 		final int[] c = spots[0];
 		_bot.getHunt().setQuestTarget(new AiData.Zone(zoneId, "квест «" + plan.name() + "» (" + step.title() + ")", c[0], c[1], c[2], 2000, Math.max(1, player.getLevel() - 5), player.getLevel() + 5, player.getLevel(), 0, 0, "", spots), mobs, false);
 		return false;
@@ -1218,6 +1671,36 @@ final class AiQuest
 		}
 		_activity = "по квесту «" + plan.name() + "» добываешь любое из: " + needText(player, step) + " (" + have + "/" + target + ")" + targetText(step);
 		return huntFor(player, plan, step);
+	}
+
+	/**
+	 * ADR-0137 (Q211: Raldo stands for 100 s where Baraham has died, the bots went to ask Kash, Martien and Filaur - 23 came to this step,
+	 * nobody passed it): the NPC the script spawns at the death of a monster. He stands here - talk to him, whoever has killed the
+	 * monster; not here - to the place of the monster and hunt it again: every kill brings him. He has no spawn of his own, so
+	 * {@link #talkTo} is not for him: it would call him "not spawned" and close the quest.
+	 * @return {@code true} while this engine moves the bot itself
+	 */
+	private boolean meet(Player player, AiQuestPlan.Plan plan, AiQuestPlan.Step step)
+	{
+		final Npc npc = AiSocial.findNpc(player, MEET_RANGE, n -> (n.getId() == step.npc()) && (n.getObjectId() != _met));
+		if (npc == null)
+		{
+			return huntFor(player, plan, step);
+		}
+		if (player.calculateDistance2D(npc) > NPC_INTERACT)
+		{
+			_bot.getHunt().setHunting(false);
+			if (_bot.getMove().goNpc(npc, NPC_INTERACT - 40, "идёт к " + npc.getName() + " по квесту «" + plan.name() + "»") == AiMove.Result.BLOCKED)
+			{
+				_met = npc.getObjectId(); // No way to this one: the next one.
+				return false;
+			}
+			return true;
+		}
+		_bot.getMove().reset();
+		_met = npc.getObjectId();
+		dialog(player, plan, npc, step.title());
+		return true;
 	}
 
 	/** "ask": the quest's NPCs not asked in this cond yet, nearest first; none left = give the quest up. */
@@ -1304,6 +1787,7 @@ final class AiQuest
 				final String who = npcText(npcId);
 				// R4-fix2: the bot remembers what help it needs (show the way / money for the teleport) and asks for it in chat.
 				final int fee = hunt.questBlockFee();
+				final boolean deadly = hunt.isQuestBlockedByDeadly(); // User quiz 25.12: asked before the target is dropped below.
 				if (reason.startsWith("далеко") || (fee > 0))
 				{
 					needHelp(plan, "нужно к " + who + " (" + why + "): " + reason + (fee > 0 ? " (у меня {adena})" : ""), xyz, who, fee, false);
@@ -1313,7 +1797,7 @@ final class AiQuest
 					needHelp(plan, "нужно к " + who + " (" + why + "), но не могу найти к нему дорогу - нужен кто-то, кто проведёт («иди за мной, покажу»)", xyz, who, 0, true);
 				}
 				rescueOrDrop(fee > 0 ? AiRescue.Kind.NO_MONEY : AiRescue.Kind.NO_WAY, reason.isEmpty() ? "не смог дойти до " + who : reason, "NPC " + npcId + " at " + xyz[0] + "," + xyz[1] + " unreachable / too far: " + reason, fee > 0 ? AiQuestLog.CODE_NO_MONEY : AiQuestLog.CODE_NO_PATH);
-				if (!_bot.getRescue().holds() && !reason.startsWith("далеко") && !AiGoalRoads.has(xyz[0], xyz[1], xyz[2])) // E10: no ban for every bot of an NPC with a goal road.
+				if (!_bot.getRescue().holds() && !deadly && !reason.startsWith("далеко") && !AiGoalRoads.has(xyz[0], xyz[1], xyz[2])) // E10: no ban for every bot of an NPC with a goal road.
 				{
 					AiLearned.ban("npc:" + npcId, "NPC " + npcId + " (quest " + plan.name() + ")", _bot.getName(), xyz[0], xyz[1]); // P2: for every bot - only once the rescue gave up.
 				}
@@ -1623,6 +2107,12 @@ final class AiQuest
 				candidates.add(event);
 			}
 		}
+		// ADR-0147: the page offers rewards to choose from (Q32: cat / racoon / rabbit) - one at random, so the bots take different ones.
+		final List<String> rewards = AiQuestWork.rewardLinks(AiQuestPlan.extra(plan.id()).choices(), candidates);
+		if (!rewards.isEmpty())
+		{
+			return rewards.get(ThreadLocalRandom.current().nextInt(rewards.size()));
+		}
 		for (String e : candidates)
 		{
 			if (plan.events().contains(e) || plan.events().stream().anyMatch(x -> x.endsWith("*") && e.startsWith(x.substring(0, x.length() - 1))))
@@ -1658,6 +2148,14 @@ final class AiQuest
 		return null;
 	}
 
+	/** ADR-0130: every proof is in the bag and the level is there - it only has to walk to the master. */
+	boolean classDue()
+	{
+		final Player player = _bot.getPlayer();
+		final AiQuestPlan.Change change = player == null ? null : targetChange(player);
+		return (change != null) && (player.getLevel() >= change.level()) && hasAll(player, change.items());
+	}
+
 	/** Core 03.12: the bot is busy with its profession quest now (AiGroup: no party for it). */
 	boolean professionFocus()
 	{
@@ -1688,7 +2186,7 @@ final class AiQuest
 			final List<AiQuestPlan.Plan> proofs = proofQuests(player, change);
 			// ADR-0058 (owner quiz 13.12): every proof quest given up by this bot itself (_banned) - the profession is bought; no quest is
 			// closed for everybody any more, so only the bot's own give-ups count.
-			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id())) && (level >= change.level()))
+			if (!proofs.isEmpty() && proofs.stream().allMatch(p -> _banned.containsKey(p.id())) && (level >= change.level()) && AiBrain.classManagerOpen())
 			{
 				_profByQuest = false; // Every proof quest failed: buy it now (AiReflex).
 				if (dbg())
@@ -1718,7 +2216,7 @@ final class AiQuest
 		final boolean shareSpent = (_onlineMs > (20 * 60_000)) && (((double) _questMs / _onlineMs) > MAX_QUEST_SHARE);
 		final boolean smallOnes = _bot.getCareer().wantsSideQuests() && !shareSpent;
 		final String done = player.getVariables().getString(VAR_DONE, "");
-		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel(), _bot.getName());
 		// R5-W: the way to the start NPC by the journey planner (walking, teleports within the bot's adena, SoE), not walking only.
 		final AiJourney.Reach reach = AiJourney.reach(field, AiJourney.budget(player.getAdena()), _bot.escapeArrival());
 		AiQuestPlan.Plan best = null;
@@ -1730,7 +2228,7 @@ final class AiQuest
 		final int[] village = homeVillage(player); // ADR-0086: the start NPC of the race's own beginner-shot quest stands in its village.
 		for (AiQuestPlan.Plan p : AiQuestPlan.all())
 		{
-			if (p.kinds().contains("prof1") || p.kinds().contains("prof2") || _banned.containsKey(p.id()) || refusedToAll(p.id(), level) || AiLearned.isNpcBanned(p.startNpc()) || (level < p.min()) || (level > (p.max() > 0 ? p.max() : p.min() + 12)) || (!p.classes().isEmpty() && !p.classes().contains(classId)) || done.contains("," + p.id() + ",") || (p.startXyz().length < 3))
+			if (p.kinds().contains("prof1") || p.kinds().contains("prof2") || _banned.containsKey(p.id()) || isleWaits(p) || refusedToAll(p.id(), level) || AiLearned.isNpcBanned(p.startNpc()) || (level < p.min()) || (level > (p.max() > 0 ? p.max() : p.min() + 12)) || (!p.classes().isEmpty() && !p.classes().contains(classId)) || done.contains("," + p.id() + ",") || (p.startXyz().length < 3))
 			{
 				continue;
 			}
@@ -1738,6 +2236,10 @@ final class AiQuest
 			if ((qs != null) && qs.isCompleted())
 			{
 				continue;
+			}
+			if ((AiQuestPlan.extra(p.id()).inside() != null) && ((qs == null) || !qs.isStarted()))
+			{
+				continue; // ADR-0147: taken only inside its quest (stageQuests); one already begun is finished like any other.
 			}
 			if (!mobsFit(p, level) || (level < AiCoach.deadlyLevel(p.id())))
 			{
@@ -1832,7 +2334,10 @@ final class AiQuest
 	private static long value(Player player, AiQuestPlan.Plan p)
 	{
 		final int shots = newbieShots(player, p);
-		final long base = p.value() + (shots == 0 ? 0 : shots * (long) (spiritShotsFor(player, p) ? SPIRITSHOT_PRICE : SOULSHOT_PRICE)) + (openHunt(p, p.steps().isEmpty() ? null : p.steps().get(0)) ? 1000 : 0);
+		long base = p.value() + (shots == 0 ? 0 : shots * (long) (spiritShotsFor(player, p) ? SPIRITSHOT_PRICE : SOULSHOT_PRICE)) + (openHunt(p, p.steps().isEmpty() ? null : p.steps().get(0)) ? 1000 : 0);
+		// ADR-0147 (owner 28.12: "let them do the ears quest too"): something to wear for the looks the bot does not own yet.
+		final Set<Integer> wear = AiQuestPlan.extra(p.id()).wear();
+		base += AiQuestWork.lookValue(!wear.isEmpty(), wear.stream().anyMatch(i -> player.getInventory().getItemByItemId(i) != null));
 		final AiData.CraftQuest cq = AiData.getCraftQuest(p.id());
 		return cq == null ? base : Math.max(base, craftValue(player, cq));
 	}
@@ -2162,6 +2667,26 @@ final class AiQuest
 		}
 		end();
 		_bot.equipBestNow(); // Rewards are often armor / weapons.
+		// ADR-0147 (owner 28.12: "and put them on afterwards"): the hair accessory the quest gave.
+		for (int item : AiQuestPlan.extra(plan.id()).wear())
+		{
+			if (AiAct.wear(_bot, item) && dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": put on the reward, item " + item);
+			}
+		}
+		// ADR-0147: a quest taken inside another one is done - back to the one that waits (stageQuests).
+		final int resume = _resume;
+		if ((resume > 0) && (resume != plan.id()))
+		{
+			_resume = 0;
+			if (_forced == 0)
+			{
+				_forcedOver = false;
+				_forcedStrict = false;
+				_forced = resume;
+			}
+		}
 	}
 
 	/** R4-fix2b: AiCoach - the quest waits until then or until this level (whichever comes first). */
@@ -2189,6 +2714,12 @@ final class AiQuest
 		{
 			dbg("PAUSED until +" + ((until - System.currentTimeMillis()) / 60_000) + " min or Lv " + level + " (AiCoach: weaker monsters first)");
 		}
+	}
+
+	/** ADR-0130: {@link #isPaused} without ending the pause - other bots' threads ask it too. */
+	boolean waitsPause(Player player)
+	{
+		return (System.currentTimeMillis() < _pausedUntil) && (player.getLevel() < _pausedLevel);
 	}
 
 	private boolean isPaused(Player player)
@@ -2320,6 +2851,7 @@ final class AiQuest
 	private void rescueOrDrop(AiRescue.Kind kind, String say, String why, String code)
 	{
 		final AiQuestPlan.Plan plan = _active;
+		final boolean deadly = (kind == AiRescue.Kind.NO_WAY) && (_bot.getHunt().isQuestBlockedByDeadly() || _bot.getMove().blockedByDeadly()); // User quiz 25.12.
 		if (plan != null)
 		{
 			AiAgentGuides.failed(_bot.getName(), plan.id(), Math.max(0, _cond), why);
@@ -2342,7 +2874,47 @@ final class AiQuest
 			}
 			return;
 		}
+		if ((plan != null) && deadly && AiQuestMates.covers(plan))
+		{
+			// User quiz 25.12: the way past monsters far above the bot is shut to it for a while - the quest of the second profession is
+			// never given up for that (ADR-0122), the step waits until the closures end.
+			_bot.getHunt().setQuestTarget(null, null, false);
+			journal(plan, AiQuestLog.Ev.PROBLEM, _cond, code, kind + ": " + why);
+			if (dbg())
+			{
+				dbg("QUEST #" + plan.id() + " " + plan.name() + ": deadly monsters on every way to the step - it waits, the quest stays");
+			}
+			pause(System.currentTimeMillis() + AiRoutes.SHUT_MS, (_bot.getPlayer() == null ? 1 : _bot.getPlayer().getLevel()) + 1);
+			return;
+		}
 		drop(say, why, code);
+	}
+
+	/** ADR-0138: the bot gave Devil's Isle up until then - only this bot, only the quests hunted there, never a profession quest. */
+	void leaveIsle(long until)
+	{
+		_isleUntil = until;
+	}
+
+	private boolean isleWaits(AiQuestPlan.Plan plan)
+	{
+		return (System.currentTimeMillis() < _isleUntil) && isleQuest(plan);
+	}
+
+	static boolean isleQuest(AiQuestPlan.Plan plan)
+	{
+		if (plan.kinds().contains("prof1") || plan.kinds().contains("prof2"))
+		{
+			return false;
+		}
+		for (AiQuestPlan.Step s : plan.steps())
+		{
+			if ((s.spots().length > 0) && AiConflict.onIsle(s.spots()[0][0], s.spots()[0][1]))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Gives up the quest at hand with the reason code ({@link AiQuestLog#CODES}): the bot's own pause of it, the journal's DROPPED. */
@@ -2369,6 +2941,7 @@ final class AiQuest
 			_bot.getRescue().questEnded(plan.id());
 		}
 		_rescueCode = AiQuestLog.CODE_OTHER;
+		_resume = 0; // ADR-0147: a quest of a chain is given up - the one that waited is not gone back to by force.
 		end();
 	}
 
@@ -2684,7 +3257,7 @@ final class AiQuest
 		}
 		else
 		{
-			_profByQuest = false; // The master refused: buy it (AiReflex) next level check.
+			_profByQuest = !AiBrain.classManagerOpen(); // The master refused: buy it (AiReflex) next level check; ADR-1001: closed - tries again.
 			_bot.event("profession", "мастер " + npc.getName() + " не сменил профессию");
 		}
 	}

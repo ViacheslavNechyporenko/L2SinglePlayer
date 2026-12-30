@@ -2,12 +2,15 @@
 
 Пять новых файлов, одна база знаний, два файла состояния. Решения и квиз — ADR-0101.
 
+**24.12 (ADR-0103, раздел 18zzzp):** уровни Low / Mid / Top, `kb\gear_tier.json`, его генератор и ключи `grades` / `never` /
+`always_low` убраны — что бот бьёт сам, решает список владельца со страницы `crystals.html`. Ниже строки о них — история.
+
 | Файл | Вид | Что делает |
 |---|---|---|
 | `AiCrystal.java` | логика, фасад семьи | правило «бить ли» (`refusal`: только Low), кандидаты сумки (`candidates` — только SELL / TRADE `AiSocial.sortBag`), уровни из `kb\gear_tier.json`, конфиг `data\aibots\crystals.json` (`reloadFromPage`), покой неразбитого (`notBroken`, 6 ч), должное гнома (`owedBy` / `owes`), часть `crystals` страницы настроек |
 | `AiCrystalDeal.java` | логика, семья `AiCrystal` | гном бьёт своё (`breakOwn`, раз в 10 мин), заказ бота гному рядом (`orderNear`, 10 % кристаллов), заказ живого игрока двумя трейдами (`onWord` → `onTradeRequest` → `received` → `settle` → `paid`), файл `data\aibots\crystal_orders.json`, напоминания, вайп |
 | `AiSignsMammon.java` | логика | план Merchant of Mammon (`merchant`: свитки заточки грейда, кристаллы и гемы A / S под цель или заряды, Blessed SoR; цена AA против дешёвого пути за адену), Black Marketeer (`blackMarket`, `saSwap`) |
-| `AiSignsCrew.java` | логика | своя пачка в катакомбы: от 5, лекарь и танк, уровни подземелья, бафы до 5 мин, сбор до 12 мин; правило пулла `crowded` |
+| `AiSignsCrew.java` | логика | своя пачка в катакомбы: сбор до 5 и до 12 мин, малый состав от 2 (без лекаря и танка — после 3 мин ожидания ролей; память составов — `AiCrewMemory`), уровни подземелья, бафы до 5 мин; правило пулла — учебник (`AiPull.crewCrowded` → `AiSignsTactic.crowded`), своего `crowded` у файла больше нет (29.12) |
 | `AiRaidGuards.java` | тело, ядро разрешено | роль и опасность свиты по шаблону NPC (`NpcTemplate#getAISkills`, базовые атаки), порядок цели (`pick`), «стоит без удара» (`stuck`, 6 с / 20 с), разворот (`turn`), пульс респавна 600 мс (`watch` → `AiRaid.guardsUp`); зовёт только `AiRaid` |
 
 Вне семьи `AiCrystal` зовётся только `AiCrystal.*` (`AiCrystalDeal` — изнутри и из харнесса `tools\crystal_test`).
@@ -59,6 +62,11 @@
 `AiRaid.firstTarget` → `AiRaidGuards.pick`; `AiRaid.inFight` / `keepTarget` — `turn` / `stuck`; `AiRaid.guardsUp` — пульс. Свита на 9+ уровней
 ниже бойца не берётся (проклятие рейда, `Creature#giveRaidCurse`). Эпики и план «сначала босс» (`AiRaidReview.plan(...).bossFirst()`) правило
 не трогает.
+
+**Проклятие и начало боя (25.12, ADR-0118).** `Raid.curseLevel` — низший уровень босса и его свиты по шаблону (`AiRaidGuards.curseLevel`,
+список `Privates`; у эпика — сам босс): `AiRaid.fits` и приём живого игрока считают +8 от него, а не от босса. Кого бьёт босс, рейд
+спрашивает только у `AiBot.victimOf` — `getTarget()` моба ближнего боя пуст. Фаза `BUFF` ждёт `AiRaidReview.START_MANA` (90 %) маны
+лекарей, не дольше `MANA_WAIT_MS` сверх бафов; лекарь сидит, пока `AiRaidReview.rests`, и встаёт в `fight`.
 
 ### Харнессы
 

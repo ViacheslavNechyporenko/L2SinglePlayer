@@ -203,16 +203,19 @@ final class AiErrand
 		// ADR-0055 (owner quiz 12.12): the escape only where it lands in a town - from a ground it returns to the bot walks out first.
 		if (!_escapeTried && (d > SOE_DISTANCE) && _bot.escapeLandsInTown())
 		{
-			_escapeTried = true;
 			if (_bot.useEscapeScroll("errand " + _kind))
 			{
+				_escapeTried = true;
 				_activity = describeStart() + ": читаю SoE (10 с), лечу в город";
 				return null;
 			}
 			// Core 06.11b (user): no SoE - /unstuck (20 s), not a long walk.
-			_bot.teleportToTown("errand " + _kind + ": no Scroll of Escape - /unstuck");
-			_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
-			return null;
+			if (_bot.castUnstuck("errand " + _kind + ": no Scroll of Escape - /unstuck"))
+			{
+				_escapeTried = true;
+				_activity = describeStart() + ": свитков нет - читаю /unstuck (20 с)";
+			}
+			return null; // ADR-0119: nothing was read (stunned, asleep...) - not a try, the next tick asks again.
 		}
 		_activity = describeStart() + ": иду в город " + AiKb.townName(town) + " (ещё ~" + (int) d + " шагов)";
 		if (_bot.go(t.x(), t.y(), t.z(), 1500, "идёт в город (" + describeStart() + ")") == AiMove.Result.BLOCKED)
@@ -258,7 +261,7 @@ final class AiErrand
 			{
 				return failed("не улетел в " + _target + ": ни один телепортист туда не летает");
 			}
-			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
+			final AiJourney.Reach reach = AiJourney.reach(AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()), AiJourney.budget(me.getAdena()), _bot.escapeArrival());
 			double best = Double.MAX_VALUE;
 			for (AiJourney.Offer o : offers)
 			{
@@ -322,7 +325,7 @@ final class AiErrand
 	 */
 	private Status journeyTo(Player me, int x, int y, int z, String what, int arrive, int keep)
 	{
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
+		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel(), _bot.getName()); // User quiz 25.12: without what deadly monsters shut for this bot.
 		final int[] soe = _bot.escapeArrival();
 		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena() - keep), soe), x, y, z);
 		if (!plan.exists())
@@ -338,11 +341,19 @@ final class AiErrand
 			{
 				return null;
 			}
+			if ((r == AiMove.Result.BLOCKED) && _bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING; // User quiz 25.12: deadly monsters on this way - the next tick plans another one.
+			}
 			return r == AiMove.Result.BLOCKED ? failed("не дошёл до " + what + ": не нашёл дорогу") : Status.RUNNING;
 		}
 		_activity = describeStart() + ": добираюсь до " + what + " - " + plan.describe();
 		if (AiJourney.advance(_bot, me, plan, describeStart()) == AiJourney.Step.FAILED)
 		{
+			if (_bot.getMove().anotherWay(x, y))
+			{
+				return Status.RUNNING;
+			}
 			return failed("не добрался до " + what + ": " + AiJourney.lastFailure(_bot));
 		}
 		return Status.RUNNING;
@@ -355,15 +366,15 @@ final class AiErrand
 		// Core 27.11f: an item of the bots' GM shop (the mana potions before a siege) - the GM shop NPC at the bots' price.
 		// T1 (owner 14.12): the counter - while the GM shop is closed the Luxury Shop of Giran sells its goods next to the merchants.
 		final int counter = AiTraders.counterPrice(_itemId);
-		final boolean gm = (counter > 0) && AiGmShop.open();
+		final boolean gm = (counter >= 0) && AiGmShop.open(); // The review of 29.12 (second look): 0 is a price (given free), -1 - no offer.
 		final AiKb.Item item = AiKb.getItem(_itemId);
-		if ((item == null) && (counter <= 0))
+		if ((item == null) && (counter < 0))
 		{
 			return failed("не понял, что купить");
 		}
 		final String name = item != null ? item.name() : AiBrain.itemName(_itemId);
-		final Set<Integer> sellers = gm ? Set.of(AiBrain.GM_SHOP_NPC) : new HashSet<>(AiGmShop.sellers(AiKb.sellersOf(_itemId)));
-		if (!gm && (counter > 0))
+		final Set<Integer> sellers = gm ? Set.of(AiBrain.GM_SHOP_NPC) : new HashSet<>(AiGmShop.sellers(_itemId, AiKb.sellersOf(_itemId)));
+		if (!gm && (counter >= 0))
 		{
 			sellers.add(AiTraders.LUXURY_NPC);
 		}
@@ -396,7 +407,7 @@ final class AiErrand
 		final boolean luxury = !gm && AiTraders.luxuryAt(seller.getId()) && (counter > 0);
 		final int price = gm || luxury ? counter : AiBrain.botPrice(_itemId, Math.max(1, AiKb.shopPrice(seller.getId(), _itemId))); // Core 05.12: the GM shop's reference price or the merchant's - no bot discount; T1: the Luxury Shop's price.
 		final int want = Math.max(1, _count);
-		final int n = Math.min(luxury ? Math.min(want, AiTraders.MAX_COUNT) : want, me.getAdena() / price);
+		final int n = Math.min(luxury ? Math.min(want, AiTraders.MAX_COUNT) : want, price <= 0 ? Integer.MAX_VALUE : me.getAdena() / price); // Third look: 0 is a price - the free item is taken whole, nothing is divided by it.
 		if (n <= 0)
 		{
 			return failed("не купил " + name + " у " + seller.getName() + ": не хватает адены (стоит " + price + ", у меня " + me.getAdena() + ")");

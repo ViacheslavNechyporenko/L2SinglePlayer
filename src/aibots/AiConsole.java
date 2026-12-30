@@ -56,14 +56,23 @@ final class AiConsole
 	static final String SETTINGS_PATH = "/api/ai/settings";
 	/** T2 (owner 14.12): the goods of the Luxury Shop - the tab "Traders" of settings.html (AiConsoleTraders). */
 	static final String TRADERS_PATH = "/api/ai/traders";
-	/** ADR-0086 (owner quiz 19.12): the button "open the Seven Signs registration" of settings.html, the tab "server" (AiConsoleSigns). */
+	/** ADR-0086 (owner quiz 19.12), ADR-0108 (24.12): the buttons "open the Seven Signs registration" and "next period" of settings.html, the tab "server" (AiConsoleSigns). */
 	static final String SIGNS_OPEN_PATH = "/api/ai/signs/open";
+	static final String SIGNS_NEXT_PATH = "/api/ai/signs/next";
 	/** ADR-0095 (owner quiz 21.12: "after my approval"): what the cloud agent has found out - {@code {"act": "approve" | "reject" | "again", "kind", "id"}}; {@code {"act": "quest", "id"}} - look into this quest first. */
 	static final String AGENT_PATH = "/api/ai/agent";
 	/** ADR-0101 (owner quiz 23.12): the button "Перечитать" of settings.html, the tab "bots" - data\aibots\crystals.json read again (AiCrystal). */
 	static final String CRYSTALS_RELOAD_PATH = "/api/ai/crystals/reload";
+	/** ADR-0103 (owner quiz 24.12): the page crystals.html - the rows with the owner's marks (a POST without a body). */
+	static final String CRYSTALS_LIST_PATH = "/api/ai/crystals/list";
+	/** ADR-0103: the page crystals.html - {@code {"enabled": true / false, "list": [item ids]}} written to data\aibots\crystals.json. */
+	static final String CRYSTALS_SAVE_PATH = "/api/ai/crystals/save";
+	/** ADR-2003 (owner quiz 26.12): the launcher puts the world to sleep, restarts it, cancels its own countdown (AiConsoleWorld; the body is not read). */
+	static final String WORLD_STOP_PATH = "/api/ai/world/stop";
+	static final String WORLD_RESTART_PATH = "/api/ai/world/restart";
+	static final String WORLD_CANCEL_PATH = "/api/ai/world/cancel";
 	/** Every path of the console. */
-	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, BOTS, BOTS_SET, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, AGENT_PATH, CRYSTALS_RELOAD_PATH);
+	static final Set<String> PATHS = Set.of(STATE, CLOUD_SETTINGS, CLOUD_KEY, CLOUD_TEST, CLOUD_MODELS, CLOUD_USAGE_RESET, MODES, BOTS, BOTS_SET, RELEASE, PUPPETS_RELEASE, SETTINGS_PATH, TRADERS_PATH, SIGNS_NEXT_PATH, SIGNS_OPEN_PATH, AGENT_PATH, WORLD_STOP_PATH, WORLD_RESTART_PATH, WORLD_CANCEL_PATH, CRYSTALS_RELOAD_PATH, CRYSTALS_LIST_PATH, CRYSTALS_SAVE_PATH);
 
 	/** The name of the changer in the logs and the journal of powers. */
 	static final String BY = "browser";
@@ -146,10 +155,19 @@ final class AiConsole
 		m.put("BanterMinMinutes", Kind.NUMBER);
 		m.put("BanterMaxMinutes", Kind.NUMBER);
 		m.put("GoalRoads", Kind.BOOL); // E10: the goal roads on / off (AiGoalRoads.on).
-		m.put("GmShop", Kind.BOOL); // 14.12: the GM shop merchant in the world for everybody (false - removed)
+		m.put("ClassManager", Kind.BOOL); m.put("GmShop", Kind.BOOL); // 14.12: the GM shop merchant in the world for everybody (false - removed)
 		// ADR-0086 (owner quiz 19.12): how fast the karma goes - times the core's own a monster kill, percent a death.
 		m.put("KarmaWashRate", Kind.NUMBER);
 		m.put("KarmaDeathLossPercent", Kind.NUMBER);
+		// ADR-0108 (owner quiz 24.12): the Seven Signs registration kept open, Spoil only for the dwarves, the human choice of a monster and
+		// its search range (game units), the human walk, the shares of the classes of the new bots (weights by groups).
+		List.of("SignsAlwaysOpen", "SpoilDwarvesOnly", "HumanTargets").forEach(key -> m.put(key, Kind.BOOL));
+		List.of("SignsDungeons", "Festival", "EpicsLevel80", "NpcBuffer", "Buffs2Hours").forEach(key -> m.put(key, Kind.BOOL)); // Owner 25.12: the bots' outings into the dungeons, to the festival.
+		m.put("HuntSearchRange", Kind.NUMBER);
+		m.put("MobChaseRange", Kind.NUMBER); // ADR-0117: game units from its spawn a monster chases (0 - the core's own).
+		// Round 3 of the quiz: the pairs of a bots' party, the level and the marks [A] / [G] over a monster, its drop and spoil window.
+		List.of("HumanWalk", "FastHunt", "PartyPairs", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "DebugLabs").forEach(key -> m.put(key, Kind.BOOL)); // DebugLabs - ADR-0144: the debug tools (the dungeon lab and the raid lab) on / off.
+		AiLife.MIX_GROUPS.forEach(group -> m.put(AiLife.MIX_KEY + group, Kind.NUMBER));
 		SETTINGS = Collections.unmodifiableMap(m);
 	}
 
@@ -158,18 +176,10 @@ final class AiConsole
 	static
 	{
 		final Map<String, String> t = new LinkedHashMap<>();
-		for (String key : List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce"))
-		{
-			t.put(key, TAB_SERVER);
-		}
-		for (String key : List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads"))
-		{
-			t.put(key, TAB_BOTS);
-		}
-		for (String key : List.of("LlmTimeoutSeconds", "LifeTimeoutSeconds", "OnlyWhenIdle", "ChatLaneJobs", "ChatJobsPerMinute", "ChatJobQuietSeconds", "ParallelJobs", "TranslitToCyrillic", "ChatTranslitToLatin", "CompanionSwearing", "BanterMinMinutes", "BanterMaxMinutes"))
-		{
-			t.put(key, TAB_AI);
-		}
+		List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ClassManager", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival", "EpicsLevel80", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange", "DebugLabs", "NpcBuffer", "Buffs2Hours").forEach(key -> t.put(key, TAB_SERVER));
+		List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs").forEach(key -> t.put(key, TAB_BOTS));
+		AiLife.MIX_GROUPS.forEach(group -> t.put(AiLife.MIX_KEY + group, TAB_BOTS)); // ADR-0108: the shares of the classes of the new bots.
+		List.of("LlmTimeoutSeconds", "LifeTimeoutSeconds", "OnlyWhenIdle", "ChatLaneJobs", "ChatJobsPerMinute", "ChatJobQuietSeconds", "ParallelJobs", "TranslitToCyrillic", "ChatTranslitToLatin", "CompanionSwearing", "BanterMinMinutes", "BanterMaxMinutes").forEach(key -> t.put(key, TAB_AI));
 		TABS = Collections.unmodifiableMap(t);
 	}
 
@@ -229,8 +239,14 @@ final class AiConsole
 				case SETTINGS_PATH -> setting(body);
 				case TRADERS_PATH -> AiConsoleTraders.handle(body);
 				case SIGNS_OPEN_PATH -> AiConsoleSigns.open();
+				case SIGNS_NEXT_PATH -> AiConsoleSigns.next();
 				case AGENT_PATH -> agent(body);
 				case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());
+				case CRYSTALS_LIST_PATH -> json(AiCrystal.listForPage());
+				case CRYSTALS_SAVE_PATH -> json(AiCrystal.saveFromPage(body));
+				case WORLD_STOP_PATH -> AiConsoleWorld.stop();
+				case WORLD_RESTART_PATH -> AiConsoleWorld.restart();
+				case WORLD_CANCEL_PATH -> AiConsoleWorld.cancel();
 				default -> null;
 			};
 		}
@@ -244,7 +260,7 @@ final class AiConsole
 
 	// ---------------------------------------------------------------- the state
 
-	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs"}}. */
+	/** {@code {"cloud", "modes", "companions", "puppets", "banter", "voice", "local", "settings", "traders", "signs", "crystals", "world"}}. */
 	static String state()
 	{
 		final Map<String, Object> m = new LinkedHashMap<>();
@@ -271,7 +287,8 @@ final class AiConsole
 		m.put("settings", section("settings", AiConsole::settings));
 		m.put("traders", section("traders", AiTraders::state)); // T2: the goods of the Luxury Shop (settings.html, the tab "Traders")
 		m.put("signs", section("signs", AiConsoleSigns::state)); // ADR-0086: the Seven Signs week (settings.html, the tab "server")
-		m.put("crystals", section("crystals", AiCrystal::state)); // ADR-0101: the crystallization config and tiers (settings.html, the tab "bots")
+		m.put("crystals", section("crystals", AiCrystal::state)); // ADR-0101: the owner's crystallization list (settings.html, crystals.html, the tab "bots")
+		m.put("world", section("world", AiConsoleWorld::state)); // ADR-2003: the countdown of the core, the live players (the launcher)
 		return json(m);
 	}
 
@@ -582,17 +599,7 @@ final class AiConsole
 		{
 			return result(false, "«" + name.trim() + "» сейчас не служит");
 		}
-		return releaseCompanion(bot);
-	}
-
-	/** Releases one serving companion ({@code AiCompanion.release}, the same as the release phrase). */
-	private static String releaseCompanion(AiBot bot)
-	{
-		if (!AiCompanion.release(bot.getName(), BY))
-		{
-			return result(false, "«" + bot.getName() + "» сейчас не служит");
-		}
-		return result(true, null);
+		return AiCompanion.release(bot.getName(), BY) ? result(true, null) : result(false, "«" + bot.getName() + "» сейчас не служит");
 	}
 
 	/** {@code {"owner": "...", "name": "..."}} - that animated NPC of the owner goes home; an empty or missing {@code name} - all of his. */

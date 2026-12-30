@@ -7,14 +7,27 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="leaflet.css">
 <link rel="stylesheet" href="map.css">
+<link rel="stylesheet" href="nav.css">
 </head>
 <body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item on" aria-current="page">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
 <div id="app">
 	<aside id="side">
 		<header class="brand">
 			<b>Карта дорог ботов</b>
 			<span id="graphInfo" class="muted"></span>
-			<span class="links"><a href="settings.html" style="color:var(--accent);text-decoration:none">Настройки сервера →</a> <a href="ai.html" style="color:var(--accent);text-decoration:none">ИИ и спутники →</a><a href="quests.html" style="color:var(--accent);text-decoration:none">Квесты →</a></span>
 		</header>
 		<nav class="tabs">
 			<button data-tab="layers" class="on">Слои</button>
@@ -30,6 +43,10 @@
 		</nav>
 
 		<section id="tab-layers" class="tab on">
+			<label class="row">Подземелье изнутри
+				<select id="dungeonPick"><option value="">— не показывать —</option></select>
+			</label>
+			<div id="dungeonInfo" class="hint"></div>
 			<div class="layers" id="layerList"></div>
 			<label class="row">Уровень для опасности дорог
 				<input id="dangerLevel" type="number" min="1" max="80" value="20">
@@ -90,6 +107,7 @@
 				<div><i style="background:#4ade80"></i>по выученному пути</div>
 				<div><i style="background:#ef4444"></i>красные точки — где недавно застревал</div>
 			</div>
+			<label class="row">Порядок списка <select id="botSort"><option value="level">по уровню (топ сверху)</option><option value="name">по имени</option></select></label>
 			<div id="botList" class="list"></div>
 		</section>
 
@@ -208,6 +226,7 @@
 </div>
 <script src="leaflet.js"></script>
 <script src="map_tools.js"></script>
+<script src="map_dungeons.js"></script>
 <script src="map.js"></script>
 </body>
 </html>

@@ -339,9 +339,9 @@ public class FarmTest
 		r.put("farmZone: no party, quest, dungeon, karma, companion, lab bot; the sweep", allFree ? "" : "a condition is missing");
 		r.put("onDeath ends the farm session", body(hunt, "void onDeath(Player player, String killer, int killerLevel, boolean escaped)").contains("AiFarm.onDeath(_bot.getName());") ? "" : "no call");
 		final String huntBody = body(hunt, "private void hunt(Player player, AiData.Zone zone)");
-		r.put("hunt: a farm target is not dropped as a weak one", huntBody.contains("!questMobs.contains(m.getId()) && !farmMobs.contains(m.getId()) && triesBetter(") ? "" : "dropped");
+		r.put("hunt: a farm target is not dropped as a weak one", huntBody.contains("!questMobs.contains(m.getId()) && !farmMobs.contains(m.getId()) && !wantsFat(player, m) && triesBetter(") ? "" : "dropped");
 		r.put("hunt: the switch to a farm monster yields to the sweep", huntBody.contains("if (!farmMobs.isEmpty() && !_reflex.sweeping() && (target instanceof Monster m)") ? "" : "not so");
-		final Set<String> allowed = Set.of("tick", "Facts", "Target", "onDeath", "SPOIL_SKILL");
+		final Set<String> allowed = Set.of("tick", "Facts", "Target", "onDeath"); // ADR-0108: "can it spoil" is AiSpoilRule.canSpoil, not the skill id.
 		final Matcher calls = Pattern.compile("\\bAiFarm\\.([A-Za-z_]+)").matcher(hunt.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\\n]*", ""));
 		String foreign = "";
 		int used = 0;
@@ -353,7 +353,8 @@ public class FarmTest
 				foreign = calls.group();
 			}
 		}
-		r.put("AiHunt only calls AiFarm (tick, Facts, Target, onDeath, SPOIL_SKILL)", used < 5 ? "only " + used + " uses" : foreign);
+		r.put("AiHunt only calls AiFarm (tick, Facts, Target, onDeath)", used < 4 ? "only " + used + " uses" : foreign);
+		r.put("AiHunt: the farm asks the one rule of the spoil (ADR-0108)", body(hunt, "private AiData.Zone farmZone(Player player)").contains("() -> AiSpoilRule.canSpoil(player)") ? "" : "not AiSpoilRule.canSpoil");
 		return r;
 	}
 
@@ -387,7 +388,7 @@ public class FarmTest
 		spoil(src, "AiHunt.java", "return farm; //", "zone = farm; //", "chooseZone: the farm place directly");
 		spoil(src, "AiHunt.java", "if (AiCompanion.serving(_bot))", "if (false)", "farmZone: no party");
 		spoil(src, "AiHunt.java", "AiFarm.onDeath(_bot.getName());", "", "onDeath ends the farm session");
-		spoil(src, "AiHunt.java", "&& !farmMobs.contains(m.getId()) && triesBetter(", "&& triesBetter(", "hunt: a farm target is not dropped");
+		spoil(src, "AiHunt.java", "&& !farmMobs.contains(m.getId()) && !wantsFat(player, m) && triesBetter(", "&& !wantsFat(player, m) && triesBetter(", "hunt: a farm target is not dropped");
 		spoil(src, "AiHunt.java", "AiFarm.onDeath(_bot.getName());", "AiFarm.onDeath(_bot.getName()); final long hold = AiFarm.FARM_SESSION_MS;", "AiHunt only calls AiFarm");
 		spoil(src, "AiFarm.java", "static final int SALE_SHARE_PCT = 25;", "static final int SALE_SHARE_PCT = 50;", "AiFarm: SALE_SHARE_PCT 25");
 	}

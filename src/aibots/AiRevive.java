@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
 
 import org.l2jmobius.gameserver.entity.Location;
 import org.l2jmobius.gameserver.entity.World;
+import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
 import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
@@ -45,7 +46,14 @@ import org.l2jmobius.gameserver.mechanics.skill.targets.TargetType;
 final class AiRevive
 {
 	private static final Logger LOGGER = Logger.getLogger(AiRevive.class.getName());
-	static final long RES_WAIT_MS = 3 * 60_000L;
+	/** Owner quiz 25.12 (ADR-0117): two minutes; was three (Core 19.11). */
+	static final long RES_WAIT_MS = 2 * 60_000L;
+	/** ADR-0117 (owner 25.12): "everyone always has resurrection scrolls; fewer than 20 - topped up to 20 on a town trip" (AiBrain.planTrip). */
+	static final int RES_CARRY = 20;
+	/** ADR-0117: a dead member of a party waits while a live member is this near. */
+	static final int MATE_NEAR = 2500;
+	/** ADR-0117: how many scrolls a dead bot hands to a survivor at once ({@link #handOver}). */
+	static final int HAND_OVER = 5;
 	static final int RES_SCROLL = 737;
 	static final int BLESSED_RES_SCROLL = 3936;
 	/** Dead bots that wait for a resurrection: name -> since. */
@@ -91,12 +99,67 @@ final class AiRevive
 		{
 			return false;
 		}
-		if (AiRaid.busy(bot) || AiSiege.busy(bot) || reviverNear(dead))
+		if (AiRaid.busy(bot) || AiSiege.busy(bot) || waits(reviverNear(dead), dead.isInParty(), mateNear(dead, true), mateNear(dead, false), resScroll(dead) != null))
 		{
 			WAITING.put(bot.getName(), System.currentTimeMillis());
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Pure, ADR-0117 (owner 25.12: "the dead of a party do not go to town at once, they wait for a resurrection - a scroll or a skill";
+	 * "the dead with scrolls can hand them to the survivors"): a dead bot waits with a reviver near; in a party - while a live member
+	 * of it is near (somebody of the dead may hand it a scroll); with scrolls of its own - while a live party or clan ally is near.
+	 */
+	static boolean waits(boolean reviverNear, boolean inParty, boolean partyMateNear, boolean allyNear, boolean ownScrolls)
+	{
+		return reviverNear || (inParty && partyMateNear) || (ownScrolls && allyNear);
+	}
+
+	/** A live member of the dead one's party within {@value #MATE_NEAR} ({@code party}), or a live party / clan ally within 1500. */
+	private static boolean mateNear(Player dead, boolean party)
+	{
+		for (Player p : World.getVisibleObjectsInRange(dead, Player.class, party ? MATE_NEAR : 1500))
+		{
+			if (!p.isDead() && ((dead.isInParty() && (p.getParty() == dead.getParty())) || (!party && (dead.getClanId() > 0) && (p.getClanId() == dead.getClanId()))))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * ADR-0117 (owner 25.12, 2.4): no live party / clan member near can resurrect, and this dead bot has scrolls - it hands up to
+	 * {@value #HAND_OVER} of them to a live bot of its party or clan that came to it (a real trade, AiSocial.giveFromDead; the
+	 * survivor walks to such a body in {@link #resTick}). Bots of the laboratories take no part. Called while the bot waits (AiBot.resWait).
+	 */
+	static void handOver(AiBot bot, Player dead)
+	{
+		if ((dead == null) || !dead.isDead() || AiCraftLab.isLab(dead.getName()) || AiQuestLab.is(dead.getName()) || reviverNear(dead))
+		{
+			return;
+		}
+		final Item scroll = resScroll(dead);
+		if (scroll == null)
+		{
+			return;
+		}
+		for (Player p : World.getVisibleObjectsInRange(dead, Player.class, AiSocial.TRADE_RANGE))
+		{
+			if (p.isDead() || !AiBotManager.getInstance().isBot(p) || AiCraftLab.isLab(p.getName()) || AiQuestLab.is(p.getName()) || !((dead.isInParty() && (p.getParty() == dead.getParty())) || ((dead.getClanId() > 0) && (p.getClanId() == dead.getClanId()))))
+			{
+				continue;
+			}
+			final int got = AiSocial.giveFromDead(dead, p, scroll.getId(), (int) Math.min(HAND_OVER, scroll.getCount()));
+			if (got > 0)
+			{
+				bot.event("res", "лёжа передал " + got + " свитков воскрешения " + p.getName());
+				AiDebugLog.log(bot.getName(), "DEATH", "handed " + got + " resurrection scroll(s) to " + p.getName() + " - nobody alive near could resurrect");
+				return;
+			}
+		}
 	}
 
 	/** Still waiting: dead, waited less than {@value #RES_WAIT_MS} ms, a reviver still near (or a raid / siege). */
@@ -108,7 +171,7 @@ final class AiRevive
 			WAITING.remove(bot.getName());
 			return false;
 		}
-		if (((System.currentTimeMillis() - since) > RES_WAIT_MS) || !(AiRaid.busy(bot) || AiSiege.busy(bot) || reviverNear(dead)))
+		if (((System.currentTimeMillis() - since) > RES_WAIT_MS) || !(AiRaid.busy(bot) || AiSiege.busy(bot) || waits(reviverNear(dead), dead.isInParty(), mateNear(dead, true), mateNear(dead, false), resScroll(dead) != null)))
 		{
 			WAITING.remove(bot.getName());
 			return false;
@@ -254,6 +317,55 @@ final class AiRevive
 		return false;
 	}
 
+	/** ADR-0126: how far from a body the monsters that would be on it are looked for; "RES WAITS" is written once per body this often. */
+	static final int BODY_RANGE = 1500;
+	private static final long BODY_LOG_MS = 30_000;
+	private static final Map<Integer, Long> BODY_LOGGED = new ConcurrentHashMap<>();
+
+	/**
+	 * Pure (user 25.12: "let them not raise under the blows of monsters"): the monster would be on the raised one - it fights the body already,
+	 * or it is aggressive, fights nobody and the body lies in its aggro range.
+	 * @param onBody its victim is the dead one
+	 * @param busy its victim is somebody else, alive
+	 */
+	static boolean onRaised(boolean onBody, boolean busy, boolean aggressive, int aggroRange, double distance)
+	{
+		return onBody || (!busy && aggressive && (aggroRange > 0) && (distance <= (aggroRange + AiFrail.AGGRO_MARGIN)));
+	}
+
+	/**
+	 * ADR-0126 (run of 25.12: 8 of 14 bots raised in a party with a monster on them died again within 5 minutes): a dead bot is not raised while
+	 * a monster would be on it at once; it waits its {@value #RES_WAIT_MS} ms. Not in a raid, a siege and the festival (the monsters there
+	 * never end), not for a live player (it chooses itself when to get up).
+	 */
+	private static boolean underMonsters(AiBot bot, Player dead, long now)
+	{
+		if (!AiBotManager.getInstance().isBot(dead) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiFestival.busy(bot))
+		{
+			return false;
+		}
+		for (Monster m : World.getVisibleObjectsInRange(dead, Monster.class, BODY_RANGE))
+		{
+			if (m.isAlikeDead())
+			{
+				continue;
+			}
+			final Creature victim = AiBot.victimOf(m);
+			if (onRaised(victim == dead, (victim != null) && (victim != dead) && !victim.isDead(), m.isAggressive(), m.getAggroRange(), dead.calculateDistance2D(m)))
+			{
+				final Long told = BODY_LOGGED.get(dead.getObjectId());
+				if ((told == null) || ((now - told) > BODY_LOG_MS))
+				{
+					BODY_LOGGED.values().removeIf(t -> (now - t) > BODY_LOG_MS);
+					BODY_LOGGED.put(dead.getObjectId(), now);
+					AiDebugLog.log(bot.getName(), "DEATH", "RES WAITS: " + dead.getName() + " is not raised under " + m.getName() + " Lv" + m.getLevel() + ", " + (int) dead.calculateDistance2D(m) + " from the body");
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Resurrect a dead party / clan member near (AiCombat.support, every second): no enemy on the bot within 600, the skill or a scroll
 	 * (Blessed first). The healer of a fight resurrects first, the others only out of a fight. Core 06.12 (user quiz 06.12): one reviver
@@ -269,14 +381,17 @@ final class AiRevive
 		{
 			return false;
 		}
-		if (fighting && (role(me) != AiTactics.Role.HEALER))
+		// ADR-0117 (owner 25.12): every fighter of the party is down - a vulnerable support raises one with the monster still on it.
+		// ADR-0144 (owner 27.12: "somebody fell - raise him at once; the mages and whoever is free, not the melee"): so does the lab's squad.
+		final boolean desperate = (AiFrail.is(me) && AiFrail.fightersDown(me)) || AiDungeonLab.raidReviver(me);
+		if (fighting && !desperate && (role(me) != AiTactics.Role.HEALER))
 		{
 			release(me.getName());
 			return false;
 		}
 		for (Monster m : World.getVisibleObjectsInRange(me, Monster.class, 600))
 		{
-			if (AiBot.onMe(m, me))
+			if (!desperate && AiBot.onMe(m, me))
 			{
 				release(me.getName());
 				return false;
@@ -298,12 +413,12 @@ final class AiRevive
 			{
 				continue;
 			}
-			if (AiBotManager.getInstance().isBot(dead) && !waiting(dead.getName()))
+			if (AiBotManager.getInstance().isBot(dead) && !waiting(dead.getName()) && !AiDungeonLab.is(dead.getName()))
 			{
-				continue; // It went to town already.
+				continue; // It went to town already. ADR-0144: a lab's bot never goes - it lies until the reset (it was skipped here: nobody raised it).
 			}
 			seen(dead.getObjectId(), now);
-			if (!bookedByOther(dead.getObjectId(), me.getName(), now) && !beingRaised(dead, me))
+			if (!bookedByOther(dead.getObjectId(), me.getName(), now) && !beingRaised(dead, me) && (desperate || !underMonsters(bot, dead, now)))
 			{
 				bodies.add(dead);
 			}
@@ -313,6 +428,10 @@ final class AiRevive
 			return false;
 		}
 		bodies.sort((a, b) -> Double.compare(me.calculateDistance2D(a), me.calculateDistance2D(b)));
+		if (desperate)
+		{
+			bodies.sort((a, b) -> Boolean.compare(AiFrail.is(a), AiFrail.is(b))); // A fighter first (the sort is stable: the nearer one).
+		}
 		final Skill mass = resSkill(me, TargetType.CORPSE_CLAN);
 		if (mass != null)
 		{
@@ -340,6 +459,14 @@ final class AiRevive
 		final Item scroll = single == null ? resScroll(me) : null;
 		if ((single == null) && (scroll == null))
 		{
+			// ADR-0117 (owner 25.12, 2.4): nothing to resurrect with - it comes to a body that has scrolls and gets them (handOver).
+			for (Player dead : bodies)
+			{
+				if (AiBotManager.getInstance().isBot(dead) && (resScroll(dead) != null) && (AiQuestLab.is(dead.getName()) == AiQuestLab.is(me.getName())) && (AiCraftLab.isLab(dead.getName()) == AiCraftLab.isLab(me.getName())))
+				{
+					return (me.calculateDistance2D(dead) > (AiSocial.TRADE_RANGE / 2)) && moveTo(me, new Location(dead.getX(), dead.getY(), dead.getZ()));
+				}
+			}
 			return false;
 		}
 		final boolean healer = role(me) == AiTactics.Role.HEALER;

@@ -8,8 +8,8 @@
  * board of "looking for group": AiGroup.crewTick joins the signed bots to the crew post, {@link #mayJoin} says who fits). The leader of the
  * crew party waits for {@value #MIN_CREW} with a healer and a tank ({@link #readiness}), then the buffs (the party's own support, the
  * missing ones bought - AiBuffs.shopForFight, {@link #buffStep}), then the old party order (AiSignsParty.order: the guide, the members
- * first, the leader last; the leader's end ends the outing of all). Inside, the leader takes 1-2 monsters ({@link #crowded}: AiPull.crewCrowded
- * in AiHunt's target choice). The Dimensional Rift stays closed; the bots of the labs never sign up.
+ * first, the leader last; the leader's end ends the outing of all). Inside, the bot that chooses takes what the textbook lets its group take (AiPull.crewCrowded
+ * in AiHunt's target choice, AiSignsTactic.crowded). The Dimensional Rift stays closed; the bots of the labs never sign up.
  * Logic file (CLAUDE.md 2.3): no core calls - Player / Npc getters, the methods of AiSignsParty, AiSignsDungeon, AiGroup, AiBuffs, AiBot.
  */
 package org.l2jmobius.gameserver.aibots;
@@ -41,6 +41,14 @@ final class AiSignsCrew
 	static final String WHY = "собираю пачку в подземелье Семи Печатей";
 	/** A crew not gathered within this long of the sign-up of its leader / its solo bot is over (ms). */
 	static final long WAIT_MS = 12 * 60_000L;
+	/** Owner quiz 28.12: a crew waits this long for the healer or the tank it lacks, then goes as it is - if its make-up may go ({@link #readiness}). */
+	static final long ROLE_WAIT_MS = 3 * 60_000L;
+	/** Owner 28.12: a remembered stack (AiCrewMemory: this make-up mostly lived) goes after this wait, with no healer or tank it never needed. */
+	static final long STACK_WAIT_MS = 60_000L;
+	/** Owner 28.12 ("by three, by two"): the smallest crew that goes as it is. */
+	static final int SMALL_CREW = 2;
+	/** Owner quiz 28.12: nobody buys a buff - the crew stands for the buffs no longer than this (a running deal plays out, up to BUFF_MS). */
+	static final long BUFF_QUIET_MS = 90_000L;
 	/** The buffs before the order: at most this long after the crew is complete (ms) - then it goes as it is. */
 	static final long BUFF_MS = 5 * 60_000L;
 	/** A buff deal running when {@link #BUFF_MS} is over plays out for at most this long more (ms). */
@@ -51,6 +59,10 @@ final class AiSignsCrew
 	static final int BUFF_MISSING = 2;
 	/** The signed bots stand within this of their guide (game units): the whole crew within AiSigns.TOWN_RANGE of its leader. */
 	static final int GUIDE_NEAR = 300;
+	/** Owner 28.12: the own places of the waiting members lie this far from the gathering point and farther (up to GUIDE_NEAR minus this). */
+	static final int WAIT_SPOT_MIN = 60;
+	/** Owner 28.12: a member within this of its own place stands on it (pushed farther - it walks back). */
+	static final int WAIT_SPOT_NEAR = 90;
 	/** Owner 23.12: "they pull 1-2" - the monster and at most this many minus one free aggressive neighbours. */
 	static final int PULL_MAX = 2;
 	/** The neighbours of a monster counted within this (game units; the same reach as AiHunt's "pull one" rule, PULL_ONE_RANGE). */
@@ -84,6 +96,8 @@ final class AiSignsCrew
 		volatile long buffSince;
 		long nextShop;
 		long logged;
+		/** Owner 28.12: the number of this member's own place around the gathering point (AiMove.ownSpot) - the signs take them in turn. */
+		final int place = PLACES.getAndIncrement();
 
 		Sign(long since, int x, int y, int z)
 		{
@@ -95,6 +109,7 @@ final class AiSignsCrew
 	}
 
 	private static final Map<String, Sign> SIGNS = new ConcurrentHashMap<>();
+	private static final java.util.concurrent.atomic.AtomicInteger PLACES = new java.util.concurrent.atomic.AtomicInteger();
 
 	private AiSignsCrew()
 	{
@@ -118,17 +133,38 @@ final class AiSignsCrew
 	/** Why the crew does not go yet (English, the debug line), or {@code null}: {@value #MIN_CREW} at least, a healer, a tank, all at the guide. */
 	static String readiness(int size, int healers, int tanks, int away)
 	{
-		if (size < MIN_CREW)
+		return readiness(size, healers, tanks, away, 0, true, AiCrewMemory.Verdict.NEW, false);
+	}
+
+	/**
+	 * Owner quiz 28.12 (the run of 28.12: one sign in nine is a healer or a tank - crews of 6-9 stood 12 minutes and parted; "wait three
+	 * minutes and go as it is, but a make-up that lives - not two poor rogues; let them try, remember and sometimes go as a remembered
+	 * stack"). The full crew ({@value #MIN_CREW}, a healer, a tank) goes at once. Else, of {@value #SMALL_CREW} and more: a remembered
+	 * stack goes past {@value #STACK_WAIT_MS} ms; past {@value #ROLE_WAIT_MS} ms any make-up goes that has somebody but plain fighters
+	 * ({@code mixed}) and is not remembered as bad - or is the one crew that tries a bad one again ({@code retry}).
+	 * @param waited ms since the leader signed up
+	 * @param memory what AiCrewMemory says of this make-up
+	 * @return why not yet (English), or {@code null} - ready
+	 */
+	static String readiness(int size, int healers, int tanks, int away, long waited, boolean mixed, AiCrewMemory.Verdict memory, boolean retry)
+	{
+		final boolean full = (size >= MIN_CREW) && (healers > 0) && (tanks > 0);
+		final boolean stack = (size >= SMALL_CREW) && (memory == AiCrewMemory.Verdict.STACK) && (waited > STACK_WAIT_MS);
+		final boolean late = (size >= SMALL_CREW) && (waited > ROLE_WAIT_MS);
+		if (!full && !stack)
 		{
-			return size + " of " + MIN_CREW;
-		}
-		if (healers == 0)
-		{
-			return "no healer";
-		}
-		if (tanks == 0)
-		{
-			return "no tank";
+			if (!late)
+			{
+				return size < MIN_CREW ? size + " of " + MIN_CREW : healers == 0 ? "no healer" : "no tank";
+			}
+			if (!mixed)
+			{
+				return "fighters alone - waits for a tank, a healer or a mage";
+			}
+			if ((memory == AiCrewMemory.Verdict.BAD) && !retry)
+			{
+				return "this make-up died before - waits for one more";
+			}
 		}
 		return away > 0 ? away + " not at the guide" : null;
 	}
@@ -195,9 +231,9 @@ final class AiSignsCrew
 		{
 			return elapsed > (BUFF_MS + DEAL_GRACE_MS) ? BuffStep.GO : BuffStep.WAIT;
 		}
-		if (elapsed > BUFF_MS)
+		if (elapsed > BUFF_QUIET_MS)
 		{
-			return BuffStep.GO;
+			return BuffStep.GO; // Owner quiz 28.12 (the run of 28.12: crews stood all five minutes, 3-6 buffs short): nobody buys - go.
 		}
 		for (int m : missing)
 		{
@@ -213,12 +249,6 @@ final class AiSignsCrew
 	static boolean careful(boolean leadsParty, boolean inDungeon)
 	{
 		return leadsParty && inDungeon;
-	}
-
-	/** Owner 23.12: a monster with more than {@value #PULL_MAX} - 1 free aggressive neighbours is the crowd of a room - not taken, wait. */
-	static boolean crowded(int neighbours)
-	{
-		return neighbours > (PULL_MAX - 1);
 	}
 
 	// ---------------------------------------------------------------- the registry (no core: the harness runs it on its own clock)
@@ -291,7 +321,10 @@ final class AiSignsCrew
 		{
 			return false;
 		}
-		return signUp(bot, me, now, "opens a crew");
+		// Owner 29.12 (archers and mages died alone inside): a bot not fit to go alone never goes alone - a refused sign-up
+		// (the profession quest first, no guide in this town) used to fall through to its solo outing.
+		signUp(bot, me, now, "opens a crew");
+		return true;
 	}
 
 	/** The roll of AiSignsDungeon.pick failed: an open crew of this town still takes a solo bot (no roll to join company). */
@@ -327,6 +360,11 @@ final class AiSignsCrew
 	/** The sign itself: the dungeon of the bot's working level it may enter, the guide of its kind in this town - it stands there. */
 	private static boolean signUp(AiBot bot, Player me, long now, String how)
 	{
+		if (bot.getQuest().professionFocus())
+		{
+			dbg(bot.getName(), "CREW no sign-up (" + how + "): the profession quest first"); // User 25.12: its party contract would end within a minute.
+			return false;
+		}
 		final int work = bot.getHunt().workLevel(me);
 		final AiSignsParty.Pick pick = AiSignsParty.choose(AiSignsParty.candidates(), me.getLevel(), work, work, d -> AiSignsRules.canEnter(me, d.necro()), () -> 0);
 		final int guideId = pick == null ? 0 : pick.dungeon().necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE;
@@ -395,6 +433,11 @@ final class AiSignsCrew
 		{
 			return false;
 		}
+		if (!AiSignsDungeon.on())
+		{
+			drop(bot, me, AiSignsDungeon.OutingEnd.OFF.key); // Owner 25.12: life.ini SignsDungeons = false - no crew stands at the guide.
+			return false;
+		}
 		final String name = bot.getName();
 		if (me.isDead() || AiCompanion.serving(bot) || AiRaid.busy(bot) || AiSiege.busy(bot) || AiClanDuty.busy(bot))
 		{
@@ -429,14 +472,25 @@ final class AiSignsCrew
 			drop(bot, me, gone);
 			return false;
 		}
-		if (Math.hypot(me.getX() - s.x, me.getY() - s.y) > GUIDE_NEAR)
+		// Owner 28.12 (screenshot: the crews stand one in another at the guide): every member waits on its own place around the
+		// gathering point (AiMove.ownSpot - the signs take the places in turn, nobody looks at the others); no free place - the point itself, as before.
+		final int[] own = AiMove.ownSpot(s.x, s.y, s.z, s.place, WAIT_SPOT_MIN, GUIDE_NEAR - WAIT_SPOT_MIN, me.getInstanceId());
+		if (own != null ? Math.hypot(me.getX() - own[0], me.getY() - own[1]) > WAIT_SPOT_NEAR : Math.hypot(me.getX() - s.x, me.getY() - s.y) > GUIDE_NEAR)
 		{
-			bot.go(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
+			if (own != null)
+			{
+				bot.getMove().goAct(own[0], own[1], own[2], AiMove.OWN_ARRIVE, "идёт к гиду Семи Печатей - собирается пачка");
+			}
+			else
+			{
+				bot.getMove().goAct(s.x, s.y, s.z, GUIDE_NEAR - 100, "идёт к гиду Семи Печатей - собирается пачка");
+			}
 			return true;
 		}
 		bot.setHunting(false);
 		final long now = System.currentTimeMillis();
-		if ((s.phase == Phase.BUFF) && (now >= s.nextShop) && !buffed(AiBuffs.wanted(me).size()))
+		// Owner 28.12 ("let them do something while they wait - the buffs"): the buffs are bought while the crew still gathers too.
+		if ((now >= s.nextShop) && !buffed(AiBuffs.wanted(me).size()))
 		{
 			s.nextShop = now + SHOP_GAP_MS;
 			bot.getBuffs().shopForFight(me); // The party buffer first (AiBuffs.shop skips a party with one), else a seller in town.
@@ -463,12 +517,18 @@ final class AiSignsCrew
 		int away = 0;
 		for (Player m : party)
 		{
+			if ((m != me) && !signed(m.getName()))
+			{
+				AiSocial.leaveParty(m); // Owner 28.12: out of the crew (its sign is gone) but still in the party - it held the crew as "not at the guide".
+				return true;
+			}
 			names.add(m.getName());
 			healers += AiGroup.isHealer(m) ? 1 : 0;
 			tanks += AiGroup.isTank(m) ? 1 : 0;
 			away += m.isInsideZone(ZoneId.PEACE) && (m.calculateDistance3D(me) <= AiSigns.TOWN_RANGE) ? 0 : 1;
 		}
-		final String notYet = readiness(party.size(), healers, tanks, away);
+		final String mix = AiCrewMemory.key(AiPartyMix.units(party));
+		final String notYet = readiness(party.size(), healers, tanks, away, now - s.since, AiCrewMemory.mixed(AiPartyMix.units(party)), AiCrewMemory.verdict(mix), AiCrewMemory.retries(bot.getName(), s.since));
 		if (notYet != null)
 		{
 			if (s.phase == Phase.BUFF)
@@ -478,14 +538,14 @@ final class AiSignsCrew
 			if ((now - s.logged) > LOG_GAP_MS)
 			{
 				s.logged = now;
-				dbg(bot.getName(), "CREW GATHER " + names + ": " + notYet + " (" + ((now - s.since) / 1000) + " s of " + (WAIT_MS / 1000) + ")");
+				dbg(bot.getName(), "CREW GATHER " + names + ": " + notYet + " (" + ((now - s.since) / 1000) + " s of " + (WAIT_MS / 1000) + "; " + mix + ", " + AiCrewMemory.told(mix) + ")");
 			}
 			return true;
 		}
 		if (s.phase == Phase.GATHER)
 		{
 			phase(names, Phase.BUFF, now);
-			dbg(bot.getName(), "CREW READY " + names + " (" + healers + " healer(s), " + tanks + " tank(s)) - the buffs, up to " + (BUFF_MS / 1000) + " s");
+			dbg(bot.getName(), "CREW READY " + names + " (" + healers + " healer(s), " + tanks + " tank(s); " + mix + ", " + AiCrewMemory.told(mix) + ") - the buffs, up to " + (BUFF_MS / 1000) + " s");
 			bot.event("signs", "пачка собрана (" + party.size() + ") - бафаемся и идём в подземелье");
 			return true;
 		}
@@ -508,6 +568,10 @@ final class AiSignsCrew
 			return false;
 		}
 		final boolean placed = AiSignsParty.order(bot, me);
+		if (placed)
+		{
+			AiCrewMemory.started(names, mix, now); // ADR-1003: every member's end of this outing is a sample of the make-up.
+		}
 		LOGGER.info("AiSigns: " + bot.getName() + "'s crew of " + names.size() + (placed ? " goes into a Seven Signs dungeon." : " was refused at the order."));
 		dbg(bot.getName(), "CREW " + (placed ? "GO" : "order refused (OUTING PARTY refused above)") + ": " + names + ", buffs missing " + Arrays.toString(missing) + " after " + ((now - s.buffSince) / 1000) + " s");
 		return placed;
@@ -528,6 +592,13 @@ final class AiSignsCrew
 		else
 		{
 			names.add(bot.getName());
+			// Owner 28.12 (the run of 28.12: "1 not at the guide" held crews of nine for ten minutes): a member out of a crew that still
+			// gathers leaves its party too - it stood in it as "not at the guide" and the crew never went.
+			final Player lead = me.isInParty() ? me.getParty().getLeader() : null;
+			if ((lead != null) && (lead != me) && signed(lead.getName()) && bot.getGroup().isManaged() && (AiGroup.humanIn(me.getParty()) == null))
+			{
+				AiSocial.leaveParty(me);
+			}
 		}
 		release(names);
 		dbg(bot.getName(), "CREW END " + names + ": " + why);

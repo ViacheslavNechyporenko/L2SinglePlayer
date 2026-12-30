@@ -6,6 +6,7 @@
 package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -97,6 +98,81 @@ final class AiQuestWork
 	 * @param questLimit the quest timeout
 	 * @return the step is stuck: nothing came for the step timeout, or the quest is too long and nothing came lately
 	 */
+	/**
+	 * ADR-0146 (quest lab 27.12: the plan gives Q223 276 minutes, Q221 159 - the quest limit was 90 for every quest, after it a walk of
+	 * 12 minutes without an item ended the quest): the quest limit by the plan's estimate, never under the usual one.
+	 */
+	static long questLimit(double planMinutes, long usual)
+	{
+		return Math.max(usual, Math.round(planMinutes * 1.5 * 60_000));
+	}
+
+	/** ADR-0147: a reward for the looks (a hair accessory) the bot does not own yet is worth this much adena to it. */
+	static final long LOOK_VALUE = 200_000;
+
+	/** ADR-0147: what the looks add to the value of a quest - {@link #LOOK_VALUE} when it gives something to wear and the bot owns none of it. */
+	static long lookValue(boolean givesWear, boolean owns)
+	{
+		return givesWear && !owns ? LOOK_VALUE : 0;
+	}
+
+	/**
+	 * ADR-0147 (owner 28.12: "the ears quest ... and so that they take different ones"): the links of a page that end the quest with
+	 * different rewards (Q32: cat / racoon / rabbit). Two or more of them on the page - the bot takes one at random, not the first.
+	 * @param choices the reward events of the plan
+	 * @param links the events of the page the bot may click, in the page's order
+	 * @return the reward links of the page; fewer than two - there is nothing to choose
+	 */
+	static List<String> rewardLinks(List<String> choices, Iterable<String> links)
+	{
+		final List<String> out = new ArrayList<>();
+		for (String link : links)
+		{
+			if (choices.contains(link))
+			{
+				out.add(link);
+			}
+		}
+		return out.size() > 1 ? out : List.of();
+	}
+
+	/**
+	 * ADR-0147: the next quest of a "quests" stage (Q37 cond 6: Q34, Q35, Q36 give what Leikar asks for).
+	 * @param quests the quests of the stage, in the plan's order
+	 * @param closed the ones this bot cannot take now: not in the plan, given up, done (with the reward gone there is no second try)
+	 * @return the quest to take, 0 - none is left (the quest that asked for them is given up)
+	 */
+	static int nextInside(int[] quests, Set<Integer> closed)
+	{
+		if (quests != null)
+		{
+			for (int id : quests)
+			{
+				if (!closed.contains(id))
+				{
+					return id;
+				}
+			}
+		}
+		return 0;
+	}
+
+	/** ADR-0147: a quest that lives inside another one is open only while that one stands at the cond ({@code inside} = {quest, cond}). */
+	static boolean insideOpen(int[] inside, int parentCond)
+	{
+		return (inside == null) || (parentCond == inside[1]);
+	}
+
+	/** ADR-0146: what a Market stage still wants - {item, count} against the bag; {@code null} when it has enough. */
+	static int[] marketNeed(int[] buy, int held)
+	{
+		return (buy == null) || (buy.length < 2) || (held >= buy[1]) ? null : new int[]
+		{
+			buy[0],
+			buy[1] - held
+		};
+	}
+
 	static boolean timedOut(long idleMs, long questMs, long stepLimit, long questLimit)
 	{
 		return (idleMs > stepLimit) || ((questMs > questLimit) && (idleMs > (stepLimit / 2)));
@@ -296,6 +372,79 @@ final class AiQuestWork
 	static Set<Integer> useful(Set<Integer> mobs, List<AiQuestPlan.Need> needs, IntUnaryOperator have)
 	{
 		return useful(mobs, needs, have, DROPS);
+	}
+
+	/**
+	 * ADR-0145 (quest lab 27.12, quest 217: the Seed of Verdure came, the Breath of Winds comes only where the Lireins die - 108 spiders
+	 * killed, not one Lirein): the monsters of every item as the plan names them, when it names different ones for different items -
+	 * then they are known before the first drop; with what the kills have taught on top. A plan that names the same monsters for every
+	 * item tells nothing (quest 162) - only what was learned.
+	 * @param planned item -> the monsters of the plan's step
+	 * @param learned item -> the monsters whose kill gave it
+	 */
+	static Map<Integer, Set<Integer>> drops(Map<Integer, Set<Integer>> planned, Map<Integer, Set<Integer>> learned)
+	{
+		if ((planned.size() < 2) || (new HashSet<>(planned.values()).size() < 2))
+		{
+			return learned;
+		}
+		final Map<Integer, Set<Integer>> out = new HashMap<>();
+		for (Map.Entry<Integer, Set<Integer>> e : planned.entrySet())
+		{
+			final Set<Integer> from = new LinkedHashSet<>(e.getValue());
+			from.addAll(learned.getOrDefault(e.getKey(), Set.of()));
+			out.put(e.getKey(), from);
+		}
+		return out;
+	}
+
+	static Map<Integer, Set<Integer>> drops(Map<Integer, Set<Integer>> planned)
+	{
+		return drops(planned, DROPS);
+	}
+
+	// ---------------------------------------------------------------- ADR-0145: the stages of a cond
+
+	/**
+	 * A cond the script keeps while several chains of items go on (quest 216 cond 5: Norman - Duning - 30 keys - Norman's list - four
+	 * materials, and Pinter - 70 beads; the plan knew one talk): the first stage whose terms hold.
+	 * @param stages the stages of the step, in the order of the plan
+	 * @param have item id -> count in the bag
+	 * @return its index, -1 - none (the step itself)
+	 */
+	static int stage(List<AiQuestPlan.Stage> stages, IntUnaryOperator have)
+	{
+		for (int i = 0; i < stages.size(); i++)
+		{
+			final AiQuestPlan.Stage st = stages.get(i);
+			boolean fits = true;
+			for (int[] t : st.have())
+			{
+				fits &= (t.length >= 2) && (have.applyAsInt(t[0]) >= t[1]);
+			}
+			for (int[] t : st.lack())
+			{
+				fits &= (t.length >= 2) && (have.applyAsInt(t[0]) < t[1]);
+			}
+			if (fits)
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** A roaming NPC is looked for at each of its places at most this many times before the usual "he is not there". */
+	static final int PLACE_ROUNDS = 2;
+
+	/**
+	 * @param places the places of a roaming NPC
+	 * @param misses the places found empty so far
+	 * @return the index of the place to go to, -1 - every place was tried {@value #PLACE_ROUNDS} times
+	 */
+	static int place(int places, int misses)
+	{
+		return (places <= 0) || (misses >= (places * PLACE_ROUNDS)) ? -1 : misses % places;
 	}
 
 	/**

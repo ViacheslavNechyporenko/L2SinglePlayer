@@ -114,7 +114,8 @@ final class AiTacticsKite
 		{
 			return null;
 		}
-		if (!AiTactics.hasRanged(me))
+		final boolean frail = AiFrail.is(me) && me.isInParty(); // ADR-0117 (owner 25.12): in a party it only kites and waits for its fighters.
+		if (!frail && !AiTactics.hasRanged(me))
 		{
 			return null; // ADR-0056: nothing to hit with from a distance (an Orc Mystic before its first attack spell) - stand and fight by hand.
 		}
@@ -159,7 +160,7 @@ final class AiTacticsKite
 		{
 			return null;
 		}
-		final boolean faster = threat.getMoveSpeed() < (mySpeed * 0.98);
+		final boolean faster = frail || (threat.getMoveSpeed() < (mySpeed * 0.98)); // ADR-0117: a vulnerable support in a party kites whatever the speed.
 		if (!faster)
 		{
 			// As fast or faster: Dash (an archer, a dagger with a bow) and run; without it - fight here (control is the caller's).
@@ -274,7 +275,7 @@ final class AiTacticsKite
 				final int x = (int) (me.getX() + (Math.cos(Math.toRadians(a)) * r));
 				final int y = (int) (me.getY() + (Math.sin(Math.toRadians(a)) * r));
 				final int z = geo.getHeight(x, y, me.getZ());
-				if ((Math.abs(z - me.getZ()) > 150) || !geo.canMoveToTarget(me.getX(), me.getY(), me.getZ(), x, y, z, me.getInstanceId()))
+				if ((Math.abs(z - me.getZ()) > 150) || !AiMove.edgeSafe(me.getX(), me.getY(), x, y) || !geo.canMoveToTarget(me.getX(), me.getY(), me.getZ(), x, y, z, me.getInstanceId()))
 				{
 					continue;
 				}

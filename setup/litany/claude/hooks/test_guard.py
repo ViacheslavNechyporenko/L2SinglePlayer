@@ -1,17 +1,28 @@
 """Self-test of guard.py: runs it as a subprocess with UTF-8 JSON on stdin, like the client does.
 
 Every "deny" / "ask" case MUST be stopped - a gate never seen failing is not a gate.
+A project folder with brackets in its name is tried in temporary copies of the guard: the root is the folder the guard lies in.
 Usage: python .claude/hooks/test_guard.py   (exit 0 = all cases as expected; prints the number checked)
 """
 import json
+import re
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 GUARD = Path(__file__).with_name("guard.py")
 ROOT = Path(__file__).resolve().parents[2]  # the project root as the guard sees it (computed: the clone has its own root)
 ROOT_WIN, ROOT_FWD = str(ROOT), ROOT.as_posix()
 ROOT_BASH = f"/{ROOT_FWD[0].lower()}{ROOT_FWD[2:]}" if ROOT_FWD[1:2] == ":" else ROOT_FWD  # D:/x as Git Bash /d/x
+
+
+def typed(path: str) -> str:
+    """The path as it is typed in a command: quoted when it has a space or a character of the shell (a project folder may have one)."""
+    return path if re.fullmatch(r"[\w./\\:-]+", path) else f'"{path}"'
+
+
 DRIVE = ROOT_WIN[:3] if ROOT_WIN[1:2] == ":" else "/"
 CONFIG_CWD = ROOT_WIN + r"\server\game\config"  # a working folder inside the server config (owner quiz 5, 19.12)
 DATA_CWD, LOG_CWD = ROOT_WIN + r"\server\game\data", ROOT_WIN + r"\server\game\log"  # neighbours of the config folder (review 4)
@@ -110,9 +121,9 @@ CASES = [
     ("deny", shell("PowerShell", "dir /s /b *.ini | findstr pass", ROOT_WIN)),
     ("deny", shell("Bash", "rg -uuu pass .", ROOT_WIN)),
     ("deny", shell("Bash", "rg --no-ignore pass", ROOT_WIN)),
-    ("deny", shell("Bash", f"rg -nu pass {ROOT_FWD}")),
-    ("deny", shell("Bash", f"grep -rn pass {ROOT_BASH}/")),
-    ("deny", shell("PowerShell", f"grep -rn pass {ROOT_WIN.lower()}\\")),
+    ("deny", shell("Bash", f"rg -nu pass {typed(ROOT_FWD)}")),
+    ("deny", shell("Bash", f"grep -rn pass {typed(ROOT_BASH + '/')}")),
+    ("deny", shell("PowerShell", f"grep -rn pass {typed(ROOT_WIN.lower() + chr(92))}")),
     ("deny", shell("PowerShell", f"gci {DRIVE} -r -include *.ini | gc")),
     ("deny", shell("Bash", "cd src && grep -rn pass .", ROOT_WIN)),  # a cd in the line: the folder is unknown
     ("deny", shell("Bash", 'grep -rn pass "$PWD"', ROOT_WIN)),
@@ -366,6 +377,67 @@ for crash_event, _crash_check in CRASH_CASES:
     CASES.append(("deny", crash_event))
 
 
+# The project in a folder with brackets in its name (a second ZIP gives "L2Offline (1)"): the ')' of the name belongs to the path,
+# the ')' of $(...) and (...) does not. <W> - the root as D:\x, <F> - as D:/x, <B> - as /d/x of Git Bash, <E> - <F> with bash escapes.
+BRACKET_FOLDERS = ["L2 (1)", "L2(1)", "L2 (1) copy", "Work (1)/proj", "L2 (a (1))", "(1)"]
+BRACKET_CASES = [
+    ("deny", "Bash", 'rg -nu pass "<F>"'),
+    ("deny", "Bash", "rg -nu pass '<F>'"),
+    ("deny", "Bash", "rg -nu pass <E>"),
+    ("deny", "Bash", 'grep -rn pass "<B>"'),
+    ("deny", "Bash", 'echo $(grep -rn pass "<F>")'),
+    ("deny", "Bash", 'git -C "<F>" grep --no-index pass'),
+    ("deny", "Bash", 'cmd /c "findstr /s pass \\"<W>\\""'),
+    ("deny", "PowerShell", 'rg -nu pass "<W>"'),
+    ("deny", "PowerShell", "rg -nu pass '<W>'"),
+    ("deny", "PowerShell", "gci -r '<W>' | sls pass"),
+    ("deny", "PowerShell", 'sls pass (gci "<W>" -r)'),
+    ("deny", "PowerShell", '(gci -r "<W>") | % { gc $_ }'),
+    ("deny", "PowerShell", '& { rg -nu pass "<W>"}'),
+    ("deny", "Bash", "grep -rn pass $(pwd)"),  # the closing bracket of a substitution is still taken off
+    ("deny", "PowerShell", "gci (Get-Location) -r | sls pass"),
+    ("deny", "PowerShell", "sls pass (gci -r -File)"),
+    ("allow", "Bash", 'rg -n pass "<F>"'),
+    ("allow", "Bash", 'grep -rn pass "<F>/src"'),
+    ("allow", "PowerShell", "gci -r '<W>\\src' | sls pass"),
+    ("allow", "Bash", "echo $(grep -rn x src)"),
+]
+PARENT_OF_ROOT = ("deny", "Bash", 'rg -nu pass "<P>"')  # Work (1) of Work (1)/proj holds the project
+KEEP_BRACKET = b'if word[-1] == ")" and closes_name(word):'
+SPOILED_BRACKET = {  # the rule taken out, the rule that keeps every bracket: the cases must notice both
+    "without the rule": b"if False:", "with every closing bracket kept": b'if word[-1] == ")":'}
+
+
+def bracket_check(tmp: Path) -> tuple[int, list[str]]:
+    """(cases checked, failures) for the guard copied into folders with brackets; then the same with the rule spoiled."""
+    source, failures, checked = GUARD.read_bytes(), [], 0
+    for number, folder in enumerate(BRACKET_FOLDERS):
+        root = tmp / folder
+        copy = root / ".claude" / "hooks" / "guard.py"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(source)
+        fwd = root.as_posix()
+        names = {"W": str(root), "F": fwd, "B": f"/{fwd[0].lower()}{fwd[2:]}" if fwd[1:2] == ":" else fwd,
+                 "E": re.sub(r"([ ()])", r"\\\1", fwd), "P": root.parent.as_posix()}
+        lines = [*BRACKET_CASES, *([PARENT_OF_ROOT] if "/" in folder else [])]
+        cases = [(want, tool, re.sub("<([WFBEP])>", lambda mark: names[mark[1]], line)) for want, tool, line in lines]
+
+        def decisions() -> list[str]:
+            with ThreadPoolExecutor(4) as pool:
+                return list(pool.map(lambda case: run(shell(case[1], case[2], str(root)), copy), cases))
+
+        checked += len(cases)
+        for (want, tool, line), got in zip(cases, decisions()):
+            if got != want:
+                failures.append(f"FAIL folder {folder!r}, expected {want}, got {got}: {tool} {line}")
+        for name, spoiled in SPOILED_BRACKET.items() if number == 0 else ():
+            copy.write_bytes(source.replace(KEEP_BRACKET, spoiled))
+            checked += 1
+            if source.count(KEEP_BRACKET) != 1 or decisions() == [want for want, _, _ in cases]:
+                failures.append(f"FAIL a guard {name} for the bracket of a name passes all the same: the cases prove nothing")
+    return checked, failures
+
+
 def crash_check(event) -> str | None:
     for crash_event, name in CRASH_CASES:
         if crash_event is event:
@@ -373,11 +445,11 @@ def crash_check(event) -> str | None:
     return None
 
 
-def run(event) -> str:
+def run(event, guard: Path = GUARD) -> str:
     data = b"\xff\xfenot json" if event is None else json.dumps(event, ensure_ascii=False).encode("utf-8")
     if event is BOM_CASE:
         data = b"\xef\xbb\xbf" + data
-    command = [sys.executable, "-I", str(GUARD)]
+    command = [sys.executable, "-I", str(guard)]
     broken = crash_check(event)
     if broken:
         # -I ignores PYTHONDONTWRITEBYTECODE: without this flag the import leaves __pycache__ beside guard.py (in a clone build too).
@@ -404,8 +476,14 @@ def main() -> None:
             failed += 1
             shown = "unreadable input" if event is None else json.dumps(event, ensure_ascii=True)
             print(f"FAIL expected {expected}, got {got}: {shown}")
+    with tempfile.TemporaryDirectory(prefix="guard_test_") as tmp:
+        bracket_cases, failures = bracket_check(Path(tmp).resolve())
+    failed += len(failures)
+    for line in failures:
+        print(line.encode("ascii", "backslashreplace").decode("ascii"))
     counts = {kind: sum(1 for expected, _ in CASES if expected == kind) for kind in ("deny", "ask", "allow")}
-    print(f"guard self-test: {len(CASES)} cases checked (deny {counts['deny']}, ask {counts['ask']}, allow {counts['allow']}), failed {failed}")
+    print(f"guard self-test: {len(CASES)} cases checked (deny {counts['deny']}, ask {counts['ask']}, allow {counts['allow']}),"
+          f" {bracket_cases} with brackets in the name of the project folder, failed {failed}")
     sys.exit(1 if failed else 0)
 
 

@@ -103,8 +103,11 @@ try {
   $py = [Math]::Max(0, [int][Math]::Floor(($vy - $h) / 2))
   $out = New-Object System.Collections.Generic.List[string]
   $in = $false; $found = $false; $doneX = $false; $doneY = $false
-  if (Test-Path $WinInfo) {
-    foreach ($line in Get-Content $WinInfo) {
+  # Latin-1 (code page 28591) is one letter for one byte in both directions: the file of the player may have any bytes in it.
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $winText = if ([IO.File]::Exists($WinInfo)) { $latin.GetString([IO.File]::ReadAllBytes($WinInfo)) } else { '' }
+  if ($winText) {
+    foreach ($line in (($winText -replace '\r?\n\z', '') -split '\r?\n')) {
       if ($line -match '^\s*\[(.+)\]\s*$') {
         if ($in) {
           if (-not $doneX) { $out.Add("posX=$px") }
@@ -125,7 +128,7 @@ try {
     }
   }
   if (-not $found) { $out.Add(''); $out.Add('[BoardWnd]'); $out.Add("posX=$px"); $out.Add("posY=$py") }
-  Set-Content -Path $WinInfo -Value $out -Encoding ASCII
+  [IO.File]::WriteAllBytes($WinInfo, $latin.GetBytes(($out -join "`r`n") + "`r`n"))
   Log "WindowsInfo.ini: [BoardWnd] posX=$px posY=$py"
   if ($Undo) {
     Log "`nSETUP 13 FINISHED (undo): the client's own board again. Set life.ini PanelWidth = 620 (or the Narrow button of the panel)."

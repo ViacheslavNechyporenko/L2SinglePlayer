@@ -400,19 +400,51 @@ final class AiShotKit
 	/** @return a leaf of a craft goal is bought at the counter: the GM shop closed, no merchant of supplies.json sells it, the Luxury Shop does */
 	static boolean counterSells(AiData.Supply sup)
 	{
-		return (sup != null) && !AiGmShop.open() && AiGmShop.sellers(sup.sellers()).isEmpty() && (AiTraders.counterPrice(sup.itemId()) > 0);
+		return (sup != null) && !AiGmShop.open() && AiGmShop.sellers(sup.itemId(), sup.sellers()).isEmpty() && (AiTraders.counterPrice(sup.itemId()) > 0);
 	}
 
 	/** @return does this NPC sell the leaf to a bot: the Luxury Shop for a counter leaf, else the sellers of supplies.json (as before T1) */
 	static boolean sellsAt(AiData.Supply sup, int npcId)
 	{
-		return counterSells(sup) ? npcId == AiTraders.LUXURY_NPC : sup.sellers().contains(npcId);
+		return counterSells(sup) ? npcId == AiTraders.LUXURY_NPC : AiGmShop.sellers(sup.itemId(), sup.sellers()).contains(npcId); // The review of 29.12 (second look): the GM shop only while it sells the item to the bots.
+	}
+
+	/**
+	 * The review of 29.12 (second look): adena a piece of a supply at this very NPC for a bot, asked when the purchase is planned
+	 * and again right before the payment - the Luxury Shop's counter price; in the GM shop the price of the owner's stock (page
+	 * "GM shop"; while he has saved none - the reference one); at a merchant the reference one. -1 - this NPC does not sell it to
+	 * a bot now (the shop closed, the item switched off or "players only" meanwhile): AiSocial.buyFromNpc refuses such a price.
+	 */
+	static int priceAt(AiData.Supply sup, int npcId)
+	{
+		if ((sup == null) || !sellsAt(sup, npcId))
+		{
+			return -1;
+		}
+		if (counterSells(sup))
+		{
+			return AiTraders.counterPrice(sup.itemId());
+		}
+		if ((npcId == AiGmShop.NPC_ID) && AiGmStock.custom())
+		{
+			return (int) Math.min(Integer.MAX_VALUE, AiGmShop.botPrice(sup.itemId()));
+		}
+		return AiBrain.botPrice(sup.itemId(), sup.price());
 	}
 
 	/** @return adena a piece of the leaf: the counter's price for a counter leaf, else the bot price of the reference one (as before T1) */
 	static int goalPrice(AiData.Supply sup)
 	{
-		return counterSells(sup) ? AiTraders.counterPrice(sup.itemId()) : AiBrain.botPrice(sup.itemId(), sup.price());
+		if (counterSells(sup))
+		{
+			return AiTraders.counterPrice(sup.itemId());
+		}
+		int most = -1; // The dearest of its sellers now: the adena taken out of the bank is enough at any of them.
+		for (int npcId : AiGmShop.sellers(sup.itemId(), sup.sellers()))
+		{
+			most = Math.max(most, priceAt(sup, npcId));
+		}
+		return most < 0 ? AiBrain.botPrice(sup.itemId(), sup.price()) : most;
 	}
 
 	// ---------------------------------------------------------------- the trip (AiTrip)

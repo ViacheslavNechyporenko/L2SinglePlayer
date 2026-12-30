@@ -22,8 +22,15 @@ dressSet`, `AiAct.equip / unequip`, `AiEnchant.target / wantsStone / augment`, `
 `AiPkDrop.unequip`. Причина: запрет ядра стоит только в пакете клиента `UseItem`. Список файлов, которые переодевают, сторожит
 харнесс: новый файл с `useEquippableItem / equipItem / unEquipItem…` обязан спросить `AiSocial.mayChange`.
 
+**Пустое место охоты (25.12, ADR-0120).** Бот «на месте» по `AiHunt.atSpot`: точка из `_failedSpots` не считается, иначе бот под обрывом
+каждый тик снова был «на месте» (Breka's Stronghold). `nearestSpot` берёт такую точку, только когда других нет. Моба нет и побродить
+негде — `walkToSpot` ведёт к середине места по геодате (`SPOT_CENTER` 300); нет пути — `emptyZone` на следующем тике.
+
 **Побег в город.**
 
+- Сидящий бот (25.12, ADR-0119): ядро держит его «парализованным» до конца вставания, поэтому `AiBot.startEscape` сначала ставит
+  состояние `_rising` (`isEscaping()` — `true`), `riseTick` ждёт по правилу `riseStep` до 10 с и просит побег снова — уже с проверкой
+  мобов и стана. Попытку `AiTrip.escapeStep` и `AiErrand` считают, только когда чтение началось. Харнесс — `tools\escape_sit_test`.
 - `AiHunt.mayStart(hunting, readingEscape)` в `setHunting`: автоплей не стартует, пока бот читает SoE / `/unstuck`
   (`AiBot.isReadingEscape`); бой перед чтением (`_clearing`) — как раньше. Причина: `AiCombat.endFight` через 1,5 с заново применяет режим.
 - `AiTrip.readAgain(tried, lastBroken, reads)`: шаг ESCAPE похода читает снова после чтения, сорванного боем

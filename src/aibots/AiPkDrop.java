@@ -5,11 +5,14 @@
  * Core 04.12 (user quiz 04.12): a cursed weapon is never written down nor removed (the core's CursedWeapon owns it); the owner always
  * goes to check its death place (no distance limit: walking with a red name, teleports when white); a friend's hand-over is repeated
  * until it went through ({@value #RETURN_BOT_MS} ms for a bot owner).
+ * User 25.12: the way back is weighed first. The family: AiPkDrop (this body and the facade - outside only it is named), AiPkDropWeigh (is
+ * it worth going, logic), AiPkDropRally (the way there and the called ones, logic).
  */
 package org.l2jmobius.gameserver.aibots;
 
 import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,13 +21,18 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
+import org.l2jmobius.gameserver.aibots.AiPkDropWeigh.Goods;
+import org.l2jmobius.gameserver.aibots.AiPkDropWeigh.Pick;
+import org.l2jmobius.gameserver.aibots.AiPkDropWeigh.Step;
 import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.entity.World;
 import org.l2jmobius.gameserver.entity.WorldObject;
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.actor.instance.Monster;
 import org.l2jmobius.gameserver.entity.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.entity.item.instance.Item;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.CursedWeaponsManager;
 
 /**
@@ -36,8 +44,10 @@ import org.l2jmobius.gameserver.managers.CursedWeaponsManager;
  * the module removes it after {@value #KEEP_MS} ms ({@link #sweep}), whatever the server's DestroyPlayerDroppedItem /
  * DestroyEquipableItem (user quiz 03.12: "everything disappears after 30 min"). Monster drops keep the core's timer.</li>
  * <li><b>Picked up</b> - by anybody (AiHunt.loot / AiAct.pickup take free items: owner 0 or the bot, the core's drop protection
- * allowing). The owner itself, back on its feet, goes to the place from any distance (Core 04.12, {@link #travelOwn}) unless its killer stands there; its
+ * allowing). The owner itself, back on its feet, goes to the place from any distance (Core 04.12, {@link AiPkDropRally#travelOwn}) unless its killer stands there; its
  * party / clan / friends within {@value #FRIEND_RANGE} of the death go for it once the fight there is over ({@value #FRIEND_MS} ms).</li>
+ * <li><b>Weighed first</b> (user 25.12, {@link #open}) - AiPkDropWeigh says by the live world given to it: go, clear the monsters around the
+ * things ({@link #clear}) and only then pick up; call its own (AiPkDropRally); or let it lie.</li>
  * <li><b>Given back</b> ({@link #onPicked}) - a friend's thing: a live player always gets it back; a bot by the finder's character
  * ({@link #returns}: honor against greed, the clan / party, affinity) - else the finder keeps it. A stranger's thing is the finder's.
  * The hand-over: a bot owner - AiMeet {@link AiMeet.Bring#RETURN} (the finder walks to it); a live player - the finder whispers, walks
@@ -51,20 +61,15 @@ final class AiPkDrop
 	/** User quiz 03.12: a player's death drop nobody took disappears after this long. */
 	static final long KEEP_MS = 30 * 60_000L;
 	private static final long SCAN_DELAY_MS = 1500;
-	private static final int SCAN_RANGE = 300;
+	static final int SCAN_RANGE = 300;
 	/** The drop time of an item may differ from the death by this much (the fallback when the dropper is not readable). */
 	private static final long DROP_TIME_SLACK_MS = 2500;
 	/** Friends of the dead this close to the body go for his things. */
 	static final int FRIEND_RANGE = 2000;
 	static final long FRIEND_MS = 5 * 60_000L;
-	/**
-	 * Core 04.12 (user quiz 04.12: "always checks the place"): the owner goes back from any distance; farther than this it travels the
-	 * journey way (teleports when white, walking with a red name - AiJourney without a budget / SoE), nearer it walks.
-	 */
-	static final int OWN_JOURNEY_RANGE = 6000;
 	/** Nobody goes to the things while the killer stands this close to them. */
 	static final int KILLER_NEAR = 2000;
-	private static final int ARRIVE = 250;
+	static final int ARRIVE = 250;
 	/** Core 04.12: the owner at this distance from its death place has "checked the place" (things there or not). */
 	static final int PLACE_CHECKED = 350;
 	private static final int PICK_RANGE = 600;
@@ -83,13 +88,13 @@ final class AiPkDrop
 	private static final int PLAYER_WALK = 20_000;
 	private static final int TRADE_RANGE = 120;
 
-	/** One thing that fell out of a player. */
-	record Drop(int objectId, int itemId, String itemName, long count, String owner, String killer, int x, int y, int z, long at)
-	{
-	}
+	/** The monsters of the place are on the same floor. */
+	private static final int FLOOR = 400;
+	/** A monster in sight within this is given to the autoplay, a farther one is walked to. */
+	private static final int HIT_RANGE = 900;
 
-	/** A bot's way to dropped things: whose, where, until when. */
-	private record Pick(String owner, boolean own, int x, int y, int z, long until)
+	/** One thing that fell out of a player; {@code gear} - a weapon, armor or jewel; {@code worth} - by the reference price, adena. */
+	record Drop(int objectId, int itemId, String itemName, long count, String owner, String killer, int x, int y, int z, long at, boolean gear, long worth)
 	{
 	}
 
@@ -128,8 +133,6 @@ final class AiPkDrop
 
 	/** Item object id -> the drop (until it is picked up or removed). */
 	private static final Map<Integer, Drop> DROPS = new ConcurrentHashMap<>();
-	/** Lower-case bot name -> its way to dropped things. */
-	private static final Map<String, Pick> PICKS = new ConcurrentHashMap<>();
 	/** Lower-case finder name -> what it owes and to whom. */
 	private static final Map<String, Debt> DEBTS = new ConcurrentHashMap<>();
 	private static final AtomicBoolean SWEEP_ON = new AtomicBoolean();
@@ -140,12 +143,12 @@ final class AiPkDrop
 	{
 	}
 
-	private static String key(String name)
+	static String key(String name)
 	{
 		return name == null ? "" : name.toLowerCase(Locale.ROOT);
 	}
 
-	private static void dbg(String bot, String text)
+	static void dbg(String bot, String text)
 	{
 		if (AiDebugLog.on(bot))
 		{
@@ -188,11 +191,25 @@ final class AiPkDrop
 		final int y = victim.getY();
 		final int z = victim.getZ();
 		final String killerName = killer == null ? "" : killer.getName();
+		final int killerLevel = killer instanceof Monster ? killer.getLevel() : 0; // User 25.12: a player / a guard is not weighed by its level.
+		final int killerId = killer instanceof Monster ? killer.getObjectId() : 0;
+		final Pick way = AiPkDropWeigh.PICKS.get(key(victim.getName()));
+		if ((way != null) && way.died(at))
+		{
+			if (way.own)
+			{
+				dbg(victim.getName(), "PK DROP: died on the way to my things (killed by " + (killerName.isEmpty() ? "?" : killerName) + ") - attempt " + way.attempts + " of " + AiPkDropWeigh.MAX_ATTEMPTS + " spent");
+			}
+			else
+			{
+				AiPkDropWeigh.PICKS.remove(key(victim.getName()), way); // A friend tries once.
+			}
+		}
 		ThreadPool.schedule(() ->
 		{
 			try
 			{
-				scan(victim, killerName, x, y, z, at);
+				scan(victim, killerName, killerLevel, killerId, x, y, z, at);
 			}
 			catch (Exception e)
 			{
@@ -201,7 +218,7 @@ final class AiPkDrop
 		}, SCAN_DELAY_MS);
 	}
 
-	private static void scan(Player victim, String killer, int x, int y, int z, long at)
+	private static void scan(Player victim, String killer, int killerLevel, int killerId, int x, int y, int z, long at)
 	{
 		if (Math.hypot(victim.getX() - x, victim.getY() - y) > 100)
 		{
@@ -232,7 +249,7 @@ final class AiPkDrop
 				dbg(victim.getName(), "PK DROP: " + i.getName() + " of the kit fell out - removed from the ground, given again by the service");
 				continue;
 			}
-			DROPS.put(i.getObjectId(), new Drop(i.getObjectId(), i.getId(), i.getName(), i.getCount(), victim.getName(), killer, i.getX(), i.getY(), i.getZ(), at));
+			DROPS.put(i.getObjectId(), new Drop(i.getObjectId(), i.getId(), i.getName(), i.getCount(), victim.getName(), killer, i.getX(), i.getY(), i.getZ(), at, i.getTemplate().isEquipable(), i.getCount() * AiPkDropWeigh.unitWorth(i.getId())));
 			i.setDropTime(0); // The core's timer (ItemsAutoDestroyTaskManager) lets it go; this class removes it after KEEP_MS.
 			n++;
 			if (list.length() < 300)
@@ -245,10 +262,17 @@ final class AiPkDrop
 			return;
 		}
 		LOGGER.info("AiPkDrop: " + n + " item(s) fell out of " + victim.getName() + " (killed by " + (killer.isEmpty() ? "?" : killer) + ") at " + x + "," + y + "," + z + ": " + list + ".");
+		final int[] near = levels(guards(victim, x, y, z)); // User 25.12: what stood around the body - the bot weighs it before it comes back.
 		final AiBot owner = AiBotManager.getInstance().getBot(victim.getName());
 		if ((owner != null) && (owner.getPlayer() == victim))
 		{
-			PICKS.put(key(victim.getName()), new Pick(victim.getName(), true, x, y, z, at + KEEP_MS));
+			final Pick fresh = new Pick(victim.getName(), true, x, y, z, at + KEEP_MS, killerLevel, killerId, near);
+			final Pick old = AiPkDropWeigh.PICKS.get(key(victim.getName()));
+			fresh.goOnFrom(old, at);
+			if ((old == null) || !old.own || (old.until < at) || !AiPkDropWeigh.dear(goods(old, x, y)) || AiPkDropWeigh.dear(goods(fresh, x, y)))
+			{
+				AiPkDropWeigh.PICKS.put(key(victim.getName()), fresh); // Else a trifle fell out on the way to a dear thing: the dear one stays the aim.
+			}
 			owner.event("loot", "при смерти выпало: " + list + " - вернусь подобрать, если там будет тихо");
 			dbg(owner.getName(), "PK DROP: fell out of me: " + list + " at " + x + "," + y + "," + z + " - will go back for it");
 		}
@@ -259,9 +283,26 @@ final class AiPkDrop
 			{
 				continue; // Companion (09.12, owner quiz): on service she picks up no one's drop for them.
 			}
-			PICKS.putIfAbsent(key(p.getName()), new Pick(victim.getName(), false, x, y, z, at + FRIEND_MS));
+			AiPkDropWeigh.PICKS.putIfAbsent(key(p.getName()), new Pick(victim.getName(), false, x, y, z, at + FRIEND_MS, killerLevel, killerId, near));
 			dbg(b.getName(), "PK DROP: " + victim.getName() + " (a friend) lost " + list + " here - picks it up when the fight is over");
 		}
+	}
+
+	/** User 25.12: live aggressive monsters within {@link AiPkDropWeigh#GUARD_RANGE} of a point near {@code eyes} (within {@link AiPkDropWeigh#APPROACH}), on its floor. */
+	private static List<Monster> guards(Player eyes, int x, int y, int z)
+	{
+		return World.getVisibleObjectsInRange(eyes, Monster.class, AiPkDropWeigh.APPROACH + AiPkDropWeigh.GUARD_RANGE, m -> !m.isAlikeDead() && m.isAggressive() && (Math.hypot(m.getX() - x, m.getY() - y) <= AiPkDropWeigh.GUARD_RANGE) && (Math.abs(m.getZ() - z) < FLOOR));
+	}
+
+	private static int[] levels(List<Monster> monsters)
+	{
+		return monsters.stream().mapToInt(m -> m.isRaid() ? AiPkDropWeigh.RAID_LEVEL : m.getLevel()).toArray();
+	}
+
+	/** User 25.12: what of the owner's things still lies at this place, the nearest to a point first. */
+	private static Goods goods(Pick pick, int fromX, int fromY)
+	{
+		return AiPkDropWeigh.goods(DROPS.values(), pick, fromX, fromY);
 	}
 
 	/** The core's "dropper" of a dropped item (Item#_dropperObjectId has no getter): 0 if not readable. */
@@ -345,7 +386,8 @@ final class AiPkDrop
 			{
 				LOGGER.info("AiPkDrop: " + removed + " item(s) of players' deaths lay " + (KEEP_MS / 60_000) + " min - removed.");
 			}
-			PICKS.values().removeIf(p -> p.until() < now);
+			AiPkDropWeigh.PICKS.values().removeIf(p -> p.until < now);
+			AiPkDropRally.sweep();
 			DEBTS.entrySet().removeIf(e -> (now - e.getValue().since) > (RETURN_PLAYER_MS + KEEP_MS));
 		}
 		catch (Exception e)
@@ -416,7 +458,12 @@ final class AiPkDrop
 		{
 			return true;
 		}
-		final Pick pick = PICKS.get(key(me.getName()));
+		final AiPkDropRally.Rally rally = AiPkDropRally.of(me);
+		if ((rally != null) && AiPkDropRally.called(rally, me))
+		{
+			return AiPkDropRally.rallyStep(bot, me, rally) == Step.HOLD; // User 25.12: called to help - with the others.
+		}
+		final Pick pick = AiPkDropWeigh.PICKS.get(key(me.getName()));
 		return (pick != null) && goPick(bot, me, pick);
 	}
 
@@ -653,54 +700,41 @@ final class AiPkDrop
 	/**
 	 * The way to dropped things (its own after the death, a friend's after his): walk there, pick them up one by one. Core 04.12 (user quiz
 	 * 04.12: "it must check the place of the drop - taken by somebody or gone, but checked"): the owner goes from any distance
-	 * ({@link #travelOwn}) and, with nothing of its own written down any more, still walks to the place and only then knows it is gone.
+	 * ({@link AiPkDropRally#travelOwn}) and, with nothing of its own written down any more, still walks to the place and only then knows it is gone.
+	 * User 25.12: every step only while the place is open to it ({@link #open}).
 	 */
 	private static boolean goPick(AiBot bot, Player me, Pick pick)
 	{
 		final long now = System.currentTimeMillis();
-		if (now > pick.until())
+		if (now > pick.until)
 		{
-			PICKS.remove(key(me.getName()));
-			if (pick.own())
+			AiPkDropWeigh.PICKS.remove(key(me.getName()));
+			if (pick.own)
 			{
 				dbg(bot.getName(), "PK DROP: did not get to my death place in " + (KEEP_MS / 60_000) + " min - whatever lay there is gone");
 			}
 			return false;
 		}
-		Drop target = null;
-		double best = Double.MAX_VALUE;
-		String killer = "";
-		for (Drop d : DROPS.values())
-		{
-			if (key(d.owner()).equals(key(pick.owner())) && (Math.hypot(d.x() - pick.x(), d.y() - pick.y()) < SCAN_RANGE))
-			{
-				final double dist = Math.hypot(d.x() - me.getX(), d.y() - me.getY());
-				killer = d.killer();
-				if (dist < best)
-				{
-					best = dist;
-					target = d;
-				}
-			}
-		}
+		final Goods goods = goods(pick, me.getX(), me.getY());
+		final Drop target = goods.nearest();
+		final double best = goods.dist();
 		if (target == null)
 		{
-			final double toPlace = Math.hypot(pick.x() - me.getX(), pick.y() - me.getY());
-			if (pick.own() && !placeChecked(toPlace))
+			final double toPlace = Math.hypot(pick.x - me.getX(), pick.y - me.getY());
+			if (pick.own && !placeChecked(toPlace))
 			{
-				return travelOwn(bot, me, pick, pick.x(), pick.y(), pick.z(), "идёт проверить место своей смерти");
+				final Step open = open(bot, me, pick, goods, pick.x, pick.y, pick.z, toPlace);
+				if (open != Step.OPEN)
+				{
+					return open == Step.HOLD;
+				}
+				return AiPkDropRally.travelOwn(bot, me, pick, pick.x, pick.y, pick.z, "идёт проверить место своей смерти");
 			}
-			PICKS.remove(key(me.getName()));
-			if (pick.own())
-			{
-				bot.event("loot", "вернул" + bot.getPersona().g("ся", "ась") + " к месту своей смерти - моих вещей там уже нет: кто-то подобрал или они исчезли");
-				bot.getPersona().remember("после смерти вернул" + bot.getPersona().g("ся", "ась") + " за своими вещами - их уже не было: подобрали или исчезли", null);
-			}
-			dbg(bot.getName(), "PK DROP: nothing of " + pick.owner() + " lies there any more" + (pick.own() ? " (checked the place: taken by somebody or gone)" : ""));
+			AiPkDropWeigh.gone(bot, me, pick);
 			return false;
 		}
-		final Player k = killer.isEmpty() ? null : World.getPlayer(killer);
-		if ((k != null) && !k.isDead() && (Math.hypot(k.getX() - pick.x(), k.getY() - pick.y()) < KILLER_NEAR) && !AiCombat.helpSide(me, k))
+		final Player k = goods.killer().isEmpty() ? null : World.getPlayer(goods.killer());
+		if ((k != null) && !k.isDead() && (Math.hypot(k.getX() - pick.x, k.getY() - pick.y) < KILLER_NEAR) && !AiCombat.helpSide(me, k))
 		{
 			return false; // The killer is still there - not now (the hunt goes on; tried again on the next ticks).
 		}
@@ -710,18 +744,23 @@ final class AiPkDrop
 			DROPS.remove(target.objectId());
 			return false;
 		}
+		final Step open = open(bot, me, pick, goods, target.x(), target.y(), target.z(), best);
+		if (open != Step.OPEN)
+		{
+			return open == Step.HOLD;
+		}
 		if (best > PICK_RANGE)
 		{
-			if (pick.own())
+			if (pick.own)
 			{
-				return travelOwn(bot, me, pick, target.x(), target.y(), target.z(), "идёт подобрать своё выпавшее");
+				return AiPkDropRally.travelOwn(bot, me, pick, target.x(), target.y(), target.z(), "идёт подобрать своё выпавшее");
 			}
 			bot.setHunting(false);
-			final AiMove.Result r = bot.go(target.x(), target.y(), target.z(), ARRIVE, "идёт поднять выпавшее у " + pick.owner());
+			final AiMove.Result r = bot.go(target.x(), target.y(), target.z(), ARRIVE, "идёт поднять выпавшее у " + pick.owner);
 			if (r == AiMove.Result.BLOCKED)
 			{
-				PICKS.remove(key(me.getName()));
-				dbg(bot.getName(), "PK DROP: no way to the things of " + pick.owner() + " at " + target.x() + "," + target.y() + " - left");
+				AiPkDropWeigh.PICKS.remove(key(me.getName()));
+				dbg(bot.getName(), "PK DROP: no way to the things of " + pick.owner + " at " + target.x() + "," + target.y() + " - left");
 				return false;
 			}
 			return true;
@@ -747,61 +786,67 @@ final class AiPkDrop
 		return true;
 	}
 
-	/**
-	 * Core 04.12 (user quiz 04.12: "a red one on foot, a white one with the gatekeepers"): the owner's way to its death place - walking when
-	 * near or with a red name (no gatekeeper, no SoE; a red name waits outside a town until the karma is gone, AiMove does not take it in),
-	 * the journey way (AiJourney: walking, teleports, SoE) when white and far.
-	 * @return {@code true} while it drives the bot
-	 */
-	private static boolean travelOwn(AiBot bot, Player me, Pick pick, int x, int y, int z, String why)
+	// ---------------------------------------------------------------- user 25.12: the live world for AiPkDropWeigh, the monsters around the things
+
+	/** User 25.12: is the way to the things open - with the called ones, or by its own verdict; near them the monsters are killed first. */
+	private static Step open(AiBot bot, Player me, Pick pick, Goods goods, int x, int y, int z, double dist)
 	{
-		final double dist = Math.hypot(x - me.getX(), y - me.getY());
-		final boolean red = me.getKarma() > 0;
-		if (red && AiKarma.inTown(x, y) && !AiKarma.inTown(me.getX(), me.getY()) && !bot.getHunt().guardRun())
+		final AiPkDropRally.Rally rally = AiPkDropRally.of(me);
+		if (rally != null)
 		{
-			return false; // A red name does not walk into a town (the guards); it goes once the karma is gone (the pick lasts KEEP_MS).
+			return AiPkDropRally.rallyStep(bot, me, rally);
+		}
+		final boolean sees = dist <= AiPkDropWeigh.APPROACH;
+		if (!sees || !(World.findObject(pick.targetId) instanceof Monster m) || m.isAlikeDead()) // Else the fight for the place goes on - weighed before the next monster.
+		{
+			final int[] near = sees ? levels(guards(me, x, y, z)) : pick.near;
+			final Step step = AiPkDropWeigh.weigh(bot, me, pick, goods, sees, near, !sees || killerThere(pick, x, y) ? pick.killerLevel : 0, x, y);
+			if (step != Step.OPEN)
+			{
+				return step;
+			}
+		}
+		return sees && clear(bot, me, pick, x, y, z, true) ? Step.HOLD : Step.OPEN;
+	}
+
+	/** The monster that killed the owner stands at the things now (it may not be an aggressive one). */
+	private static boolean killerThere(Pick pick, int x, int y)
+	{
+		return (World.findObject(pick.killerId) instanceof Monster m) && !m.isAlikeDead() && (Math.hypot(m.getX() - x, m.getY() - y) <= AiPkDropWeigh.GUARD_RANGE);
+	}
+
+	/**
+	 * User 25.12 ("first the monsters, around the drop too, then the drop"): the monsters within {@link AiPkDropWeigh#GUARD_RANGE} of the things, one by
+	 * one - the one the bot's side already fights first, then the nearest; all of a gathering hit the same one. Those on the bot itself are
+	 * fought by the hunt (this tick does not run then). Nobody else's monster is taken.
+	 * @param lead the owner of the way (a called one does not mark a monster as out of reach)
+	 * @return {@code true} while there is one to kill
+	 */
+	static boolean clear(AiBot bot, Player me, Pick pick, int x, int y, int z, boolean lead)
+	{
+		final Monster target = AiPkDropWeigh.next(me, pick, guards(me, x, y, z));
+		final Step ready = AiPkDropWeigh.ready(bot, me, pick, target, lead);
+		if (ready != Step.OPEN)
+		{
+			return ready == Step.HOLD;
+		}
+		if ((me.calculateDistance2D(target) <= HIT_RANGE) && GeoEngine.getInstance().canSeeTarget(me, target))
+		{
+			bot.setHunting(true);
+			me.getAutoPlaySettings().setPickup(false); // The monsters first, the things after them.
+			bot.attack(target);
+			return true;
 		}
 		bot.setHunting(false);
-		if (red || (dist <= OWN_JOURNEY_RANGE))
+		if ((bot.go(target.getX(), target.getY(), target.getZ(), ARRIVE, "идёт зачистить место у выпавшего") == AiMove.Result.BLOCKED) && lead)
 		{
-			final AiMove.Result r = bot.go(x, y, z, ARRIVE, why);
-			if (r == AiMove.Result.BLOCKED)
-			{
-				PICKS.remove(key(me.getName()));
-				dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " (" + (int) dist + " away" + (red ? ", red name - on foot" : "") + ") - left");
-				return false;
-			}
-			return true;
-		}
-		final AiRoutes.Field field = AiRoutes.field(me.getX(), me.getY(), me.getZ(), me.getLevel());
-		final AiJourney.Plan plan = AiJourney.toPoint(AiJourney.reach(field, AiJourney.budget(me.getAdena()), bot.escapeArrival()), x, y, z);
-		if (!plan.exists())
-		{
-			PICKS.remove(key(me.getName()));
-			dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " (" + (int) dist + " away) by walking or teleports - left");
-			return false;
-		}
-		if (plan.walkOnly())
-		{
-			final AiMove.Result r = bot.go(x, y, z, ARRIVE, why);
-			if (r == AiMove.Result.BLOCKED)
-			{
-				PICKS.remove(key(me.getName()));
-				dbg(bot.getName(), "PK DROP: no way to my death place at " + x + "," + y + " - left");
-				return false;
-			}
-			return true;
-		}
-		if (AiJourney.advance(bot, me, plan, why) == AiJourney.Step.FAILED)
-		{
-			PICKS.remove(key(me.getName()));
-			dbg(bot.getName(), "PK DROP: the way back to my death place failed: " + AiJourney.lastFailure(bot) + " - left");
-			return false;
+			pick.skip.add(target.getObjectId());
+			pick.targetId = 0;
 		}
 		return true;
 	}
 
-	private static String pick(String... options)
+	static String pick(String... options)
 	{
 		return options[Rnd.get(options.length)];
 	}

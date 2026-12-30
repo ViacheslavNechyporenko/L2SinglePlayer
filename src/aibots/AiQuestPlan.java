@@ -34,11 +34,59 @@ final class AiQuestPlan
 	{
 	}
 
-	record Step(int cond, String kind, int npc, int[] xyz, List<Need> items, Set<Integer> mobs, int[][] spots, String title, int mobMax, List<Pick> picks)
+	/**
+	 * ADR-0145 (quest lab 27.12: Q216 stood at cond 5, Q221 at cond 1): one way of a cond the script keeps while several chains of items
+	 * go on. The first stage of the step whose terms hold is what the bot does ({@link AiQuestWork#stage}).
+	 * @param have [item, count]: at least so many in the bag
+	 * @param lack [item, count]: fewer than so many in the bag
+	 * @param step what to do: talk / hunt, as a step of the plan
+	 * @param run commands of a player (AiAgentRun) instead of {@code step}, e.g. a purchase
+	 * @param places where an NPC without a spawn may stand (a script moves it about), tried one after another
+	 * @param make ADR-0146: the recipe (an item of the bag) one piece is made by, of the bot's own recipe book; 0 - none
+	 * @param buy ADR-0146: {item, count} the bot gets on the bots' Market while the stage lasts (no NPC sells it); {@code null} - none
+	 * @param quests ADR-0147: the quests taken inside this one that give what the stage lacks (Q37: the cloth by Q34); {@code null} - none
+	 */
+	record Stage(String name, List<int[]> have, List<int[]> lack, Step step, List<String> run, int[][] places, int make, int[] buy, int[] quests)
+	{
+		Stage(String name, List<int[]> have, List<int[]> lack, Step step, List<String> run, int[][] places, int make, int[] buy)
+		{
+			this(name, have, lack, step, run, places, make, buy, null);
+		}
+
+		Stage(String name, List<int[]> have, List<int[]> lack, Step step, List<String> run, int[][] places)
+		{
+			this(name, have, lack, step, run, places, 0, null, null);
+		}
+
+		Stage(String name, List<int[]> have, List<int[]> lack, Step step, List<String> run, int[][] places, int make)
+		{
+			this(name, have, lack, step, run, places, make, null, null);
+		}
+	}
+
+	/**
+	 * ADR-0145: what the script asks of a step besides the journal's words.
+	 * @param equip the weapon a kill of the step counts with (Q212: Knight's Tear only by the Old Knight Sword in the right hand), 0 - none
+	 * @param equipFor the monsters it is taken for when they are in sight (the script brings them); empty - held for the whole step
+	 * @param stages the ways of the cond, empty - the step itself
+	 * @param sources item -> the monsters the plan names for it ({@link AiQuestWork#drops})
+	 */
+	record More(int equip, Set<Integer> equipFor, List<Stage> stages, Map<Integer, Set<Integer>> sources)
+	{
+		static final More NONE = new More(0, Set.of(), List.of(), Map.of());
+	}
+
+	/** @param kind talk / hunt / kill / ask; meet (ADR-0137) - {@code npc} appears where one of {@code mobs} has died */
+	record Step(int cond, String kind, int npc, int[] xyz, List<Need> items, Set<Integer> mobs, int[][] spots, String title, int mobMax, List<Pick> picks, More more)
 	{
 		Step(int cond, String kind, int npc, int[] xyz, List<Need> items, Set<Integer> mobs, int[][] spots, String title, int mobMax)
 		{
-			this(cond, kind, npc, xyz, items, mobs, spots, title, mobMax, List.of());
+			this(cond, kind, npc, xyz, items, mobs, spots, title, mobMax, List.of(), More.NONE);
+		}
+
+		Step(int cond, String kind, int npc, int[] xyz, List<Need> items, Set<Integer> mobs, int[][] spots, String title, int mobMax, List<Pick> picks)
+		{
+			this(cond, kind, npc, xyz, items, mobs, spots, title, mobMax, picks, More.NONE);
 		}
 
 		/** Core 16.11: the pick of the item in the bag ({@code count(itemId)} > 0), or {@code null} (no picks / none held - all monsters). */
@@ -97,6 +145,27 @@ final class AiQuestPlan
 	/** ADR-0059: quest id -> the races of {@code races[]} in quest_plan.json (a side map: the record {@link Plan} stays as it is). */
 	private static volatile Map<Integer, Set<String>> _races = Map.of();
 
+	/**
+	 * ADR-0147: what quest_plan.json says of a quest besides the record {@link Plan} (a side map, like the races).
+	 * @param resources {item, count}: what the quest takes that is not its own item - bought of a merchant or on the Market, got by a quest
+	 *            inside it, adena (57) of its talks; the quest lab hands them to its bot
+	 * @param choices the events that end the quest with different rewards (Q32: cat / racoon / rabbit) - a bot takes one of them at random
+	 * @param wear the rewards put on when the quest is done (hair accessories)
+	 * @param inside {quest, cond}: the start NPC gives the quest only while that quest stands at that cond; {@code null} - any time
+	 */
+	record Extra(List<int[]> resources, List<String> choices, Set<Integer> wear, int[] inside)
+	{
+		static final Extra NONE = new Extra(List.of(), List.of(), Set.of(), null);
+	}
+
+	private static volatile Map<Integer, Extra> _extras = Map.of();
+
+	/** ADR-0147: the quest's resources, reward choices, worn rewards and the quest it lives inside; never {@code null}. */
+	static Extra extra(int questId)
+	{
+		return _extras.getOrDefault(questId, Extra.NONE);
+	}
+
 	private AiQuestPlan()
 	{
 	}
@@ -132,38 +201,13 @@ final class AiQuestPlan
 		}
 		final Map<Integer, Plan> plans = new HashMap<>();
 		final Map<Integer, Set<String>> races = new HashMap<>();
+		final Map<Integer, Extra> extras = new HashMap<>();
 		for (Object q : AiData.getList(root, "quests"))
 		{
 			final List<Step> steps = new ArrayList<>();
 			for (Object s : AiData.getList(q, "steps"))
 			{
-				final List<Need> items = new ArrayList<>();
-				final Set<Integer> mobs = new HashSet<>();
-				for (Object it : AiData.getList(s, "items"))
-				{
-					items.add(new Need(AiData.getInt(it, "id"), AiData.getInt(it, "count"), AiData.getString(it, "name", "?")));
-					mobs.addAll(ints(AiData.getList(it, "mobs")));
-				}
-				mobs.addAll(ints(AiData.getList(s, "mobs")));
-				final List<?> spotList = AiData.getList(s, "spots");
-				final int[][] spots = new int[spotList.size()][];
-				for (int i = 0; i < spots.length; i++)
-				{
-					spots[i] = toArray(ints((List<?>) spotList.get(i)));
-				}
-				final List<Integer> lv = ints(AiData.getList(s, "mob_levels"));
-				final List<Pick> picks = new ArrayList<>();
-				for (Object pk : AiData.getList(s, "picks"))
-				{
-					final List<?> pkSpots = AiData.getList(pk, "spots");
-					final int[][] ps = new int[pkSpots.size()][];
-					for (int i = 0; i < ps.length; i++)
-					{
-						ps[i] = toArray(ints((List<?>) pkSpots.get(i)));
-					}
-					picks.add(new Pick(AiData.getInt(pk, "have"), new HashSet<>(ints(AiData.getList(pk, "mobs"))), ps));
-				}
-				steps.add(new Step(AiData.getInt(s, "cond"), AiData.getString(s, "do", "ask"), AiData.getInt(s, "npc"), toArray(ints(AiData.getList(s, "xyz"))), items, mobs, spots, AiData.getString(s, "title", ""), lv.isEmpty() ? 0 : lv.get(lv.size() - 1), List.copyOf(picks)));
+				steps.add(step(s, AiData.getInt(s, "cond"), AiData.getString(s, "title", ""), true));
 			}
 			final Object start = AiData.get(q, "start");
 			final List<int[]> npcs = new ArrayList<>();
@@ -197,6 +241,17 @@ final class AiQuestPlan
 			{
 				races.put(plan.id(), Collections.unmodifiableSet(questRaces));
 			}
+			final List<String> choices = new ArrayList<>();
+			for (Object c : AiData.getList(q, "choices"))
+			{
+				choices.add(String.valueOf(c));
+			}
+			final List<Integer> inside = ints(AiData.getList(q, "inside"));
+			final Extra extra = new Extra(List.of(points(AiData.getList(q, "resources"))), List.copyOf(choices), Set.copyOf(ints(AiData.getList(q, "wear"))), inside.size() == 2 ? toArray(inside) : null);
+			if (!extra.resources().isEmpty() || !extra.choices().isEmpty() || !extra.wear().isEmpty() || (extra.inside() != null))
+			{
+				extras.put(plan.id(), extra);
+			}
 		}
 		final List<Change> changes = new ArrayList<>();
 		for (Object c : AiData.getList(root, "professions"))
@@ -224,9 +279,71 @@ final class AiQuestPlan
 			changes.add(new Change(AiData.getInt(c, "from"), AiData.getInt(c, "to"), AiData.getInt(c, "tier"), AiData.getInt(c, "level"), toArray(ints(AiData.getList(c, "items"))), AiData.getString(c, "script", ""), AiData.getString(c, "event", ""), masters, quests, AiData.getBoolean(c, "complete", false)));
 		}
 		_races = Collections.unmodifiableMap(races);
+		_extras = Collections.unmodifiableMap(extras);
 		_plans = Collections.unmodifiableMap(plans);
 		_changes = Collections.unmodifiableList(changes);
 		LOGGER.info("AiQuestPlan: quest plan loaded - " + plans.size() + " quests, " + changes.size() + " class changes.");
+	}
+
+	/**
+	 * One step of the file; a stage (ADR-0145) is read by the same words.
+	 * @param s the step / the stage
+	 * @param cond the cond it belongs to
+	 * @param title the journal's title (a stage has the title of its step)
+	 * @param whole {@code true} - a step (it may have stages), {@code false} - a stage
+	 */
+	private static Step step(Object s, int cond, String title, boolean whole)
+	{
+		final List<Need> items = new ArrayList<>();
+		final Set<Integer> mobs = new HashSet<>();
+		final Map<Integer, Set<Integer>> sources = new HashMap<>();
+		for (Object it : AiData.getList(s, "items"))
+		{
+			items.add(new Need(AiData.getInt(it, "id"), AiData.getInt(it, "count"), AiData.getString(it, "name", "?")));
+			final List<Integer> from = ints(AiData.getList(it, "mobs"));
+			mobs.addAll(from);
+			sources.put(AiData.getInt(it, "id"), Set.copyOf(from));
+		}
+		mobs.addAll(ints(AiData.getList(s, "mobs")));
+		final int[][] spots = points(AiData.getList(s, "spots"));
+		final List<Integer> lv = ints(AiData.getList(s, "mob_levels"));
+		final List<Pick> picks = new ArrayList<>();
+		for (Object pk : AiData.getList(s, "picks"))
+		{
+			picks.add(new Pick(AiData.getInt(pk, "have"), new HashSet<>(ints(AiData.getList(pk, "mobs"))), points(AiData.getList(pk, "spots"))));
+		}
+		final List<Stage> stages = new ArrayList<>();
+		if (whole)
+		{
+			for (Object g : AiData.getList(s, "stages"))
+			{
+				final List<Integer> buy = ints(AiData.getList(g, "buy"));
+				final List<String> run = new ArrayList<>();
+				for (Object line : AiData.getList(g, "run"))
+				{
+					run.add(String.valueOf(line));
+				}
+				stages.add(new Stage(AiData.getString(g, "name", ""), List.of(points(AiData.getList(g, "have"))), List.of(points(AiData.getList(g, "lack"))), step(g, cond, title, false), List.copyOf(run), points(AiData.getList(g, "places")), AiData.getInt(g, "recipe"), buy.size() == 2 ? new int[]
+				{
+					buy.get(0),
+					buy.get(1)
+				} : null, AiData.getList(g, "quests").isEmpty() ? null : toArray(ints(AiData.getList(g, "quests")))));
+			}
+		}
+		final int equip = AiData.getInt(s, "equip");
+		final More more = (equip <= 0) && stages.isEmpty() && (sources.size() < 2) ? More.NONE : new More(equip, Set.copyOf(ints(AiData.getList(s, "equip_for"))), List.copyOf(stages), Map.copyOf(sources));
+		return new Step(cond, AiData.getString(s, "do", "ask"), AiData.getInt(s, "npc"), toArray(ints(AiData.getList(s, "xyz"))), items, mobs, spots, title, lv.isEmpty() ? 0 : lv.get(lv.size() - 1), List.copyOf(picks), more);
+	}
+
+	/** A list of number lists: spots {x, y, z, count}, places {x, y, z}, terms {item, count}. */
+	private static int[][] points(List<?> list)
+	{
+		final int[][] out = new int[list.size()][];
+		for (int i = 0; i < out.length; i++)
+		{
+			out[i] = toArray(ints((List<?>) list.get(i)));
+		}
+		return out;
 	}
 
 	static List<Integer> ints(List<?> list)

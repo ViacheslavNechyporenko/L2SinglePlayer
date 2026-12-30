@@ -115,6 +115,11 @@ public final class VoiceHelper
 		{
 			note(line);
 		}
+		final String untied = VoiceEngine.tieToHelper();
+		if (untied != null)
+		{
+			note("Windows не привязал движки голоса к помощнику (" + untied + ") - работаю дальше; если помощник прервётся, whisper-server может остаться");
+		}
 		final Config cfg = loadConfig(voice.resolve("voice.ini"));
 		for (String warning : cfg.warnings)
 		{

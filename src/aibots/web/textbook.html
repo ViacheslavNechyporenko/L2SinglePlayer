@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Учебник ботов — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
+<style>
+/* ADR-1005: the textbook - the draft of the labs on the left of every row, what the bots have on the right. */
+.wrap { padding: 12px 16px 28px; max-width: 1300px; }
+.banner { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 6px; background: #2a2210; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0; }
+.bar .res { color: var(--muted); }
+h2 { margin: 18px 0 6px; font-size: 16px; }
+table.rules { border-collapse: collapse; width: 100%; }
+table.rules th, table.rules td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+table.rules th { color: var(--muted); font-weight: 600; font-size: 12px; }
+table.rules td.num, table.rules th.num { text-align: right; white-space: nowrap; }
+table.rules tr.changed td { background: #2a2210; }
+table.rules input[type=number] { width: 80px; text-align: right; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+.hint { color: var(--muted); font-size: 12px; }
+.addraid { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
+.addraid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.addraid input[type=number] { width: 86px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+.addraid label.check { flex-direction: row; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item on" aria-current="page">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
+<header class="top">
+	<h1>Учебник: чему лаборатории научили ботов</h1>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+
+<div class="wrap">
+	<p class="note">Здесь два набора правил. <b>Черновик</b> — по нему работают лаборатории катакомб и рейдов: меняйте числа, пробуйте в лаборатории. <b>У ботов</b> — по этому живут обычные боты. Само из черновика к ботам ничего не попадает: только по кнопке «Выпустить ботам».</p>
+	<p class="note"><a href="dlab.html">Лаборатория катакомб</a> · <a href="rlab.html">Лаборатория рейдов</a></p>
+	<div id="pending" class="banner" hidden>В черновике есть изменения, которых у ботов ещё нет. Проверили в лаборатории — нажмите «Выпустить ботам».</div>
+	<div class="bar">
+		<span id="version" role="status"></span>
+		<button type="button" id="saveBtn" disabled>Сохранить черновик</button>
+		<button type="button" id="revertBtn">Вернуть черновик к тому, что у ботов</button>
+		<button type="button" id="releaseBtn" class="primary">Выпустить ботам</button>
+		<span id="res" class="res" role="status"></span>
+	</div>
+
+	<h2>Катакомбы и некрополи</h2>
+	<table class="rules" aria-label="Правила катакомб">
+		<thead><tr><th>Правило</th><th class="num">Черновик</th><th class="num">У ботов</th><th class="num">Исходное</th></tr></thead>
+		<tbody id="rules"></tbody>
+	</table>
+
+	<h2>Рейды: стартовый план против босса</h2>
+	<p class="hint">Клан, у которого ещё нет своего урока по боссу, начинает с плана отсюда; дальше правит его своими уроками. План клана, победившего босса, сам попадает в черновик — к остальным кланам он уйдёт после «Выпустить ботам»; такой план основной. План, записанный здесь вручную, его не заменяет: пачка берёт его, когда план клана у неё не сработал, а пока победного плана нет — начинает с него.</p>
+	<table class="rules" aria-label="Стартовые планы рейдов">
+		<thead><tr><th>Босс (id)</th><th class="num">Лекарей</th><th class="num">Танков</th><th class="num">Урон ждёт танка, с</th><th class="num">Мана на старте, %</th><th class="num">Отход при погибших</th><th class="num">Запас уровней</th><th>Первым бьём</th><th>Откуда</th><th>У ботов</th><th></th></tr></thead>
+		<tbody id="raids"></tbody>
+	</table>
+	<div class="addraid">
+		<label>id босса<input type="number" id="rBoss" min="1"></label>
+		<label>лекарей<input type="number" id="rHealers" min="1" max="3" value="2"></label>
+		<label>танков<input type="number" id="rTanks" min="1" max="2" value="1"></label>
+		<label>урон ждёт танка, с<input type="number" id="rWait" min="4" max="13" value="4"></label>
+		<label>мана на старте, %<input type="number" id="rMana" min="0" max="100" value="90"></label>
+		<label>отход при погибших (0 — половина)<input type="number" id="rRetreat" min="0" max="40" value="0"></label>
+		<label>запас уровней<input type="number" id="rMargin" min="0" max="4" value="0"></label>
+		<label class="check"><input type="checkbox" id="rBossFirst"> первым бьём босса, не свиту</label>
+		<button type="button" id="rAdd">Записать план в черновик</button>
+	</div>
+</div>
+<script src="textbook.js"></script>
+</body>
+</html>

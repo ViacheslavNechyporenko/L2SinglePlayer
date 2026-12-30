@@ -4,7 +4,8 @@
 # step's log said in plain words. It installs nothing itself: every button starts the author's own step (setup\NN_*.bat) in its own
 # console window - passwords are typed there, admin rights are asked there, logs go to setup\logs as always.
 # Read-only checks: files of the project, Windows services and registry keys of MariaDB (step 19), the hosts file, the port in the
-# URL line of the game server's database config (never the password), running java / the chat model's port.
+# URL line of the game server's database config (never the password), running java / the chat model's port; 24.12 - the mark of the
+# local database of the folder (step 32, database\local_db.json) and whether its mariadbd runs. Step 2 "Database" - setup\00_wizard_db.ps1.
 #  00_wizard.bat            the window (Russian or English - the button in the corner; remembered in logs\00_wizard_lang.txt)
 #  00_wizard.ps1 -Check     no window: the same steps and states as text (for a report or a quick look)
 #  00_wizard.ps1 -SmokeTest the window is built, every step and both languages are shown once, then it closes by itself (03.12: at the
@@ -60,7 +61,7 @@ function Get-L2WizardPrint {
   $printParts = @()
   try {
     # In the order of loading, this file last.
-    foreach ($partName in '19_find_mariadb.ps1', '00_wizard_text.json', '00_wizard_steps.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '23_world.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1', '00_wizard.ps1') {
+    foreach ($partName in '19_find_mariadb.ps1', '00_wizard_text.json', '00_wizard_steps.ps1', '09_build_record.ps1', '22_client_fire_pe.ps1', '26_client_ru_state.ps1', '27_python_find.ps1', '28_git_find.ps1', '32_local_db_lib.ps1', '00_wizard_db.ps1', '23_world.ps1', '00_wizard_world.ps1', '00_wizard_voice.ps1', '00_wizard.ps1') {
       $partFile = Join-Path $SetupDir $partName
       $mark = 'none'
       if (Test-Path -LiteralPath $partFile -PathType Leaf) {
@@ -190,6 +191,9 @@ function Get-L2L2dbCount {
 # 12.12 (owner's quiz, ADR-0064; 14.12 - MinGit of tools\git): where Git is (setup\28_git_find.ps1 - Use-L2GitInPath, steps 1 "Build" and
 # 8 "Update": the Download Git button; Test-L2GitInNewWindow / Test-L2GitTipKnowsProject - the paragraph of a switch, Add-L2GitLost).
 . (Join-Path $Setup '28_git_find.ps1')
+# 24.12 (owner's quizzes, ADR-0106): the local database of the folder (step 32: Get-L2LocalDbState, Find-L2LocalDbProcess); step 2 "Database".
+. (Join-Path $Setup '32_local_db_lib.ps1')
+. (Join-Path $Setup '00_wizard_db.ps1')
 # 03.12 (owner's quiz): the copies of the bots' world (setup\23_world.ps1 - Get-L2WorldCopies, Get-L2LeaveCopy) and the windows of
 # the switch to an older branch and of the return of the bots' data (setup\00_wizard_world.ps1).
 . (Join-Path $Setup '23_world.ps1')
@@ -492,7 +496,7 @@ function Get-L2WorstButtons {
   # 03.12: and the return of the bots' data (a whole copy under backup\).
   $updateSet += (New-L2Action (T 'a_world_restore') $Setup '' 'restore' '')
   $playSet = @((New-L2Action (T 'a_models') $Setup '' 'run'), (New-L2Action (T 'a_server') $Setup '' 'run'), (New-L2Action (T 'a_game') $Setup '' 'run'), (New-L2Action (T 'a_gm') $Setup '' 'run'))
-  foreach ($gbSize in 8, 12, 16) { $playSet += (New-L2Action (T 'a_mem' $gbSize) $Setup '' 'run') }
+  foreach ($gbSize in (Get-L2MemorySizes 0)) { $playSet += (New-L2Action (T 'a_mem' $gbSize) $Setup '' 'run') }
   # 03.12: step 7 - hosts and the longer of the two Fire.dll buttons.
   $fireLabel = T 'a_fire'
   $fireUndoLabel = T 'a_fire_undo'
@@ -502,7 +506,7 @@ function Get-L2WorstButtons {
   # 10.12 (owner's quiz): step 4 - the build and the quest help of l2db.ru.
   $botsSet = @((New-L2Action (T 'a_bots') $Setup '' 'run'), (New-L2Action (T 'a_l2db') $Setup '' 'confirm' ''))
   $buildSet = @((New-L2Action (T 'a_build') $Setup '' 'run'), (New-L2Action (T 'a_git') $Setup '' 'run'))
-  $dbSet = @((New-L2Action (T 'a_mariadb') $Setup '' 'confirm' ''), (New-L2Action (T 'a_find_db') $Setup '' 'run'))
+  $dbSet = @((New-L2Action (T 'a_local_db') $Setup '' 'confirm' ''), (New-L2Action (T 'a_mariadb') $Setup '' 'confirm' ''), (New-L2Action (T 'a_find_db') $Setup '' 'run'))
   return @(@{ Name = 'build'; Acts = $buildSet }, @{ Name = 'db'; Acts = $dbSet }, @{ Name = 'update'; Acts = $updateSet }, @{ Name = 'play'; Acts = $playSet }, @{ Name = 'client'; Acts = $clientSet }, @{ Name = 'bots'; Acts = $botsSet }, @{ Name = 'voice'; Acts = (Get-L2VoiceWorstActs) })
 }
 

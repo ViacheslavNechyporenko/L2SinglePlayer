@@ -52,6 +52,7 @@ public final class QuestWorkTest
 			load();
 			home();
 			drops();
+			stages();
 			spots();
 			probe();
 			pause();
@@ -371,6 +372,56 @@ public final class QuestWorkTest
 		check(AiQuestWork.droppers(991_159).isEmpty(), "nothing learned for another item");
 	}
 	
+	/** ADR-0145: the plan's monsters by item, the stages of a cond, the places of a roaming NPC. */
+	private static void stages()
+	{
+		// Quest 217 cond 2: the Breath of Winds - Lireins and Luell, the Seed of Verdure - Dryads and Actea.
+		final Set<Integer> mobs = Set.of(20013, 20019, 20036, 20044, 27120, 27121);
+		final List<AiQuestPlan.Need> needs = List.of(new AiQuestPlan.Need(2746, 1, "Breath of Winds"), new AiQuestPlan.Need(2747, 1, "Seed of Verdure"));
+		final Map<Integer, Set<Integer>> planned = Map.of(2746, Set.of(20036, 20044, 27120), 2747, Set.of(20013, 20019, 27121));
+		final Map<Integer, Set<Integer>> none = new HashMap<>();
+		final Map<Integer, Integer> bag = new HashMap<>();
+		check(AiQuestWork.useful(mobs, needs, id -> bag.getOrDefault(id, 0), AiQuestWork.drops(planned, none)) == mobs, "217: nothing in the bag - every monster of the step");
+		bag.put(2747, 1);
+		final Set<Integer> left = AiQuestWork.useful(mobs, needs, id -> bag.getOrDefault(id, 0), AiQuestWork.drops(planned, none));
+		check(left.equals(Set.of(20036, 20044, 27120)), "217: the seed is here - only the Lireins and Luell, before any drop was seen: " + left);
+		check(AiQuestWork.useful(mobs, needs, id -> bag.getOrDefault(id, 0), none) == mobs, "217 without the plan's sources - all six, as it was (108 spiders)");
+		// Quest 162: the plan names the same six monsters for both items - it tells nothing, only what was learned counts.
+		final Map<Integer, Set<Integer>> same = Map.of(1158, Set.of(20033, 20463), 1159, Set.of(20033, 20463));
+		final Map<Integer, Set<Integer>> learned = Map.of(1158, Set.of(20463));
+		check(AiQuestWork.drops(same, learned) == learned, "a plan with the same monsters for every item - only the learned sources");
+		check(AiQuestWork.drops(Map.of(1158, Set.of(20463)), learned) == learned, "one item - only the learned sources");
+		check(AiQuestWork.drops(planned, Map.of(2746, Set.of(20999))).get(2746).equals(Set.of(20036, 20044, 27120, 20999)), "what the kills taught is added to the plan's monsters");
+		// Stages: the first whose terms hold. Quest 216 cond 5, a part: Duning's keys.
+		final AiQuestPlan.Step talk = new AiQuestPlan.Step(5, "talk", 30688, null, List.of(), Set.of(), new int[0][], "", 0);
+		final List<AiQuestPlan.Stage> list = List.of( //
+			new AiQuestPlan.Stage("receipt to Duning", List.<int[]> of(new int[] {3126, 1}), List.of(), talk, List.of(), new int[0][]), //
+			new AiQuestPlan.Stage("30 keys to Duning", List.of(new int[] {3127, 1}, new int[] {3128, 30}), List.of(), talk, List.of(), new int[0][]), //
+			new AiQuestPlan.Stage("keys of the orcs", List.<int[]> of(new int[] {3127, 1}), List.of(), talk, List.of(), new int[0][]), //
+			new AiQuestPlan.Stage("the list of Bright", List.of(), List.of(new int[] {3243, 1}, new int[] {3264, 1}), talk, List.of(), new int[0][]));
+		bag.clear();
+		bag.put(3243, 1);
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == -1, "no stage fits - the step itself");
+		bag.put(3126, 1);
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == 0, "the receipt in the bag - to Duning");
+		bag.remove(3126);
+		bag.put(3127, 1);
+		bag.put(3128, 29);
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == 2, "29 keys - the hunt goes on");
+		bag.put(3128, 30);
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == 1, "30 keys - the talk stands before the hunt and wins");
+		bag.clear();
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == 3, "a stage of lacks only: neither the recipe nor the list");
+		bag.put(3264, 1);
+		check(AiQuestWork.stage(list, id -> bag.getOrDefault(id, 0)) == -1, "one lacked item is here - the stage does not fit");
+		check(AiQuestWork.stage(List.of(), id -> 5) == -1, "a step without stages");
+		// A roaming NPC: three places, each tried PLACE_ROUNDS times.
+		check((AiQuestWork.place(3, 0) == 0) && (AiQuestWork.place(3, 1) == 1) && (AiQuestWork.place(3, 2) == 2) && (AiQuestWork.place(3, 3) == 0), "the places one after another, then again");
+		check(AiQuestWork.place(3, (3 * AiQuestWork.PLACE_ROUNDS) - 1) == 2, "the last try of the last round");
+		check(AiQuestWork.place(3, 3 * AiQuestWork.PLACE_ROUNDS) == -1, "every place tried in every round - no place");
+		check(AiQuestWork.place(0, 0) == -1, "no places");
+	}
+
 	private static void spots()
 	{
 		final int[][] skeletons =
