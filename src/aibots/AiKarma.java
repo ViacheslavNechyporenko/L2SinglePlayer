@@ -198,7 +198,7 @@ final class AiKarma
 	private static long price(int itemId, int n)
 	{
 		final int counter = AiTraders.counterPrice(itemId);
-		if (counter > 0)
+		if (counter >= 0)
 		{
 			return (long) counter * n;
 		}

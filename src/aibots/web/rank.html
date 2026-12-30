@@ -7,10 +7,23 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="ai.css">
 <link rel="stylesheet" href="rank.css">
+<link rel="stylesheet" href="nav.css">
 </head>
 <body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item on" aria-current="page">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
 <header class="top">
-	<a class="back" href="index.html">← Карта</a>
 	<h1>Рейтинг</h1>
 	<span id="conn" role="status" aria-live="polite">загрузка…</span>
 </header>
@@ -27,6 +40,7 @@
 	</div>
 
 	<section class="card wide" id="topPane" aria-labelledby="title">
+		<a class="allclans" id="allClans" href="#clans" hidden>← Все кланы</a>
 		<h2 id="title"></h2>
 		<p class="note" id="hint"></p>
 		<table class="grid rank"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
@@ -66,7 +80,12 @@
 	</section>
 </main>
 <div id="tip" hidden></div>
+<dialog id="inv" aria-labelledby="invName">
+	<div class="invtop"><h2 id="invName"></h2><span class="note" id="invNote"></span><button type="button" id="invClose" aria-label="Закрыть">✕</button></div>
+	<div class="invbody" id="invBody"></div>
+</dialog>
 <script src="rank.js"></script>
+<script src="rank_inv.js"></script>
 <script src="rank_stat.js"></script>
 </body>
 </html>

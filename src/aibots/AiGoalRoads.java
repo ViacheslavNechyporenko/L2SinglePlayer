@@ -299,6 +299,15 @@ final class AiGoalRoads
 	}
 
 	/**
+	 * ADR-0146 (quest lab 27.12, Q218: no road node within 9 386 of Thalia - her goal road led to her and nothing led away): the roads
+	 * of the goal the bot stands at, to be walked back to their anchor nodes - the same roads as {@link #exits}, asked for a start.
+	 */
+	static List<Exit> starts(int x, int y, int z)
+	{
+		return exits(x, y, z);
+	}
+
+	/**
 	 * The ways out of the road graph to the goal (x, y, z): for every usable road of the goal with an anchor node - the node, the
 	 * length of the road (no factor) and the road. Empty - the goal has no goal road (or they are off): the blind exit rule as before.
 	 */

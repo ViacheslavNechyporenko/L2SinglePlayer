@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лаборатория подземелий — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
+<style>
+/* ADR-0143: the page of the dungeon lab - bots and groups by buttons, rooms, the live timeline. */
+main.dlab { display: grid; grid-template-columns: minmax(520px, 1fr) minmax(520px, 1fr); gap: 14px; padding: 12px 16px 24px; align-items: start; }
+@media (max-width: 1250px) { main.dlab { grid-template-columns: 1fr; } }
+section.box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+section.box h2 { margin: 0 0 8px; font-size: 15px; }
+section.box h3 { margin: 10px 0 6px; font-size: 13px; color: var(--accent); }
+.row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0; }
+.row label { color: var(--muted); display: flex; gap: 5px; align-items: center; }
+input[type=text], input[type=number], select, textarea { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+input[type=number] { width: 74px; }
+textarea { width: 100%; min-height: 54px; resize: vertical; }
+table.t { width: 100%; border-collapse: collapse; }
+table.t th, table.t td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.t th { color: var(--muted); font-weight: 500; }
+button.go { background: #14532d; border-color: #166534; }
+button.stop { background: #7f1d1d; border-color: #991b1b; }
+button.reset { background: #78350f; border-color: #92400e; }
+button.small { padding: 1px 7px; font-size: 12px; }
+.dead { color: var(--bad); font-weight: 600; }
+.off { color: var(--muted); }
+.started { color: var(--ok); font-weight: 600; }
+.group { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; background: var(--panel2); }
+.group > .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group > .head b { font-size: 14px; }
+#log { height: 62vh; overflow: auto; background: #0b0f15; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#log .INTENT { color: #9fb3c8; }
+#log .FACT { color: #e6e9ee; }
+#log .MARK { color: #fbbf24; font-weight: 700; }
+#log .OWNER { color: #f0abfc; font-weight: 600; }
+#log .CLAUDE { color: #67e8f9; font-weight: 600; }
+#log .CMD { color: #86efac; }
+#log .SYS { color: #fca5a5; }
+#log .RAID { color: #fdba74; }
+#log .t { color: #64748b; }
+.hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
+.err { color: var(--bad); min-height: 1.2em; }
+.banner { padding: 6px 10px; border-radius: 6px; background: #3b0764; border: 1px solid #6b21a8; margin: 0 16px; display: none; }
+.banner.on { display: block; }
+.ins { border-left: 3px solid var(--warn); padding: 4px 8px; margin: 6px 0; background: var(--panel2); white-space: pre-wrap; }
+.ins.ok { border-left-color: var(--ok); }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item on" aria-current="page">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
+<header class="top">
+	<h1>Лаборатория подземелий</h1>
+	<a href="textbook.html" class="item" title="Числа, по которым работает лаборатория, и кнопка «Выпустить ботам»">Учебник ботов →</a>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+<div id="banner" class="banner" role="status"></div>
+
+<main class="dlab">
+<div>
+	<section class="box">
+		<h2>Вы в игре и режим показа</h2>
+		<div class="row"><span id="gmLine" class="off">ГМ не в игре</span></div>
+		<div class="row">
+			<button type="button" id="showOn">Включить режим показа</button>
+			<button type="button" id="showOff">Выключить</button>
+			<span class="hint">В режиме показа монстры вас не видят, все группы стоят. Ходите по подземелью и записывайте комнаты.</span>
+		</div>
+		<h3>Комнаты всех подземелий из данных игры</h3>
+		<div class="row">
+			<button type="button" id="roomsSpawn">Занести комнаты всех 14 подземелий</button>
+			<span class="hint">Берёт территории спавна ядра: точка, радиус, монстры с уровнем. Уже записанные комнаты не трогает.</span>
+		</div>
+		<div class="row">
+			<label>Показывать комнаты <select id="roomFilter"></select></label>
+		</div>
+		<h3>Записать комнату там, где я стою</h3>
+		<div class="row">
+			<label>Название <input type="text" id="roomName" size="18" maxlength="40"></label>
+			<label>Радиус <input type="number" id="roomRadius" value="700" min="150" max="3000" step="50"></label>
+			<button type="button" id="roomHere">Записать комнату</button>
+		</div>
+		<textarea id="roomNote" placeholder="Что тут и как себя вести (кто стоит, кого тянуть первым, где встать)"></textarea>
+		<p class="hint">То же из игры строкой в чат: <b>=room Название | что тут и как себя вести</b>. Метка «посмотри этот момент»: <b>=текст</b>. Слово Claude: <b>-текст</b>.</p>
+		<div id="roomErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="box">
+		<h2>Создать ботов</h2>
+		<div class="row">
+			<label>Профессия <select id="cClass"></select></label>
+			<label>Уровень <input type="number" id="cLevel" value="40" min="1" max="80"></label>
+			<label>Шмот <select id="cGrade">
+				<option value="-1">по уровню</option><option value="0">No grade</option><option value="1">D</option><option value="2">C</option><option value="3">B</option><option value="4">A</option><option value="5">S</option>
+			</select></label>
+			<label>Заточка +<input type="number" id="cEnchant" value="0" min="0" max="16"></label>
+		</div>
+		<div class="row">
+			<label>Группа <select id="cGroup"></select></label>
+			<label>Сколько <input type="number" id="cCount" value="1" min="1" max="9"></label>
+			<button type="button" id="cCreate" class="go">Создать</button>
+		</div>
+		<textarea id="cSupplies" placeholder="Ещё припасы, по строке: id предмета: количество (например 3031: 2000 — руда духа). Банки HP, свитки побега, соски и стрелы выдаются сами."></textarea>
+		<p class="hint">Бот появляется на точке старта своей группы (если она задана) и стоит. Ничего не начинается само.</p>
+		<div id="cErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="box">
+		<h2>Группы</h2>
+		<div class="row">
+			<button type="button" id="allReset" class="reset">Все группы — на старт</button>
+			<button type="button" id="allStop" class="stop">Все — стоп</button>
+			<button type="button" id="allRemove" class="stop">Удалить всех ботов лаборатории</button>
+		</div>
+		<div id="groups"></div>
+		<div id="gErr" class="err" role="alert"></div>
+	</section>
+
+	<section class="box">
+		<h2>Комнаты</h2>
+		<div id="rooms"></div>
+	</section>
+</div>
+
+<div>
+	<section class="box">
+		<h2>Инструкции</h2>
+		<p class="hint">Claude записывает то, что вы объяснили, сюда черновиком. Пока вы не нажали «Подтверждаю» — по ней никто не действует.</p>
+		<div id="instructions"></div>
+	</section>
+
+	<section class="box">
+		<h2>Лента: что решил бот, что было на самом деле, ваши метки</h2>
+		<div class="row" id="kinds"></div>
+		<div class="row">
+			<label>Бот <select id="logWho"><option value="">все</option></select></label>
+			<label><input type="checkbox" id="logFollow" checked> прокручивать</label>
+			<button type="button" id="logClear" class="small">Очистить экран</button>
+		</div>
+		<div id="log" aria-live="off"></div>
+		<div class="row">
+			<input type="text" id="ownerText" size="50" maxlength="2000" placeholder="Слово Claude или метка">
+			<button type="button" id="ownerSend">Сказать Claude</button>
+			<button type="button" id="markSend">Метка «этот момент»</button>
+		</div>
+		<h3>Команда боту руками</h3>
+		<div class="row">
+			<label>Кому <select id="cmdTo"></select></label>
+			<input type="text" id="cmdText" size="46" maxlength="2000" placeholder="go 1234,5678,-5000; attack Lith; skill Heal; look">
+			<button type="button" id="cmdSend">Выполнить</button>
+			<button type="button" id="cmdDrop" class="small">Бросить команды</button>
+		</div>
+		<h3>Выдать припасы</h3>
+		<div class="row">
+			<input type="text" id="giveText" size="46" maxlength="400" placeholder="id: количество, id: количество (тем же, кому команда)">
+			<button type="button" id="giveSend">Выдать</button>
+		</div>
+		<p class="hint">Команды через «;». Основные: look, self, bag, skills, go x,y,z, attack имя, kill имя, skill название, use предмет, pickup, say текст, wait секунд, walk / run / near / away / circle / turn.</p>
+		<div id="lErr" class="err" role="alert"></div>
+	</section>
+</div>
+</main>
+<script src="dlab.js"></script>
+</body>
+</html>

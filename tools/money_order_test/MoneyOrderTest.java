@@ -398,9 +398,9 @@ public class MoneyOrderTest
 		final AiBrain.Snapshot due = snap("WARRIOR", 45, D, D, 2_400_000, 0, 1, Map.of());
 		check((due.professionFund() == AiBrain.professionFee(1, true)) && !AiGearDeal.weaponNow(due) && (weaponOf(AiBrain.planTrip(due)) == null), "fighter 45, 2 400 000, the 2nd profession due: its fee first, as before (quiz 03.12)");
 		final int shadow = AiData.getAllGear().stream().filter(g -> (g.temp() >= 90) && (g.grade() == C) && g.slot().equals("weapon") && profile("WARRIOR").weapons().contains(g.kind())).mapToInt(AiData.Gear::id).findFirst().orElseThrow();
-		final AiBrain.Snapshot covered = snap("WARRIOR", 45, D, D, 2_500_000, 0, -1, Map.of(shadow, 2));
+		final AiBrain.Snapshot covered = snap("WARRIOR", 45, D, D, 2_500_000, 0, -1, Map.of(shadow, 4)); // ADR-0107: 6 hours at x10 and more (3 before).
 		final AiBrain.TripPlan coveredPlan = AiBrain.planTrip(covered);
-		check(!AiGearDeal.weaponBehind(covered) && (weaponOf(coveredPlan) == null) && coveredPlan.reason().contains("armor first"), "fighter 45 with Shadow C weapons for hours (" + name(shadow) + " x2): not behind, the armor first as before");
+		check(!AiGearDeal.weaponBehind(covered) && (weaponOf(coveredPlan) == null) && coveredPlan.reason().contains("armor first"), "fighter 45 with Shadow C weapons for hours (" + name(shadow) + " x4): not behind, the armor first as before");
 		setShop(false);
 		final AiBrain.Snapshot closed = snap("WARRIOR", 45, D, D, 2_500_000);
 		System.out.println("     the GM shop closed: a weapon of WARRIOR in a town - C " + AiGearDeal.townWeaponPrice(closed.profile(), C) + ", D " + AiGearDeal.townWeaponPrice(closed.profile(), D) + ", reach " + AiCraftGrade.weaponReach(closed));

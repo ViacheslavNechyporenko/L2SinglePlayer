@@ -6,8 +6,10 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -58,6 +60,8 @@ public final class QuestLabTest
 			AiQuestLog.forgetLoaded();
 			AiQuestLabRun.forgetLoaded();
 			casting();
+			stagedPlan();
+			limits();
 			matrix(tmp);
 			files(tmp);
 			names();
@@ -73,6 +77,285 @@ public final class QuestLabTest
 			System.out.println("QUEST LAB TEST FAILED (exception " + t + ")");
 		}
 		System.exit(code);
+	}
+
+	// ---------------------------------------------------------------- ADR-0145: the plan of the quests the lab of 27.12 failed at
+
+	/** ADR-0147: the accessory quests - things to bring, the nested chain of the formal wear, reward choices, worn rewards, lab resources. */
+	private static void accessories()
+	{
+		final Map<Integer, Integer> bag = new HashMap<>();
+		final AiQuestPlan.Plan q32 = AiQuestPlan.get(32);
+		check(q32 != null, "32 An Obvious Lie is in the plan");
+		if (q32 == null)
+		{
+			return;
+		}
+		final AiQuestPlan.Extra e32 = AiQuestPlan.extra(32);
+		check(e32.choices().equals(List.of("cat", "rabbit", "racoon")), "32: three rewards to choose from: " + e32.choices());
+		check(e32.wear().equals(Set.of(6843, 7680, 7683)), "32: the ears are put on when the quest is done: " + e32.wear());
+		check(has(e32.resources(), 3031, 500) && has(e32.resources(), 1868, 1000) && has(e32.resources(), 1866, 500) && (e32.resources().size() == 3), "32: the lab's bot gets 500 Spirit Ore, 1000 Thread, 500 Suede");
+		AiQuestPlan.Stage g = stageOf(q32.step(5), bag);
+		check((g != null) && (g.run().size() == 1) && g.run().get(0).equals("buy Spirit Ore | 500"), "32 cond 5: no Spirit Ore - bought of a merchant");
+		bag.put(3031, 500);
+		check(talks(stageOf(q32.step(5), bag), 30094), "32 cond 5: 500 Spirit Ore - Gentler");
+		g = stageOf(q32.step(8), bag);
+		check((g != null) && (g.buy() != null) && (g.buy()[0] == 1868) && (g.buy()[1] == 1000), "32 cond 8: no Thread - the bots' Market");
+		bag.put(1868, 1000);
+		g = stageOf(q32.step(8), bag);
+		check((g != null) && (g.buy() != null) && (g.buy()[0] == 1866) && (g.buy()[1] == 500), "32 cond 8: Thread in the bag, no Suede - the Market again");
+		bag.put(1866, 500);
+		check(talks(stageOf(q32.step(8), bag), 30094), "32 cond 8: everything in the bag - Gentler");
+		check(AiQuestWork.rewardLinks(e32.choices(), List.of("cat", "racoon", "rabbit")).size() == 3, "the reward page: three links to choose from");
+		check(AiQuestWork.rewardLinks(e32.choices(), List.of("30094-10.htm", "cat")).isEmpty() && AiQuestWork.rewardLinks(List.of(), List.of("a", "b")).isEmpty(), "one reward link or a quest without choices - nothing to choose");
+		check((AiQuestWork.lookValue(true, false) == AiQuestWork.LOOK_VALUE) && (AiQuestWork.lookValue(true, true) == 0) && (AiQuestWork.lookValue(false, false) == 0), "a quest for the looks is worth more only to a bot without the thing");
+		// The formal wear: Q37 holds Q34 - Q36 at cond 6 and Q33 at cond 7.
+		final AiQuestPlan.Plan q37 = AiQuestPlan.get(37);
+		check((q37 != null) && (AiQuestPlan.get(33) != null) && (AiQuestPlan.get(34) != null) && (AiQuestPlan.get(35) != null) && (AiQuestPlan.get(36) != null), "33 - 37, the formal wear chain, are in the plan");
+		if (q37 == null)
+		{
+			return;
+		}
+		for (int id = 34; id <= 36; id++)
+		{
+			final int[] in = AiQuestPlan.extra(id).inside();
+			check((in != null) && (in[0] == 37) && (in[1] == 6), id + ": taken inside 37 at cond 6");
+		}
+		final int[] in33 = AiQuestPlan.extra(33).inside();
+		check((in33 != null) && (in33[0] == 37) && (in33[1] == 7), "33: taken inside 37 at cond 7");
+		check(AiQuestPlan.extra(37).inside() == null, "37 itself is taken like any quest");
+		check(AiQuestWork.insideOpen(in33, 7) && !AiQuestWork.insideOpen(in33, 6) && AiQuestWork.insideOpen(null, 3), "a quest inside another is open only at its cond");
+		bag.clear();
+		g = stageOf(q37.step(6), bag);
+		check((g != null) && (g.quests() != null) && (g.quests().length == 1) && (g.quests()[0] == 34), "37 cond 6: no cloth - quest 34 first");
+		bag.put(7076, 1);
+		g = stageOf(q37.step(6), bag);
+		check((g != null) && (g.quests() != null) && (g.quests()[0] == 35), "37 cond 6: the cloth is in the bag - quest 35");
+		bag.put(7077, 1);
+		g = stageOf(q37.step(6), bag);
+		check((g != null) && (g.quests() != null) && (g.quests()[0] == 36), "37 cond 6: then quest 36");
+		bag.put(7078, 1);
+		check(talks(stageOf(q37.step(6), bag), 31520), "37 cond 6: all three - Leikar");
+		g = stageOf(q37.step(7), bag);
+		check((g != null) && (g.quests() != null) && (g.quests()[0] == 33), "37 cond 7: no shoes - quest 33");
+		bag.put(7113, 1);
+		check(talks(stageOf(q37.step(7), bag), 31520), "37 cond 7: the shoes - Leikar");
+		check((AiQuestWork.nextInside(new int[]{34, 35, 36}, Set.of()) == 34) && (AiQuestWork.nextInside(new int[]{34, 35, 36}, Set.of(34)) == 35) && (AiQuestWork.nextInside(new int[]{34}, Set.of(34)) == 0) && (AiQuestWork.nextInside(null, Set.of()) == 0), "the next quest of a chain: the first not closed, none - 0");
+		final List<int[]> r37 = AiQuestPlan.extra(37).resources();
+		check(has(r37, 7076, 1) && has(r37, 7077, 1) && has(r37, 7078, 1) && has(r37, 7113, 1), "37: the lab's bot gets the rewards of 33 - 36 (it takes no quest inside)");
+		check(has(AiQuestPlan.extra(33).resources(), 57, 500000) && has(AiQuestPlan.extra(33).resources(), 1882, 200) && has(AiQuestPlan.extra(33).resources(), 1868, 600), "33: 500 000 adena of its talks, 200 Leather, 600 Thread");
+		check(has(AiQuestPlan.extra(34).resources(), 1866, 3000) && has(AiQuestPlan.extra(34).resources(), 1868, 5000), "34: 3000 Suede, 5000 Thread");
+		check(has(AiQuestPlan.extra(216).resources(), 1458, 70) && has(AiQuestPlan.extra(221).resources(), 1867, 100) && has(AiQuestPlan.extra(221).resources(), 1458, 10), "216 / 221: the crystals and the skins of their stages are quest resources");
+		check(AiQuestPlan.extra(1).resources().isEmpty() && AiQuestPlan.extra(1).wear().isEmpty() && (AiQuestPlan.extra(999999) == AiQuestPlan.Extra.NONE), "a quest without resources - nothing extra");
+		int plans = 0;
+		for (AiQuestPlan.Plan p : AiQuestPlan.all())
+		{
+			plans += AiQuestPlan.extra(p.id()).resources().isEmpty() ? 0 : 1;
+		}
+		check(plans == 8, "quests with resources: 32 - 37, 216, 221 (" + plans + ")");
+	}
+
+	private static boolean has(List<int[]> list, int item, int count)
+	{
+		return list.stream().anyMatch(i -> (i[0] == item) && (i[1] == count));
+	}
+
+	private static AiQuestPlan.Stage stageOf(AiQuestPlan.Step step, Map<Integer, Integer> bag)
+	{
+		final int at = AiQuestWork.stage(step.more().stages(), id -> bag.getOrDefault(id, 0));
+		return at < 0 ? null : step.more().stages().get(at);
+	}
+
+	private static boolean talks(AiQuestPlan.Stage g, int npc)
+	{
+		return (g != null) && "talk".equals(g.step().kind()) && (g.step().npc() == npc) && (g.step().xyz() != null) && (g.step().xyz().length == 3);
+	}
+
+	/** The real kb\quest_plan.json: quests 212, 216, 217, 221 as their scripts ask. */
+	private static void stagedPlan()
+	{
+		// 217 cond 2: every item has its own spawners.
+		final AiQuestPlan.Step s217 = AiQuestPlan.get(217).step(2);
+		check(s217.more().sources().get(2746).equals(Set.of(20036, 20044, 27120)), "217 cond 2: Breath of Winds - Lirein, Lirein Elder, Luell: " + s217.more().sources().get(2746));
+		check(s217.more().sources().get(2747).equals(Set.of(20013, 20019, 27121)), "217 cond 2: Seed of Verdure - Dryad, Dryad Elder, Actea: " + s217.more().sources().get(2747));
+		final Set<Integer> after = AiQuestWork.useful(s217.mobs(), s217.items(), id -> id == 2747 ? 1 : 0, AiQuestWork.drops(s217.more().sources(), Map.of()));
+		check(after.equals(Set.of(20036, 20044, 27120)), "217 cond 2: with the seed in the bag only the monsters of the breath are hunted: " + after);
+		// 212 cond 2: the Old Knight Sword when the Spirit of Sir Herod is in sight.
+		final AiQuestPlan.Step s212 = AiQuestPlan.get(212).step(2);
+		check((s212.more().equip() == 3027) && s212.more().equipFor().equals(Set.of(27119)), "212 cond 2: the Old Knight Sword (3027) for the Spirit of Sir Herod (27119)");
+		check(s212.mobs().containsAll(Set.of(20190, 20191, 27119)), "212 cond 2: the skeletons and the spirit are hunted");
+		check((AiQuestPlan.get(401).step(5).more().equip() == 1142) && AiQuestPlan.get(401).step(5).more().equipFor().isEmpty(), "401 cond 5: the Rusted Bronze Sword for the whole step (its monsters have spawns)");
+		check(AiQuestPlan.get(1).step(1).more() == AiQuestPlan.More.NONE, "a plain step has nothing more");
+		// ADR-0146: the bot's own craft. 216 cond 6 - seven rings, 221 cond 8 - the Key of Titan.
+		final AiQuestPlan.Step s216r = AiQuestPlan.get(216).step(6);
+		final Map<Integer, Integer> craft = new HashMap<>();
+		craft.put(3134, 7);
+		craft.put(3138, 7);
+		AiQuestPlan.Stage c = stageOf(s216r, craft);
+		check((c != null) && c.run().equals(List.of("buy Crystal: D-Grade | 70")), "216 cond 6: gems and beads without crystals - 70 D-grade crystals are bought");
+		craft.put(1458, 70);
+		c = stageOf(s216r, craft);
+		check((c != null) && (c.make() == 3024) && c.run().isEmpty(), "216 cond 6: with the crystals a ring is made by the recipe 3024");
+		craft.put(3134, 1);
+		craft.put(3138, 1);
+		craft.put(1458, 10);
+		craft.put(3139, 6);
+		c = stageOf(s216r, craft);
+		check((c != null) && (c.make() == 3024), "216 cond 6: six rings - the seventh is made, Valkon waits");
+		craft.clear();
+		craft.put(3139, 7);
+		check(talks(stageOf(s216r, craft), 30103), "216 cond 6: seven rings - Valkon");
+		final AiQuestPlan.Step s221k = AiQuestPlan.get(221).step(8);
+		craft.clear();
+		craft.put(3273, 20);
+		craft.put(3274, 10);
+		craft.put(3275, 10);
+		c = stageOf(s221k, craft);
+		check((c != null) && c.run().equals(List.of("buy Crystal: D-Grade | 10")), "221 cond 8: the materials without crystals - 10 D-grade crystals are bought");
+		craft.put(1458, 10);
+		c = stageOf(s221k, craft);
+		check((c != null) && (c.make() == 3023), "221 cond 8: the Key of Titan is made by the recipe 3023");
+		craft.clear();
+		craft.put(3030, 1);
+		check(talks(stageOf(s221k, craft), 30622), "221 cond 8: the key - the Box of Titan");
+		check(AiQuestPlan.get(221).minutes() > 153, "221: the estimate counts the stages of cond 8: " + AiQuestPlan.get(221).minutes());
+		// ADR-0146: the pure rules of the second batch.
+		check((AiQuestWork.marketNeed(new int[]{1867, 100}, 0)[1] == 100) && (AiQuestWork.marketNeed(new int[]{1867, 100}, 64)[1] == 36) && (AiQuestWork.marketNeed(new int[]{1867, 100}, 100) == null) && (AiQuestWork.marketNeed(null, 0) == null), "a Market stage wants what the bag lacks, nothing when it has enough");
+		check((AiQuestWork.questLimit(27.0, 90 * 60_000L) == (90 * 60_000L)) && (AiQuestWork.questLimit(276.0, 90 * 60_000L) == (414 * 60_000L)), "the quest limit: 90 minutes for a short quest, the plan's estimate x 1.5 for a long one (223: 414 minutes)");
+		check((AiRoutes.trapCost(29_600, 900) == (29_600 + (900 * 19) + 30_000)) && (AiRoutes.trapCost(29_600, 900) < 180_000) && (AiRoutes.trapCost(600, 5_000) == ((600 * 20) + 30_000)), "a trap prices its stretch of the edge, not the whole edge: 29 600 with 900 at the trap - 76 700 (was 622 000)");
+		final int[][] road = {{0, 0, 0}, {1000, 0, 0}, {2000, 0, 0}, {3000, 0, 0}, {4000, 0, 0}};
+		check((AiRoutes.trapStretch(road, 2100, 200, 50) == 2000) && (AiRoutes.trapStretch(road, 2100, 900, 0) == 0) && (AiRoutes.trapStretch(road, 2100, 0, 900) == 0) && (AiRoutes.trapStretch(road, 4000, 100, 0) == 1000), "the stretch at a trap: the hops at its point; a trap aside or on another floor - none");
+		check(AiMove.otherLevel(true, -606) && !AiMove.otherLevel(true, 250) && !AiMove.otherLevel(false, -606), "a walk to a level: 606 below is another level, 250 is a slope; a plain walk does not ask");
+		check((AiHunt.toMiddle(new int[]{6317, 184549, -3161, 1}, 6254, 184499, -2584) > 800) && AiHunt.walksOn(false, false, AiHunt.toMiddle(new int[]{6317, 184549, -3161, 1}, 6254, 184499, -2584)), "211 cond 4: 80 from Gorr's spot by the map and 577 above it - not the middle, the bot walks on down");
+		check(AiHunt.toMiddle(new int[]{6317, 184549, -3161, 1}, 6254, 184499, -3100) < 100, "on Gorr's level the middle is the middle");
+		// 216 cond 5: the two chains by the bag.
+		final AiQuestPlan.Step s216 = AiQuestPlan.get(216).step(5);
+		final Map<Integer, Integer> bag = new HashMap<>();
+		bag.put(3122, 1);
+		bag.put(3123, 1);
+		bag.put(3124, 1);
+		check(talks(stageOf(s216, bag), 30210), "216 cond 5: Altran's recommendations - Norman first");
+		bag.remove(3123);
+		bag.put(3125, 1);
+		bag.put(3126, 1);
+		check(talks(stageOf(s216, bag), 30688), "216 cond 5: Norman's receipt - Duning");
+		bag.remove(3126);
+		bag.put(3127, 1);
+		AiQuestPlan.Stage g = stageOf(s216, bag);
+		check((g != null) && "hunt".equals(g.step().kind()) && (g.step().items().get(0).id() == 3128) && (g.step().items().get(0).count() == 30) && g.step().mobs().equals(Set.of(20267, 20268, 20269, 20270, 20271)) && (g.step().spots().length > 0), "216 cond 5: Duning's instructions - 30 keys of the Breka orcs");
+		bag.put(3128, 30);
+		check(talks(stageOf(s216, bag), 30688), "216 cond 5: 30 keys - back to Duning");
+		bag.remove(3127);
+		check(talks(stageOf(s216, bag), 30210), "216 cond 5: the keys without Duning's instructions - Norman");
+		bag.remove(3128);
+		bag.put(3129, 1);
+		bag.put(3130, 70);
+		bag.put(3131, 70);
+		bag.put(3132, 63);
+		g = stageOf(s216, bag);
+		check((g != null) && "hunt".equals(g.step().kind()) && (g.step().items().size() == 4), "216 cond 5: Norman's list - the four materials");
+		final Set<Integer> rest = g == null ? Set.of() : AiQuestWork.useful(g.step().mobs(), g.step().items(), id -> bag.getOrDefault(id, 0), AiQuestWork.drops(g.step().more().sources(), Map.of()));
+		check(rest.equals(Set.of(20202, 20168)), "216 cond 5: powder and whetstones in full - only Dead Seeker and Silenos: " + rest);
+		bag.put(3132, 70);
+		bag.put(3133, 70);
+		check(talks(stageOf(s216, bag), 30210), "216 cond 5: four times 70 - Norman");
+		for (int id : new int[] {3125, 3129, 3130, 3131, 3132, 3133})
+		{
+			bag.remove(id);
+		}
+		bag.put(3134, 7);
+		check(talks(stageOf(s216, bag), 30298), "216 cond 5: the gems are here - Pinter with the second recommendation");
+		bag.remove(3124);
+		bag.put(3135, 1);
+		g = stageOf(s216, bag);
+		check((g != null) && "hunt".equals(g.step().kind()) && (g.step().items().get(0).id() == 3136) && g.step().mobs().equals(Set.of(20079, 20080)), "216 cond 5: Pinter's instructions - amber beads of the ants");
+		bag.put(3136, 70);
+		check(talks(stageOf(s216, bag), 30298), "216 cond 5: 70 beads - Pinter");
+		// 221 cond 1: the four proofs.
+		final AiQuestPlan.Step s221 = AiQuestPlan.get(221).step(1);
+		bag.clear();
+		bag.put(3239, 1);
+		check(talks(stageOf(s221, bag), 30531), "221 cond 1: nothing yet - Lockirin for the license");
+		bag.put(3246, 1);
+		for (int notice = 3247; notice <= 3251; notice++)
+		{
+			bag.put(notice, 1);
+		}
+		// Balanki's chain (two debtors and the skins) is checked apart, below: here its receipt is in the bag already.
+		bag.remove(3248);
+		bag.put(3259, 1);
+		final int[][] guild = {{3247, 30532, 30517, 3252, 3258}, {3249, 30534, 30555, 3263, 3260}, {3250, 30535, 30554, 3257, 3261}, {3251, 30536, 30556, 3256, 3262}};
+		for (int[] w : guild)
+		{
+			// The notice to the master, the paper of the debtor, the paper to the master, the receipt.
+			check(talks(stageOf(s221, bag), w[1]), "221 cond 1: notice " + w[0] + " - master " + w[1]);
+			bag.remove(w[0]);
+			g = stageOf(s221, bag);
+			check(talks(g, w[2]), "221 cond 1: after notice " + w[0] + " - debtor " + w[2]);
+			check((w[2] != 30556) || ((g != null) && (g.places().length == 3)), "221 cond 1: Toma has no spawn - his three places");
+			bag.put(w[3], 1);
+			check(talks(stageOf(s221, bag), w[1]), "221 cond 1: paper " + w[3] + " - back to master " + w[1]);
+			bag.remove(w[3]);
+			bag.put(w[4], 1);
+		}
+		check(talks(stageOf(s221, bag), 30531), "221 cond 1: five receipts - Lockirin");
+		bag.remove(3259);
+		bag.put(3248, 1);
+		check(talks(stageOf(s221, bag), 30533), "221 cond 1: notice 2 - Balanki");
+		bag.remove(3248);
+		check(talks(stageOf(s221, bag), 30519), "221 cond 1: Mion's contribution first");
+		bag.put(3253, 1);
+		check(talks(stageOf(s221, bag), 30553), "221 cond 1: then Maryse");
+		bag.put(3255, 1);
+		g = stageOf(s221, bag);
+		check((g != null) && g.run().isEmpty() && (g.buy() != null) && (g.buy()[0] == 1867) && (g.buy()[1] == 100), "221 cond 1: Maryse's request - 100 animal skins from the bots' Market (owner quiz 28.12)");
+		bag.put(1867, 100);
+		check(talks(stageOf(s221, bag), 30553), "221 cond 1: 100 skins - Maryse");
+		bag.remove(1867);
+		bag.remove(3255);
+		bag.put(3254, 1);
+		check(talks(stageOf(s221, bag), 30533), "221 cond 1: both contributions - Balanki");
+		bag.remove(3253);
+		bag.remove(3254);
+		bag.put(3259, 1);
+		check(talks(stageOf(s221, bag), 30531), "221 cond 1: five receipts - Lockirin");
+		accessories();
+		for (int id = 3246; id <= 3262; id++)
+		{
+			bag.remove(id);
+		}
+		bag.put(3241, 1);
+		check(talks(stageOf(s221, bag), 30597), "221 cond 1: the account book is here - Piotur for the seed");
+		bag.put(3242, 1);
+		check(talks(stageOf(s221, bag), 30466), "221 cond 1: Bright for his list");
+		bag.put(3264, 1);
+		g = stageOf(s221, bag);
+		check((g != null) && "hunt".equals(g.step().kind()) && (g.step().items().size() == 2), "221 cond 1: Bright's list - petals and moss");
+		bag.put(3265, 20);
+		bag.put(3266, 10);
+		check(talks(stageOf(s221, bag), 30466), "221 cond 1: petals and moss - Bright");
+		bag.remove(3264);
+		bag.remove(3265);
+		bag.remove(3266);
+		bag.put(3267, 1);
+		check(talks(stageOf(s221, bag), 30620), "221 cond 1: the bouquet - Emily");
+		bag.remove(3267);
+		bag.put(3243, 1);
+		check(talks(stageOf(s221, bag), 30005), "221 cond 1: Wilford for the brooch");
+		bag.put(3428, 1);
+		check(talks(stageOf(s221, bag), 30368), "221 cond 1: the brooch - Lilith");
+		bag.remove(3428);
+		bag.put(3244, 1);
+		check(stageOf(s221, bag) == null, "221 cond 1: four proofs - no stage (the script has set cond 2 by then)");
+	}
+
+	/** ADR-0145 (owner quiz 27.12): a quest by its number - the plan's estimate x 1.5, at least 40 minutes; the matrix - 40. */
+	private static void limits()
+	{
+		check(AiQuestLabRun.limitMs(10.0, false) == AiQuestLabRun.LIMIT_MS, "a short quest by its number - 40 minutes");
+		check(AiQuestLabRun.limitMs(276.0, false) == (414 * 60_000L), "276 minutes of the plan - 414 minutes by its number");
+		check(AiQuestLabRun.limitMs(276.0, true) == AiQuestLabRun.LIMIT_MS, "the matrix - 40 minutes for any quest");
+		check(AiQuestLabRun.limitMs(0.0, false) == AiQuestLabRun.LIMIT_MS, "no estimate - 40 minutes");
 	}
 
 	// ---------------------------------------------------------------- the cast on every plan
@@ -533,7 +816,7 @@ public final class QuestLabTest
 		check(lab.indexOf("deleteBot(") == delete && lab.indexOf("deleteBot(", delete + 1) < 0, "AiQuestLab: deleteBot only in removeNow");
 		check(lab.contains(".getQuest().force(a.quest(), true)"), "AiQuestLab: the quest forced strictly");
 		check(lab.contains("AiQuestLog.labSink("), "AiQuestLab.init: the sink of AiQuestLog");
-		check(craft.contains("return isCraftLab(name) ? SPEED : 1;") && craft.contains("return isCraftLab(name) ? QUEST_ITEM_BONUS : 1f;") && craft.contains("return isCraftLab(name) || AiQuestLab.is(name);"), "AiCraftLab: isLab knows the quest lab, the rates only the craft lab");
+		check(craft.contains("return isCraftLab(name) ? SPEED : 1;") && craft.contains("return isCraftLab(name) ? QUEST_ITEM_BONUS : 1f;") && craft.contains("return isCraftLab(name) || AiQuestLab.is(name) || AiDungeonLab.is(name);"), "AiCraftLab: isLab knows the quest lab, the rates only the craft lab");
 		check(bot.contains("Pattern.compile(\"^[A-Za-z][A-Za-z0-9]{2,15}$\")"), "AiBot.NAME_PATTERN is the copy this harness checks the names with");
 	}
 

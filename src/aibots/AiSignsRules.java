@@ -167,6 +167,31 @@ public final class AiSignsRules
 		return false;
 	}
 
+	/** ADR-1001: how many bots are on an outing inside the dungeon now (their hunt holds a dungeon zone and they stand in it). */
+	public static int inside(Dungeon d)
+	{
+		int n = 0;
+		for (AiBot bot : AiBotManager.getInstance().getBots())
+		{
+			final Player p = bot.getPlayer();
+			if ((p != null) && (bot.getHunt().dungeonUntil() > 0) && (p.getZ() >= (d.z() - DUNGEON_BELOW)) && (p.getZ() <= (d.z() + DUNGEON_ABOVE)) && (Math.hypot(p.getX() - d.x(), p.getY() - d.y()) <= DUNGEON_RADIUS))
+			{
+				n++;
+			}
+		}
+		return n;
+	}
+
+	/**
+	 * ADR-1001 (owner 28.12: "everybody of the level may go there, but not all of them at once - nobody would hunt above"): the
+	 * dungeon still has a seat - {@link AiDungeonPlan#SEATS_PER_ROOM} bots per room of its plan. A full one is not offered
+	 * (AiSignsParty.candidates), the bot hunts above.
+	 */
+	public static boolean hasSeat(Dungeon d)
+	{
+		return !AiDungeonPlan.full(inside(d), AiDungeonPlan.areas(d.name()).size());
+	}
+
 	/** The dungeon of a datapack spawn file name ("NecropolisOfWorship"), or {@code null}. */
 	public static Dungeon bySpawnFile(String file)
 	{

@@ -441,13 +441,13 @@ def audit_quest(qid, ctx):
 	plan_mobs = set()
 	for st in plan.get("steps", []):
 		cond = st.get("cond")
-		if st.get("npc"):
+		if st.get("npc") and st.get("do") != "meet":  # ADR-0137: that NPC is spawned by the script at the kill.
 			check_npc(st["npc"], cond, st.get("xyz") if st.get("do") == "talk" else None, "step NPC")
 		mobs = set()
 		if st.get("do") == "hunt":
 			for it in st.get("items", []):
 				mobs |= set(it.get("mobs", []))
-		elif st.get("do") == "kill":
+		elif st.get("do") in ("kill", "meet"):
 			mobs |= set(st.get("mobs", []))
 		mobs |= set(st.get("spawned_by", []))
 		plan_mobs |= mobs

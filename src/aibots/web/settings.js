@@ -21,6 +21,54 @@ const SettingsPage = (function () {
 
 	// Russian words for the keys that have them (the rest show the key and the comment of life.ini - its unit is there).
 	const LABELS = {
+		NpcBuffer: {
+			title: 'Бафер включён',
+			hint: 'Включено: в каждом городе рядом с местом торговца ГМ-шопа стоит NPC-бафер — для игроков и ботов. Что он бафает, за сколько и что доступно ботам — на странице «Бафер». Выключено: бафера в мире нет. Действует сразу.'
+		},
+		Buffs2Hours: {
+			title: 'Бафы по 2 часа',
+			hint: 'Включено: все бафы, танцы, песни, малярия и флу держатся 2 часа. Выключено: как на официальном сервере — бафы 20 минут, танцы и песни 2 минуты; боты за танцами и песнями к баферу не бегают. Действует сразу (скиллы перечитываются, это несколько секунд).'
+		},
+		EpicsLevel80: {
+			title: 'Малые эпики 80-го уровня, без проклятия',
+			hint: 'Королева муравьёв, Ядро, Орфен, Закен и вся их охрана. Включено: все они 80-го уровня, и проклятие рейда на них не срабатывает ни у кого. Выключено: у каждого свой уровень (40 / 50 / 50 / 60, у охраны свой), и персонажа на 9 уровней старше босса или его охранника проклятие превращает в камень. Действует сразу, и на боссах, которые уже стоят в мире.'
+		},
+		ClassManager: {
+			title: 'Класс-менеджер продаёт профессии',
+			hint: 'Включено: профессию можно купить за адену — и игроку, и боту (боты сначала пробуют классовый квест). Выключено: никто ничего не покупает, профессия берётся только классовыми квестами; цены ниже не действуют.'
+		},
+		ProfessionFee1: {
+			title: 'Стоимость первой профессии, адена',
+			hint: 'Сколько игрок платит класс-менеджеру за первую профессию (с 20 уровня). Цена для ботов задаётся отдельно, на вкладке «Настройки ботов».'
+		},
+		ProfessionFee2: {
+			title: 'Стоимость второй профессии, адена',
+			hint: 'Сколько игрок платит класс-менеджеру за вторую профессию (с 40 уровня).'
+		},
+		ProfessionFee3: {
+			title: 'Стоимость третьей профессии, адена',
+			hint: 'Сколько игрок платит класс-менеджеру за третью профессию (с 76 уровня).'
+		},
+		SiegeHour: {
+			title: 'Час начала осады',
+			hint: 'Осада идёт каждый день, замки по очереди. Начинается в этот час по часам сервера и длится два часа. От 0 до 23.'
+		},
+		CursedAura: {
+			title: 'Аура проклятого меча',
+			hint: 'Свечение вокруг владельца Зарича или Акаманаха (с 10 убийств). Выключено — ауры нет: у части клиентов игра падает, когда её рисует. Сила меча, его умение и счёт убийств от этого не зависят.'
+		},
+		ClanCrests: {
+			title: 'Значки кланов ботов',
+			hint: 'Клан, которым руководит бот, с основания получает нарисованный значок. Выключите, если клиент показывает значки битыми. На кланы игроков не влияет.'
+		},
+		ClanAnnounce: {
+			title: 'Объявления о кланах для всех',
+			hint: 'Сообщения всему серверу: создан новый клан, объявлена война, взят замок, сменился лидер PvP. Выключено — объявлений нет.'
+		},
+		PanelWidth: {
+			title: 'Ширина панели ГМа (Alt+B), пикселей',
+			hint: '950 — под большое окно доски, которое ставит шаг 13; 620 — под родное окно клиента. Это ширина содержимого, а не самого окна: размер окна задаёт клиент. Кнопка «Узко / Широко» в самой панели действует сильнее до перезапуска сервера.'
+		},
 		GmShop: {
 			title: 'ГМ-шоп включён',
 			hint: 'Выключено: торговец ГМ-шопа убран из мира для всех — ботов и игроков; боты добывают и крафтят вещи сами.'
@@ -36,6 +84,14 @@ const SettingsPage = (function () {
 		SignsAlwaysOpen: {
 			title: 'Запись Семи Печатей открыта всегда',
 			hint: 'Выключено — по календарю ядра, как на официальном сервере. Включено — сервер сам снова открывает запись после каждой смены периода: стороны и печати обнуляются при каждой такой смене по календарю ядра, недель «Проверки печатей» и Маммонов нет.'
+		},
+		SignsDungeons: {
+			title: 'Походы ботов в катакомбы и некрополи',
+			hint: 'Выключено — боты не ходят туда ни в одиночку, ни группой и не собирают пачки у гида; кто уже внутри — выйдет сам. Городские дела Семи Печатей и манор работают как обычно. Действует сразу.'
+		},
+		Festival: {
+			title: 'Походы ботов на Фестиваль Тьмы',
+			hint: 'Выключено — боты не собирают команды на Фестиваль, собранные расходятся; уже начатый Фестиваль доигрывают. Действует сразу.'
 		},
 		SpoilDwarvesOnly: {
 			title: 'Spoil и Sweeper только у гномов',
@@ -53,6 +109,10 @@ const SettingsPage = (function () {
 			title: 'Человечная ходьба',
 			hint: 'У каждого бота личный сдвиг от дороги, паузы в городах, редкие остановки в поле. Выключено — как раньше, без пауз.'
 		},
+		FastHunt: {
+			title: 'Быстрая охота',
+			hint: 'После убийства бот сразу бежит к добыче и к следующему мобу, без остановок; маг-одиночка сначала бьёт ближнего моба и собирает с трёх трупов разом; в пати добычу собирает лекарь или заливка, гербы берёт тот, кому они нужны. Выключено — как раньше, с паузами.'
+		},
 		PartyPairs: {
 			title: 'Пати ботов охотится парами',
 			hint: 'От четырёх бойцов пати делится на пары (ближник с дальником), у каждой пары свой моб рядом с лидером; тяжёлого добивают вместе. Лекарь и баффер остаются с лидером. В катакомбах, на рейде, с живым игроком в пати и когда пати прижали — все бьют одну цель. Выключено — вся пати бьёт одного моба, как раньше.'
@@ -68,6 +128,10 @@ const SettingsPage = (function () {
 		MobChaseRange: {
 			title: 'Как далеко монстр преследует, игровых единиц',
 			hint: 'Дальше этого расстояния от своего спавна монстр бросает цель, возвращается на место и восстанавливает HP и MP. Одинаково для ботов и игроков. По умолчанию 10000; 0 — как в NPC.ini ядра (там ограничения нет); иначе от 1000 до 50000. Рейд-боссов не касается. Действует сразу.'
+		},
+		DebugLabs: {
+			title: 'Инструменты отладки: лаборатории подземелий и рейдов',
+			hint: 'Страницы «Катакомбы» и «Рейды»: тестовые боты, тестовые боссы, команды ботам. Выключено — страницы только показывают: ничего не создаётся, не двигается и не запускается, группы стоят, строки чата с «-» и «=» — обычный чат. Действует сразу.'
 		},
 		MobDropInfo: {
 			title: 'Дроп и спойл по Shift+клику',
@@ -94,6 +158,39 @@ const SettingsPage = (function () {
 			title: 'Доля новых ботов: ' + words[0],
 			hint: words[1] + '. Вес: доля группы = вес / сумма весов; действует на //aibot roster и //aibot dynamic.'
 		};
+	}
+
+	/**
+	 * Owner 28.12 ("make this tab of blocks where I see everything ... everything in Russian"): the blocks of the tab "server", in
+	 * the order of the page - the title and the keys of each, in their order. A key of the tab that no block names goes to the
+	 * last block, so a new setting of the server is never lost from the page.
+	 */
+	const SERVER_BLOCKS = [
+		{ title: 'Класс-менеджер', keys: ['ClassManager', 'ProfessionFee1', 'ProfessionFee2', 'ProfessionFee3'] },
+		{ title: 'ГМ-шоп', keys: ['GmShop'] },
+		{ title: 'Бафер', keys: ['NpcBuffer', 'Buffs2Hours'] },
+		{ title: 'Осады', keys: ['SiegeHour'] },
+		{ title: 'Катакомбы и рейды', keys: ['SignsAlwaysOpen', 'SignsDungeons', 'Festival', 'EpicsLevel80'] },
+		{ title: 'Дроп, спойл, квесты', keys: ['SpoilDwarvesOnly'] },
+		{ title: 'Интерфейс в игре', keys: ['MobDropInfo', 'ShowMobLevel', 'ShowMobAggro'] },
+		{ title: 'Монстры', keys: ['MobChaseRange'] },
+		{ title: 'Карма и проклятое оружие', keys: ['KarmaWashRate', 'KarmaDeathLossPercent', 'CursedAura'] },
+		{ title: 'Второстепенное', keys: ['ClanCrests', 'ClanAnnounce', 'DebugLabs', 'PanelWidth'] }
+	];
+
+	/** The settings of a tab put into blocks: [{ title, items }], empty blocks left out; unnamed keys join the last block, before its own. */
+	function blocksOf(list, blocks) {
+		const byKey = new Map(list.map((s) => [s.key, s]));
+		const named = new Set();
+		for (const b of blocks) for (const k of b.keys) named.add(k);
+		const rest = list.filter((s) => !named.has(s.key));
+		const out = [];
+		blocks.forEach((b, i) => {
+			let items = b.keys.filter((k) => byKey.has(k)).map((k) => byKey.get(k));
+			if (i === blocks.length - 1) items = rest.concat(items);
+			if (items.length) out.push({ title: b.title, items });
+		});
+		return out;
 	}
 
 	/** The settings of one tab, in the order of the answer; a row without a key is skipped. */
@@ -261,7 +358,7 @@ const SettingsPage = (function () {
 		return line;
 	}
 
-	const api = { PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, SIGNS_NEXT_PATH, CRYSTALS_RELOAD_PATH, SIGNS_PERIODS, spanOf, signsLine, signsButton, signsNextButton, signsNextAsk, crystalsLine, LABELS, MIX_GROUPS, forTab, forList, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
+	const api = { SERVER_BLOCKS, blocksOf, PANES, SETTINGS_PATH, STATE_PATH, TRADERS_PATH, SIGNS_OPEN_PATH, SIGNS_NEXT_PATH, CRYSTALS_RELOAD_PATH, SIGNS_PERIODS, spanOf, signsLine, signsButton, signsNextButton, signsNextAsk, crystalsLine, LABELS, MIX_GROUPS, forTab, forList, boolOf, labelOf, paneOf, shapeOf, bodyOf, money, headOf, rateOf, goodCells, priceHint, traderBody, tradersShape };
 
 	// ------------------------------------------------------------ the page (browser only)
 
@@ -450,7 +547,20 @@ const SettingsPage = (function () {
 			const shape = shapeOf(list);
 			if (shape !== shapes[tab]) {
 				shapes[tab] = shape;
-				const rows = list.map((s, i) => rowFor(s, tab + 'Opt' + i));
+				let rows;
+				if (tab === 'server') {
+					// The tab "server" is drawn by blocks (SERVER_BLOCKS): a title, then the rows of the block.
+					rows = [];
+					let n = 0;
+					for (const block of blocksOf(list, SERVER_BLOCKS)) {
+						const part = make('section', 'block');
+						part.appendChild(make('h3', 'blocktitle', block.title));
+						for (const item of block.items) part.appendChild(rowFor(item, tab + 'Opt' + n++));
+						rows.push(part);
+					}
+				} else {
+					rows = list.map((s, i) => rowFor(s, tab + 'Opt' + i));
+				}
 				if (!rows.length) rows.push(make('div', 'empty', 'Сервер не отдал ни одного параметра этой вкладки.'));
 				box.replaceChildren(...rows);
 			}

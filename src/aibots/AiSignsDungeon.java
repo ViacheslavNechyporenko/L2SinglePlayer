@@ -28,9 +28,6 @@ final class AiSignsDungeon
 	private static final Logger LOGGER = Logger.getLogger(AiSignsDungeon.class.getName());
 
 	/** User 19.11: "one of their spots" - one roll a town visit, 1 in 3, at most every this long. */
-	private static final long OUTING_GAP_MS = 40 * 60_000L;
-	private static final long OUTING_MIN_MS = 40 * 60_000L;
-	private static final long OUTING_MAX_MS = 80 * 60_000L;
 	/** Farther than this from the dungeon's entrance spot - the bot is out (SoE for supplies, a death, the change of the period). */
 	static final int OUT_OF_DUNGEON = 15_000;
 	/** Core 01.12b (quiz round 3): the buffs before an outing are bought for at most this long (ms). */
@@ -50,7 +47,8 @@ final class AiSignsDungeon
 		DEATH("death", "погиб"),
 		PANIC("panic", "убежал от мобов"),
 		TRIP("trip for supplies", "ушёл за припасами"),
-		OTHER("other", "оказался снаружи");
+		OTHER("other", "оказался снаружи"),
+		OFF("dungeons are switched off", "походы в подземелья выключены"); // Owner 25.12: life.ini SignsDungeons = false.
 
 		final String key;
 		final String words;
@@ -139,12 +137,18 @@ final class AiSignsDungeon
 	{
 		// 11.12 (owner quiz 11.12c): the journey planner's dungeon entrances - who may enter now (the guides' own check) and the guide's
 		// window for an ENTER leg. Plugged at the class load: the first bot tick calls riftTick (AiBot's brain tick).
-		AiJourney.registerCond(AiJourney.COND_SEVEN_SIGNS, (player, link) -> (player == null) || AiSignsRules.canEnter(player, link.npc() == AiSignsRules.NECRO_GUIDE));
+		AiJourney.registerCond(AiJourney.COND_SEVEN_SIGNS, (player, link) -> on() && ((player == null) || AiSignsRules.canEnter(player, link.npc() == AiSignsRules.NECRO_GUIDE)));
 		AiJourney.plugDoorman(AiSignsDungeon::guestEnter);
 	}
 
 	private AiSignsDungeon()
 	{
+	}
+
+	/** Owner 25.12: life.ini SignsDungeons - false: no way into a dungeon (outing, party, crew, ENTER leg), the bots inside walk out. */
+	static boolean on()
+	{
+		return AiLife.signsDungeons();
 	}
 
 	/** 11.12: the dungeon an entrance leads into - its spot inside and the guide of its kind, or {@code null}. */
@@ -172,7 +176,7 @@ final class AiSignsDungeon
 		{
 			return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не водит в «" + link.label() + "»");
 		}
-		final String closed = AiSignsRules.whyNot(me, d.necro());
+		final String closed = on() ? AiSignsRules.whyNot(me, d.necro()) : OutingEnd.OFF.words;
 		if (closed != null)
 		{
 			return new AiJourney.EnterStep(AiJourney.Step.FAILED, npc.getName() + " не пускает в " + d.name() + ": " + closed);
@@ -219,9 +223,7 @@ final class AiSignsDungeon
 				return new AiJourney.EnterStep(AiJourney.Step.MOVING, "");
 			}
 			case WAIT:
-			{
 				return new AiJourney.EnterStep(AiJourney.Step.MOVING, "");
-			}
 			case ACT:
 			{
 				final String result = AiAct.choose(bot, d.name() + " (Lv " + d.minLevel() + "-" + d.maxLevel() + ")");
@@ -252,17 +254,13 @@ final class AiSignsDungeon
 
 	/**
 	 * 11.12 (owner quiz 11.12c): the watch over a guest inside (riftTick - every brain tick): found outside (SoE, death, the losers sent
-	 * out at the change of the period) - the dungeon flag off, no guest; closed for its side now - out like an outing (in a quiet moment,
-	 * SoE, else /unstuck).
+	 * out at the change of the period) - the dungeon flag off, no guest; closed for its side now or the dungeons switched off ({@link #on}) -
+	 * out like an outing (in a quiet moment, SoE, else /unstuck).
 	 */
 	private static void guestWatch(AiBot bot, Player me)
 	{
-		if (GUESTS.isEmpty())
-		{
-			return;
-		}
 		final String key = bot.getName().toLowerCase();
-		final Guest g = GUESTS.get(key);
+		final Guest g = GUESTS.isEmpty() ? null : GUESTS.get(key);
 		if ((g == null) || !g.inside || me.isDead() || me.isTeleporting() || bot.isEscaping())
 		{
 			return;
@@ -280,30 +278,31 @@ final class AiSignsDungeon
 			}
 			return;
 		}
-		if (AiSignsRules.canEnter(me, d.necro()))
+		if (on() && AiSignsRules.canEnter(me, d.necro()))
 		{
 			return;
 		}
+		final OutingEnd end = on() ? OutingEnd.CLOSED : OutingEnd.OFF;
 		if (!quiet(bot, me))
 		{
 			if (dbg(bot) && ((System.currentTimeMillis() - g.endLogged) > 60_000))
 			{
 				g.endLogged = System.currentTimeMillis();
-				dbg(bot, "GUEST closed for my side - waits for a quiet moment (monsters on the bot)");
+				dbg(bot, "GUEST " + end.key + " - waits for a quiet moment (monsters on the bot)");
 			}
 			return;
 		}
 		GUESTS.remove(key);
 		me.setIn7sDungeon(false);
-		LOGGER.info("AiSigns: guest " + bot.getName() + " leaves " + d.name() + " after " + minutes + " min (" + OutingEnd.CLOSED.key + ").");
+		LOGGER.info("AiSigns: guest " + bot.getName() + " leaves " + d.name() + " after " + minutes + " min (" + end.key + ").");
 		if (dbg(bot))
 		{
-			dbg(bot, "GUEST END " + OutingEnd.CLOSED.key + ": " + d.name() + ", " + minutes + " min inside - " + (bot.hasEscapeScroll() ? "Scroll of Escape" : "/unstuck"));
+			dbg(bot, "GUEST END " + end.key + ": " + d.name() + ", " + minutes + " min inside - " + (bot.hasEscapeScroll() ? "Scroll of Escape" : "/unstuck"));
 		}
-		bot.event("signs", "выхожу из " + d.name() + " - " + OutingEnd.CLOSED.words + ", был там " + minutes + " мин");
-		if (!bot.useEscapeScroll("Seven Signs dungeon guest (" + OutingEnd.CLOSED.key + ")"))
+		bot.event("signs", "выхожу из " + d.name() + " - " + end.words + ", был там " + minutes + " мин");
+		if (!bot.useEscapeScroll("Seven Signs dungeon guest (" + end.key + ")"))
 		{
-			bot.teleportToTown("Seven Signs dungeon guest (" + OutingEnd.CLOSED.key + ") - no Scroll of Escape, /unstuck");
+			bot.teleportToTown("Seven Signs dungeon guest (" + end.key + ") - no Scroll of Escape, /unstuck");
 		}
 	}
 
@@ -337,7 +336,7 @@ final class AiSignsDungeon
 
 	/**
 	 * In a dungeon, or buying the buffs for one in town (AiSigns, AiFestival: not taken for anything else). A prep nobody ticked for
-	 * {@value #PREP_MAX_MS} + {@value #PREP_STALE_MS} ms (the bot left the HUNT mode, a trip took it) is dropped here.
+	 * {@value #PREP_MAX_MS} + {@value #PREP_STALE_MS} ms (the bot left the HUNT mode, a trip took it) or with the dungeons off is dropped here.
 	 */
 	static boolean busy(AiBot bot)
 	{
@@ -350,9 +349,9 @@ final class AiSignsDungeon
 		{
 			return false;
 		}
-		if ((System.currentTimeMillis() - o.prepSince) > (PREP_MAX_MS + PREP_STALE_MS))
+		if (!on() || ((System.currentTimeMillis() - o.prepSince) > (PREP_MAX_MS + PREP_STALE_MS)))
 		{
-			dropPrep(bot, "stale, not ticked for " + ((System.currentTimeMillis() - o.prepSince) / 60_000) + " min");
+			dropPrep(bot, !on() ? OutingEnd.OFF.key : "stale, not ticked for " + ((System.currentTimeMillis() - o.prepSince) / 60_000) + " min");
 			return false;
 		}
 		return true;
@@ -379,15 +378,15 @@ final class AiSignsDungeon
 		final Outing st = outing(bot);
 		if (bot.getHunt().dungeonUntil() > 0)
 		{
-			if (!me.isDead() && !me.isTeleporting() && !bot.isEscaping())
+			if (!me.isDead() && !me.isTeleporting() && !bot.isEscaping() && !AiSignsWalk.asks(bot))
 			{
-				outingTick(bot, me, st);
+				outingTick(bot, me);
 			}
 			if (bot.getHunt().dungeonUntil() == 0)
 			{
 				return false;
 			}
-			bot.huntTick(); // Core 01.12b (user quiz 01.12): the outing's hunt - no quest walk, no rescue ladder (AiQuest) until it ends.
+			AiSignsWalk.hunt(bot, me); // Core 01.12b (quiz 01.12): the outing's hunt - no quest walk, no rescue ladder until it ends. ADR-1005: by the lab's walk.
 			return true;
 		}
 		if ((st.prep == null) || me.isDead() || me.isTeleporting() || bot.isEscaping())
@@ -405,12 +404,12 @@ final class AiSignsDungeon
 	{
 		final Outing o = outing(bot);
 		final long now = System.currentTimeMillis();
-		if ((now < o.nextOuting) || AiTutor.restsFromDungeons(bot, now) || (me.getKarma() != 0) || (me.isInParty() && !AiSignsParty.mayLead(bot, me)))
+		if (!on() || (now < o.nextOuting) || AiTutor.restsFromDungeons(bot, now) || (me.getKarma() != 0) || (me.isInParty() && !AiSignsParty.mayLead(bot, me)))
 		{
 			return null;
 		}
-		o.nextOuting = now + OUTING_GAP_MS;
-		if ((!o.buffsDue || me.isInParty()) && (Rnd.get(3) != 0) && !AiSignsCrew.joins(bot, me, now)) // ADR-0101: an open crew takes it without the roll.
+		o.nextOuting = now + AiSignsTactic.LOOK_MS; // ADR-1005 (owner 28.12): the day's minutes of the bot, not a roll of three once in 40 min.
+		if (!AiSignsTactic.goes(bot.getName(), now) || ((!o.buffsDue || me.isInParty()) && !(AiSignsTactic.goes(bot.getName(), now) && (Rnd.get(2) == 0)) && !AiSignsCrew.joins(bot, me, now))) // ADR-0101: an open crew takes it without the roll; the review of 29.12: but never a bot whose day's minutes are spent.
 		{
 			return null;
 		}
@@ -531,7 +530,7 @@ final class AiSignsDungeon
 	{
 		final int guide = d.necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE;
 		final AiSigns.Job j = new AiSigns.Job("в подземелье Семи Печатей: " + d.name());
-		j.stops.add(new AiSigns.Stop(d.necro() ? "Necropolis Guide" : "Catacomb Guide", n -> n.getId() == guide, (p, npc) -> enter(bot, p, d, zone), true));
+		j.stops.add(new AiSigns.Stop(d.necro() ? "Necropolis Guide" : "Catacomb Guide", n -> n.getId() == guide, (p, npc) -> !on() ? OutingEnd.OFF.words : enter(bot, p, d, zone), true));
 		return j;
 	}
 
@@ -539,20 +538,17 @@ final class AiSignsDungeon
 	private static String enter(AiBot bot, Player me, AiSignsRules.Dungeon d, AiData.Zone zone)
 	{
 		final String label = d.name() + " (Lv " + d.minLevel() + "-" + d.maxLevel() + ")";
-		final String result = AiAct.choose(bot, label);
+		final String result = !AiSignsTactic.hasLeft(bot.getName(), System.currentTimeMillis()) ? "the day's minutes are spent" : AiAct.choose(bot, label); // The review of 29.12 (second look): asked at the way in too.
 		if (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > 1500)
 		{
 			return "не попал в " + d.name() + ": " + result;
 		}
-		final long until = System.currentTimeMillis() + OUTING_MIN_MS + Rnd.get(0, (int) (OUTING_MAX_MS - OUTING_MIN_MS));
+		final long until = System.currentTimeMillis() + AiSignsTactic.outingMs(bot.getName(), System.currentTimeMillis(), Rnd.get(0, 1000));
 		// The bot is at the entrance spot inside: the zone keeps its own spots plus this one (no journey planner under the ground).
 		final int[][] spots = new int[zone.spots().length + 1][];
 		spots[0] = new int[]
 		{
-			d.x(),
-			d.y(),
-			d.z(),
-			1
+			d.x(), d.y(), d.z(), 1
 		};
 		System.arraycopy(zone.spots(), 0, spots, 1, zone.spots().length);
 		final AiData.Zone inside = new AiData.Zone(zone.id(), d.name() + " (" + zone.name() + ")", d.x(), d.y(), d.z(), zone.radius(), zone.lvlMin(), zone.lvlMax(), zone.lvlMedian(), zone.aggroShare(), zone.expPerKill(), zone.region(), spots);
@@ -583,7 +579,7 @@ final class AiSignsDungeon
 
 	/**
 	 * Core 01.12b (user quiz 01.12: "the outing is closed at once"): the one end of a dungeon outing - at the moment the bot leaves it (death,
-	 * SoE / unstuck, the decision inside, found outside): the zone dropped, the next outing not before {@value #OUTING_GAP_MS} ms, a debug line.
+	 * SoE / unstuck, the decision inside, found outside): the zone dropped, the next outing not before the textbook's pause (AiSignsTactic.gapMs), a debug line.
 	 */
 	static void endOuting(AiBot bot, Player me, OutingEnd end, String detail)
 	{
@@ -591,6 +587,7 @@ final class AiSignsDungeon
 		final AiSignsRules.Dungeon d;
 		final long now = System.currentTimeMillis();
 		final long minutes;
+		final boolean alone = (me == null) || !me.isInParty(); // The review of 29.12: asked before leaveDungeon takes it out of a party made inside.
 		synchronized (st)
 		{
 			// Core 01.12b (invariant review): the core's death listener and the bot's tick may both end it - the second call is quiet.
@@ -602,8 +599,8 @@ final class AiSignsDungeon
 			minutes = st.since > 0 ? (now - st.since) / 60_000 : 0;
 			st.dungeon = null;
 			st.since = 0;
-			st.nextOuting = Math.max(st.nextOuting, now + OUTING_GAP_MS);
-			st.restUntil = now + OUTING_GAP_MS;
+			st.nextOuting = Math.max(st.nextOuting, now + AiSignsTactic.gapMs());
+			st.restUntil = now + AiSignsTactic.gapMs();
 			bot.getHunt().leaveDungeon();
 		}
 		if (me != null)
@@ -617,20 +614,22 @@ final class AiSignsDungeon
 			dbg(bot, "OUTING END " + end.key + (detail == null ? "" : " (" + detail + ")") + ": " + name + ", " + minutes + " min inside");
 		}
 		bot.event("signs", "выхожу из " + (d == null ? "подземелья" : d.name()) + " - " + end.words + ", был там " + minutes + " мин");
+		AiSignsTactic.ended(bot.getName(), end.key, (int) minutes, alone, now); // ADR-1005: the day's minutes; a quick death alone - help next time.
 		AiTutor.dungeon(bot, name, end, minutes, detail); // ADR-0091: a death or a flight - the cloud tutor looks at it, off this thread.
 		AiSignsParty.ended(bot, end); // 14.12: the party leader's end ends its members' outings too; a member's - only its seat.
 	}
 
-	/** Inside a dungeon: out when the time is over / outgrown / closed / empty - SoE, else /unstuck, in a quiet moment; found outside - over. */
-	private static void outingTick(AiBot bot, Player me, Outing st)
+	/** Inside a dungeon: out when the time is over / outgrown / closed / empty / switched off - SoE, else /unstuck, in a quiet moment; found outside - over. */
+	static void outingTick(AiBot bot, Player me)
 	{
+		final Outing st = outing(bot);
 		final AiSignsRules.Dungeon d = st.dungeon;
 		if ((d == null) || (Math.hypot(me.getX() - d.x(), me.getY() - d.y()) > OUT_OF_DUNGEON))
 		{
 			endOuting(bot, me, OutingEnd.OTHER, "found outside at " + AiBot.pos(me)); // The losers sent out at the change of the period.
 			return;
 		}
-		final OutingEnd end = outingEnd(System.currentTimeMillis(), bot.getHunt().dungeonUntil(), me.getLevel(), Math.min(d.maxLevel(), st.zoneMax), AiSignsRules.canEnter(me, d.necro()), bot.getHunt().dungeonEmpty());
+		final OutingEnd end = !on() ? OutingEnd.OFF : outingEnd(System.currentTimeMillis(), bot.getHunt().dungeonUntil(), me.getLevel(), Math.min(d.maxLevel(), st.zoneMax), AiSignsRules.canEnter(me, d.necro()), bot.getHunt().dungeonEmpty());
 		if (end == null)
 		{
 			return;

@@ -14,7 +14,7 @@ effort: high
 
 - Правишь только файлы, названные в задании. Нужен ещё один файл — блокер с объяснением, а не правка.
 - Никогда не правишь: `CLAUDE.md`, `docs\STATUS.md`, `docs\status\`, `docs\ARCHITECTURE.md`, `docs\architecture\`,
-  `docs\dev\`, `docs\CHANGELOG.md`, `docs\adr\`, `README.md`, `SECURITY.md`, `.claude\`, `docs\litany\` — их ведёт ведущий; дерево `L2J_Mobius\` — ядро меняется
+  `docs\dev\`, `docs\changes\`, `docs\CHANGELOG.md`, `docs\adr\`, `README.md`, `SECURITY.md`, `.claude\`, `docs\litany\` — их ведёт ведущий; дерево `L2J_Mobius\` — ядро меняется
   только крючком в `setup\09_build_bots.ps1`; копии в `server\` — их сотрёт следующая сборка.
 - Новый файл модуля создаёшь, только если он назван в задании.
 

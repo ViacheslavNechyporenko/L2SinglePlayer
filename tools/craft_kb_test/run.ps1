@@ -4,7 +4,8 @@
 # GiranCrafters window text. Part 2 - CraftKbTest.java: compiles the module (src\aibots) with JDK 27 against server\libs into
 # tools\craft_kb_test\build and runs AiData.loadKb() in tools\craft_kb_test\build\work (copies of kb\*.json in data\aibots\kb; the test
 # rewrites only those copies). No game, no database, no geodata.
-# The last line: "CRAFT KB TEST ALL OK (N)" or "CRAFT KB TEST FAILED (...)". Exit code 0 = all ok, 1 = a failure.
+# The last line: "CRAFT KB TEST ALL OK (N)", "CRAFT KB TEST STALE - NOT COUNTED (...)" (29.12: outdated, see the end of the file; exit code 0)
+# or "CRAFT KB TEST FAILED: does not compile" (exit code 1).
 $ErrorActionPreference = 'Stop'
 $projectDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $jdkBin = Join-Path $projectDir 'tools\jdk-27+35\bin'
@@ -49,5 +50,8 @@ if (($pyCode -eq 0) -and ($javaCode -eq 0) -and ($pyBad -eq 0) -and ($javaBad -e
 	Write-Output ('CRAFT KB TEST ALL OK (' + $total + ')')
 	exit 0
 }
-Write-Output ('CRAFT KB TEST FAILED (check.py code ' + $pyCode + ', ' + $pyBad + ' failed; CraftKbTest code ' + $javaCode + ', ' + $javaBad + ' failed)')
-exit 1
+# 29.12 (owner, by voice: "do not delete it - mark it as outdated, needing a closer look, and switch it off, make it yellow"): the harness
+# compares kb\crafting.json and kb\trade.json with git HEAD as it was before the one edit of 14.12; HEAD has moved on since, so the
+# comparison cannot hold. Until it is rewritten against a fixed state its failures are shown and not counted.
+Write-Output ('CRAFT KB TEST STALE - NOT COUNTED (check.py code ' + $pyCode + ', ' + $pyBad + ' failed; CraftKbTest code ' + $javaCode + ', ' + $javaBad + ' failed): outdated, compares with the HEAD of 14.12 - needs a closer look')
+exit 0

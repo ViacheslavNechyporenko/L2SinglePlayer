@@ -259,6 +259,16 @@ public class ShotKitTest
 		final AiData.Supply crystal = AiData.getSupply(CRYSTAL_D);
 		check(!AiShotKit.counterSells(crystal) && (AiShotKit.goalPrice(crystal) == AiBrain.botPrice(CRYSTAL_D, crystal.price())) && AiShotKit.sellsAt(crystal, AiBrain.GM_SHOP_NPC) && !AiShotKit.sellsAt(crystal, AiTraders.LUXURY_NPC), "open - the goal's Crystal D at the GM shop, the reference price " + crystal.price() + " (CRAFT_BUY as before)");
 		check(leafPrice(CRYSTAL_D) == AiBrain.botPrice(CRYSTAL_D, crystal.price()), "open - leafPrice(Crystal D) = " + crystal.price() + " (got " + leafPrice(CRYSTAL_D) + ")");
+		// The review of 29.12 (second look): the owner's stock (page "GM shop") is the price and the permission of a goal's leaf too.
+		check((AiShotKit.priceAt(crystal, AiBrain.GM_SHOP_NPC) == crystal.price()) && (AiShotKit.priceAt(crystal, AiTraders.LUXURY_NPC) == -1) && (AiShotKit.priceAt(null, AiBrain.GM_SHOP_NPC) == -1), "open, no stock saved - the leaf at the GM shop for the reference price; an NPC that does not sell it - no price");
+		final int dear = crystal.price() + 350;
+		AiGmStock.set(new AiGmStock.Stock(Map.of(), Map.of(CRYSTAL_D, new AiGmStock.Line(CRYSTAL_D, true, true, AiGmStock.ADENA, dear, "material", "all", "D", "Crystal D"))));
+		check((AiShotKit.priceAt(crystal, AiBrain.GM_SHOP_NPC) == dear) && (AiShotKit.goalPrice(crystal) == dear) && AiShotKit.sellsAt(crystal, AiBrain.GM_SHOP_NPC), "review 29.12 (2): the owner set " + dear + " - a bot plans and pays " + dear + ", not the reference " + crystal.price());
+		AiGmStock.set(new AiGmStock.Stock(Map.of(), Map.of(CRYSTAL_D, new AiGmStock.Line(CRYSTAL_D, true, true, AiGmStock.ADENA, 0, "material", "all", "D", "Crystal D"))));
+		check((AiShotKit.priceAt(crystal, AiBrain.GM_SHOP_NPC) == 0) && (AiTraders.counterPrice(CRYSTAL_D) == 0), "review 29.12 (2): a price of 0 is an offer (given free)");
+		AiGmStock.set(new AiGmStock.Stock(Map.of(), Map.of(CRYSTAL_D, new AiGmStock.Line(CRYSTAL_D, true, false, AiGmStock.ADENA, dear, "material", "all", "D", "Crystal D"))));
+		check(!AiShotKit.sellsAt(crystal, AiBrain.GM_SHOP_NPC) && (AiShotKit.priceAt(crystal, AiBrain.GM_SHOP_NPC) == -1) && (AiTraders.counterPrice(CRYSTAL_D) == -1), "review 29.12 (2): \"players only\" switched on between the plan and the payment - no price, the purchase is refused; -1 is no offer");
+		AiGmStock.set(null);
 		final AiBrain.Snapshot s = fighter(2_000_000);
 		final AiSupply.Rates none = AiSupply.Rates.NONE;
 		final Map<Integer, Integer> buy = new HashMap<>(Map.of(SOULSHOT_C, 1_350));
@@ -448,6 +458,7 @@ public class ShotKitTest
 		r.put("AiTrip CRYSTALLIZE: the crafts of the kit, the rest on the next tick", trip.contains("(made < AiShotKit.craftsNow(_kit, shots))") && trip.contains("_kit = AiShotKit.crafted(_bot, _kit, shots, made,") && !code(trip).contains("(i < 3)") ? "" : "not so");
 		r.put("AiTrip DONE: a kit left undone is closed (paused)", trip.contains("_kit = AiShotKit.crafted(_bot, _kit, null, 0, false);") && trip.contains("_kit = null;") ? "" : "not so");
 		final String craftBuy = body(trip, "private void craftBuyStep(Player me)");
+		r.put("review 29.12 (2): AiTrip buys a supply only through AiShotKit.sellsAt / priceAt; a counter price of 0 finds the seller", !trip.contains("sup.sellers().contains(n.getId())") && !trip.contains("AiBrain.botPrice(b.getKey(), bs.price())") && !trip.contains("AiBrain.botPrice(e.getKey(), sup.price())") && trip.contains("final Npc gmShop = gm >= 0 ?") ? "" : "not so");
 		r.put("AiTrip CRAFT_BUY: a Luxury leaf bought only by AiTraders.buy at the counter's price", craftBuy.contains("!AiShotKit.counterSells(sup)") && craftBuy.contains("AiShotKit.goalPrice(sup)") && craftBuy.contains("AiShotKit.sellsAt(sup, n.getId())") && craftBuy.contains("AiShotKit.sellsAt(bs, seller.getId())") && craftBuy.contains("AiTraders.luxuryAt(seller.getId()) ? AiTraders.buy(me, seller, b.getKey(), b.getValue()) == null : AiSocial.buyFromNpc(") ? "" : "not so");
 		r.put("AiTrip: the Luxury goods bought only by AiTraders.buy (SHOP and CRAFT_BUY)", count(code(trip), "AiTraders.buy(") == 2 ? "" : count(code(trip), "AiTraders.buy(") + " calls");
 
@@ -457,7 +468,7 @@ public class ShotKitTest
 		r.put("AiBrain.tripNeed / tripUrgent: a kit not paid starts no trip", body(brain, "public static String tripNeed(Snapshot s, AiSupply.Rates rates)").contains("AiShotKit.tripRates(s, rates)") && body(brain, "public static boolean tripUrgent(Snapshot s, AiSupply.Rates rates)").contains("AiShotKit.tripRates(s, rates)") ? "" : "not so");
 
 		final String leaf = body(src.getOrDefault("AiCraftChain.java", ""), "private static int leafPrice(");
-		r.put("AiCraftChain.leafPrice: the open sellers first, closed - the counter's price", leaf.contains("AiGmShop.sellers(sup.sellers())") && leaf.contains("!AiGmShop.open() ? AiTraders.counterPrice(itemId) : shop;") ? "" : "not so");
+		r.put("AiCraftChain.leafPrice: the open sellers first, closed - the counter's price", leaf.contains("AiGmShop.sellers(itemId, sup.sellers())") && leaf.contains("!AiGmShop.open() ? AiTraders.counterPrice(itemId) : shop;") ? "" : "not so");
 		return r;
 	}
 

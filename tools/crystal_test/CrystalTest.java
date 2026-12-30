@@ -510,7 +510,7 @@ public class CrystalTest
 		r.put("AiBot.tick: the crystallizer's tick and the gear watch", bot.contains("AiCrystal.tick(this, p);") && bot.contains("gearWatch(p, System.currentTimeMillis());"));
 		r.put("AiConsole: the button's path and the state part", console.contains("case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());") && console.contains("m.put(\"crystals\", section(\"crystals\", AiCrystal::state));") && console.contains("CRYSTALS_RELOAD_PATH = \"/api/ai/crystals/reload\""));
 		r.put("settings.js / settings.html: the button posts the reload", src.get("settings.js").contains("post(CRYSTALS_RELOAD_PATH, {})") && src.get("settings.js").contains("renderCrystals(s.crystals);") && src.get("settings.html").contains("id=\"crystalsReloadBtn\""));
-		r.put("setup\\23_world.ps1: crystal_orders.json in the ledger, crystals.json in the settings", src.get("23_world.ps1").contains("'cloud_bots.json', 'crystal_orders.json')") && src.get("23_world.ps1").contains("'traders.json', 'crystals.json')"));
+		r.put("setup\\23_world.ps1: crystal_orders.json in the ledger, crystals.json in the settings", src.get("23_world.ps1").contains("'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')") && src.get("23_world.ps1").contains("'traders.json', 'crystals.json', 'gmshop.json', 'buffer.json')"));
 		return r;
 	}
 
@@ -567,7 +567,7 @@ public class CrystalTest
 			{"AiBotManager.java", "out.addAll(AiCrystal.wipe(bot.getName(), bp));", ""},
 			{"AiBot.java", "AiCrystal.tick(this, p);", ""},
 			{"AiConsole.java", "case CRYSTALS_RELOAD_PATH -> json(AiCrystal.reloadFromPage());", "case CRYSTALS_RELOAD_PATH -> null;"},
-			{"23_world.ps1", "'cloud_bots.json', 'crystal_orders.json')", "'cloud_bots.json')"},
+			{"23_world.ps1", "'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')", "'cloud_bots.json', 'buffer_schemes.json')"},
 		};
 		for (String[] sp : spoils)
 		{

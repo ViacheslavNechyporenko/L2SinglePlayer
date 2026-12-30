@@ -8,7 +8,11 @@
 #  the wrapper with -FakeServer; 18: a broken first checkout; 19-20: a running server in the switch and at a tree at the pinned commit;
 #  21: a finished step 09 takes the mark away; 22: the database mark there already; 23: L2J_Mobius with files and no .git; 24: the mark
 #  with reason ant - commit C on a side branch, the fake Ant fails while tools\apache-ant-1.10.15\bin\fail_ant.txt is there),
-#  25 reads the sources, 26 spoils copies of the pin file - each spoil must fail its scenario.
+#  25 reads the sources, 26 spoils copies of the pin file - each spoil must fail its scenario. 27-30 (28.12, ADR-2011): the key -Fresh of
+#  step 01 - a damaged tree taken anew; a failure (no answer, Ant, a held file) puts the old tree back; the run killed at four points and
+#  run again; -Fresh with the mark of step 09. 31-33 (28.12): a stopped -Fresh, then a plain run that has built the core - the old
+#  tree goes and a later -Fresh without an answer keeps the whole one; a failure before section 3 moves nothing; -Fresh over a core that
+#  is not the pinned one names both. Spoils of step 01 for each.
 #  No network; the real setup\, server\ and L2J_Mobius\ of the project are only read. Needs git (none: SKIPPED, exit code 2).
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup_test\CorePinTest.ps1
 $ErrorActionPreference = 'Stop'
@@ -214,11 +218,13 @@ try {
     }
   } finally { $zipFile.Dispose() }
   $AntBat = "@echo off`r`nif `"%1`"==`"-version`" (echo Apache Ant test & exit /b 0)`r`nif exist `"%~dp0fail_ant.txt`" (echo BUILD FAILED & exit /b 1)`r`nif not exist `"%~dp0..\..\..\L2J_Mobius\build`" mkdir `"%~dp0..\..\..\L2J_Mobius\build`"`r`nif exist `"%~dp0..\..\..\L2J_Mobius\build\zip*.tmp`" (echo Problem reading a leftover zip tmp file & exit /b 1)`r`nif exist `"%~dp0..\..\..\L2J_Mobius\build\L2J_Mobius_CT_0_Interlude.zip`" findstr /m BROKENZIP `"%~dp0..\..\..\L2J_Mobius\build\L2J_Mobius_CT_0_Interlude.zip`" >nul && (echo Problem reading L2J_Mobius_CT_0_Interlude.zip & exit /b 1)`r`ncopy /y `"%~dp0prepared.zip`" `"%~dp0..\..\..\L2J_Mobius\build\L2J_Mobius_CT_0_Interlude.zip`" >nul`r`npowershell -NoProfile -Command `"(Get-Item -LiteralPath '%~dp0..\..\..\L2J_Mobius\build\L2J_Mobius_CT_0_Interlude.zip').LastWriteTime = Get-Date`"`r`necho BUILD SUCCESSFUL`r`nexit /b 0`r`n"
+  # The text of step 01 for the projects: the real one; a spoil of step 01 puts its own here for the time of its scenario.
+  $script:Text01 = Read-Normal $Step01
   function New-CoreProject {
     param($name, [string]$pinText = $TestPin, [switch]$Rules, [switch]$WithLife)
     $proj = Join-Path $Work $name
     $script:Projects.Add($proj)
-    Write-TestFile (Join-Path $proj 'setup\01_setup.ps1') ([IO.File]::ReadAllText($Step01))
+    Write-TestFile (Join-Path $proj 'setup\01_setup.ps1') $script:Text01
     Write-TestFile (Join-Path $proj 'setup\01_core_pin.ps1') $pinText
     [void][IO.Directory]::CreateDirectory((Join-Path $proj 'setup\logs'))
     Write-TestFile (Join-Path $proj 'tools\jdk-27-test\bin\java.bat') "@echo off`r`necho openjdk version 27-test`r`nexit /b 0`r`n"
@@ -230,16 +236,17 @@ try {
   }
   $Wrapper = Join-Path $Work 'run.ps1'
   [IO.File]::WriteAllText($Wrapper, @'
-param([string]$StepFile, [string]$CoreUrl = '', [string]$CoreCommit = '', [switch]$FakeServer)
+param([string]$StepFile, [string]$CoreUrl = '', [string]$CoreCommit = '', [switch]$FakeServer, [switch]$Fresh)
 if ($FakeServer) { function global:Get-CimInstance { [pscustomobject]@{ ProcessId = 4242; CommandLine = 'java.exe -jar ..\libs\GameServer.jar' } } }
 else { function global:Get-CimInstance { } }
 $global:LASTEXITCODE = 0
-if ($CoreCommit) { & $StepFile -CoreUrl $CoreUrl -CoreCommit $CoreCommit } else { & $StepFile }
+if ($Fresh) { & $StepFile -CoreUrl $CoreUrl -CoreCommit $CoreCommit -Fresh } elseif ($CoreCommit) { & $StepFile -CoreUrl $CoreUrl -CoreCommit $CoreCommit } else { & $StepFile }
 exit $LASTEXITCODE
 '@, $Utf8)
   function Invoke-Step01 {
-    param($proj, [string]$url = $BareUrl, [string]$commit = $ShaA, [switch]$FakeServer)
+    param($proj, [string]$url = $BareUrl, [string]$commit = $ShaA, [switch]$FakeServer, [switch]$Fresh)
     $fakeArgs = @()
+    if ($Fresh) { $fakeArgs += '-Fresh' }
     if ($FakeServer) { $fakeArgs += '-FakeServer' }
     $keepPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -552,12 +559,134 @@ exit $LASTEXITCODE
     Add-Result 's24: step 09 on tree C (hooks fit, Ant fails) - "SETUP 09 FAILED: Ant build failed", the advice before the end line' (($headC -eq $ShaC) -and ((Get-LastLine $run9.Text) -match '^SETUP 09 FAILED: Ant build failed') -and ($adviceAt -ge 0) -and ($adviceAt -lt ($lines9.Count - 1)))
     Add-Result 's24: the mark: head C, pinned A, reason ant' (($null -ne $mark) -and ($mark -match "(?m)^head`t$ShaC\r?$") -and ($mark -match "(?m)^pinned`t$ShaA\r?$") -and ($mark -match "(?m)^reason`tant\r?$"))
   }
+  # 27-30: -Fresh (28.12, ADR-2011).
+  function Get-CoreTree {
+    param($proj)
+    $treeDir = Join-Path $proj 'L2J_Mobius'
+    if (-not [IO.Directory]::Exists($treeDir)) { return 'none' }
+    return ((@([IO.Directory]::GetFiles($treeDir, '*', [IO.SearchOption]::AllDirectories) | ForEach-Object { "$($_.Substring($treeDir.Length))|$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash)" }) | Sort-Object) -join "`n")
+  }
+  # The names L2J_Mobius* of a project: only L2J_Mobius when nothing is left aside.
+  function Get-CoreNames { param($proj) return (@([IO.Directory]::GetDirectories($proj, 'L2J_Mobius*') | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ',') }
+  # A project with a tree at A that is damaged: a source is gone, another is spoiled, a foreign file is there; server\ has a witness.
+  function New-DamagedProject {
+    param($name, [string]$pinText)
+    $proj = New-CoreProject $name $pinText
+    $null = Invoke-Step01 $proj
+    [IO.File]::Delete((Join-Path $proj "L2J_Mobius\$GsRel"))
+    Write-TestFile (Join-Path $proj "L2J_Mobius\$Chr\build.xml") 'spoiled'
+    Write-TestFile (Join-Path $proj 'L2J_Mobius\damaged.txt') 'damaged'
+    Write-TestFile (Join-Path $proj 'server\witness.txt') 'witness'
+    return $proj
+  }
+  # A finished -Fresh: the tree of A, whole, nothing of the damaged one, nothing aside, server\ as it was.
+  function Test-FreshDone {
+    param($proj, $run)
+    return ((Test-Done01 $run) -and ((Get-TestHead $proj) -eq $ShaA) -and [IO.File]::Exists((Join-Path $proj "L2J_Mobius\$GsRel")) -and ("$(Read-TestFile (Join-Path $proj "L2J_Mobius\$Chr\build.xml"))" -match '^<project') -and (-not [IO.File]::Exists((Join-Path $proj 'L2J_Mobius\damaged.txt'))) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius') -and [IO.File]::Exists((Get-ZipPath $proj)) -and ((Read-TestFile (Join-Path $proj 'server\witness.txt')) -eq 'witness'))
+  }
+  $Scenario27 = {
+    param($pinText, $tag)
+    $proj = New-DamagedProject "s27$tag" $pinText
+    $run = Invoke-Step01 $proj
+    Add-Result 's27: a damaged tree, step 01 without -Fresh - as before: the foreign file stays, nothing is set aside, no word of -Fresh' ([IO.File]::Exists((Join-Path $proj 'L2J_Mobius\damaged.txt')) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius') -and ($run.Text -notmatch '-Fresh'))
+    $run = Invoke-Step01 $proj -Fresh
+    Add-Result 's27: with -Fresh - FINISHED, HEAD A, the sources are whole, no L2J_Mobius.old / .gone, server\ not touched' (Test-FreshDone $proj $run)
+  }
+  $Scenario28 = {
+    param($pinText, $tag)
+    $proj = New-DamagedProject "s28$tag" $pinText
+    $before = Get-CoreTree $proj
+    $run = Invoke-Step01 $proj $NoUrl -Fresh
+    Add-Result 's28: -Fresh, the address does not answer - FAILED, the old tree is back file for file, nothing aside' ((Test-Failed01 $run) -and ((Get-CoreTree $proj) -eq $before) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius'))
+    $antFlag = Join-Path $proj 'tools\apache-ant-1.10.15\bin\fail_ant.txt'
+    Write-TestFile $antFlag 'fail'
+    $run = Invoke-Step01 $proj -Fresh
+    [IO.File]::Delete($antFlag)
+    Add-Result 's28: -Fresh, Ant fails - FAILED, the old tree is back file for file, nothing aside' ((Test-Failed01 $run) -and ($run.Text -match 'Ant') -and ((Get-CoreTree $proj) -eq $before) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius'))
+    $held = [IO.File]::Open((Join-Path $proj 'L2J_Mobius\damaged.txt'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $run = Invoke-Step01 $proj -Fresh } finally { $held.Dispose() }
+    Add-Result 's28: -Fresh, a file of the tree is held - FAILED "could not be renamed", the tree as it was' ((Test-Failed01 $run) -and ($run.Text -match 'could not be renamed') -and ((Get-CoreTree $proj) -eq $before) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius'))
+  }
+  $Scenario29 = {
+    param($pinText, $tag)
+    $die = '; [Diagnostics.Process]::GetCurrentProcess().Kill(); Start-Sleep -Seconds 60'
+    $plain01 = [IO.File]::ReadAllText($Step01)
+    $points = @(
+      @{ Name = 'the old tree is set aside'; Text = 'Move-L2CoreFolder $Repo $OldRepo'; Left = 'L2J_Mobius.old'; Back = $true },
+      @{ Name = 'the new sources are there'; Text = 'Sync-L2Core -Root $Root -CoreUrl $CoreUrl -CoreCommit $CoreCommit'; Left = 'L2J_Mobius,L2J_Mobius.old'; Back = $true },
+      @{ Name = 'the new core is built'; Text = '[IO.File]::WriteAllText($OldDone, "replaced`r`n")'; Left = 'L2J_Mobius,L2J_Mobius.old'; Back = $false },
+      @{ Name = 'the old tree is renamed for deletion'; Text = 'Move-L2CoreFolder $FolderPath $gonePath'; Left = 'L2J_Mobius,L2J_Mobius.gone'; Back = $false })
+    $pointNo = 0
+    foreach ($point in $points) {
+      $pointNo++
+      $proj = New-DamagedProject "s29$tag$pointNo" $pinText
+      $before = Get-CoreTree $proj
+      $file01 = Join-Path $proj 'setup\01_setup.ps1'
+      $fits = ($plain01.Split([string[]]@($point.Text), 'None').Count -eq 2)
+      Write-TestFile $file01 $plain01.Replace($point.Text, $point.Text + $die)
+      $run = Invoke-Step01 $proj -Fresh
+      Write-TestFile $file01 $plain01
+      $names = Get-CoreNames $proj
+      Add-Result "s29: killed when $($point.Name) - left: $names" ($fits -and ($run.Text -notmatch 'SETUP 01 (FINISHED|FAILED)') -and ($names -eq $point.Left))
+      $run = Invoke-Step01 $proj $NoUrl -Fresh
+      if ($point.Back) { Add-Result "s29: -Fresh again without an answer - FAILED, the old tree is back file for file" ((Test-Failed01 $run) -and ((Get-CoreTree $proj) -eq $before) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius')) }
+      else { Add-Result "s29: -Fresh again without an answer - FAILED, the new core stays, the damaged one is gone" ((Test-Failed01 $run) -and ((Get-TestHead $proj) -eq $ShaA) -and (-not [IO.File]::Exists((Join-Path $proj 'L2J_Mobius\damaged.txt'))) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius')) }
+      $run = Invoke-Step01 $proj -Fresh
+      Add-Result "s29: -Fresh again with an answer - FINISHED, HEAD A, whole, nothing aside" (Test-FreshDone $proj $run)
+    }
+  }
+  $Scenario30 = {
+    param($pinText, $tag)
+    $proj = New-CoreProject "s30$tag" $pinText
+    $null = Invoke-Step01 $proj $BareUrl $ShaB
+    Save-TestMark $proj $ShaB
+    $run = Invoke-Step01 $proj -Fresh
+    Add-Result 's30: tree B with the mark of step 09, -Fresh - switched to A as without the key: FINISHED, the mark removed, nothing aside' ((Test-Done01 $run) -and ((Get-TestHead $proj) -eq $ShaA) -and (-not (Test-Path -LiteralPath (Get-MarkPath $proj))) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius'))
+  }
+  $Scenario31 = {
+    param($pinText, $tag)
+    $proj = New-DamagedProject "s31$tag" $pinText
+    $file01 = Join-Path $proj 'setup\01_setup.ps1'
+    $syncLine = 'Sync-L2Core -Root $Root -CoreUrl $CoreUrl -CoreCommit $CoreCommit'
+    $fits = ($script:Text01.Split([string[]]@($syncLine), 'None').Count -eq 2)
+    Write-TestFile $file01 $script:Text01.Replace($syncLine, "$syncLine; [Diagnostics.Process]::GetCurrentProcess().Kill(); Start-Sleep -Seconds 60")
+    $null = Invoke-Step01 $proj -Fresh
+    Write-TestFile $file01 $script:Text01
+    Add-Result 's31: -Fresh killed after the download - the new tree and the old one are there' ($fits -and ((Get-CoreNames $proj) -eq 'L2J_Mobius,L2J_Mobius.old'))
+    $run = Invoke-Step01 $proj
+    Add-Result 's31: step 01 without the key - FINISHED, whole, no L2J_Mobius.old / .gone' (Test-FreshDone $proj $run)
+    $whole = Get-CoreTree $proj
+    $run = Invoke-Step01 $proj $NoUrl -Fresh
+    Add-Result 's31: -Fresh without an answer after that - FAILED, the whole tree stays file for file' ((Test-Failed01 $run) -and ((Get-CoreTree $proj) -eq $whole) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius'))
+  }
+  $Scenario32 = {
+    param($pinText, $tag)
+    # A stopped -Fresh has left L2J_Mobius.old and a new tree; the next -Fresh fails before section 3 (here: no pin file).
+    $proj = New-DamagedProject "s32$tag" $pinText
+    [IO.Directory]::Move((Join-Path $proj 'L2J_Mobius'), (Join-Path $proj 'L2J_Mobius.old'))
+    Write-TestFile (Join-Path $proj 'L2J_Mobius\new.txt') 'new'
+    $before = Get-CoreTree $proj
+    [IO.File]::Move((Join-Path $proj 'setup\01_core_pin.ps1'), (Join-Path $proj 'setup\01_core_pin.away'))
+    $run = Invoke-Step01 $proj -Fresh
+    [IO.File]::Move((Join-Path $proj 'setup\01_core_pin.away'), (Join-Path $proj 'setup\01_core_pin.ps1'))
+    Add-Result 's32: -Fresh stopped before the work with the core, L2J_Mobius.old there - FAILED, both trees stay where they are' ((Test-Failed01 $run) -and ($run.Text -match '01_core_pin\.ps1 not found') -and ((Get-CoreTree $proj) -eq $before) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius,L2J_Mobius.old') -and [IO.File]::Exists((Join-Path $proj 'L2J_Mobius.old\damaged.txt')))
+  }
+  $Scenario33 = {
+    param($pinText, $tag)
+    $proj = New-CoreProject "s33$tag" $pinText
+    $null = Invoke-Step01 $proj $BareUrl $ShaB
+    $run = Invoke-Step01 $proj -Fresh
+    Add-Result 's33: tree B without a mark, -Fresh - FINISHED, HEAD A, a NOTE line names both commits' ((Test-Done01 $run) -and ((Get-TestHead $proj) -eq $ShaA) -and ((Get-CoreNames $proj) -eq 'L2J_Mobius') -and ($run.Text -match "(?m)^  NOTE: -Fresh: the server core was $ShaB, it becomes the pinned $ShaA\r?$"))
+    $run = Invoke-Step01 $proj -Fresh
+    Add-Result 's33: -Fresh over the pinned core - no such line' ((Test-Done01 $run) -and ($run.Text -notmatch 'NOTE: -Fresh'))
+  }
   function Invoke-Scenario {
     param([scriptblock]$body, [string]$pinText, [string]$tag)
     return @(& $body $pinText $tag | Where-Object { ($null -ne $_) -and $_.PSObject.Properties['CheckOk'] })
   }
 
-  $all = [ordered]@{ '1-2' = $Scenario1; '3' = $Scenario3; '4-5' = $Scenario45; '6' = $Scenario6; '7' = $Scenario7; '8' = $Scenario8; '9' = $Scenario9; '10' = $Scenario10; '11' = $Scenario11; '12-13' = $Scenario1213; '14' = $Scenario14; '15' = $Scenario15; '16' = $Scenario16; '17' = $Scenario17; '18' = $Scenario18; '19' = $Scenario19; '20' = $Scenario20; '21' = $Scenario21; '22' = $Scenario22; '23' = $Scenario23; '24' = $Scenario24 }
+  $all = [ordered]@{ '1-2' = $Scenario1; '3' = $Scenario3; '4-5' = $Scenario45; '6' = $Scenario6; '7' = $Scenario7; '8' = $Scenario8; '9' = $Scenario9; '10' = $Scenario10; '11' = $Scenario11; '12-13' = $Scenario1213; '14' = $Scenario14; '15' = $Scenario15; '16' = $Scenario16; '17' = $Scenario17; '18' = $Scenario18; '19' = $Scenario19; '20' = $Scenario20; '21' = $Scenario21; '22' = $Scenario22; '23' = $Scenario23; '24' = $Scenario24
+    '27' = $Scenario27; '28' = $Scenario28; '29' = $Scenario29; '30' = $Scenario30; '31' = $Scenario31; '32' = $Scenario32; '33' = $Scenario33 }
   foreach ($scName in $all.Keys) {
     "== scenario $scName"
     $projFrom = $script:Projects.Count
@@ -629,6 +758,28 @@ exit $LASTEXITCODE
     try { $spoilRes = @(Invoke-Scenario $spoil.Body $spoiled "_spoil$spoilNo") } catch { $spoilError = $_.Exception.Message }
     $fell = @($spoilRes | Where-Object { -not $_.CheckOk } | ForEach-Object { $_.CheckTitle })
     Check "spoil caught: $($spoil.Name)$(if ($fell) { ' - failed: ' + $fell[0] })$(if ($spoilError) { ' - harness error: ' + $spoilError })" (($spoilError -eq '') -and ($fell.Count -gt 0))
+  }
+  "== 34. spoils of step 01"
+  $plain01 = $script:Text01
+  $spoils01 = @(
+    @{ Name = 'a plain run leaves L2J_Mobius.old'; Body = $Scenario31; Old = 'if ([IO.Directory]::Exists($OldRepo)) {
+  # The core'; New = 'if ($freshOn -and [IO.Directory]::Exists($OldRepo)) {
+  # The core' },
+    @{ Name = 'the old tree comes back on a failure anywhere'; Body = $Scenario32; Old = '$freshOn = $false
+'; New = '$freshOn = [bool]$Fresh
+' },
+    @{ Name = 'no NOTE about another core'; Body = $Scenario33; Old = 'if ($headWas -and ('; New = 'if ($false -and (' })
+  foreach ($spoil in $spoils01) {
+    $spoilNo++
+    $oldText = $spoil.Old -replace '\r?\n', "`r`n"
+    $at = $plain01.IndexOf($oldText)
+    if ($at -lt 0) { Check "spoil of step 01 '$($spoil.Name)': the text to spoil is not in the step" $false; continue }
+    $script:Text01 = $plain01.Substring(0, $at) + ($spoil.New -replace '\r?\n', "`r`n") + $plain01.Substring($at + $oldText.Length)
+    $spoilRes = @(); $spoilError = ''
+    try { $spoilRes = @(Invoke-Scenario $spoil.Body $TestPin "_spoil$spoilNo") } catch { $spoilError = $_.Exception.Message }
+    $script:Text01 = $plain01
+    $fell = @($spoilRes | Where-Object { -not $_.CheckOk } | ForEach-Object { $_.CheckTitle })
+    Check "spoil of step 01 caught: $($spoil.Name)$(if ($fell) { ' - failed: ' + $fell[0] })$(if ($spoilError) { ' - harness error: ' + $spoilError })" (($spoilError -eq '') -and ($fell.Count -gt 0))
   }
 } catch {
   $script:Checks++

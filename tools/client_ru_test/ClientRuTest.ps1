@@ -182,6 +182,17 @@ try {
   $run = Invoke-Step26 $plain $round @('-Undo')
   $seen = Read-State $plain $round
   Check "the undo ('$($run.End)'): need again, the files byte for byte as they were, the originals stay kept" (($run.Code -eq 0) -and ($seen.State -eq 'need') -and $seen.Backup -and ((Get-Shot $round -NoBackup -NoTime) -ceq $roundBefore))
+  # A table of the same name that is another file is the client's own: kept, put back by the undo; the one of the project is not kept.
+  $ownTable = New-Client 'owntable' $DllStock $stockIni 2
+  $tableFile = Join-Path $ownTable 'system\SmallFont-r.gly'; $tableCopy = Join-Path $ownTable 'backups\ru_font\SmallFont-r.gly'
+  [IO.File]::WriteAllBytes($tableFile, [byte[]]@(4, 5, 6))
+  $otherCopy = Join-Path $ownTable 'backups\ru_font\LargeFont-r.gly'
+  $run = Invoke-Step26 $plain $ownTable
+  Check "a .gly of the client that is another file: patched, the own one kept, the one of the project not ('$($run.End)')" (($run.Code -eq 0) -and ((Read-State $plain $ownTable).State -eq 'patched') -and ((Get-DiskHash $tableFile) -eq (Get-DiskHash (Join-Path $RepoRoot 'tools\client_ru_font\files\SmallFont-r.gly'))) -and (Test-Path -LiteralPath $tableCopy) -and ((Get-DiskHash $tableCopy) -eq (Get-BytesHash ([byte[]]@(4, 5, 6)))) -and (-not (Test-Path -LiteralPath $otherCopy)))
+  $run = Invoke-Step26 $plain $ownTable
+  Check 'the step once more: the kept table is not written over' (($run.Code -eq 0) -and ((Get-DiskHash $tableCopy) -eq (Get-BytesHash ([byte[]]@(4, 5, 6)))))
+  $run = Invoke-Step26 $plain $ownTable @('-Undo')
+  Check "the undo: the own table is back byte for byte, its copy is gone, the table of the project is removed" (($run.Code -eq 0) -and ((Get-DiskHash $tableFile) -eq (Get-BytesHash ([byte[]]@(4, 5, 6)))) -and (-not (Test-Path -LiteralPath $tableCopy)) -and (-not (Test-Path -LiteralPath (Join-Path $ownTable 'system\LargeFont-r.gly'))))
   $tablesOnly = New-Client 'tablesonly' $DllStock $stockIni 2
   $seen = Read-State $plain $tablesOnly
   $run = Invoke-Step26 $plain $tablesOnly @('-Check')

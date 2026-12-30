@@ -335,6 +335,38 @@ public class GearDealTest
 		}
 	}
 
+	/** ADR-0113: below 45 a D goal leaves an empty / No grade armor slot open for a purchase; the weapon, the jewels and D worn - as before. */
+	static void armorMeanwhile(AiBrain.Profile f, List<Integer> ng) throws Exception
+	{
+		System.out.println("A6 ADR-0113: a D goal does not close an armor slot in No grade below Lv 45");
+		final long dWorn = 1_000_000_001L;
+		boolean open = true;
+		for (String slot : List.of("chest", "legs", "head", "gloves", "feet", "shield"))
+		{
+			open &= AiCraftGrade.armorMeanwhile(20, D, slot, 0) && AiCraftGrade.armorMeanwhile(44, D, slot, 500);
+			open &= !AiCraftGrade.armorMeanwhile(45, D, slot, 0) && !AiCraftGrade.armorMeanwhile(33, D, slot, dWorn) && !AiCraftGrade.armorMeanwhile(33, C, slot, 0);
+		}
+		check(open, "every armor slot, empty or in No grade, below 45, a D goal only; not over D");
+		check(List.of("weapon", "neck", "ear", "finger").stream().noneMatch(slot -> AiCraftGrade.armorMeanwhile(33, D, slot, 0)), "not the weapon, not the jewels");
+		setShop(true);
+		final List<Integer> starter = List.of(1146, 1147, 43, 51, 38); // The starter shirt and pants, Wooden Helmet, Bracer, Low Boots (the bot of the 25.12 log).
+		for (int level : new int[] { 22, 31, 33, 44 })
+		{
+			// The supplies are in the bag (as that bot had them) - else they take the money first; 13 coupons: the Shadow weapon covers the hand.
+			final Map<Integer, Integer> bag = new HashMap<>(Map.of(1835, 6000, 1463, 6000, 1464, 6000, 1061, 50, 1539, 50, 5592, 50, 736, 5, 737, 5, 8869, 13, 8870, 13));
+			final AiBrain.Snapshot s = new AiBrain.Snapshot(level, f, 143_000, bag, new HashMap<>(), wear(f, level, starter), 0, false, 0, 0, 0, false, 0, 0, 0, 0);
+			final Set<String> goals = new LinkedHashSet<>();
+			AiCraft.candidates(s, null).forEach(t -> goals.add(t.slot()));
+			final Set<String> closed = AiGearDeal.craftSlots(s);
+			final AiBrain.TripPlan plan = AiBrain.planTrip(s);
+			final List<AiData.Gear> bought = plan.gmGear().stream().map(AiData::getGear).toList();
+			System.out.println("     Lv " + level + ", 143 000 adena: goals " + goals + ", closed " + closed + ", buys " + bought.stream().map(g -> g.name() + " " + g.price()).toList());
+			check(goals.contains("chest") && closed.stream().allMatch(slot -> slot.equals("weapon") || AiBrain.isJewel(slot)), "Lv " + level + ": the chest stays a D craft goal, no armor slot is closed");
+			check(bought.stream().anyMatch(g -> g.slot().equals("chest") || g.slot().equals("legs")), "Lv " + level + ": the trip buys a body piece over the starter one");
+			check(bought.stream().filter(g -> g.slot().equals("chest") || g.slot().equals("legs")).allMatch(g -> g.price() <= (143_000 / 4)), "Lv " + level + ": the body piece within a quarter of the money, as before");
+		}
+	}
+
 	static void realKb() throws Exception
 	{
 		AiData.loadKb();
@@ -640,7 +672,8 @@ public class GearDealTest
 		final AiBrain.Snapshot f45ng = snap(f, 45, ng, 0);
 		check(goalGrades(f45ng).equals(Set.of(C)) && AiGearDeal.craftSlots(f45ng).stream().allMatch(AiBrain::isJewel), "Lv 45 in No grade: the goals are C pieces, they close no armor / weapon slot " + AiGearDeal.craftSlots(f45ng));
 		final AiBrain.Snapshot f44ng = snap(f, 44, ng, 0);
-		check(goalGrades(f44ng).equals(Set.of(D)) && AiGearDeal.craftSlots(f44ng).contains("weapon"), "Lv 44 in No grade: the goals are D pieces and close their slots, as before " + AiGearDeal.craftSlots(f44ng));
+		check(goalGrades(f44ng).equals(Set.of(D)) && AiGearDeal.craftSlots(f44ng).contains("weapon"), "Lv 44 in No grade: the goals are D pieces, the weapon goal closes its slot, as before " + AiGearDeal.craftSlots(f44ng));
+		armorMeanwhile(f, ng);
 		final AiBrain.Snapshot f50c = snapIn(f, 50, kit("WARRIOR", C, true), 0, C);
 		check((AiCraft.armorTarget(f50c, null) == C) && (AiCraft.weaponTarget(f50c, null) == C) && goalGrades(f50c).stream().noneMatch(g -> g >= B), "Lv 50 in C: no B goal before 52 (B, A and S are not planned ahead) " + goalGrades(f50c));
 		final AiBrain.Snapshot f52c = snapIn(f, 52, kit("WARRIOR", C, true), 0, C);
@@ -798,6 +831,7 @@ public class GearDealTest
 		r.put("ADR-0084: a piece planned ahead is valued at planLevel (AiCraft.addSlot, AiGearDeal.craftPieces)", body(craft, "private static void addSlot(").contains("AiBrain.score(gear, p, AiCraftGrade.planLevel(s.level())) <= worn") && body(src.getOrDefault("AiGearDeal.java", ""), "static List<Integer> craftPieces(").contains("AiBrain.score(g, s.profile(), AiCraftGrade.planLevel(s.level())) <= worn") ? "" : "not so");
 		r.put("ADR-0084: a goal ahead of the level closes no slot for the purchase (AiGearDeal.craftSlots)", body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("(g.grade() <= AiBrain.gradeForLevel(s.level()))") ? "" : "not so");
 		r.put("ADR-0084: a C goal over a slot below D closes no slot from Lv 45 (AiGearDeal.craftSlots)", body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("!AiBrain.isJewel(t.slot()) && AiCraftGrade.overNoGrade(s.level(), g.grade(), s.worn()[si])") && body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("&& !overNoGrade &&") ? "" : "not so");
+		r.put("ADR-0113: a D goal closes no armor slot in No grade below Lv 45 (AiGearDeal.craftSlots)", body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("AiCraftGrade.armorMeanwhile(s.level(), g.grade(), t.slot(), s.worn()[si])") && body(src.getOrDefault("AiGearDeal.java", ""), "static Set<String> craftSlots(").contains("&& !meanwhile &&") ? "" : "not so");
 		r.put("ADR-0084: no D into a slot with D from Lv 45 (AiGearDeal.pickBuys, AiBazaarBot.gearGain)", body(src.getOrDefault("AiGearDeal.java", ""), "static Buys pickBuys(").contains("AiCraftGrade.dStopped(s.level(), g.grade(), planned[slotIndex])") && body(src.getOrDefault("AiBazaarBot.java", ""), "static long gearGain(").contains("AiCraft.dStopped(p.getLevel(), g.grade(), worn[slot])") ? "" : "not so");
 		final String bazaarBot = src.getOrDefault("AiBazaarBot.java", "");
 		r.put("ADR-0084: the Market's \"grows into it\" by AiCraft.nearNext, one piece a place (AiBazaarBot)", (count(bazaarBot, "AiCraft.nearNext(") == 3) && !bazaarBot.contains("+ 3) > grade") && body(bazaarBot, "static long gearGain(").contains("!AiCraft.aheadHeld(prof, AiSocial.bagCounts(p), AiSocial.warehouseCounts(p), g)") ? "" : "not so");
@@ -873,6 +907,7 @@ public class GearDealTest
 		spoil(src, "AiGearDeal.java", "AiBrain.score(g, s.profile(), AiCraftGrade.planLevel(s.level())) <= worn", "AiBrain.score(g, s.profile(), s.level()) <= worn", "ADR-0084: a piece planned ahead is valued at planLevel");
 		spoil(src, "AiGearDeal.java", " && (g.grade() <= AiBrain.gradeForLevel(s.level())) && !t.hard()", " && !t.hard()", "ADR-0084: a goal ahead of the level closes no slot");
 		spoil(src, "AiGearDeal.java", "&& !overNoGrade &&", "&&", "ADR-0084: a C goal over a slot below D");
+		spoil(src, "AiGearDeal.java", "&& !meanwhile &&", "&&", "ADR-0113: a D goal closes no armor slot");
 		spoil(src, "AiGearDeal.java", "if (AiCraftGrade.dStopped(s.level(), g.grade(), planned[slotIndex]))", "if (false)", "ADR-0084: no D into a slot with D from Lv 45");
 		spoil(src, "AiBazaarBot.java", "AiCraft.dStopped(p.getLevel(), g.grade(), worn[slot])", "AiCraft.dStopped(0, g.grade(), worn[slot])", "ADR-0084: no D into a slot with D from Lv 45");
 		spoil(src, "AiBazaarBot.java", "final boolean nearNext = (me != null) && AiCraft.nearNext(me.getLevel());", "final boolean nearNext = (me != null) && (AiBrain.gradeForLevel(me.getLevel() + 3) > grade);", "ADR-0084: the Market's \"grows into it\"");

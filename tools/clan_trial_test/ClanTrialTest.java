@@ -579,7 +579,7 @@ public class ClanTrialTest
 		final String social = Files.readString(src.resolve("AiSocial.java"), StandardCharsets.UTF_8);
 		check(social.contains("public static final int TRADE_RANGE = 300;"), "TRADE_RANGE = 300");
 		check(!java.util.regex.Pattern.compile("calculateDistance3D\\([a-z]+\\) > 150").matcher(social).find(), "no trade distance 150 left in AiSocial");
-		check(count(social, "> TRADE_RANGE)") == 5, "five trade / hand-over checks use TRADE_RANGE: " + count(social, "> TRADE_RANGE)"));
+		check(count(social, "> TRADE_RANGE)") == 8, "eight trade / hand-over checks use TRADE_RANGE (29.12: five of 10.12 and the three of the trades by stacks, ADR-0101): " + count(social, "> TRADE_RANGE)"));
 		final String buffs = Files.readString(src.resolve("AiBuffs.java"), StandardCharsets.UTF_8);
 		check(buffs.contains("b.calculateDistance3D(s) <= AiSocial.TRADE_RANGE") && !buffs.contains("b.calculateDistance3D(s) <= 150"), "the refund hand-over in AiBuffs uses TRADE_RANGE");
 

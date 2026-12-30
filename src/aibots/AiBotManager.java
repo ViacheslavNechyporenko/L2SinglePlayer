@@ -53,6 +53,8 @@ public class AiBotManager
 	private static final long CONVERSATION_TIMEOUT_MS = 180_000; // A conversation ends after 3 minutes of silence.
 	private static final int MAX_BOT_CHAIN = 3; // Max bot-to-bot replies triggered by one player line.
 	private static final int AMBIENT_RANGE = 700; // Bots this close may start talking on their own (AiLife).
+	/** ADR-0123 (user 25.12: "who talks to whom is unclear"): a bot comes up to another one this close before it answers. */
+	static final int TALK_RANGE = 100;
 	private static final int TRANSCRIPT_LINES = 10;
 	
 	private final Map<String, AiBot> _bots = new ConcurrentHashMap<>(); // key: lower-case name
@@ -123,6 +125,7 @@ public class AiBotManager
 		AiBazaar.init(); // Core 15.11e: the Market (lots, history, login messages).
 		AiTraders.load(adenaRate()); // T1 (owner 14.12): the Luxury Shop goods (traders.json) and the adena rate their auto prices follow.
 		farmLevelGap(); // F1 (owner 14.12): the level gap rule of drop and spoil for the targeted farm.
+		AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107: how many hours of Shadow weapons cover the weapon slot.
 		AiLearned.load(); // R4-fix: learned routes and dead-end reports.
 		AiDisputed.load(); // Core 07.12 (user quiz 07.12): traps and dead ends noted in a sick world (route_disputed.json).
 		AiWorldHealth.start(() -> (int) _bots.values().stream().filter(AiBot::isSpawned).count(), AiBotManager::coreStopping); // Core 07.12: deadlock / frozen bots / shutdown detector (own daemon thread).
@@ -133,9 +136,12 @@ public class AiBotManager
 		AiManor.init(); // Core 19.11b: the manor of the castles without an owner, the lords' manor by character.
 		AiCraftLab.init(); // Core 26.11b: a running craft lab goes on after a restart (craftlab.json).
 		AiAgent.wake(); // ADR-0095: the cloud agent - quests nobody passes, raids, requests of the players.
+		AiDungeonLab.init(); // ADR-0143: the dungeon lab (dungeon_lab.json, dungeon_rooms.json; every group stands until the owner's button).
+		AiRaidLab.init(); // Raid lab (owner quiz 27.12): raid_lab.json, the pulse of boss facts; nothing acts until a button.
 		AiQuestLab.init(); // ADR-0059: the quest lab (questlab.json: the active quests back in the queue, their bots deleted; the sink of AiQuestLog).
 		AiSiegeSmith.init(); // Core 27.11 (user quiz 27.11): a Warsmith for every bot clan without one (3 min after the start).
 		dynamicLoad(); // Owner quiz 14.12 evening: a running //aibot dynamic plan goes on after a restart (dynamic.json).
+		AiPopulation.load(); // ADR-2015: the launcher's order of bots; a stop ordered while the world slept - before the plan's first tick.
 		ThreadPool.scheduleAtFixedRate(() ->
 		{
 			try
@@ -163,6 +169,7 @@ public class AiBotManager
 		{
 			try
 			{
+				AiPopulation.tick(); // ADR-2015: the launcher's order (population_order.json) and its state (never throws).
 				greetTick(); // Core 18.11: a bot that knows a player greets him first after a long parting (by character).
 				AiBanter.tick(); // ADR-0038: the banter of the companions (never throws).
 			}
@@ -181,6 +188,8 @@ public class AiBotManager
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_CHAT, onChat, this));
 		final Consumer<OnPlayerLogin> onLogin = event -> spoilRuleSoon(event.getPlayer()); // ADR-0108 (owner quiz 24.12): Spoil only for the dwarves.
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LOGIN, onLogin, this));
+		final Consumer<OnPlayerLogin> onArrival = event -> AiPopulation.onLogin(isBot(event.getPlayer())); // ADR-2015: the ordered bots come with the first live player.
+		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LOGIN, onArrival, this));
 
 		int restored = 0;
 		for (String name : readActiveList())
@@ -205,6 +214,7 @@ public class AiBotManager
 		{
 			LOGGER.log(Level.WARNING, "AiBotManager: the companion " + AiCompanion.NAME + " could not be brought into the world", e);
 		}
+		AiPopulation.ready(); // ADR-2015: the bots of the world are back - from here on they are counted.
 		LOGGER.info("AiBotManager: initialized, restored " + restored + " bot(s).");
 		if (AiDebugLog.on())
 		{
@@ -265,10 +275,17 @@ public class AiBotManager
 				}
 				if (isBot(victim))
 				{
-					AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					final boolean swordHunt = AiCursed.huntDeath(_bots.get(victim.getName().toLowerCase()), killer); // ADR-0111: two hunters of a cursed weapon.
+					if (!swordHunt)
+					{
+						AiFeud.onBotKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 04.12: a death in the field - a feud of rounds.
+					}
 					_bots.get(victim.getName().toLowerCase()).getCombat().onKilledByPlayer(killer);
-					AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
-					AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					if (!swordHunt)
+					{
+						AiClanRecruit.onMemberKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 18.11c: grievance, revenge.
+						AiConflict.onKilled(_bots.get(victim.getName().toLowerCase()), killer); // Core 30.11: the count of the conflict - is it worth going on.
+					}
 				}
 				AiClanWar.onWarKill(killer, victim); // Core 18.11c: the war count, boasts.
 				AiClanTrial.onKill(killer, victim); // Core 10.12 (owner quiz 10.12): a live player's kill of a war enemy of a bot clan - his trial for it.
@@ -281,6 +298,7 @@ public class AiBotManager
 		if ((target != null) && target.isAttackable() && (event.getAttacker() != null) && event.getAttacker().isPlayable() && (event.getAttacker().asPlayer() != null))
 		{
 			AiRival.onMobKilled(target.asAttackable(), event.getAttacker().asPlayer()); // Core 17.11c: a monster taken near a hunting bot.
+			AiLoot.killed(target.asAttackable(), event.getAttacker().asPlayer()); // ADR-0129 (user quiz 25.12): its drop at once, whoever of the party killed it.
 		}
 		if ((target != null) && target.isAttackable() && target.asAttackable().isSpoiled())
 		{
@@ -363,28 +381,51 @@ public class AiBotManager
 	private static final int NAME_DRAWS = 320;
 	
 	/**
-	 * Core 30.11c (bug report 29.11 item 9, user quiz 30.11): a free name of the people of {@code baseClassId} and of a sex drawn
-	 * here ({@link AiNames}: "Aldren", "Sylwen", "Grokar"). Short names first; when they are taken - a middle syllable, then two;
-	 * never a digit (the old generator had 600 names for everybody, then "Silion47", then "Bot1234"). Not a name of a wiped bot (the
-	 * chronicle remembers them) and no stray memory file.
+	 * ADR-0128 (user quiz 25.12): a free real nickname of a Lineage 2 player ({@link AiNames#nicksFor}): one of the class of
+	 * {@code baseClassId} first; the sex - as the nickname says, else drawn here. Names of wiped bots come back only when no fresh
+	 * nickname is left. The names of syllables (Core 30.11c: "Aldren", "Sylwen") are the last resort - no file or every nickname in use -
+	 * so that a bot is still created.
 	 * @return the name, or {@code null} when no free one was found - the bot is not created then
 	 */
 	static String randomName(int baseClassId)
 	{
-		final String race = AiNames.raceOf(baseClassId);
 		final boolean female = Rnd.get(2) == 1;
+		final List<AiNames.Nick> nicks = AiNames.nicksFor(baseClassId);
+		for (boolean retiredToo : new boolean[]
+		{
+			false,
+			true
+		})
+		{
+			for (AiNames.Nick nick : nicks)
+			{
+				if (freeName(nick.name(), retiredToo) && AiNames.take(nick.name(), nick.female() == null ? female : nick.female()))
+				{
+					return nick.name();
+				}
+			}
+		}
+		final String race = AiNames.raceOf(baseClassId);
+		if (!nicks.isEmpty())
+		{
+			LOGGER.warning("AiBotManager: none of " + nicks.size() + " real nicknames is free - a name of syllables for a " + race + ".");
+		}
 		for (int attempt = 0; attempt < NAME_DRAWS; attempt++)
 		{
 			final String name = AiNames.make(race, female, attempt < NAME_SHORT_DRAWS ? 0 : attempt < NAME_LONGER_DRAWS ? 1 : 2);
-			// Companion (09.12, owner quiz): her name is never given to an ordinary bot.
-			if ((name != null) && AiBot.isValidName(name) && !AiCompanion.is(name) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !retiredNames().contains(name.toLowerCase()) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json")))
+			if ((name != null) && freeName(name, false) && AiNames.take(name, female))
 			{
-				AiNames.reserve(name, female);
 				return name;
 			}
 		}
 		LOGGER.warning("AiBotManager: no free name for a " + race + (female ? " woman" : " man") + " in " + NAME_DRAWS + " draws - the bot is not created.");
 		return null;
+	}
+
+	/** Nobody has the name: not Claude's (09.12, owner quiz), no character, no stray memory file; a wiped bot's - only with {@code retiredToo}. */
+	private static boolean freeName(String name, boolean retiredToo)
+	{
+		return AiBot.isValidName(name) && !AiCompanion.is(name) && (retiredToo || !retiredNames().contains(name.toLowerCase())) && !org.l2jmobius.gameserver.data.sql.CharInfoTable.getInstance().doesCharNameExist(name) && !Files.exists(AiPersona.DIR.resolve(name.toLowerCase() + ".json"));
 	}
 	
 	/**
@@ -487,6 +528,23 @@ public class AiBotManager
 				}
 			}
 			return counts;
+		}
+	}
+
+	/** ADR-2015: @return the bots of {@link #callings} in all, a calling of any kind, without the companion */
+	int population()
+	{
+		synchronized (_mixLock)
+		{
+			int n = java.util.Arrays.stream(_coming).sum();
+			for (AiBot bot : getBots())
+			{
+				if (mixed(bot) && !AiCompanion.is(bot.getName()))
+				{
+					n++;
+				}
+			}
+			return n;
 		}
 	}
 
@@ -596,7 +654,7 @@ public class AiBotManager
 	}
 
 	/** Owner quiz 14.12 evening: every {@value #DYNAMIC_TICK_MS} ms - starts the chain of bot creations if a batch is due. */
-	private void dynamicTick()
+	void dynamicTick()
 	{
 		final AiDynamic plan;
 		synchronized (_dynamicLock)
@@ -681,6 +739,59 @@ public class AiBotManager
 		}
 	}
 
+	/** ADR-2015: a new plan or its refusal; {@code written} - its file is on the disk. */
+	record DynamicStart(AiDynamic.Build build, boolean written)
+	{
+	}
+
+	/** ADR-2015: a new plan and its file; the caller starts it by {@link #dynamicTick}. @return {@code null} - a plan is running */
+	DynamicStart dynamicStart(int total, int maxBatch, int windowMin, int stepMin, int now, String by)
+	{
+		synchronized (_dynamicLock)
+		{
+			if (_dynamic != null)
+			{
+				return null;
+			}
+			final AiDynamic.Build build = AiDynamic.within(total, maxBatch, windowMin, stepMin, now, System.currentTimeMillis(), 0, new java.util.Random());
+			_dynamic = build.plan();
+			if (_dynamic != null)
+			{
+				LOGGER.info("AiBotManager: dynamic plan started by " + by + " - " + total + " " + maxBatch + " " + _dynamic.hours + " " + stepMin + " " + now + ", " + _dynamic.batches.size() + " batch(es)");
+			}
+			return new DynamicStart(build, (_dynamic != null) && _dynamic.save(AiDynamic.FILE));
+		}
+	}
+
+	/**
+	 * ADR-2015: stops the plan that began at {@code startMs} - the running one, or the one lying in dynamic.json while none runs. Compared and
+	 * carried out under the lock: a plan a GM began meanwhile is not touched. Without its file removed the plan goes on, else a restart would
+	 * bring it back.
+	 */
+	AiPopulation.Stop dynamicStop(long startMs, String by)
+	{
+		synchronized (_dynamicLock)
+		{
+			final AiPopulation.Stop stop = AiPopulation.stopPlan(_dynamic, startMs);
+			if (stop == AiPopulation.Stop.DONE)
+			{
+				LOGGER.info("AiBotManager: dynamic plan stopped by " + by + " - " + (_dynamic == null ? "it lay in the file" : _dynamic.summary()));
+				_dynamic = null;
+				_dynamicBusy = false;
+			}
+			return stop;
+		}
+	}
+
+	/** ADR-2015: @return how far the running plan is, {@code null} - none is running */
+	AiPopulation.Plan dynamicProgress()
+	{
+		synchronized (_dynamicLock)
+		{
+			return _dynamic == null ? null : AiPopulation.Plan.of(_dynamic);
+		}
+	}
+
 	/** Owner quiz 14.12 evening: {@code //aibot dynamic <total> <max per batch> <hours> <min step minutes> [now] | status | stop}. */
 	private boolean dynamicCommand(List<String> words, Player gm)
 	{
@@ -745,23 +856,20 @@ public class AiBotManager
 		}
 		synchronized (_dynamicLock)
 		{
-			if (_dynamic != null)
+			final DynamicStart start = dynamicStart(n[0], n[1], n[2] * 60, n[3], n[4], gm.getName());
+			if (start == null)
 			{
 				gm.sendMessage("A dynamic plan is running (//aibot dynamic status) - stop it first: //aibot dynamic stop");
 				return false;
 			}
-			final AiDynamic.Build build = AiDynamic.build(n[0], n[1], n[2], n[3], n[4], System.currentTimeMillis(), 0, new java.util.Random());
-			if (build.plan() == null)
+			if (start.build().plan() == null)
 			{
-				gm.sendMessage("Does not fit: " + build.refusal() + ".");
+				gm.sendMessage("Does not fit: " + start.build().refusal() + ".");
 				return false;
 			}
-			final AiDynamic plan = build.plan();
-			_dynamic = plan;
-			LOGGER.info("AiBotManager: dynamic plan started by " + gm.getName() + " - " + n[0] + " " + n[1] + " " + n[2] + " " + n[3] + " " + n[4] + ", " + plan.batches.size() + " batch(es)");
-			gm.sendMessage(plan.startText(java.time.ZoneId.systemDefault()));
+			gm.sendMessage(start.build().plan().startText(java.time.ZoneId.systemDefault()));
 			gm.sendMessage("Callings by the shares of life.ini Mix* (//aibot mix).");
-			if (!plan.save(AiDynamic.FILE))
+			if (!start.written())
 			{
 				gm.sendMessage("The plan file " + AiDynamic.FILE + " could not be written (see the server log) - the plan runs, but a restart ends it.");
 			}
@@ -770,7 +878,7 @@ public class AiBotManager
 		return true;
 	}
 
-	/** N1b: lower-case names of wiped bots (never given to a new bot - the chronicle and players remember them). */
+	/** N1b: lower-case names of wiped bots (the chronicle and players remember them; given again only when no fresh nickname is left - ADR-0128). */
 	private static final Path RETIRED_FILE = Path.of("data", "aibots", "retired.txt");
 	private static volatile java.util.Set<String> _retired;
 
@@ -1028,7 +1136,7 @@ public class AiBotManager
 			final List<String> lines = new ArrayList<>();
 			if (!Files.exists(RETIRED_FILE))
 			{
-				lines.add("# Names of wiped AI bots (//aibot wipe) - never given to a new bot. One per line.");
+				lines.add("# Names of wiped AI bots (//aibot wipe) - given to a new bot only when no fresh nickname is left. One per line.");
 			}
 			for (String n : chars.values())
 			{
@@ -1121,6 +1229,12 @@ public class AiBotManager
 			LOGGER.log(Level.WARNING, "AiBotManager: the autoplay target socket (core hook H17) could not be plugged in", e);
 		}
 		return false;
+	}
+
+	/** ADR-0114: the server's experience rate (AiPartyStats: hours of different rates are not compared). */
+	static double xpRate()
+	{
+		return org.l2jmobius.gameserver.config.RatesConfig.RATE_XP;
 	}
 
 	/**
@@ -1267,7 +1381,7 @@ public class AiBotManager
 		}
 		try
 		{
-			return bot.getHunt().autoPlayTarget(player, picked);
+			return bot.getHunt().labAutoPlay(player, picked); // ADR-0143: autoPlayTarget, kept inside the room of a lab bot.
 		}
 		catch (Exception e)
 		{
@@ -1389,6 +1503,17 @@ public class AiBotManager
 				AiSocial.whisper(target, requestor, Rnd.get(2) == 0 ? "Наши пути слишком разные по силе - вместе нам не будет толку." : "Прости, друг, мы с тобой на разных ступенях силы.");
 				return;
 			}
+			// User 25.12 ("a party - for an hour of farm"): a bot's invitation waits for the consumables; a live player's is taken, he is told (below).
+			final String later = (companion == 0) && !buffDeal && (bot != null) && isBot(requestor) ? bot.getGroup().partyLater(target, System.currentTimeMillis()) : null;
+			if (later != null)
+			{
+				if (AiDebugLog.on(target.getName()))
+				{
+					AiDebugLog.log(target.getName(), "PARTY", "declined " + requestor.getName() + ": " + later);
+				}
+				AiSocial.declinePartyInvite(requestor);
+				return;
+			}
 			final String error = AiSocial.acceptPartyInvite(target, requestor);
 			if (AiDebugLog.on(target.getName()))
 			{
@@ -1410,6 +1535,11 @@ public class AiBotManager
 				{
 					// ADR-0089 (owner quiz 20.12): the assist of a live leader is a mode he switches by a word - the bot says which.
 					AiSocial.say(target, ChatType.PARTY, "Я с тобой. По твоей цели бью только по слову: «ассист» или «бей» — начну, «стоп» — перестану.");
+					final String stock = buffDeal ? null : bot.getGroup().stockWarning(target);
+					if (stock != null)
+					{
+						AiSocial.say(target, ChatType.PARTY, stock); // User 25.12.
+					}
 				}
 				askPartyForHelp(bot, requestor);
 			}
@@ -1687,6 +1817,10 @@ public class AiBotManager
 		{
 			AiDebugLog.log("-", "CHAT", "IN " + type + " " + sender.getName() + (target != null ? " -> " + target.getName() : "") + " at " + AiBot.pos(sender) + ": " + text);
 		}
+		if (AiDungeonLabApi.heard(sender.isGM(), sender.getName(), text, sender.getX(), sender.getY(), sender.getZ(), () -> AiDungeonLab.mark(sender, AiDungeonLabApi.cut(text.trim().substring(1).trim()))))
+		{
+			return; // ADR-0143: "-text" - the GM's word to Claude, "=text" - his mark in the dungeon lab's timeline; the bots do not hear it.
+		}
 		AiVoice.whispered(sender.getName(), ((type == ChatType.WHISPER) && isBot(target) && !AiCompanion.relayed(target.getName(), text)) ? target.getName() : null); // ADR-0039: whom he whispered last (a voice "+" without a name goes there); not a power's relayed order.
 		AiBanter.heard(sender.getName()); // ADR-0038: any line of the owner drops a running banter and restarts the silence.
 		if (AiPuppet.onChat(sender, type, target, text))
@@ -1708,6 +1842,10 @@ public class AiBotManager
 		if (((type != ChatType.WHISPER) || ((target != null) && AiCompanion.companionsOf(sender.getName()).stream().anyMatch(target.getName()::equalsIgnoreCase))) && AiBanter.request(sender, text))
 		{
 			return; // ADR-0038: "поговорите между собой" - after the code phrases and the puppets' lines; a whisper only to his own companion.
+		}
+		if (AiLoot.onWord(sender, type, text))
+		{
+			return; // ADR-0129 (user quiz 25.12): the living leader's yes / no to "let us share the loot at random".
 		}
 		if (AiSocial.lootRequest(sender, text))
 		{
@@ -2031,6 +2169,15 @@ public class AiBotManager
 		{
 			return;
 		}
+		if (AiDungeonLab.is(bot.getName()))
+		{
+			// ADR-0143: a dungeon lab bot does not talk by the model - a live player's line to it (a whisper, its name) is his word to Claude.
+			if (speakerIsPlayer && (mentioned || (channel == ChatType.WHISPER)))
+			{
+				AiDungeonLabLog.add("OWNER", speaker, "(to " + bot.getName() + ") " + AiDungeonLabApi.cut(text));
+			}
+			return;
+		}
 		final Player bp = bot.getPlayer();
 		final List<String> recent = room.lines();
 		final String persona = AiLlm.persona(bot, speaker, text + " " + String.join(" ", recent.subList(Math.max(0, recent.size() - 4), recent.size())));
@@ -2329,7 +2476,7 @@ public class AiBotManager
 					final Player pp = partner.getPlayer();
 					if ((pp != null) && partner.isSpawned() && !pp.isDead() && (pp.calculateDistance3D(bp) <= HEAR_RANGE))
 					{
-						ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(partner, bp, channel, () -> ask(partner, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 					return;
 				}
@@ -2354,7 +2501,7 @@ public class AiBotManager
 					if (canHear)
 					{
 						room.join(other.getName());
-						ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null);
+						answerNear(other, bp, channel, () -> ask(other, bp.getName(), false, channel, channelName, room, say, true, chain + 1, null));
 					}
 				}
 			}, typingDelay);
@@ -2681,8 +2828,29 @@ public class AiBotManager
 		return startTalk(bestA, bestB);
 	}
 
+	/** ADR-0123: in the general chat a bot first comes up to the bot it answers; one that cannot come keeps quiet. */
+	private static void answerNear(AiBot bot, Player to, ChatType channel, Runnable answer)
+	{
+		if (channel != ChatType.GENERAL)
+		{
+			answer.run();
+			return;
+		}
+		AiApproach.start(bot, to, TALK_RANGE, true, near ->
+		{
+			if (near)
+			{
+				answer.run();
+			}
+		});
+	}
+
 	private String startTalk(AiBot a, AiBot b)
 	{
+		if (AiDungeonLab.is(a.getName()) || AiDungeonLab.is(b.getName()))
+		{
+			return "a dungeon lab bot does not chat"; // ADR-0143: its lines are Claude's, by a command.
+		}
 		final Player ap = a.getPlayer();
 		final Conversation room = room("talk:" + a.getName() + "|" + b.getName());
 		final int turns = 2 + (int) Math.round((a.getPersona().traits().sociability() + b.getPersona().traits().sociability()) * 1.5);
@@ -2713,7 +2881,7 @@ public class AiBotManager
 					AiDebugLog.log(a.getName(), "CHAT", "OUT GENERAL (ambient to " + b.getName() + "): " + say);
 				}
 				AiSocial.sayModel(ap, ChatType.GENERAL, say);
-				ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null);
+				answerNear(b, ap, ChatType.GENERAL, () -> ask(b, a.getName(), false, ChatType.GENERAL, "общий чат", room, say, true, 1, null));
 			}, 800 + (say.length() * 50L));
 		});
 		return asked ? a.getName() + " starts talking to " + b.getName() + " (" + turns + " turns)" : "LLM is down or the queue is full";
@@ -3443,6 +3611,7 @@ public class AiBotManager
 				case "reload":
 				{
 					AiData.loadKb();
+					AiNames.reload(); // ADR-0128: kb\nicknames.json (the bots in the world keep their names).
 					AiTemper.reload(); // ADR-0038: kb\tempers.json (the tempers already chosen stay).
 					AiPuppet.reloadDoubles(); // ADR-0038: the map of the epic doubles (the doubles and their names).
 					AiPowers.load(); // ADR-0037: kb\powers.json (the catalog of powers).
@@ -3453,6 +3622,7 @@ public class AiBotManager
 					AiGmShop.sync(); // G1a: life.ini GmShop - the GM shop NPCs out of / back into the world, the open windows closed.
 					AiTraders.load(adenaRate()); // T1: traders.json edited by hand, the adena rate of Rates.ini.
 					farmLevelGap(); // F1: the level gap rule of Rates.ini.
+					AiBrain.setXpRate(org.l2jmobius.gameserver.config.RatesConfig.RATE_XP); // ADR-0107
 					AiKb.loadAsync();
 					gm.sendMessage("KB reloaded: " + AiData.getZones().size() + " hunting zones, tempers, epic doubles, powers; agent.ini, synonyms.txt and the tool KB are reloading in the background.");
 					return true;

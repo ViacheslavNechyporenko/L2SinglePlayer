@@ -1,13 +1,19 @@
 """SessionStart hook: prints project, root, branch and commit so a session opened outside the project root is visible.
 
 Plain stdout becomes context for the agent. No line from this hook at session start = the session is not in the root.
+The "[litany] dev:" line (are the project rules in origin/dev newer than in this branch) comes from tools/litany/rules_text.py,
+beside the other work of the hook: 9 s and a kill at most, under the 15 s timeout in .claude/settings.json. The start hook of
+Codex runs this file with --no-dev and asks for that line itself.
 """
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+DEV_WAIT_SECONDS = 11.5  # rules_text.DEV_SECONDS + KILL_SECONDS with a little over
 
 
 def git(root: str, *args: str) -> str | None:
@@ -111,8 +117,30 @@ def clone_lines(root: str) -> list[str]:
         return [f"[litany] clone: status unknown ({type(error).__name__})"]
 
 
+def start_dev_check(root: str) -> tuple[threading.Thread, list[str]] | None:
+    """Starts the check of the rules in origin/dev in a thread; None when tools/litany/rules_text.py is not there."""
+    folder = Path(__file__).resolve().parents[2] / "tools" / "litany"
+    if not (folder / "rules_text.py").is_file():
+        return None
+    found: list[str] = []
+
+    def work() -> None:
+        try:
+            sys.path.insert(0, str(folder))
+            sys.dont_write_bytecode = True
+            import rules_text
+            found.extend(rules_text.dev_lines(Path(root)))
+        except Exception as error:
+            found.append(f"[litany] dev: not checked - {type(error).__name__}")
+
+    thread = threading.Thread(target=work, daemon=True)  # daemon: a check that hangs does not hold the start
+    thread.start()
+    return thread, found
+
+
 def main() -> None:
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    dev = None if "--no-dev" in sys.argv[1:] else start_dev_check(root)
     branch = git(root, "branch", "--show-current") or "unknown"
     commit = git(root, "log", "-1", "--format=%h %s") or "unknown"
     status = git(root, "status", "--porcelain")
@@ -126,6 +154,9 @@ def main() -> None:
     if " " in root or any(ord(ch) > 127 for ch in root):
         lines.append("[litany] WARNING: project path has spaces or non-ASCII - setup scripts need a plain path (README).")
     lines.extend(clone_lines(root))
+    if dev:
+        dev[0].join(DEV_WAIT_SECONDS)
+        lines.extend(list(dev[1]) or ["[litany] dev: not checked - no answer in time"])
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
 
 

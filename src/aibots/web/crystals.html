@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
 <style>
 /* ADR-0103: the page of the owner's crystal list - grade tabs, three categories, tiles with the client's icons. */
 .bar { position: sticky; top: 41px; z-index: 9; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -37,6 +38,19 @@ button.small { padding: 1px 8px; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item on" aria-current="page">Кристаллизация</a>
+</nav>
 <header class="top">
 	<a class="back" href="settings.html#bots">← Настройки</a>
 	<h1>Кристаллизация: что боты бьют сами</h1>

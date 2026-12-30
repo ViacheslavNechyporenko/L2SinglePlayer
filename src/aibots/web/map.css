@@ -14,7 +14,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; }
-#app { display: flex; height: 100%; }
+#app { display: flex; height: calc(100% - 40px); } /* 40px - the navigation bar on top (nav.css) */
 #side { width: 340px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 #main { flex: 1; position: relative; display: flex; flex-direction: column; min-width: 0; }
 #map { flex: 1; background: #10151c; cursor: default; }
@@ -164,3 +164,10 @@ a.link { color: var(--accent); text-decoration: none; }
 
 /* Core 26.11: squad labels on the siege layer. */
 .slbl span { font: 600 11px/1 system-ui, sans-serif; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+
+/* ADR-1001: the label of a room of a Seven Signs dungeon (map_dungeons.js). */
+.dungeon-room { background: rgba(14, 17, 22, .75); border: 0; box-shadow: none; color: #e5e7eb; font-size: 11px; padding: 1px 4px; }
+.dungeon-room::before { display: none; }
+#dungeonInfo { font-size: 12px; opacity: .8; margin: 4px 0 8px; }
+.dungeon-camp { width: 22px; height: 22px; line-height: 20px; text-align: center; border-radius: 50%; background: #2563eb; border: 2px solid #e5e7eb; color: #e5e7eb; font-size: 11px; cursor: grab; }
+.dungeon-camp.fixed { background: #fbbf24; border-color: #1f2937; color: #1f2937; }

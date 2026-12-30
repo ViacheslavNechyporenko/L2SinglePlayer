@@ -518,7 +518,7 @@ public class Run1220Test
 	static
 	{
 		// The assist mode.
-		wire("AiHunt.java", "return AiAssist.monster(me, leader);", "AiHunt.assistPick: the leader's target only through AiAssist.monster");
+		wire("AiHunt.java", "final Creature led = AiAssist.monster(me, leader);", "AiHunt.assistPick: the leader's target only through AiAssist.monster");
 		wire("AiBot.java", "AiAssist.monster(player, leader) instanceof Creature target", "AiBot.findThreat: the leader's monster only through AiAssist.monster");
 		wire("AiGoals.java", "if (AiAssist.strike(_bot, me, leader))", "AiGoals: the ASSIST tick asks AiAssist.strike");
 		wire("AiAct.java", "final String refusal = AiAssist.refusal(me, other);", "AiAct.attack: an order against a player asks AiAssist.refusal");
@@ -627,7 +627,7 @@ public class Run1220Test
 	{
 		final String[][] spoils =
 		{
-			{"AiHunt.java", "return AiAssist.monster(me, leader);", "return leader.getTarget() instanceof Creature c ? c : null;"},
+			{"AiHunt.java", "final Creature led = AiAssist.monster(me, leader);", "final Creature led = leader.getTarget() instanceof Creature c ? c : null;"},
 			{"AiGoals.java", "if (AiAssist.strike(_bot, me, leader))", "if (false)"},
 			{"AiAct.java", "final String refusal = AiAssist.refusal(me, other);", "final String refusal = null;"},
 			{"AiReflex.java", " && !AiTacticsPlan.situational(skill.getId())", ""},

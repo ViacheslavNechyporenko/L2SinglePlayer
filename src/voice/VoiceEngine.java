@@ -33,6 +33,11 @@ final class VoiceEngine
 	private static final long LINE_TIMEOUT_MS = 60_000;
 	private static final int ABOVE_NORMAL = 0x8000;
 	private static final int SET_INFORMATION = 0x0200;
+	/** JOBOBJECT_EXTENDED_LIMIT_INFORMATION of a 64-bit Windows (winnt.h): its class, its size, where its LimitFlags are, KILL_ON_JOB_CLOSE. */
+	private static final int JOB_EXTENDED_LIMITS = 9;
+	private static final int JOB_LIMITS_BYTES = 144;
+	private static final int JOB_LIMIT_FLAGS_AT = 16;
+	private static final int JOB_KILL_ON_CLOSE = 0x2000;
 
 	/** Takes the PCM as it comes. */
 	interface Sink
@@ -66,6 +71,54 @@ final class VoiceEngine
 		catch (Throwable e)
 		{
 			return false;
+		}
+	}
+
+	/**
+	 * Ties the engines to the helper: Windows itself ends them with it, however it ends (29.12: the shutdown hooks do not run when the helper
+	 * is ended by force and are cut when its window is closed - whisper-server stayed with 1.1 GB and its port). The helper puts itself into
+	 * a job that Windows kills when the last handle of it closes; the processes it starts belong to the job from their first moment. The
+	 * handle is never closed here: it closes with the process. Called once, before the first engine; everything the helper starts ends with it.
+	 * @return null when done, otherwise what Windows refused and its error code: the helper works as before, with its shutdown hooks only
+	 */
+	static String tieToHelper()
+	{
+		try (Arena arena = Arena.ofConfined())
+		{
+			final Linker linker = Linker.nativeLinker();
+			final SymbolLookup kernel = SymbolLookup.libraryLookup("kernel32.dll", arena);
+			final Linker.Option keepError = Linker.Option.captureCallState("GetLastError");
+			final MemorySegment error = arena.allocate(Linker.Option.captureStateLayout());
+			final MethodHandle create = linker.downcallHandle(kernel.find("CreateJobObjectW").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), keepError);
+			final MethodHandle limit = linker.downcallHandle(kernel.find("SetInformationJobObject").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT), keepError);
+			final MethodHandle self = linker.downcallHandle(kernel.find("GetCurrentProcess").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS));
+			final MethodHandle assign = linker.downcallHandle(kernel.find("AssignProcessToJobObject").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS), keepError);
+			final MethodHandle close = linker.downcallHandle(kernel.find("CloseHandle").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+			final MemorySegment job = (MemorySegment) create.invokeExact(error, MemorySegment.NULL, MemorySegment.NULL);
+			if (job.address() == 0)
+			{
+				return "CreateJobObject, код " + error.get(ValueLayout.JAVA_INT, 0);
+			}
+			final MemorySegment limits = arena.allocate(JOB_LIMITS_BYTES, 8);
+			limits.set(ValueLayout.JAVA_INT, JOB_LIMIT_FLAGS_AT, JOB_KILL_ON_CLOSE);
+			String refused = null;
+			if ((int) limit.invokeExact(error, job, JOB_EXTENDED_LIMITS, limits, JOB_LIMITS_BYTES) == 0)
+			{
+				refused = "SetInformationJobObject, код " + error.get(ValueLayout.JAVA_INT, 0);
+			}
+			else if ((int) assign.invokeExact(error, job, (MemorySegment) self.invokeExact()) == 0)
+			{
+				refused = "AssignProcessToJobObject, код " + error.get(ValueLayout.JAVA_INT, 0);
+			}
+			if (refused != null)
+			{
+				final int closed = (int) close.invokeExact(job);
+			}
+			return refused;
+		}
+		catch (Throwable e)
+		{
+			return e.toString();
 		}
 	}
 

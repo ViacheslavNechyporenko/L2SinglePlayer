@@ -82,14 +82,105 @@ public class SignsCrewTest
 		check(String.valueOf(AiSignsCrew.readiness(5, 1, 0, 0)).equals("no tank"), "five without a tank - not ready");
 		check(String.valueOf(AiSignsCrew.readiness(5, 2, 1, 1)).contains("not at the guide"), "five with the roles, one not at the guide - not ready");
 		check(AiSignsCrew.readiness(9, 2, 2, 0) == null, "nine with the roles - ready");
-		check(AiSignsCrew.MIN_CREW == 5, "the owner's number: from 5");
-		// The seat kept for the roles the crew lacks (AiGroup.MAX_MEMBERS = 9).
-		check(!AiSignsCrew.roomFor(7, 0, 0, false, false, AiGroup.MAX_MEMBERS), "7 damage dealers, no healer, no tank: an 8th damage dealer would leave no seat for both - refused");
-		check(AiSignsCrew.roomFor(7, 0, 0, true, false, AiGroup.MAX_MEMBERS), "... a healer joins (7 + 1 + a seat for the tank = 9)");
-		check(AiSignsCrew.roomFor(7, 0, 0, false, true, AiGroup.MAX_MEMBERS), "... a tank joins (7 + 1 + a seat for the healer = 9)");
-		check(AiSignsCrew.roomFor(3, 0, 0, false, false, AiGroup.MAX_MEMBERS), "3 damage dealers - a 4th joins (seats left for both roles)");
-		check(AiSignsCrew.roomFor(8, 1, 1, false, false, AiGroup.MAX_MEMBERS) && !AiSignsCrew.roomFor(9, 1, 1, false, false, AiGroup.MAX_MEMBERS), "with both roles - up to the full nine");
-		check(!AiSignsCrew.roomFor(8, 1, 0, false, false, AiGroup.MAX_MEMBERS) && AiSignsCrew.roomFor(8, 1, 0, false, true, AiGroup.MAX_MEMBERS), "8 with a healer and no tank - only a tank takes the last seat");
+		// Owner quiz 28.12: the healer or the tank did not come in three minutes - the crew goes as it is, if its make-up may.
+		final long role = AiSignsCrew.ROLE_WAIT_MS;
+		final AiCrewMemory.Verdict fresh = AiCrewMemory.Verdict.NEW;
+		check((role == (3 * 60_000L)) && (AiSignsCrew.STACK_WAIT_MS < role) && (AiSignsCrew.SMALL_CREW == 2), "the missing role is waited for three minutes, a remembered stack less, a crew is two and more");
+		check(String.valueOf(AiSignsCrew.readiness(6, 0, 1, 0, role, true, fresh, false)).equals("no healer"), "six without a healer, three minutes sharp - still waits");
+		check(AiSignsCrew.readiness(6, 0, 1, 0, role + 1, true, fresh, false) == null, "six without a healer, past three minutes - goes as it is");
+		check(AiSignsCrew.readiness(8, 1, 0, 0, role + 1, true, fresh, false) == null, "eight without a tank, past three minutes - goes as it is");
+		check(String.valueOf(AiSignsCrew.readiness(3, 0, 1, 0, role, true, fresh, false)).equals("3 of 5"), "three, three minutes sharp - still gathers");
+		check(AiSignsCrew.readiness(3, 0, 1, 0, role + 1, true, fresh, false) == null, "three with a tank, past three minutes - go by three");
+		check(AiSignsCrew.readiness(2, 0, 0, 0, role + 1, true, fresh, false) == null, "two with a mage, past three minutes - go by two");
+		check(AiSignsCrew.readiness(1, 0, 1, 0, role + 1, true, fresh, false) != null, "one is no crew");
+		check(String.valueOf(AiSignsCrew.readiness(2, 0, 0, 0, role + 1, false, fresh, false)).startsWith("fighters alone"), "two plain fighters (\"two poor rogues\") - do not go");
+		check(String.valueOf(AiSignsCrew.readiness(6, 0, 0, 0, role + 1, false, AiCrewMemory.Verdict.STACK, false)).startsWith("fighters alone") == false, "... unless that make-up is a remembered stack");
+		check(String.valueOf(AiSignsCrew.readiness(4, 0, 1, 0, role + 1, true, AiCrewMemory.Verdict.BAD, false)).startsWith("this make-up died before"), "a make-up remembered as bad - waits for one more member");
+		check(AiSignsCrew.readiness(4, 0, 1, 0, role + 1, true, AiCrewMemory.Verdict.BAD, true) == null, "... but the one crew in a few tries it again");
+		check(AiSignsCrew.readiness(5, 1, 1, 0, 0, true, AiCrewMemory.Verdict.BAD, false) == null, "the full crew goes whatever the memory says");
+		check(AiSignsCrew.readiness(3, 0, 0, 0, AiSignsCrew.STACK_WAIT_MS + 1, true, AiCrewMemory.Verdict.STACK, false) == null, "a remembered stack of three goes after a minute");
+		check(AiSignsCrew.readiness(3, 0, 0, 0, AiSignsCrew.STACK_WAIT_MS, true, AiCrewMemory.Verdict.STACK, false) != null, "... not before");
+		check(AiSignsCrew.readiness(3, 0, 0, 0, AiSignsCrew.STACK_WAIT_MS + 1, true, AiCrewMemory.Verdict.FAIR, false) != null, "a fair make-up waits the three minutes");
+		check(String.valueOf(AiSignsCrew.readiness(6, 0, 1, 1, role + 1, true, fresh, false)).contains("not at the guide"), "past three minutes, one not at the guide - waits for him");
+		memory();
+	}
+
+	/** ADR-1003: what the crews remember of their make-ups. */
+	static void memory()
+	{
+		final List<AiPartyMix.Unit> two = List.of(new AiPartyMix.Unit(7, 30, false), new AiPartyMix.Unit(7, 31, false)); // Two rogues.
+		final List<AiPartyMix.Unit> mix = List.of(new AiPartyMix.Unit(4, 30, false), new AiPartyMix.Unit(11, 31, true), new AiPartyMix.Unit(7, 31, false)); // A knight, a wizard, a rogue.
+		check(AiCrewMemory.key(mix).equals("T1 H0 N1 F1 C0 B0") && AiCrewMemory.key(two).equals("T0 H0 N0 F2 C0 B0"), "the key of a make-up counts the kinds: " + AiCrewMemory.key(mix));
+		check(!AiCrewMemory.mixed(two) && AiCrewMemory.mixed(mix), "two rogues are fighters alone; a knight, a wizard and a rogue are mixed");
+		check(AiCrewMemory.verdict(0, 0) == AiCrewMemory.Verdict.NEW, "never tried - new");
+		check(AiCrewMemory.verdict(0, AiCrewMemory.MIN_SAMPLES - 1) == AiCrewMemory.Verdict.NEW, "five deaths - still an experiment");
+		check(AiCrewMemory.verdict(1, 5) == AiCrewMemory.Verdict.BAD, "one of six lived - bad");
+		check(AiCrewMemory.verdict(3, 3) == AiCrewMemory.Verdict.FAIR, "half lived - fair");
+		check(AiCrewMemory.verdict(5, 1) == AiCrewMemory.Verdict.STACK, "five of six lived - a remembered stack");
+		check(Boolean.FALSE.equals(AiCrewMemory.sample("death", 2)) && Boolean.FALSE.equals(AiCrewMemory.sample("panic", 9)), "died or fled early - a bad sample");
+		check(Boolean.TRUE.equals(AiCrewMemory.sample("death", AiCrewMemory.GOOD_MINUTES)), "died after ten minutes inside - a good sample");
+		check(Boolean.TRUE.equals(AiCrewMemory.sample("time is over", 3)) && Boolean.TRUE.equals(AiCrewMemory.sample("empty everywhere", 1)), "left by its own will - a good sample");
+		check((AiCrewMemory.sample("other", 1) == null) && (AiCrewMemory.sample("dungeons are switched off", 1) == null), "thrown out or switched off early - says nothing");
+		for (AiSignsDungeon.OutingEnd e : AiSignsDungeon.OutingEnd.values())
+		{
+			final Boolean b = AiCrewMemory.sample(e.key, 0);
+			final boolean want = (e == AiSignsDungeon.OutingEnd.DEATH) || (e == AiSignsDungeon.OutingEnd.PANIC) ? Boolean.FALSE.equals(b) : (e == AiSignsDungeon.OutingEnd.TIME) || (e == AiSignsDungeon.OutingEnd.OUTGREW) || (e == AiSignsDungeon.OutingEnd.EMPTY) || (e == AiSignsDungeon.OutingEnd.TRIP) ? Boolean.TRUE.equals(b) : b == null;
+			check(want, "the end \"" + e.key + "\" is read as the memory expects");
+		}
+		int retry = 0;
+		for (int i = 0; i < 800; i++)
+		{
+			retry += AiCrewMemory.retries("Bot" + i, 1_000_000L + (i * 7919L)) ? 1 : 0;
+		}
+		check((retry > 50) && (retry < 160), "about one crew in " + AiCrewMemory.RETRY_ONE_IN + " tries a bad make-up again (" + retry + " of 800)");
+		check(AiCrewMemory.retries("Abc", 5) == AiCrewMemory.retries("abc", 5), "the same crew gets the same answer every tick");
+		// The file: samples are kept over a restart.
+		AiCrewMemory._file = java.nio.file.Path.of("crew_mix_test.txt");
+		try
+		{
+			java.nio.file.Files.deleteIfExists(AiCrewMemory._file);
+		}
+		catch (java.io.IOException e)
+		{
+			throw new IllegalStateException(e);
+		}
+		AiCrewMemory.reset();
+		final String k = AiCrewMemory.key(mix);
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.NEW, "an empty memory - every make-up is new");
+		final long t0 = 1_000_000_000L;
+		AiCrewMemory.started(List.of("A", "B", "C", "D", "E", "F"), k, t0);
+		for (String n : List.of("A", "B", "C", "D", "E", "F"))
+		{
+			AiCrewMemory.entered(n, true, t0); // The review of 29.12 (third look): the run is counted from the entrance with the party.
+		}
+		for (String n : List.of("a", "B", "C", "D", "E"))
+		{
+			AiCrewMemory.ended(n, "death", t0 + 120_000);
+		}
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.NEW, "five members died - five samples, still new");
+		AiCrewMemory.ended("F", "other", t0 + 120_000);
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.NEW, "a member thrown out gives no sample");
+		AiCrewMemory.ended("F", "death", t0 + 120_000);
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.NEW, "a member's second end is not counted");
+		AiCrewMemory.started(List.of("H", "I", "J"), k, t0);
+		AiCrewMemory.ended("H", "death", t0 + 60_000);
+		AiCrewMemory.entered("I", false, t0 + 60_000);
+		AiCrewMemory.ended("I", "death", t0 + 120_000);
+		AiCrewMemory.entered("J", true, t0 + AiCrewMemory.ENTER_MS + 1);
+		AiCrewMemory.ended("J", "death", t0 + AiCrewMemory.ENTER_MS + 60_000);
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.NEW, "review 29.12 (3): ordered but never inside, inside alone, inside too late - no sample of the make-up");
+		AiCrewMemory.started(List.of("G"), k, t0);
+		AiCrewMemory.entered("G", true, t0 + 600_000);
+		AiCrewMemory.ended("G", "panic", t0 + 660_000);
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.BAD, "the sixth death - the make-up is bad");
+		AiCrewMemory.ended("Stranger", "death", t0);
+		AiCrewMemory.reset();
+		check((AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.BAD) && AiCrewMemory.told(k).equals("0 good, 6 bad"), "the memory is read back from the file: " + AiCrewMemory.told(k));
+		for (int i = 0; i < 200; i++)
+		{
+			AiCrewMemory.add(k, true);
+		}
+		check(AiCrewMemory.verdict(k) == AiCrewMemory.Verdict.STACK, "new good runs outweigh the old deaths: " + AiCrewMemory.told(k));
 	}
 
 	static void levels()
@@ -172,6 +263,9 @@ public class SignsCrewTest
 		final long t = AiSignsCrew.BUFF_MS;
 		check(AiSignsCrew.buffStep(new int[] { 0, 1, 2, 0, 0 }, false, 1000) == AiSignsCrew.BuffStep.GO, "every member short of " + AiSignsCrew.BUFF_MISSING + " buffs at most - the order");
 		check(AiSignsCrew.buffStep(new int[] { 0, 3, 0, 0, 0 }, false, 1000) == AiSignsCrew.BuffStep.WAIT, "a member short of 3 - wait");
+		check(AiSignsCrew.buffStep(new int[] { 0, 3, 0, 0, 0 }, false, AiSignsCrew.BUFF_QUIET_MS) == AiSignsCrew.BuffStep.WAIT, "a member short of 3, a minute and a half sharp - wait");
+		check((AiSignsCrew.BUFF_QUIET_MS == 90_000L) && (AiSignsCrew.buffStep(new int[] { 5, 3, 5, 4, 4 }, false, AiSignsCrew.BUFF_QUIET_MS + 1) == AiSignsCrew.BuffStep.GO), "nobody buys a buff for a minute and a half - the order as it is (owner quiz 28.12)");
+		check(AiSignsCrew.buffStep(new int[] { 5, 3, 5, 4, 4 }, true, AiSignsCrew.BUFF_QUIET_MS + 1) == AiSignsCrew.BuffStep.WAIT, "... but a running deal plays out");
 		check(AiSignsCrew.buffStep(new int[] { 0, 3, 0, 0, 0 }, false, t + 1) == AiSignsCrew.BuffStep.GO, "the buff time over - the order as it is (a healer goes with them)");
 		check(AiSignsCrew.buffStep(new int[] { 0, 0, 0, 0, 0 }, true, 1000) == AiSignsCrew.BuffStep.WAIT, "a deal runs - wait even when the set is on");
 		check(AiSignsCrew.buffStep(new int[] { 9, 9, 9, 9, 9 }, true, t + 1) == AiSignsCrew.BuffStep.WAIT, "a deal running at the end of the time plays out");
@@ -182,10 +276,9 @@ public class SignsCrewTest
 	static void pull()
 	{
 		System.out.println("P the pull under the ground: 1-2 monsters, a crowd - wait");
-		check(!AiSignsCrew.crowded(0), "a lone monster - taken");
-		check(!AiSignsCrew.crowded(1), "a monster and one neighbour (two at most come) - taken");
-		check(AiSignsCrew.crowded(2), "a monster with two free aggressive neighbours (three) - the crowd of a room, wait");
-		check(AiSignsCrew.crowded(7), "a room of eight - wait");
+		// The review of 29.12 (third look): the old rule "two at most" (AiSignsCrew.crowded) is gone - the pack is the textbook's.
+		check(!AiSignsTactic.crowded(0, 1) && AiSignsTactic.crowded(1, 1), "alone: one at a time");
+		check(!AiSignsTactic.crowded(1, 2) && AiSignsTactic.crowded(2, 2), "two: a monster with one neighbour is taken, with two - wait");
 		check(AiSignsCrew.PULL_MAX == 2, "the owner's number: pull 1-2");
 		check(AiSignsCrew.careful(true, true), "the leader of a party inside a dungeon pulls carefully");
 		check(!AiSignsCrew.careful(false, true) && !AiSignsCrew.careful(true, false) && !AiSignsCrew.careful(false, false), "a solo bot inside, a party outside - the usual target choice");
@@ -309,7 +402,7 @@ public class SignsCrewTest
 		}
 		// C5: the sign-up in AiSignsDungeon.pick - an open crew without the roll; after the roll the crew or the solo outing; the solo rule kept.
 		final String pick = body(dungeon, "static AiSigns.Job pick(AiBot bot, Player me)");
-		if (!pick.contains("(Rnd.get(3) != 0) && !AiSignsCrew.joins(bot, me, now)") || !pick.contains("AiSignsCrew.takes(bot, me, now) ? null : outingJob(bot, me)"))
+		if (!pick.contains("!(AiSignsTactic.goes(bot.getName(), now) && (Rnd.get(2) == 0)) && !AiSignsCrew.joins(bot, me, now)") || !pick.contains("AiSignsCrew.takes(bot, me, now) ? null : outingJob(bot, me)"))
 		{
 			fails.add("C5 AiSignsDungeon.pick: the crew's sign-up");
 		}
@@ -319,7 +412,7 @@ public class SignsCrewTest
 			fails.add("C5b AiSignsCrew.takes: an open crew first, then the solo rule of AiCoach.dungeonReady");
 		}
 		// C6: the pause of the order's facts is the pause after an outing, not the roll's gap the leader has just set.
-		if (!body(dungeon, "static boolean rested(AiBot bot, long now)").contains("now >= o.restUntil") || !body(dungeon, "static void endOuting(AiBot bot, Player me, OutingEnd end, String detail)").contains("st.restUntil = now + OUTING_GAP_MS;"))
+		if (!body(dungeon, "static boolean rested(AiBot bot, long now)").contains("now >= o.restUntil") || !body(dungeon, "static void endOuting(AiBot bot, Player me, OutingEnd end, String detail)").contains("st.restUntil = now + AiSignsTactic.gapMs();"))
 		{
 			fails.add("C6 AiSignsDungeon.rested: the pause after the last outing");
 		}
@@ -342,12 +435,17 @@ public class SignsCrewTest
 		{
 			fails.add("C7d AiGroup.wantMore: the crew post while the crew gathers");
 		}
+		final String dropSrc = body(crew, "private static void drop(AiBot bot, Player me, String why)");
+		if (!dropSrc.contains("signed(lead.getName())") || !dropSrc.contains("AiSocial.leaveParty(me);"))
+		{
+			fails.add("C7e AiSignsCrew.drop: a member out of a gathering crew leaves its party (owner 28.12)");
+		}
 		// C8: the leader - complete, buffed, released, then the old party order (the filters of AiSignsParty.mayLead / facts stay).
 		final String lead = body(crew, "private static boolean leadTick(AiBot bot, Player me, Sign s, long now)");
 		final int rel = lead.indexOf("release(names);");
 		final int may = lead.indexOf("AiSignsParty.mayLead(bot, me)");
 		final int ord = lead.indexOf("AiSignsParty.order(bot, me)");
-		if ((rel < 0) || (may < rel) || (ord < may) || !lead.contains("readiness(party.size(), healers, tanks, away)") || !lead.contains("buffStep(missing, dealing, now - s.buffSince)"))
+		if ((rel < 0) || (may < rel) || (ord < may) || !lead.contains("readiness(party.size(), healers, tanks, away, now - s.since, AiCrewMemory.mixed(AiPartyMix.units(party)), AiCrewMemory.verdict(mix), AiCrewMemory.retries(bot.getName(), s.since))") || !lead.contains("AiCrewMemory.started(names, mix, now);") || !lead.contains("AiSocial.leaveParty(m);") || !lead.contains("buffStep(missing, dealing, now - s.buffSince)"))
 		{
 			fails.add("C8 AiSignsCrew.leadTick: readiness, buffs, release, mayLead, order");
 		}
@@ -381,7 +479,7 @@ public class SignsCrewTest
 		}
 		// C10: the careful pull in AiHunt's target choice; AiPull counts the neighbours by the crew's rule.
 		final String find = body(hunt, "private Monster findTarget(Player player, AiData.Zone zone, int range)");
-		if (!find.contains("if (leadsParty && (_dungeonUntil > 0))") || !find.contains("found.removeIf(m -> AiPull.crewCrowded(_bot, player, m));"))
+		if (!find.contains("if ((_dungeonUntil > 0) && (leadsParty || !player.isInParty()))") || !find.contains("found.removeIf(m -> AiPull.crewCrowded(_bot, player, m));"))
 		{
 			fails.add("C10 AiHunt.findTarget: the crew's crowd rule inside");
 		}
@@ -390,7 +488,8 @@ public class SignsCrewTest
 			fails.add("C10b AiHunt.autoPlayTarget: no crowd for the autoplay of the leader inside");
 		}
 		final String crowd = body(pull, "static boolean crewCrowded(AiBot bot, Player me, Monster m)");
-		if (!crowd.contains("AiSignsCrew.careful(") || !crowd.contains("AiSignsCrew.crowded(") || !crowd.contains("AiSignsCrew.CROWD_RANGE") || !crowd.contains("AiBot.onMe(m, me)") || !crowd.contains("bot.getHunt().dungeonUntil() > 0"))
+		final String look = body(pull, "private static int[] crewLookNow(AiBot bot, Player me, Monster m)"); // Owner 29.12: the crowd is who would come with the monster.
+		if (!look.contains("AiSignsCrew.careful(") || !crowd.contains("AiSignsTactic.crowded(") || !look.contains("joiners(me, m, reach(me))") || !look.contains("AiBot.onMe(m, me)") || !look.contains("bot.getHunt().dungeonUntil() > 0"))
 		{
 			fails.add("C11 AiPull.crewCrowded: the crew's rule, only inside, a monster on the bot is no crowd");
 		}

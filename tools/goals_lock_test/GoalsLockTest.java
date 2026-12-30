@@ -106,6 +106,101 @@ public class GoalsLockTest
 		}
 	}
 
+	/**
+	 * The review of 29.12 (third look, the blocker): the cross of the catacomb walk. Each thread holds the monitor of its own
+	 * goals (as AiGoals.tick), takes the lock of the group (as AiSignsWalk.tick) and under it gives an order to the other bot
+	 * that needs that bot's goals monitor (AiHunt.stopHunting writes its debug line through AiGoals.describe).
+	 * @param held true - as the code does it now (AiDungeonLabDrive.ordersHold / order / ordersGo: the order is given after the
+	 *            group's lock, by a thread that holds nothing); false - the order runs at once under the group's lock, as before
+	 * @return true if both threads finished all rounds within {@code waitMs} and every order was given
+	 */
+	static boolean walkCross(boolean held, int rounds, long waitMs, String what)
+	{
+		final AiGoals a = pair(held ? 31 : 33);
+		final AiGoals b = pair(held ? 32 : 34);
+		final Object group = new Object();
+		final CyclicBarrier barrier = new CyclicBarrier(2);
+		final AtomicReference<Throwable> error = new AtomicReference<>();
+		final AtomicInteger given = new AtomicInteger();
+		final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2, r ->
+		{
+			final Thread t = new Thread(r, "walk-orders-" + what);
+			t.setDaemon(true);
+			return t;
+		});
+		final java.util.concurrent.Executor was = AiDungeonLabDrive._orders;
+		AiDungeonLabDrive._orders = pool;
+		final Thread[] ts = new Thread[2];
+		for (int n = 0; n < 2; n++)
+		{
+			final AiGoals own = n == 0 ? a : b;
+			final AiGoals other = n == 0 ? b : a;
+			ts[n] = new Thread(() ->
+			{
+				try
+				{
+					for (int i = 0; i < rounds; i++)
+					{
+						synchronized (own) // AiGoals.tick of this bot.
+						{
+							barrier.await(waitMs, TimeUnit.MILLISECONDS); // Both hold their goals now.
+							if (held)
+							{
+								AiDungeonLabDrive.ordersHold();
+							}
+							try
+							{
+								synchronized (group) // AiSignsWalk.tick: the group's lock.
+								{
+									AiDungeonLabDrive.order(() ->
+									{
+										other.describe(); // The synchronized call of the other bot's goals.
+										given.incrementAndGet();
+									});
+								}
+							}
+							finally
+							{
+								if (held)
+								{
+									AiDungeonLabDrive.ordersGo();
+								}
+							}
+						}
+					}
+				}
+				catch (Throwable e)
+				{
+					error.compareAndSet(null, e);
+				}
+			}, "walk-cross-" + what + n);
+			ts[n].setDaemon(true);
+			ts[n].start();
+		}
+		boolean ok = false;
+		try
+		{
+			ts[0].join(waitMs);
+			ts[1].join(Math.max(1, waitMs / 10));
+			final boolean finished = !ts[0].isAlive() && !ts[1].isAlive();
+			pool.shutdown();
+			ok = finished && pool.awaitTermination(waitMs, TimeUnit.MILLISECONDS) && (error.get() == null) && (given.get() == (2 * rounds));
+			if (!ok)
+			{
+				System.out.println("     " + what + ": finished " + finished + " (" + ts[0].getState() + " / " + ts[1].getState() + "), orders given " + given.get() + " of " + (2 * rounds) + ", error " + error.get());
+			}
+		}
+		catch (InterruptedException e)
+		{
+			Thread.currentThread().interrupt();
+		}
+		finally
+		{
+			AiDungeonLabDrive._orders = was;
+		}
+		return ok;
+	}
+
 	/** A read of {@code goals} from another thread while this thread holds the monitor of {@code goals} itself - must not block. */
 	static boolean underForeignMonitor(AiGoals goals, Read read, String what)
 	{
@@ -301,6 +396,29 @@ public class GoalsLockTest
 			check((writeError.get() == null) && (readError.get() == null), "replace race: no exception (" + writeError.get() + " / " + readError.get() + ")");
 			check(seenEmpty.get() == 0, "replace race: hasStep() never false while a plan is replaced (seen " + seenEmpty.get() + ")");
 			check(seenNullPlayer.get() == 0, "replace race: stepPlayer() never null while a plan is replaced (seen " + seenNullPlayer.get() + ")");
+			// ---- the cross of 29.12 (the review of PR 83, the blocker): a bot's goals - the group's lock - the other bot's goals.
+			System.out.println("     (the next line \"still alive\" is expected: the old way must deadlock, else the check proves nothing)");
+			check(!walkCross(false, 50, 2000, "at once"), "walk cross, the order given at once under the group's lock (the old way) - deadlocks: the check sees the defect");
+			check(walkCross(true, ROUNDS, JOIN_MS, "held"), "walk cross, the order held till the group's lock is left (ordersHold / order / ordersGo), " + ROUNDS + " rounds - no deadlock, every order given");
+			check((AiDungeonLabDrive.ordersHeld() == -1), "outside a live walk nothing is held: an order of the lab runs at once");
+			final String walk = java.nio.file.Files.readString(java.nio.file.Path.of(args[0], "src", "aibots", "AiSignsWalk.java")).replace("\r", "");
+			final String drive = java.nio.file.Files.readString(java.nio.file.Path.of(args[0], "src", "aibots", "AiDungeonLabDrive.java")).replace("\r", "");
+			int locks = 0;
+			int kept = 0;
+			for (int at = walk.indexOf("synchronized (g)"); at >= 0; at = walk.indexOf("synchronized (g)", at + 1))
+			{
+				locks++;
+				final String before = walk.substring(Math.max(0, at - 400), at);
+				kept += before.contains("AiDungeonLabDrive.ordersHold();") && walk.substring(at).contains("AiDungeonLabDrive.ordersGo();") ? 1 : 0;
+			}
+			check((locks >= 2) && (kept == locks), "AiSignsWalk: every lock of a group (" + locks + ") is taken between ordersHold and ordersGo (" + kept + ")");
+			int bare = 0;
+			for (String line : drive.split("\n"))
+			{
+				final String s = line.trim();
+				bare += (s.startsWith("puller.stopHunting()") || s.startsWith("puller.getMove().go(") || s.startsWith("b.getMove().go(")) ? 1 : 0;
+			}
+			check(bare == 0, "AiDungeonLabDrive: no order to the puller or to another member is given outside order(...) (" + bare + " bare)");
 			code = bad == 0 ? 0 : 1;
 		}
 		catch (Throwable e)

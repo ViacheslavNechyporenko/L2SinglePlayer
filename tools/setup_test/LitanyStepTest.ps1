@@ -19,6 +19,8 @@
 #  10 - payload files that are no installable text (8, 1)   24 a damaged litany-install.json in every mode (3)
 #  25 links on the way of a removed file, the folders an undo leaves, links in .claude\litany-base (3, 4)
 #  26 -Propose: templates are no secrets, a modified file with a token (5, 6, 8)   27 a closed stdin of child processes (7)
+#  30 Codex: .codex\ installed and updated from a build without it, the commands of hooks.json run as Codex runs them, an own hooks.json
+#  and config.toml, -Propose with its own placeholder, -Undo with the records of the start hook, a path with a space, brackets and "&"
 #  28 layer files tracked by git: a WARNING (10)   29 a link on the way of what an install writes: .claude\litany-base, .claude
 #  (the review of the invariants, finding 4)   11 (step 27 a-g): a stand-in setup\27_python.ps1 in the case (the real step 27
 #  downloads Python from python.org - never run here): it fails; it puts a python; it puts none; the Store alias; -Undo and -Propose
@@ -127,7 +129,7 @@ function Get-Digest {
 function Get-Expected {
   param([string]$CaseDir, $PayloadItem)
   $text = Get-TextLf (Get-Disk (Join-Path $CaseDir 'setup\litany') $PayloadItem.path)
-  if ($PayloadItem.placeholder) { $text = $text.Replace($Placeholder, $CaseDir) }
+  if ($PayloadItem.placeholder) { $text = $text.Replace($Placeholder, $CaseDir).Replace('{{PROJECT_ROOT_SLASH}}', $CaseDir.Replace('\', '/')) }
   return $text
 }
 # Every file of a case: relative path -> SHA-256 of the raw bytes; paths starting with one of $SkipDirs left out.
@@ -374,7 +376,7 @@ if ($state) {
   Check '1: litany-install.json - format 1, root, built / commit / digest of the payload, exclude_added true, backups empty' (($state.format -eq 1) -and ($state.root -eq $caseA) -and ($state.payload_built -eq $manifest.built) -and ($state.payload_commit -eq $manifest.source_commit) -and ($state.payload_digest -eq (Get-Digest $manifest)) -and ($state.exclude_added -eq $true) -and (@($state.backups | Where-Object { $_ }).Count -eq 0) -and ($state.installed -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'))
 } else { Check '1: .claude\litany-install.json is written' $false }
 $excludeText = if ([IO.File]::Exists($excludeFile)) { Get-TextLf $excludeFile } else { '' }
-$blockText = "# >>> litany layer (setup 24) >>>`n/.claude/`n/docs/litany/`n/tools/litany/`n# <<< litany layer (setup 24) <<<`n"
+$blockText = "# >>> litany layer (setup 24) >>>`n/.claude/`n/.codex/`n/docs/litany/`n/tools/litany/`n# <<< litany layer (setup 24) <<<`n"
 Check '1: .git\info\exclude has the block once, after what git wrote' (($excludeText.Split([string[]]@('# >>> litany layer'), 'None').Count -eq 2) -and $excludeText.EndsWith($blockText) -and $excludeText.StartsWith($Utf8.GetString($excludeBefore).Replace("`r`n", "`n")))
 Check '1: the log has the guard self-test (failed 0) and the module map check (up to date)' (($run.Log -match 'guard self-test: \d+ cases checked .*failed 0') -and ($run.Log -match 'module map: \d+ module files checked - up to date'))
 $hook = Invoke-Hook $caseA
@@ -397,6 +399,41 @@ $secretAst = [System.Management.Automation.Language.Parser]::ParseFile($StepFile
 $secretFn = $secretAst.Find({ param($node) ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and ($node.Name -eq 'Find-LitSecret') }, $true)
 Check '1 (review 6): the step has Find-LitSecret' ($null -ne $secretFn)
 if ($secretFn) { . ([scriptblock]::Create($secretFn.Extent.Text)) }
+# The assignment rule on made-up texts (the forms are glued at run time): a value on the line of its name is a secret, the next line is not.
+$assignValue = 'Sword' + 'fish42xyz'
+$assignForms = [ordered]@{
+  'password = x' = "pass" + "word = $assignValue`n"
+  'token: x' = "to" + "ken: $assignValue`n"
+  'password=x' = "pass" + "word=$assignValue`n"
+  'tabs around =' = "sec" + "ret`t=`t$assignValue`n"
+  'quoted JSON' = "`"pass" + "word`" : `"$assignValue`",`n"
+  'the last line, no line end' = "# a`napi" + "_key: '$assignValue'"
+}
+$assignClean = [ordered]@{
+  'code: in token: and the next line' = "if `"{`" in to" + "ken:`n    variants = brace_variants(x)`n"
+  'code, CRLF' = "for to" + "ken:`r`n    variants = brace_variants(x)`r`n"
+  'a heading and the text under it' = "Pass" + "word:`n`nDescription-of-the-step`n"
+}
+# The titles of the forms the rule judges wrong.
+function Get-AssignWrong {
+  $missedForms = @($assignForms.Keys | Where-Object { (Find-LitSecret $assignForms[$_] 'x.md') -notlike 'a secret in the text: a key, token or password assignment, line *' })
+  $falseForms = @($assignClean.Keys | Where-Object { Find-LitSecret $assignClean[$_] 'x.md' })
+  return @{ Missed = $missedForms; False = $falseForms }
+}
+if ($secretFn) {
+  $assignWrong = Get-AssignWrong
+  Check "1 (secret rule): a value on the line of its name is found, $($assignForms.Count) forms$(if ($assignWrong.Missed) { '; missed: ' + ($assignWrong.Missed -join ', ') })" ($assignWrong.Missed.Count -eq 0)
+  Check "1 (secret rule): a name at the end of a line and the text under it are no secret, $($assignClean.Count) forms$(if ($assignWrong.False) { '; found: ' + ($assignWrong.False -join ', ') })" ($assignWrong.False.Count -eq 0)
+  $oneLine = '[ \t]*[:=][ \t]*'
+  $stepSecretText = $secretFn.Extent.Text
+  . ([scriptblock]::Create($stepSecretText.Replace($oneLine, '\s*[:=]\s*')))
+  $assignWrong = Get-AssignWrong
+  Check '1 (secret rule, proof): with \s* the rule crosses the line end - all the clean forms are found' ($stepSecretText.Contains($oneLine) -and ($assignWrong.False.Count -eq $assignClean.Count))
+  . ([scriptblock]::Create($stepSecretText.Replace($oneLine, '[:=]')))
+  $assignWrong = Get-AssignWrong
+  Check '1 (secret rule, proof): without the blanks around the sign real assignments are missed' ($assignWrong.Missed.Count -ge 4)
+  . ([scriptblock]::Create($stepSecretText))
+}
 $scanHits = @()
 $scanCount = 0
 foreach ($one in @(Get-ChildItem -LiteralPath $PayloadSrc -Recurse -File -Force)) {
@@ -924,7 +961,7 @@ $run = Invoke-Step $caseW @()
 Test-Installed $run '15 (item 1, in the worktree)'
 $excludeNow = if ([IO.File]::Exists($mainExclude)) { Get-RawHash ([IO.File]::ReadAllBytes($mainExclude)) } else { 'none' }
 Check '15 (item 1): the shared .git\info\exclude of the main repo is byte for byte as before' ($excludeNow -eq $mainExcludeHash)
-Check '15 (item 1): the log says linked worktree ... not written ...; exclude_added false' ($run.Log.Contains('linked worktree: .git/info/exclude is shared by all worktrees - not written; keep .claude/, docs/litany/, tools/litany/ out of commits by hand') -and ((Read-Install $caseW).exclude_added -eq $false))
+Check '15 (item 1): the log says linked worktree ... not written ...; exclude_added false' ($run.Log.Contains('linked worktree: .git/info/exclude is shared by all worktrees - not written; keep .claude/, .codex/, docs/litany/, tools/litany/ out of commits by hand') -and ((Read-Install $caseW).exclude_added -eq $false))
 $run = Invoke-Step $caseW @('-Undo')
 $excludeNow = if ([IO.File]::Exists($mainExclude)) { Get-RawHash ([IO.File]::ReadAllBytes($mainExclude)) } else { 'none' }
 Check "15: -Undo in the worktree - UNDO FINISHED, the shared exclude untouched (code $($run.Code))" (($run.Code -eq 0) -and ($run.End -like 'SETUP 24 UNDO FINISHED*') -and ($excludeNow -eq $mainExcludeHash))
@@ -939,7 +976,7 @@ $caseX = New-Case 'case16_noblock' $true
 $run = Invoke-Step $caseX @('-GitExe', (Join-Path $TempRoot 'nope\git.exe'))
 Test-Installed $run '16 (install without git)'
 $excludeX = Join-Path $caseX '.git\info\exclude'
-[IO.File]::AppendAllText($excludeX, "# >>> litany layer (setup 24) >>>`n/.claude/`n/docs/litany/`n/tools/litany/`n# <<< litany layer (setup 24) <<<`n")
+[IO.File]::AppendAllText($excludeX, "# >>> litany layer (setup 24) >>>`n/.claude/`n/.codex/`n/docs/litany/`n/tools/litany/`n# <<< litany layer (setup 24) <<<`n")
 $excludeXHash = Get-RawHash ([IO.File]::ReadAllBytes($excludeX))
 $run = Invoke-Step $caseX @('-Undo')
 Check "16 (item 1): exclude_added false - -Undo FINISHED, a block of that name in .git\info\exclude stays (code $($run.Code))" (($run.Code -eq 0) -and ($run.End -like 'SETUP 24 UNDO FINISHED*') -and ((Get-RawHash ([IO.File]::ReadAllBytes($excludeX))) -eq $excludeXHash) -and ($run.Log -match 'exclude_added false'))
@@ -1080,7 +1117,7 @@ $damagedStates = @(
     Change = { param($st) foreach ($one in @($st.files)) { if ($one.target -eq 'docs/litany/module-map.md') { $one.kind = 'rules'; $one.path = 'docs/module-map.md' } } } },
   @{ Name = 'format 2'; Modes = @('-Undo'); Problem = "format '2', 1 expected"; Change = { param($st) $st.format = 2 } },
   @{ Name = 'a target twice'; Modes = @('-Undo'); Problem = 'is listed twice'; Change = { param($st) $st.files = @($st.files) + @(@($st.files)[0]) } },
-  @{ Name = 'a target outside the three folders'; Modes = @('-Undo'); Problem = "files: target 'setup/24_litany.ps1' is not a path inside"
+  @{ Name = 'a target outside the four folders'; Modes = @('-Undo'); Problem = "files: target 'setup/24_litany.ps1' is not a path inside"
     Change = { param($st) foreach ($one in @($st.files)) { if ($one.target -eq '.claude/rules/litany.md') { $one.target = 'setup/24_litany.ps1' } } } },
   @{ Name = 'a payload path ../x.md'; Modes = @('-Undo'); Problem = "files: .claude/rules/litany.md has a payload path '../x.md'"
     Change = { param($st) foreach ($one in @($st.files)) { if ($one.target -eq '.claude/rules/litany.md') { $one.path = '../x.md' } } } },
@@ -1199,6 +1236,8 @@ $secretP = '.claude/rules/p_secret.md'
 Set-TextCrlf (Get-Disk $caseP $secretP) ("# p`n`n" + 'pass' + 'word: ' + 'Swordfish42xyz' + "`n")
 $templateP = '.claude/rules/p_template.md'
 Set-TextCrlf (Get-Disk $caseP $templateP) ((@('# templates are not secrets', '', 'token: <your-token-here>', 'password: {{PASSWORD}}', 'api_key = ${API_KEY_VALUE}', 'secret: %SECRET_VALUE%', 'items.sort(key=str.lower)', 'token = self.next_token') -join "`n") + "`n")
+$ownP = @('.claude/rules/memory.md', '.claude/private_words.txt', 'docs/litany/BACKLOG.md', 'docs/litany/HANDOFF.md', 'docs/litany/memory/fact.md')
+foreach ($rel in $ownP) { Set-TextCrlf (Get-Disk $caseP $rel) "of this copy only`n" }
 $teamP = Get-Disk $caseP 'docs/litany/TEAM.md'
 Set-TextCrlf $teamP ((Get-TextLf $teamP) + 'gh' + 'p_' + ('Gh7' * 8) + "`n")
 $teamLine = (Get-TextLf $teamP).TrimEnd("`n").Split("`n").Count
@@ -1216,6 +1255,7 @@ function Get-ProposeFacts {
     TeamKept = (-not [IO.File]::Exists((Join-Path $propP 'files\docs\TEAM.md'))) -and ($StepRun.Log -match ('(?m)^not proposed: docs/litany/TEAM\.md \(a secret in the text: a GitHub token, line ' + $teamLine + '\)$'))
     TemplateIn = [IO.File]::Exists((Join-Path $propP 'files\claude\rules\p_template.md'))
     LitanyIn = [IO.File]::Exists((Join-Path $propP 'files\claude\rules\litany.md'))
+    OwnKept = (@($ownP | Where-Object { $StepRun.Log.Contains($_) -or [IO.File]::Exists((Join-Path $propP ('files\' + $_.Replace('.claude/', 'claude/').Replace('docs/litany/', 'docs/').Replace('/', '\')))) }).Count -eq 0)
     TypeKept = (-not [IO.File]::Exists((Join-Path $propP 'files\claude\rules\p_run.cmd'))) -and ($StepRun.Log -match '(?m)^not proposed: \.claude/rules/p_run\.cmd \(not a \.md, \.py, \.json file')
     PlainDiff = ($diffBody -match '(?m)^\+AUTHOR P: ') -and ($diffBody -notmatch 'EXTERNAL-DIFF-SPY|TEXTCONV-SPY')
   }
@@ -1227,16 +1267,19 @@ Check '26 (review 6): a new file with password: <value> is not proposed (line 3)
 Check '26 (review 6): templates and code are not secrets - p_template.md is proposed; litany.md with the root under the temporary folder is proposed' ($facts.TemplateIn -and $facts.LitanyIn)
 Check '26 (review 8): a new .cmd file is not proposed' $facts.TypeKept
 Check '26 (review 5): changes.diff is the plain diff with diff.external and textconv set' $facts.PlainDiff
-Set-Mutant $caseP 'text scan, file types, plain diff' @('  $secret = Find-LitSecret (ConvertFrom-LitBytes (Get-LitProposed $content)) $RelPath', '  $secret = $null',
+Check '26: the memory, the backlog, the hand-over and the personal words of this copy are not proposed and not named' $facts.OwnKept
+Set-Mutant $caseP 'text scan, file types, plain diff' @('  $secret = Find-LitSecret (ConvertFrom-LitBytes (Get-LitProposed $content $RelPath)) $RelPath', '  $secret = $null',
   "'diff', '--no-index', '--no-ext-diff', '--no-textconv', '--no-color'", "'diff', '--no-index', '--no-color'",
-  '      if ((-not $why) -and ($PayloadExtensions -notcontains', '      if ($false -and ($PayloadExtensions -notcontains')
+  '      if ((-not $why) -and ($PayloadExtensions -notcontains', '      if ($false -and ($PayloadExtensions -notcontains',
+  "  '.claude/rules/memory.md', '.claude/private_words.txt', 'docs/litany/BACKLOG.md', 'docs/litany/memory/**',", '  # nothing of one copy skipped')
 $run = Invoke-Step $caseP @('-Propose')
 $facts = Get-ProposeFacts $run
 Check '26 (review 6, proof): without the text scan the secrets are proposed' ((-not $facts.SecretKept) -and (-not $facts.TeamKept))
+Check '26 (proof): without the skip list the files of this copy are proposed' (-not $facts.OwnKept)
 Check '26 (review 8, proof): without the type check the .cmd file is proposed' (-not $facts.TypeKept)
 Check '26 (review 5, proof): without --no-ext-diff --no-textconv changes.diff is not the plain diff' (-not $facts.PlainDiff)
 if ($caseP -match '^[A-Za-z]:\\Users\\') {
-  Set-Mutant $caseP 'the scan before the root is put back' @('(ConvertFrom-LitBytes (Get-LitProposed $content))', '(ConvertFrom-LitBytes $content)')
+  Set-Mutant $caseP 'the scan before the root is put back' @('(ConvertFrom-LitBytes (Get-LitProposed $content $RelPath))', '(ConvertFrom-LitBytes $content)')
   $run = Invoke-Step $caseP @('-Propose')
   $facts = Get-ProposeFacts $run
   Check '26 (review 6, proof): a scan before the root is put back drops litany.md (the root under X:\Users is a profile path)' ((-not $facts.LitanyIn) -and ($run.Log -match '(?m)^not proposed: \.claude/rules/litany\.md \(a secret in the text: a user profile path'))
@@ -1261,7 +1304,7 @@ Set-TextCrlf (Get-Disk $caseU '.claude/notes.md') "my notes`n"
 [void](Invoke-Git @('-C', $caseU, 'add', '--', '.claude/notes.md'))
 $run = Invoke-Step $caseU @()
 Test-Installed $run '28 (a tracked file in .claude)'
-Check "28 (review 10): WARNING: git tracks 1 file(s) ... (the first: .claude/notes.md) ... .git\info\exclude does not hide tracked files" ($run.Log -match '(?m)^WARNING: git tracks 1 file\(s\) in \.claude, docs\\litany, tools\\litany \(the first: \.claude/notes\.md\) - .*\.git\\info\\exclude does not hide tracked files$')
+Check "28 (review 10): WARNING: git tracks 1 file(s) ... (the first: .claude/notes.md) ... .git\info\exclude does not hide tracked files" ($run.Log -match '(?m)^WARNING: git tracks 1 file\(s\) in \.claude, \.codex, docs\\litany, tools\\litany \(the first: \.claude/notes\.md\) - .*\.git\\info\\exclude does not hide tracked files$')
 Set-Mutant $caseU 'tracked files warning' @('  Write-LitTrackedWarning $repo', '  # no warning')
 $run = Invoke-Step $caseU @()
 Check '28 (review 10, proof): without the warning call the log has no WARNING line' ($run.Log -notmatch 'WARNING: git tracks')
@@ -1313,6 +1356,189 @@ $run = Invoke-Step $caseV @()
 $diffV = Compare-Snapshot $outBeforeV (Get-Snapshot $outBaseV @())
 Check "29 (proof): with the old check the install writes and deletes behind the link .claude\litany-base (code $($run.Code); $($diffV.Count) change(s), stranger.md.base $(if ([IO.File]::Exists((Join-Path $outBaseV 'stranger.md.base'))) { 'still there' } else { 'deleted' }))" ($diffV.Count -gt 0)
 Restore-Step $caseV
+
+"== 30. Codex: .codex\ of the layer - install, update, an own hooks.json, -Propose, -Undo; a path with a space and brackets"
+$SlashMark = '{{PROJECT_ROOT_SLASH}}'
+$codexTargets = @('.codex/hooks.json', '.codex/hooks/codex_guard.py', '.codex/hooks/codex_session_start.py', '.codex/hooks/test_codex_guard.py', 'tools/litany/rules_text.py', 'tools/litany/agents_check.py')
+$confirmLine = '(?m)^Codex \(ChatGPT; .*open a new chat in the project root and confirm the two hooks of this project, SessionStart and PreToolUse - .* /hooks\.'
+$sameHooksLine = '(?m)^Codex: \.codex\\hooks\.json is the same as before'
+# A hook of Codex run as Codex runs it: the command line of hooks.json as it is, the event on stdin; exit code, stdout, stderr.
+function Invoke-CodexHook {
+  param([string]$CaseDir, [string]$EventName, [string]$EventJson)
+  $hookData = Read-Json (Join-Path $CaseDir '.codex\hooks.json')
+  $commandLine = [string]$hookData.hooks.$EventName[0].hooks[0].command
+  $cut = $commandLine.IndexOf(' ')
+  $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+  $startInfo.FileName = $commandLine.Substring(0, $cut)
+  $startInfo.Arguments = $commandLine.Substring($cut + 1)
+  $startInfo.UseShellExecute = $false
+  $startInfo.RedirectStandardInput = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $startInfo.StandardOutputEncoding = $Utf8
+  $startInfo.CreateNoWindow = $true
+  $startInfo.EnvironmentVariables['PYTHONDONTWRITEBYTECODE'] = '1'
+  $hookProc = [Diagnostics.Process]::Start($startInfo)
+  $errTask = $hookProc.StandardError.ReadToEndAsync()
+  $hookProc.StandardInput.Write($EventJson)
+  $hookProc.StandardInput.Close()
+  $replyText = $hookProc.StandardOutput.ReadToEnd()
+  $hookProc.WaitForExit()
+  return @{ Code = $hookProc.ExitCode; Out = $replyText.Trim(); Err = $errTask.Result.Trim() }
+}
+$gitStatusEvent = '{"tool_name":"Bash","tool_input":{"command":"git status"}}'
+$gitPushEvent = '{"tool_name":"Bash","tool_input":{"command":"git push origin x"}}'
+
+$caseCx = New-Case 'case30 codex (1)' $true
+$run = Invoke-Step $caseCx @()
+Test-Installed $run '30 (a path with a space and brackets)'
+$goneCx = @($codexTargets | Where-Object { -not [IO.File]::Exists((Get-Disk $caseCx $_)) })
+Check "30: the files of .codex and the two tools are installed$(if ($goneCx) { '; not there: ' + ($goneCx -join ', ') })" ($goneCx.Count -eq 0)
+$hooksText = Get-TextLf (Get-Disk $caseCx '.codex/hooks.json')
+$slashRoot = $caseCx.Replace('\', '/')
+Check '30: .codex\hooks.json - both commands with the case root written with /, no placeholder left' (($hooksText.Split([string[]]@("$slashRoot/.codex/hooks"), 'None').Count -eq 3) -and (-not $hooksText.Contains('{{')))
+Check '30: the log has the self-test of the Codex guard (ALL OK) and tells to confirm the two hooks (new chat, hooks window, /hooks) before the end line' (($run.Log -match 'CODEX GUARD TEST ALL OK \(\d+ cases') -and ($run.Log -match "$confirmLine(.|\n)*\nSETUP 24 FINISHED"))
+$hookRun = Invoke-CodexHook $caseCx 'PreToolUse' $gitStatusEvent
+Check "30: the guard command of hooks.json lets git status through - exit 0, no answer (exit $($hookRun.Code) $($hookRun.Err))" (($hookRun.Code -eq 0) -and (-not $hookRun.Out))
+$hookRun = Invoke-CodexHook $caseCx 'PreToolUse' $gitPushEvent
+Check "30: and denies git push (exit $($hookRun.Code))" (($hookRun.Code -eq 0) -and ($hookRun.Out -match '"permissionDecision":\s*"deny"'))
+Check '30: no record of the start hook before the first Codex session (the self-tests write theirs elsewhere)' (-not [IO.Directory]::Exists((Get-Disk $caseCx '.codex/local')))
+Set-TextCrlf (Join-Path $caseCx 'CLAUDE.md') "# Rules`n`n## 1. First`n`nRULE OF THE PROJECT`n"
+$hookRun = Invoke-CodexHook $caseCx 'SessionStart' '{}'
+$startText = try { [string](ConvertFrom-Json $hookRun.Out).hookSpecificOutput.additionalContext } catch { '' }
+Check "30: the start command - one JSON with [litany], [codex], the text of CLAUDE.md and of the layer rules (exit $($hookRun.Code), $($startText.Length) characters)" (($hookRun.Code -eq 0) -and $startText.StartsWith('[litany] L2SinglePlayer') -and $startText.Contains('[codex] guard:') -and $startText.Contains('RULE OF THE PROJECT') -and $startText.Contains('===== end of .claude/rules/litany.md ====='))
+Check "30: no remote origin - one line about dev, no network" ($startText.Contains("[litany] dev: not checked - this git copy has no remote 'origin'"))
+Check '30: the record of the seen rules is in .codex\local' ([IO.File]::Exists((Get-Disk $caseCx '.codex/local/rules_seen.json')))
+$run = Invoke-Step $caseCx @()
+Test-Installed $run '30 (again)'
+Check '30: the same build again - the log says the hooks stay confirmed' (($run.Log -match $sameHooksLine) -and ($run.Log -notmatch $confirmLine))
+
+"   Edits, a new build (merged), -Propose"
+$guardFileCx = Get-Disk $caseCx '.codex/hooks/codex_guard.py'
+$guardLf = Get-TextLf $guardFileCx
+Set-TextCrlf $guardFileCx ($guardLf + "# AUTHOR LINE`n")
+Set-TextCrlf (Get-Disk $caseCx '.codex/hooks.json') $hooksText.Replace('"timeout": 20', '"timeout": 25')
+Set-TextCrlf (Get-Disk $caseCx '.codex/config.toml') "model = `"mine`"`n"
+Set-TextCrlf (Get-Disk $caseCx '.codex/notes.md') "My root is $slashRoot.`n"
+$guardPayload = Get-TextLf (Get-Disk (Join-Path $caseCx 'setup\litany') 'codex/hooks/codex_guard.py')
+Update-Build $caseCx @{ 'codex/hooks/codex_guard.py' = ("# NEW BUILD LINE`n" + $guardPayload) }
+$run = Invoke-Step $caseCx @()
+Test-Installed $run '30 (an edited guard, a new build)'
+$guardLf = Get-TextLf $guardFileCx
+Check '30: codex_guard.py merged - the line of the new build and the own line; the edited hooks.json is kept, no new confirmation asked' ($guardLf.StartsWith('# NEW BUILD LINE') -and $guardLf.EndsWith("# AUTHOR LINE`n") -and (Get-TextLf (Get-Disk $caseCx '.codex/hooks.json')).Contains('"timeout": 25') -and ($run.Log -match $sameHooksLine))
+$run = Invoke-Step $caseCx @('-Propose')
+$propCx = Join-Path $caseCx 'setup\litany\proposals'
+$listCx = if ([IO.File]::Exists((Join-Path $propCx 'PROPOSAL.json'))) { @((Read-Json (Join-Path $propCx 'PROPOSAL.json')).files | ForEach-Object { "$($_.status)|$($_.path)|$($_.target)" }) } else { @() }
+$wantCx = @('modified|codex/hooks.json|.codex/hooks.json', 'modified|codex/hooks/codex_guard.py|.codex/hooks/codex_guard.py', 'new|codex/notes.md|.codex/notes.md')
+Check "30: -Propose - exactly hooks.json, codex_guard.py and notes.md; config.toml and .codex\local are not in it ($($listCx -join ', '))" (($run.Code -eq 0) -and ((@($listCx | Sort-Object) -join ' ') -eq ($wantCx -join ' ')))
+$propHooks = if ([IO.File]::Exists((Join-Path $propCx 'files\codex\hooks.json'))) { Get-TextLf (Join-Path $propCx 'files\codex\hooks.json') } else { '' }
+$sourceHooks = (Get-TextLf (Get-Disk (Join-Path $caseCx 'setup\litany') 'codex/hooks.json')).Replace('"timeout": 20', '"timeout": 25')
+Check "30: the proposed hooks.json is the text of the build plus the edit, the root back to $SlashMark" ($propHooks -ceq $sourceHooks)
+Check "30: in the proposed notes.md the root is back to $Placeholder" ([IO.File]::Exists((Join-Path $propCx 'files\codex\notes.md')) -and ((Get-TextLf (Join-Path $propCx 'files\codex\notes.md')) -ceq "My root is $Placeholder.`n"))
+if ($Generator) {
+  $keepPref = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $genOut = & python $Generator proposals --out $caseCx 2>&1 | Out-String
+  $genCode = $LASTEXITCODE
+  $ErrorActionPreference = $keepPref
+  Check "30: python <Generator> proposals reads them (exit $genCode)" (($genCode -eq 0) -and ($genOut -match '== codex/hooks\.json \[modified\]') -and ($genOut -match 'our source: \.codex/hooks\.json') -and ($genOut -match '3 file\(s\): 3 based on the current build'))
+} else { Skip '30: python <Generator> proposals reads them' 'no -Generator' }
+Set-Mutant $caseCx 'the placeholder of a .json file' @('    $mark = if (($form -eq $RootSlash) -and ([IO.Path]::GetExtension($RelPath) -ieq ''.json'')) { $SlashMark } else { $Placeholder }', '    $mark = $Placeholder',
+  '  "$CodexLocal/**", ''.codex/config.toml'',', '  # nothing of .codex skipped')
+$run = Invoke-Step $caseCx @('-Propose')
+Check '30 (proof): without them the proposed hooks.json gets the raw placeholder and the log talks about config.toml' (((Get-TextLf (Join-Path $propCx 'files\codex\hooks.json')).Contains("$Placeholder/.codex")) -and ($run.Log -match '(?m)^not proposed: \.codex/config\.toml'))
+Restore-Step $caseCx
+
+"   -Undo"
+$run = Invoke-Step $caseCx @('-Undo')
+$leftCx = @(Get-ChildItem -LiteralPath (Join-Path $caseCx '.codex') -Recurse -File -Force | ForEach-Object { $_.Name } | Sort-Object)
+Check "30: -Undo - exit 0; of .codex only the own config.toml and notes.md stay (code $($run.Code), left: $($leftCx -join ', '))" (($run.Code -eq 0) -and (($leftCx -join ',') -eq 'config.toml,notes.md') -and (-not [IO.Directory]::Exists((Get-Disk $caseCx '.codex/local'))))
+Check '30: the edited hooks.json and codex_guard.py are moved to backup\litany\undo_*' (@(Get-ChildItem -LiteralPath (Join-Path $caseCx 'backup\litany') -Recurse -File -Force | Where-Object { $_.FullName -match '\\undo_[^\\]+\\\.codex\\(hooks\.json|hooks\\codex_guard\.py)$' }).Count -eq 2)
+
+"   An update from an install made before the layer had .codex; a clean -Undo"
+$caseCo = New-Case 'case30_old' $true
+$dropCx = @('codex/hooks.json', 'codex/hooks/codex_guard.py', 'codex/hooks/codex_session_start.py', 'codex/hooks/test_codex_guard.py', 'tools/rules_text.py', 'tools/agents_check.py')
+Update-Build $caseCo @{} $dropCx
+$run = Invoke-Step $caseCo @()
+Test-Installed $run '30 (an old build without .codex)'
+Check '30: the old build - no .codex, no word about Codex hooks' ((-not [IO.Directory]::Exists((Join-Path $caseCo '.codex'))) -and ($run.Log -notmatch '(?m)^Codex'))
+$excludeCo = Join-Path $caseCo '.git\info\exclude'
+[IO.File]::WriteAllBytes($excludeCo, $Utf8.GetBytes([IO.File]::ReadAllText($excludeCo).Replace("/.codex/`r`n", '').Replace("/.codex/`n", '')))
+[IO.Directory]::Delete((Join-Path $caseCo 'setup\litany'), $true)
+Copy-Item -LiteralPath $PayloadSrc -Destination (Join-Path $caseCo 'setup\litany') -Recurse
+$run = Invoke-Step $caseCo @()
+Test-Installed $run '30 (updated)'
+$goneCx = @($codexTargets | Where-Object { -not [IO.File]::Exists((Get-Disk $caseCo $_)) })
+Check "30: the update adds the files of .codex and asks to confirm the hooks$(if ($goneCx) { '; not there: ' + ($goneCx -join ', ') })" (($goneCx.Count -eq 0) -and ($run.Log -match $confirmLine))
+Check '30: the block of .git\info\exclude is there once, with /.codex/' ((Get-TextLf $excludeCo).EndsWith($blockText) -and ((Get-TextLf $excludeCo).Split([string[]]@('# >>> litany layer'), 'None').Count -eq 2))
+$hookRun = Invoke-CodexHook $caseCo 'SessionStart' '{}'
+Set-TextCrlf (Get-Disk $caseCo '.codex/local/rules_seen.json.77.tmp') "left by a killed hook`n"
+$run = Invoke-Step $caseCo @('-Undo')
+Check "30: -Undo without edits leaves no .codex at all (code $($run.Code))" (($run.Code -eq 0) -and (-not [IO.Directory]::Exists((Join-Path $caseCo '.codex'))))
+$run = Invoke-Step $caseCo @()
+$hookRun = Invoke-CodexHook $caseCo 'SessionStart' '{}'
+Set-Mutant $caseCo 'the records of the start hook' @('  if ([IO.Directory]::Exists($localDir)) {', '  if ($false) {')
+$run = Invoke-Step $caseCo @('-Undo')
+Check '30 (proof): without the cleaning -Undo leaves .codex\local\rules_seen.json' ([IO.File]::Exists((Get-Disk $caseCo '.codex/local/rules_seen.json')))
+
+"   Own .codex\hooks.json and config.toml from before the install"
+$caseCf = New-Case 'case30_foreign' $false
+$ownHooks = $Utf8.GetBytes("{`"hooks`": {}}`r`n")
+$ownConfig = $Utf8.GetBytes("model = `"mine`"`r`n")
+[void][IO.Directory]::CreateDirectory((Join-Path $caseCf '.codex'))
+[IO.File]::WriteAllBytes((Get-Disk $caseCf '.codex/hooks.json'), $ownHooks)
+[IO.File]::WriteAllBytes((Get-Disk $caseCf '.codex/config.toml'), $ownConfig)
+$before = Get-Snapshot $caseCf @('setup/logs/')
+$run = Invoke-Step $caseCf @()
+Check "30: without -Force - nothing installed, .codex/hooks.json (blocked), what to do with the own hooks (code $($run.Code))" (($run.Code -eq 1) -and $run.End.Contains('.codex/hooks.json (blocked)') -and $run.End.Contains('add your own hooks to the new .codex\hooks.json by hand') -and (-not $run.End.Contains('config.toml (blocked)')))
+Test-NothingWritten $caseCf $before '30 (own hooks.json)' @('setup/logs/')
+$run = Invoke-Step $caseCf @('-Force')
+Test-Installed $run '30 (own hooks.json, -Force)'
+$keptCf = @((Read-Install $caseCf).backups | Where-Object { $_ })
+Check '30: -Force - the copy of the own hooks.json is recorded and named in the log, config.toml is not touched' (($keptCf.Count -eq 1) -and ($keptCf[0].target -eq '.codex/hooks.json') -and $run.Log.Contains("your hooks.json is replaced whole - its copy is $($keptCf[0].backup)") -and ((Get-RawHash ([IO.File]::ReadAllBytes((Get-Disk $caseCf '.codex/config.toml')))) -eq (Get-RawHash $ownConfig)))
+$run = Invoke-Step $caseCf @('-Undo')
+$leftCf = @(Get-ChildItem -LiteralPath (Join-Path $caseCf '.codex') -Recurse -File -Force | ForEach-Object { $_.Name } | Sort-Object) -join ','
+Check "30: -Undo returns the own hooks.json byte for byte, config.toml stays (left: $leftCf)" (($run.Code -eq 0) -and ($leftCf -eq 'config.toml,hooks.json') -and ((Get-RawHash ([IO.File]::ReadAllBytes((Get-Disk $caseCf '.codex/hooks.json')))) -eq (Get-RawHash $ownHooks)))
+
+"   A spoiled build: the placeholders of a .json, a place that is not for the layer, a guard that guards nothing"
+$caseCb = New-Case 'case30_payload' $false
+$manifestFileCb = Join-Path $caseCb 'setup\litany\MANIFEST.json'
+$manifestBytesCb = [IO.File]::ReadAllBytes($manifestFileCb)
+foreach ($badFile in @(
+    @{ Path = 'codex/broken.json'; Target = '.codex/broken.json'; Bytes = $Utf8.GetBytes("{`"root`": $SlashMark}`r`n"); Fill = $true; Reason = 'codex/broken.json (not JSON once the project root is filled in' },
+    @{ Path = 'codex/both.json'; Target = '.codex/both.json'; Bytes = $Utf8.GetBytes("{`"a`": `"$SlashMark`", `"b`": `"$Placeholder`"}`r`n"); Fill = $true; Reason = 'codex/both.json (placeholder true in a .json file' },
+    @{ Path = 'codex/hook.py'; Target = '.codex/hooks/hook.py'; Bytes = $Utf8.GetBytes("ROOT = `"$SlashMark`"`r`n"); Fill = $true; Reason = 'codex/hook.py (placeholder true in a .py file' },
+    @{ Path = 'codex/seen.json'; Target = '.codex/local/rules_seen.json'; Bytes = $Utf8.GetBytes("{}`r`n"); Fill = $false; Reason = "codex/seen.json -> '.codex/local/rules_seen.json' (not a place for a layer file)" },
+    @{ Path = 'codex/config.md'; Target = '.codex/config.toml'; Bytes = $Utf8.GetBytes("x`r`n"); Fill = $false; Reason = "codex/config.md -> '.codex/config.toml' (not a place for a layer file)" })) {
+  $addedFile = Add-PayloadFile $caseCb $badFile $manifestBytesCb
+  $run = Invoke-Step $caseCb @()
+  Check "30: $($badFile.Path) - refused, the log says '$($badFile.Reason)...' (code $($run.Code))" (($run.Code -eq 1) -and ($run.End -like 'SETUP 24 FAILED: payload setup\litany does not match MANIFEST*') -and $run.Log.Contains($badFile.Reason) -and (-not [IO.Directory]::Exists((Join-Path $caseCb '.codex'))))
+  [IO.File]::Delete($addedFile)
+  [IO.File]::WriteAllBytes($manifestFileCb, $manifestBytesCb)
+}
+Update-Build $caseCb @{ 'codex/hooks/codex_guard.py' = "import sys`nsys.exit(0)`n" }
+$run = Invoke-Step $caseCb @()
+Check "30: a guard of Codex that lets everything through - exit 1, installed, but test_codex_guard.py failed (code $($run.Code), end '$($run.End)')" (($run.Code -eq 1) -and $run.End.Contains('.codex\hooks\test_codex_guard.py') -and ($run.End -like 'SETUP 24 FAILED: installed, but *'))
+Set-Mutant $caseCb 'the self-test of the Codex guard' @('{ $checkList = @(, @($CodexTest)) + $checkList }', '{ }')
+$run = Invoke-Step $caseCb @()
+Check "30 (proof): without that self-test the empty guard passes unseen (end '$($run.End)')" (-not $run.End.Contains('test_codex_guard.py'))
+
+"   The developer deleted .codex\hooks.json (the build there still has the empty guard, so its self-test would fail)"
+Restore-Step $caseCb
+[IO.File]::Delete((Get-Disk $caseCb '.codex/hooks.json'))
+$run = Invoke-Step $caseCb @()
+Check "30: no .codex\hooks.json - exit 0, a NOTE, the file is not put back, the self-test of the Codex guard is not run (code $($run.Code), end '$($run.End)')" (($run.Code -eq 0) -and ($run.Log -match '(?m)^NOTE: \.codex\\hooks\.json was deleted here and is not put back') -and ($run.Log -notmatch 'Check: python \.codex\\hooks\\test_codex_guard\.py') -and (-not [IO.File]::Exists((Get-Disk $caseCb '.codex/hooks.json'))))
+Set-Mutant $caseCb 'no look at hooks.json' @('  $codexOff = -not [IO.File]::Exists((Get-LitDisk $CodexHooks))', '  $codexOff = $false')
+$run = Invoke-Step $caseCb @()
+Check "30 (proof): without that look the step fails on hooks nobody uses (end '$($run.End)')" (($run.Code -eq 1) -and $run.End.Contains('test_codex_guard.py'))
+
+"   A path with a character cmd reads as its own"
+$caseCa = New-Case 'case30 a & b' $false
+$run = Invoke-Step $caseCa @()
+Test-Installed $run '30 (a path with &)'
+Check '30: a WARNING says that Codex is blocked there and Claude Code is not' ($run.Log -match '(?m)^WARNING: the path of the project has a character cmd reads as its own .* the guard of Codex blocks every command here; Claude Code is not affected')
+$hookRun = Invoke-CodexHook $caseCa 'PreToolUse' $gitStatusEvent
+Check "30: and the guard there blocks instead of letting through (exit $($hookRun.Code))" (($hookRun.Code -eq 2) -and $hookRun.Err)
 
 "== 23. The harness refuses a bad -TempRoot (item 2)"
 $guardNonEmpty = Join-Path $TempRoot 'guard_nonempty'

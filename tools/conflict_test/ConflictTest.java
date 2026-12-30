@@ -119,6 +119,20 @@ public class ConflictTest
 		check(AiConflict.SQUAD_GAP_MS == (60 * MIN), "a revenge squad of a weak clan once an hour");
 		check((AiConflict.FREE_LEVEL == 70) && (AiConflict.FREE_WEAPON_GRADE == 4), "free from Lv 70 with an A weapon");
 
+		// ---- ADR-0138: Devil's Isle is left as a whole.
+		check(AiConflict.onIsle(43408, 206881), "the isle: the arrival of the gatekeeper");
+		for (int[] z : new int[][] {{48074, 208616}, {41843, 199634}, {50074, 210464}, {44177, 215048}, {52019, 210018}, {50128, 216076}, {55015, 212060}})
+		{
+			check(AiConflict.onIsle(z[0], z[1]), "the isle: the zone at " + z[0] + "," + z[1]);
+		}
+		check(!AiConflict.onIsle(30854, 191240) && !AiConflict.onIsle(83314, 148012), "the isle: not Floran, not Giran");
+		final java.util.Deque<Long> lost = new java.util.ArrayDeque<>();
+		check(!AiConflict.isleLoss(lost, T0), "one death of the party - it stays");
+		check(AiConflict.isleLoss(lost, T0 + (14 * MIN)), "the second one in 15 minutes - it goes");
+		check(!AiConflict.isleLoss(lost, T0 + (15 * MIN)), "the count starts anew");
+		check(!AiConflict.isleLoss(lost, T0 + (31 * MIN)), "deaths 16 minutes apart - it stays");
+		check(AiConflict.AWAY_MS == (60 * MIN), "the isle is left for an hour");
+
 		System.out.println((bad == 0 ? "ALL OK, " : "FAILED " + bad + " of ") + (ok + bad));
 		System.exit(bad == 0 ? 0 : 1);
 	}

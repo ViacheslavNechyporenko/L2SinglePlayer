@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Бафер — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
+<style>
+/* ADR-1004: the page of the NPC buffer's stock - the categories on the left, the buffs as tiles. */
+.bar { position: sticky; top: 41px; z-index: 9; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar input[type=search] { width: 300px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 6px 9px; font: inherit; }
+.bar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.warn { color: var(--warn); font-weight: 600; }
+.intro { padding: 12px 16px 0; max-width: 1700px; }
+.banner { margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 6px; background: #2a2210; }
+.shop { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 14px; padding: 14px 16px 24px; max-width: 1700px; align-items: start; }
+#cats { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 4px; }
+.cat { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.cat.on { border-color: var(--accent); background: var(--panel2); }
+.cat.off .pick .nm { color: var(--muted); text-decoration: line-through; }
+.cat .pick { flex: 1; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; text-align: left; background: none; border: none; padding: 6px 6px; }
+.cat .pick .nm { font-weight: 600; overflow-wrap: anywhere; }
+.cat .pick .cnt { flex: none; color: var(--muted); font-size: 11px; }
+.bots { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.viewhead { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.viewhead h2 { margin: 0; font-size: 17px; }
+#tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.tile.on { border-color: var(--ok); background: #14261e; }
+.tile.dirty { box-shadow: inset 3px 0 0 var(--warn); }
+.tile.catoff { border-style: dashed; }
+.tile .head { display: flex; gap: 10px; align-items: center; }
+.tile .what { flex: 1; min-width: 0; }
+.tile .ico { width: 32px; height: 32px; border-radius: 4px; flex: none; }
+.currency { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.currency .pick { padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); color: var(--text); font: inherit; cursor: pointer; }
+.currency .pick.on { border-color: var(--ok); background: #14261e; }
+.currency input.price { width: 90px; text-align: right; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+.tile .nm { font-weight: 600; overflow-wrap: anywhere; }
+.tile .id { color: var(--muted); font-size: 11px; }
+.tile .desc { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tile .ctl { display: flex; gap: 6px; align-items: center; margin-top: auto; }
+.tile .ctl input.price { flex: 1; min-width: 70px; text-align: right; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+.tile .ctl select { max-width: 130px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 5px; font: inherit; }
+.tile:not(.on) .ctl { opacity: .55; }
+.empty { color: var(--muted); padding: 20px 4px; }
+.base { padding: 10px 16px 0; max-width: 1700px; }
+.base h2 { margin: 0 0 6px; font-size: 15px; }
+#tiers { display: flex; flex-wrap: wrap; gap: 8px; }
+.tier { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 250px; }
+.tier.on { border-color: var(--accent); background: var(--panel2); }
+.tier .pick { text-align: center; font-weight: 600; }
+.tier.on .pick { background: #0e7490; border-color: #0e7490; }
+.tier .setprice { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.tier .setprice input.price { width: 110px; text-align: right; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item on" aria-current="page">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
+<header class="top">
+	<h1>Бафер: что бафает NPC-бафер</h1>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+
+<div class="intro">
+	<p class="note">Слева — категории: выключатель убирает из бафера всю категорию, «ботам» разрешает ботам брать её бафы. У каждого бафа — свой выключатель, галочка «ботам», своя цена в валюте бафера (пусто — по уровню, 0 — бесплатно) и свой уровень. Боты платят ту же цену, что и игроки. Игроку ядро сервера считает цену только за баф по сохранённой схеме: одиночный баф и кнопка «Auto Buff» в окне бафера для игрока бесплатны. Изменения действуют после «Сохранить», без перезапуска.</p>
+	<p class="note" id="hoursNote"></p>
+	<div id="closedNote" class="banner" hidden>Бафер сейчас выключен (Настройки сервера → блок «Бафер»): в мире его нет. Список можно настраивать — он начнёт действовать, когда бафера включат.</div>
+	<div id="firstNote" class="banner" hidden>Показан набор по умолчанию: включено всё, кроме геройских бафов, и всё это доступно ботам; бафы максимального уровня, полный баф — 350 000 адены. После первого «Сохранить» бафер живёт по этому списку.</div>
+</div>
+
+<section class="base" aria-label="Уровень бафов и цена полного бафа">
+	<h2>Уровень бафов бафера и цена полного бафа</h2>
+	<div id="tiers"></div>
+	<h2>Валюта бафера</h2>
+	<div id="currency" class="currency"></div>
+	<p class="note">В этой валюте платят и игроки, и боты — за каждый баф и за полный набор. Адена, древняя адена или любой предмет по его id (например монета события). У бота, у которого этой валюты нет, бафер ничего не возьмёт — он пойдёт за бафами как раньше.</p>
+	<p class="note">Выбранный уровень бафер накладывает на все бафы (если у бафа столько уровней нет — его высший). Цена одного бафа — цена полного бафа этого уровня, делённая на число бафов в полном наборе. У отдельного бафа ниже можно поставить свой уровень и свою цену.</p>
+</section>
+
+<div class="bar">
+	<input type="search" id="search" placeholder="Поиск по всем бафам: название или id" aria-label="Поиск по всем бафам: название или id">
+	<span id="viewCount" class="muted" role="status"></span>
+	<button type="button" id="allOn" title="Включить все бафы выбранной категории или поиска">Включить все показанные</button>
+	<button type="button" id="allOff" title="Выключить все бафы выбранной категории или поиска">Выключить все показанные</button>
+	<div class="right">
+		<span id="dirty" class="muted" role="status"></span>
+		<span id="saveRes" class="res" role="status"></span>
+		<button type="button" id="undoBtn" disabled>Отменить</button>
+		<button type="button" id="saveBtn" class="primary" disabled>Сохранить</button>
+	</div>
+</div>
+
+<div class="shop">
+	<aside id="cats" aria-label="Категории"></aside>
+	<main>
+		<div class="viewhead">
+			<h2 id="viewTitle"></h2>
+		</div>
+		<div id="tiles"></div>
+	</main>
+</div>
+
+<script src="buffer.js"></script>
+</body>
+</html>

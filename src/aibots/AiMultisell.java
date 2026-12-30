@@ -86,6 +86,10 @@ final class AiMultisell
 		{
 			return AiTraders.price(itemId); // G1a / T1 (owner 14.12): the GM shop is closed - the cap is the Luxury Shop's price, -1 for what it does not sell.
 		}
+		if (AiGmStock.custom())
+		{
+			return AiGmStock.price(AiGmStock.stock(), itemId); // ADR-1002: the owner's stock is the truth - what anybody can buy for adena.
+		}
 		Map<Integer, Long> index = _gmPrices;
 		if ((index == null) || ((System.currentTimeMillis() - _gmPricesAt) > GM_PRICES_TTL_MS))
 		{
@@ -93,6 +97,12 @@ final class AiMultisell
 		}
 		final Long price = index.get(itemId);
 		return price == null ? -1 : price;
+	}
+
+	/** ADR-1002: item id - adena a piece of every line the GM shop's loaded multisells sell for adena (the first stock of the page "GM shop"). */
+	static Map<Integer, Long> gmListPrices()
+	{
+		return buildGmPrices();
 	}
 
 	/** Owner report 11.12 (quiz 11.12): forget the GM shop price index - the next {@link #gmPrice} reads the multisells again (//aibot reload). */

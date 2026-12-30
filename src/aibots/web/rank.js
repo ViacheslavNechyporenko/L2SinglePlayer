@@ -1,5 +1,5 @@
 /* The page "Rating": /api/rank gives all the characters (online or not) and the clans, counted once in 10 minutes; the tops and the
-   filters are made here, the tab "Statistics" - in rank_stat.js. The tab and the filters live in the address: #level&race=DWARF. */
+   filters are made here, the tab "Statistics" - in rank_stat.js, the window with the things - in rank_inv.js. The tab, the filters and the open clan live in the address: #level&race=DWARF, #clans&clan=Name. */
 (() => {
 	'use strict';
 	const $ = (id) => document.getElementById(id);
@@ -34,6 +34,9 @@
 		crafter: 'Крафтеры',
 		none: 'Без профессии',
 	};
+	// The places in a clan, the highest first (AiMapRank.post).
+	const POSTS = { leader: 'Глава', officer: 'Офицер', captain: 'Капитан', member: 'Рядовой', academy: 'Ученик академии' };
+	const postOf = (r) => (Object.keys(POSTS).indexOf(r.post) + 1) || 99;
 	const WHO = { all: 'Все', bots: 'Боты', live: 'Живые' };
 	const ofWho = (who) => (r) => who === 'all' || r.human === (who === 'live');
 
@@ -42,7 +45,8 @@
 		lvl: ['Уровень', (r) => fmt(r.lvl), true],
 		cls: ['Класс', (r) => className(r.cls), false, (r) => className(r.cls)],
 		race: ['Раса', (r) => (RACES[r.race] || ['—'])[0], false, (r) => (RACES[r.race] || ['—'])[0]],
-		clan: ['Клан', (r) => r.clan || '—'],
+		clan: ['Клан', (r) => (r.clan ? clanLink(r.clan) : '—'), false, (r) => r.clan],
+		post: ['Звание', (r) => POSTS[r.post] || '—', false, postOf],
 		pvp: ['PvP', (r) => fmt(r.pvp), true],
 		pk: ['PK', (r) => fmt(r.pk), true],
 		kills: ['PvP / PK', (r) => fmt(r.pvp) + ' / ' + fmt(r.pk), true, (r) => r.pvp * 1e6 + r.pk],
@@ -57,10 +61,13 @@
 		level: ['Уровень', ['lvl', 'kills', 'race', 'cls', 'clan'], 'lvl', PEOPLE],
 		pvp: ['PvP', ['pvp', 'lvl', 'race', 'clan'], 'pvp', PEOPLE],
 		pk: ['PK', ['pk', 'lvl', 'race', 'clan'], 'pk', PEOPLE],
-		clans: ['Кланы', ['lvl', 'leader', 'members', 'rep', 'pvp', 'pk', 'adena'], 'lvl', 'Обычный порядок: уровень, затем репутация, число людей, адена. Адена — казна клана, PvP и PK — сумма всех участников.'],
+		clans: ['Кланы', ['lvl', 'leader', 'members', 'rep', 'pvp', 'pk', 'adena'], 'lvl', 'Обычный порядок: уровень, затем репутация, число людей, адена. Адена — казна клана, PvP и PK — сумма всех участников. Нажмите на клан, чтобы увидеть его людей.'],
 		adena: ['Адена', ['adena', 'lvl', 'race', 'clan'], 'adena', PEOPLE + ' Адена — сумка и склад вместе.'],
 		stats: ['Статистика'],
 	};
+
+	// The people of one clan, opened from the tab "Clans".
+	const MEMBERS = ['Кланы', ['post', 'lvl', 'cls', 'race', 'pvp', 'pk', 'adena'], 'post', 'Обычный порядок: звание, затем уровень. Капитан — командир гвардии или рыцарей. ' + PEOPLE + ' Адена — сумка и склад вместе.'];
 
 	const TOP = 100;
 	const SORT_HINT = ' Нажмите на заголовок колонки, чтобы отсортировать по ней, на «Место» — чтобы вернуть обычный порядок.';
@@ -68,14 +75,16 @@
 	let sort = null; // { col, desc } - null is the order of the rating itself
 	let next = 0;
 	let tab;
+	let clan; // the clan opened in the tab "Clans", '' - the list of the clans
 	let f; // the filters: who, race, role, cls ('' - any)
 
 	function readHash() {
 		const q = new URLSearchParams(location.hash.slice(1).replace(/^([^&]*)/, 'tab=$1'));
-		const was = tab;
+		const was = tab + ' ' + clan;
 		tab = Object.hasOwn(TABS, q.get('tab')) ? q.get('tab') : 'level';
+		clan = (tab === 'clans' && q.get('clan')) || '';
 		f = { who: Object.hasOwn(WHO, q.get('who')) ? q.get('who') : 'all', race: q.get('race') || '', role: q.get('role') || '', cls: q.get('cls') || '' };
-		return was !== tab;
+		return was !== tab + ' ' + clan;
 	}
 
 	function link(id, set) {
@@ -84,11 +93,19 @@
 		return '#' + id + (q.size ? '&' + q : '');
 	}
 
+	function clanLink(name) {
+		const a = el('a', 'pick1', name);
+		a.href = link('clans', { clan: name });
+		a.title = 'Люди клана';
+		return a;
+	}
+
 	const matches = () => rank.people.filter((r) => ofWho(f.who)(r) && (!f.race || r.race === f.race) && (!f.role || r.role === f.role) && (!f.cls || r.cls === f.cls));
 
 	// The rows of the open rating in its own order: by the main number, then level, then name; PvP and PK - without zeros.
 	function usualRows() {
-		if (tab === 'clans') return rank.clans;
+		if (clan) return rank.people.filter((r) => r.clan === clan).sort((x, y) => postOf(x) - postOf(y) || y.lvl - x.lvl || (x.name < y.name ? -1 : 1));
+		if (tab === 'clans') return [...rank.clans];
 		const by = TABS[tab][2];
 		return matches().filter((r) => (by !== 'pvp' && by !== 'pk') || r[by] > 0).sort((x, y) => y[by] - x[by] || y.lvl - x.lvl || (x.name < y.name ? -1 : 1));
 	}
@@ -136,8 +153,25 @@
 		return th;
 	}
 
+	// The last column: the bag of a character or the warehouse of a clan (rank_inv.js).
+	function things(r, clans) {
+		const pic = el('img');
+		pic.src = 'icons/' + (clans ? 'etc_treasure_box_i03' : 'etc_pouch_yellow_i00') + '.png';
+		pic.alt = '';
+		const b = el('button', 'inv', pic);
+		b.type = 'button';
+		b.title = clans ? 'Склад клана' : 'Инвентарь и склад';
+		b.setAttribute('aria-label', b.title + ': ' + r.name);
+		b.addEventListener('click', () => window.RANK.things(r, clans));
+		return b;
+	}
+
 	function render() {
-		const [, cols, usual, hint] = TABS[tab];
+		const clans = tab === 'clans' && !clan; // the list of the clans, not of the people
+		const [, all, usual, hint] = clan ? MEMBERS : TABS[tab];
+		// a server built before the places in a clan does not send them
+		const posts = rank && rank.people.some((r) => r.post);
+		const cols = all.filter((c) => c !== 'post' || posts);
 		const main = sort ? sort.col : usual;
 		for (const b of $('tabs').children) {
 			b.classList.toggle('on', b.dataset.tab === tab);
@@ -152,22 +186,27 @@
 			return;
 		}
 		const chosen = tab === 'clans' ? [] : [f.race && (RACES[f.race] || [0, f.race])[1], f.role && (ROLES[f.role] || f.role), f.cls && className(f.cls), f.who !== 'all' && WHO[f.who]].filter(Boolean);
-		$('title').textContent = 'Топ-' + TOP + ': ' + [TABS[tab][0], ...chosen].join(' · ');
-		$('hint').textContent = hint + SORT_HINT;
+		$('allClans').hidden = !clan;
+		$('title').textContent = clan ? 'Клан ' + clan : 'Топ-' + TOP + ': ' + [TABS[tab][0], ...chosen].join(' · ');
+		$('hint').textContent = (clan && !posts ? hint.replace(/^.*?рыцарей\./, 'Обычный порядок: уровень.') : hint) + SORT_HINT;
 		if (!rank) return;
-		const medals = !sort || (sort.desc && sort.col !== 'name' && COLS[sort.col][2]);
-		$('head').replaceChildren(head('', 'place', 'Место'), head('name', '', tab === 'clans' ? 'Клан' : 'Имя'), ...cols.map((c) => head(c, COLS[c][2] ? 'num' : '', COLS[c][0])), el('th', 'fill'));
+		const medals = !sort ? !clan : (sort.desc && sort.col !== 'name' && COLS[sort.col][2]);
+		$('head').replaceChildren(head('', 'place', 'Место'), head('name', '', clans ? 'Клан' : 'Имя'), ...cols.map((c) => head(c, COLS[c][2] ? 'num' : '', COLS[c][0])), el('th', '', clans ? 'Склад' : 'Вещи'), el('th', 'fill'));
 		const rows = sorted();
-		$('body').replaceChildren(...rows.slice(0, TOP).map((r, i) => {
+		if (clan) {
+			const c = rank.clans.find((r) => r.name === clan);
+			if (c) $('title').textContent += ' · уровень ' + c.lvl + ' · людей: ' + fmt(rows.length);
+		}
+		$('body').replaceChildren(...rows.slice(0, clan ? rows.length : TOP).map((r, i) => {
 			const medal = medals && i < 3;
-			const who = el(tab === 'clans' ? 'span' : 'a', 'who', r.name);
-			if (tab !== 'clans') who.href = 'index.html?who=' + encodeURIComponent(r.name);
+			const who = el('a', 'who', r.name);
+			who.href = clans ? link('clans', { clan: r.name }) : 'index.html?who=' + encodeURIComponent(r.name);
 			return el('tr', (medal ? 'm' + (i + 1) : '') + (r.human ? ' human' : ''), el('td', 'place', medal ? el('span', 'medal', String(i + 1)) : String(i + 1)), el('td', '', who),
-				...cols.map((c) => el('td', (COLS[c][2] ? 'num' : '') + (c === main ? ' main' : ''), COLS[c][1](r))), el('td', 'fill'));
+				...cols.map((c) => el('td', (COLS[c][2] ? 'num' : '') + (c === main ? ' main' : ''), COLS[c][1](r))), el('td', 'inv', things(r, clans)), el('td', 'fill'));
 		}));
 		if (!rows.length) {
-			const td = el('td', 'empty', 'Никого нет.');
-			td.colSpan = cols.length + 3;
+			const td = el('td', 'empty', clan ? 'В этом клане никого нет, или клан распущен.' : 'Никого нет.');
+			td.colSpan = cols.length + 4;
 			$('body').append(el('tr', '', td));
 		}
 	}
@@ -191,7 +230,7 @@
 		}
 	}
 
-	window.RANK = { $, fmt, className, el, link, RACES, ROLES, WHO, ofWho }; // for rank_stat.js
+	window.RANK = { $, fmt, className, el, link, RACES, ROLES, WHO, ofWho }; // for rank_stat.js and rank_inv.js
 
 	for (const [id, t] of Object.entries(TABS)) {
 		const a = el('a', '', t[0]);

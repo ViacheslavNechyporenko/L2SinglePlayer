@@ -534,7 +534,7 @@ final class AiCraftChain
 	private static int leafPrice(int itemId)
 	{
 		final AiData.Supply sup = AiData.getSupply(itemId);
-		final int shop = (sup != null) && !AiGmShop.sellers(sup.sellers()).isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;
+		final int shop = (sup != null) && !AiGmShop.sellers(itemId, sup.sellers()).isEmpty() ? AiBrain.botPrice(itemId, sup.price()) : -1;
 		return (shop < 0) && (sup != null) && !AiGmShop.open() ? AiTraders.counterPrice(itemId) : shop;
 	}
 
@@ -547,7 +547,7 @@ final class AiCraftChain
 	static String source(int itemId, int level)
 	{
 		final AiData.Supply sup = AiData.getSupply(itemId);
-		final List<Integer> sellers = sup == null ? List.of() : AiGmShop.sellers(sup.sellers()); // G1a: a closed GM shop is no seller.
+		final List<Integer> sellers = sup == null ? List.of() : AiGmShop.sellers(itemId, sup.sellers()); // G1a: a closed GM shop is no seller.
 		if (!sellers.isEmpty())
 		{
 			return sellers.contains(AiGmShop.NPC_ID) ? "GM shop" : "shop";

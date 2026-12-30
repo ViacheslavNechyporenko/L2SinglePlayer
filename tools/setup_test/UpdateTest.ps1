@@ -19,6 +19,8 @@
 #    .tmp of the original, ls-tree failing, left files of both kinds), links in the world, copies that are not whole, paths outside
 #    backup\, -Undo with -WorldCopy. Review 2: an unfinished overlay of the last update stops the run, a build owed by tx.txt
 #    (build=pending) runs later, the .tmp of a failed move goes at once (or is named), HEAD moved away - the overlay not touched.
+#  - owner's word 29.12: a git that fails the download without a word (a stand-in git.exe in front of PATH: every call goes to the real
+#    git, only fetch ends with the given code and text) - the log names the exit code; the text of git, when there is one, stays as it is.
 # The functions of setup\23_world.ps1 on temporary folders: tools\setup_test\WorldTest.ps1. The overlay and the build owed
 # (setup\23_update_overlay.ps1) run here inside the step; New-SpoiledStepText spoils that file too.
 # The wizard, its texts and the .bat files: tools\setup_test\UpdateWizardTest.ps1.
@@ -149,6 +151,48 @@ function Invoke-Step23 {
   $ErrorActionPreference = $keep
   if (-not (Test-Path -LiteralPath $logFile)) { return '' }
   return [IO.File]::ReadAllText($logFile)
+}
+# A stand-in git.exe (its folder is returned): every call goes to the real git (L2TEST_GIT); fetch writes L2TEST_FETCH_SAYS to the error
+# output ('|' - a new line; nothing when empty) and ends with the code L2TEST_FETCH_CODE.
+function New-FetchFailGit {
+  param()
+  $folder = Join-Path $Work 'mute_git'
+  [void][IO.Directory]::CreateDirectory($folder)
+  Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $folder 'git.exe') -TypeDefinition @'
+using System;
+using System.Diagnostics;
+public static class L2FetchFailGit {
+  public static int Main(string[] args) {
+    if (Array.IndexOf(args, "fetch") >= 0) {
+      string says = Environment.GetEnvironmentVariable("L2TEST_FETCH_SAYS");
+      if (!string.IsNullOrEmpty(says)) Console.Error.Write(says.Replace("|", "\n") + "\n");
+      return int.Parse(Environment.GetEnvironmentVariable("L2TEST_FETCH_CODE"));
+    }
+    string line = Environment.CommandLine;
+    int end = line.StartsWith("\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+    ProcessStartInfo info = new ProcessStartInfo(Environment.GetEnvironmentVariable("L2TEST_GIT"), end > 0 ? line.Substring(end).TrimStart() : "");
+    info.UseShellExecute = false;
+    Process p = Process.Start(info);
+    p.WaitForExit();
+    return p.ExitCode;
+  }
+}
+'@
+  return $folder
+}
+# Step 23 (-Branch main) with that git first in PATH of its process only; returns the text of its log.
+function Invoke-FetchFail {
+  param($gitFolder, $proj, $code, $says, $StepFile = '')
+  $pathKeep = $env:PATH
+  $env:L2TEST_GIT = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+  $env:L2TEST_FETCH_CODE = $code
+  $env:L2TEST_FETCH_SAYS = $says
+  $env:PATH = "$gitFolder;$pathKeep"
+  try { return (Invoke-Step23 $proj @('-Branch', 'main') -StepFile $StepFile) }
+  finally {
+    $env:PATH = $pathKeep
+    foreach ($name in 'L2TEST_GIT', 'L2TEST_FETCH_CODE', 'L2TEST_FETCH_SAYS') { Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue }
+  }
 }
 function Get-LastLine { param($text) return (("$text" -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1) }
 function New-Project {
@@ -319,8 +363,28 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   "== switch to another branch and back"
   $log = Invoke-Step23 $p1 @('-Branch', 'stage')
   Check 'switch to stage: FINISHED, on stage at its tip, stage.txt there; the log says main -> stage' (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Branch $p1) -eq 'stage') -and ((Get-Head $p1) -eq $stageSha) -and ((Read-TestFile $p1 'stage.txt') -eq 'stage') -and ($log -match "Updated: main $($v1.Substring(0, 7)) -> stage $($stageSha.Substring(0, 7))"))
+  $noDbLine = 'WARNING: branch stage does not know the database in the game folder (database\) - with it the server does not start until the way back (setup\23_update_undo.bat).'
+  Check '30.12 the switch says nothing of a database: this folder has none of its own' (-not $log.Contains('does not know the database in the game folder'))
   $log = Invoke-Step23 $p1 @('-Undo')
   Check 'undo of the switch: back on main at v1' (((Get-LastLine $log) -match '^SETUP 23 UNDO FINISHED') -and ((Get-Branch $p1) -eq 'main') -and ((Get-Head $p1) -eq $v1))
+  # 30.12 (owner's word): the same with a database in the folder - the branches here have no setup\32_local_db_run.ps1 and do not name
+  # /database/ in .gitignore, as main and stage of December 2026: said before the switch, and the database stays there and back.
+  Write-TestFile $p1 'database/local_db.json' '{"format": 1, "state": "ready"}'
+  Write-TestFile $p1 'database/data/ibdata1' 'the characters'
+  $dbHash = Get-TreeHash (Join-Path $p1 'database')
+  $log = Invoke-Step23 $p1 @('-Branch', 'stage')
+  Check '30.12 a switch with a database in the folder to a branch that does not know it: the WARNING after the line of the branch and before the switch, FINISHED, the database as it was' ($log.Contains($noDbLine) -and ($log.IndexOf($noDbLine) -gt $log.IndexOf('Branch stage of the main repository: ')) -and ($log.IndexOf($noDbLine) -lt $log.IndexOf('Updated: main')) -and ((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Branch $p1) -eq 'stage') -and ((Get-TreeHash (Join-Path $p1 'database')) -eq $dbHash))
+  $log = Invoke-Step23 $p1 @('-Undo')
+  Check '30.12 the way back from it: UNDO FINISHED, on main at v1, the database as it was' (((Get-LastLine $log) -match '^SETUP 23 UNDO FINISHED') -and ((Get-Branch $p1) -eq 'main') -and ((Get-Head $p1) -eq $v1) -and ((Get-TreeHash (Join-Path $p1 'database')) -eq $dbHash))
+  $dbNotes = & {
+    $said = New-Object Collections.Generic.List[string]
+    function Log { param($line) $said.Add($line) }
+    function Invoke-L2Git { param($RepoDir, [string[]]$GitArgs) return $dbAnswer }
+    Set-Item function:Write-L2DbBranchNote (Get-Body $Step23 'Write-L2DbBranchNote')
+    foreach ($dbAnswer in @{ Code = 0; Out = '' }, @{ Code = 0; Out = "setup/32_local_db_run.ps1`n" }, @{ Code = 128; Out = '' }) { $before = $said.Count; Write-L2DbBranchNote $p1 'dev' 'tip'; $said.Count - $before }
+  }
+  Check "30.12 the note of the database: a branch without its start - said, with it - not, git without an answer - not ($($dbNotes -join ', '))" (($dbNotes -join ',') -eq '1,0,0')
+  Remove-Item -LiteralPath (Join-Path $p1 'database') -Recurse -Force
 
   "== a setup step rewrote its file, a new version"
   $q3 = New-Project 'q3' $v1
@@ -355,8 +419,19 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   Check 'a running Game server (command line): FAILED: Server is running, nothing downloaded' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Server is running') -and ((Invoke-L2Git $p4 @('rev-parse', '--verify', '-q', 'refs/remotes/l2sp/main')).Code -ne 0))
   $hintLogs.h_running = $log
   $log = Invoke-Step23 $p4 @('-Branch', 'main') (Join-Path $Work 'no_such_repo.git')
-  Check 'a failed download: FAILED: Download failed: <what git said>, HEAD the same' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Download failed: .+') -and ((Get-Head $p4) -eq $v1))
+  Check 'a failed download: FAILED: Download failed: <what git said>, HEAD the same' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Download failed: .*no_such_repo') -and (-not $log.Contains('gave no reason')) -and ((Get-Head $p4) -eq $v1))
   $hintLogs.h_download = $log
+  $muteGit = New-FetchFailGit
+  $log = Invoke-FetchFail $muteGit $p4 '-1073741819' ''
+  Check "29.12: git fails the download without a word - FAILED names it and the exit code, HEAD the same ($(Get-LastLine $log))" (((Get-LastLine $log) -ceq 'SETUP 23 FAILED: Download failed: git gave no reason (exit code -1073741819). The project files are not changed (.git may keep the downloaded branch).') -and ((Get-Head $p4) -eq $v1))
+  $log = Invoke-FetchFail $muteGit $p4 '7' '   |'
+  Check "29.12: git writes only empty lines - the same words, exit code 7 ($(Get-LastLine $log))" ((Get-LastLine $log).StartsWith('SETUP 23 FAILED: Download failed: git gave no reason (exit code 7). ', [StringComparison]::Ordinal))
+  $log = Invoke-FetchFail $muteGit $p4 '128' 'fatal: line one|  line two'
+  Check "29.12: git says why - its text as it is, no word about a missing reason ($(Get-LastLine $log))" ((Get-LastLine $log).StartsWith('SETUP 23 FAILED: Download failed: fatal: line one / line two The project files are not changed', [StringComparison]::Ordinal) -and (-not $log.Contains('gave no reason')))
+  $spoiledStep = New-SpoiledStepText $p4 '    if (-not $said) { $said = "git gave no reason (exit code $($fetch.Code))." }' ''
+  $log = if ($spoiledStep) { Invoke-FetchFail $muteGit $p4 '-1073741819' '' $spoiledStep } else { '' }
+  Check "29.12 spoil caught (the line taken out): the reason is empty again ($(Get-LastLine $log))" ($spoiledStep -and (Get-LastLine $log).StartsWith('SETUP 23 FAILED: Download failed: The project files are not changed', [StringComparison]::Ordinal))
+  Remove-Item -LiteralPath (Join-Path $p4 'setup\23_spoil.ps1') -Force -ErrorAction SilentlyContinue
   Write-TestFile $p4 'server/libs/LoginServer.jar' 'jar'
   $held = Lock-TestFile (Join-Path $p4 'server\libs\LoginServer.jar')
   try { $log = Invoke-Step23 $p4 @('-Branch', 'main') } finally { $held.Dispose() }
@@ -598,6 +673,25 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   $log = Invoke-Step23 $zgs @('-Branch', 'main') -StepFile "$spoiledStep"
   $bkGs = Get-Backup $zgs
   Check "14.12 spoil caught (no exclusion of tools/git): tools\git\cmd\git.exe moved to files\ ($(Get-LastLine $log))" ($spoiledStep -and $bkGs -and (-not (Test-TestFile $zgs 'tools\git\cmd\git.exe')) -and (Test-TestFile $bkGs.FullName 'files\tools\git\cmd\git.exe'))
+  # 24.12 (owner's quiz "Launcher, local database"; step 32): database\ (the world of the local database) and tools\mariadb (its program)
+  # are not leftovers of a ZIP install either - the .gitignore of an older target (v2 here) does not name them.
+  $zl = New-ZipProject 'zl'
+  Write-TestFile $zl 'database/local_db.json' '{"format":1,"state":"ready"}'
+  Write-TestFile $zl 'database/data/l2jmobiusinterlude/characters.ibd' 'the world'
+  Write-TestFile $zl 'tools/mariadb/bin/mariadbd.exe' 'MariaDB of step 32'
+  $log = Invoke-Step23 $zl @('-Branch', 'main')
+  $bkL = Get-Backup $zl
+  Check "24.12: ZIP -> git copy (the .gitignore of v2 has no database/ and tools/mariadb/): database\ and tools\mariadb stay in place, not moved to files\, not in the log ($(Get-LastLine $log))" (((Get-LastLine $log) -match '^SETUP 23 FINISHED') -and ((Get-Head $zl) -eq $v2) -and ((Read-TestFile $zl 'database/data/l2jmobiusinterlude/characters.ibd') -eq 'the world') -and (Test-TestFile $zl 'database\local_db.json') -and ((Read-TestFile $zl 'tools/mariadb/bin/mariadbd.exe') -eq 'MariaDB of step 32') -and $bkL -and (-not (Test-TestFile $bkL.FullName 'files\database\local_db.json')) -and (-not (Test-TestFile $bkL.FullName 'files\tools\mariadb\bin\mariadbd.exe')) -and (-not ($log -match 'database/|tools/mariadb/')))
+  # Spoils of the check above: the engine without the exclusion of database / of tools/mariadb - that part goes to files\ as a leftover.
+  foreach ($localPart in @(@{ N = 'zls1'; Old = " + @(':(exclude)database')"; File = 'database\local_db.json' }, @{ N = 'zls2'; Old = " + @(':(exclude)tools/mariadb')"; File = 'tools\mariadb\bin\mariadbd.exe' })) {
+    $zls = New-ZipProject $localPart.N
+    Write-TestFile $zls 'database/local_db.json' '{"format":1,"state":"ready"}'
+    Write-TestFile $zls 'tools/mariadb/bin/mariadbd.exe' 'MariaDB of step 32'
+    $spoiledStep = New-SpoiledStep $zls $localPart.Old ''
+    $log = Invoke-Step23 $zls @('-Branch', 'main') -StepFile "$spoiledStep"
+    $bkLs = Get-Backup $zls
+    Check "24.12 spoil caught (no$($localPart.Old)): $($localPart.File) moved to files\ ($(Get-LastLine $log))" ($spoiledStep -and $bkLs -and (-not (Test-TestFile $zls $localPart.File)) -and (Test-TestFile $bkLs.FullName ('files\' + $localPart.File)))
+  }
   "== ZIP install: stops"
   $z2 = New-ZipProject 'z2'
   $hash0 = Get-TreeHash $z2
@@ -1166,6 +1260,25 @@ Set-Content -Path $log -Value 'SETUP 09 FINISHED'
   $lock09 = Enter-L2StepLock (Join-Path $rw 'setup\logs\09_build_bots.lock') ''
   try { $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000') } finally { $lock09.Dispose() }
   Check 'RestoreWorld with the 09 lock held: FAILED: Step 09 (build) is running, the data as it was' (((Get-LastLine $log) -match '^SETUP 23 FAILED: Step 09 \(build\) is running') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
+  # 28.12 (ADR-2011): an unfinished step 35 - every mode is refused before any change, the log of the last run is kept.
+  $halfMark = Join-Path $rw 'setup\logs\35_world_reset_pending.txt'
+  [IO.File]::WriteAllText($halfMark, "format=1`r`nop=reset`r`ncopy=backup\reset_20261228_101010`r`nstate=out`r`n", $Utf8)
+  $halfHash = Get-TreeHash $rw
+  $halfRuns = [ordered]@{ '-RestoreWorld' = @('-RestoreWorld', 'backup\update_20000101_000000'); '-Branch' = @('-Branch', 'main'); '-Branch -WorldCopy' = @('-Branch', 'main', '-WorldCopy', 'backup\update_20000101_000000'); '-Undo' = @('-Undo') }
+  foreach ($halfMode in $halfRuns.Keys) {
+    [IO.File]::WriteAllText((Join-Path $rw 'setup\logs\23_update.log'), "23_update of an earlier run`r`n", $Utf8)
+    $log = Invoke-Step23 $rw $halfRuns[$halfMode] -KeepLog
+    Check "$halfMode with an unfinished step 35: FAILED: Finish the change of the world first, the log kept, nothing changed" (((Get-LastLine $log) -match '^SETUP 23 (UNDO )?FAILED: Finish the change of the world first .*Nothing was changed\.$') -and ($log -match 'of an earlier run') -and ((Get-TreeHash $rw) -eq $halfHash) -and ((Get-Head $rw) -eq $v2) -and ((Get-WorldBackups $rw).Count -eq 0))
+  }
+  $rw35 = New-Project 'rw35' $v2
+  Add-TestWorld $rw35 'backup\update_20000101_000000'
+  New-Item -ItemType Directory -Force -Path (Join-Path $rw35 'setup\logs') | Out-Null
+  [IO.File]::Copy($halfMark, (Join-Path $rw35 'setup\logs\35_world_reset_pending.txt'))
+  $worldHash35 = Get-WorldHash $rw35
+  $spoiledStep = New-SpoiledStepText $rw35 '} elseif (Test-Path -LiteralPath $HalfWorldFile) {' '} elseif ($false) {'
+  $log = Invoke-Step23 $rw35 @('-RestoreWorld', 'backup\update_20000101_000000') -StepFile "$spoiledStep"
+  Check 'spoil caught (the mark of step 35 not looked at): the data changed' ($spoiledStep -and ((Get-WorldHash $rw35) -ne $worldHash35))
+  [IO.File]::Delete($halfMark)
   $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\nope')
   Check 'RestoreWorld of a missing copy: FAILED: No copy of the bots'' data at backup\nope ... Nothing was changed' (((Get-LastLine $log) -match '^SETUP 23 FAILED: No copy of the bots'' data at backup\\nope .*Nothing was changed\.$') -and ((Get-WorldHash $rw) -eq $worldHash) -and ((Get-WorldBackups $rw).Count -eq 0))
   $log = Invoke-Step23 $rw @('-RestoreWorld', 'backup\update_20000101_000000', '-Branch', 'main')

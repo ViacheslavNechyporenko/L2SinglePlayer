@@ -36,7 +36,7 @@ import java.util.logging.Logger;
  * <li><b>Queue and batch</b>: the quests wait in a queue; at most {@value #BATCH} are active at once, one test bot each ({@link #due} gives
  * the body a CREATE action, the body answers {@link #created}).</li>
  * <li><b>Verdicts</b>: the bot's quest events (AiQuestLog's sink, {@link #on}): DONE - PASS; DROPPED / REFUSED - FAIL with the event's code
- * (a refusal without a code - {@code NPC_REFUSED}); {@value #LIMIT_MIN} minutes - FAIL {@code TIMEOUT} with the last step and the bot's place
+ * (a refusal without a code - {@code NPC_REFUSED}); {@value #LIMIT_MIN} minutes (a quest asked for by its number - the plan's estimate x {@value #LIMIT_BY_PLAN}, {@link #limitMs}) - FAIL {@code TIMEOUT} with the last step and the bot's place
  * ({@link #observe}); an exception while creating - FAIL {@code EXCEPTION}; no cast - FAIL {@code CAST}; a quest not in the plan - SKIP
  * {@code NOT_IN_PLAN}; {@code end} by the GM - SKIP {@code GM}. Deaths are counted, they are no failure. A finished bot gets a REMOVE action until
  * the body says {@link #removed}; a failed removal ({@link #removeFailed}) is tried again every {@value #REMOVE_RETRY_MS} ms.</li>
@@ -61,6 +61,12 @@ final class AiQuestLabRun
 	/** Minutes a quest may take before FAIL TIMEOUT (owner quiz 13.12). */
 	static final int LIMIT_MIN = 40;
 	static final long LIMIT_MS = LIMIT_MIN * 60_000L;
+	/**
+	 * ADR-0145 (owner quiz 27.12; quest lab 27.12: 16 of 18 quests ended with TIMEOUT at minute 40, the plan's estimates were 55 - 276
+	 * minutes): a quest asked for by its number may take the plan's estimate x this, never less than {@value #LIMIT_MIN} minutes. The
+	 * matrix ({@code all}) keeps {@value #LIMIT_MIN} minutes for every quest.
+	 */
+	static final double LIMIT_BY_PLAN = 1.5;
 	/** A CREATE the body never answered is a FAIL EXCEPTION after this long (ms). */
 	static final long CREATE_LOST_MS = 10 * 60_000L;
 	/** A removal that failed is tried again after this long (ms), per bot; one journal line per failed try. */
@@ -122,6 +128,8 @@ final class AiQuestLabRun
 		int z;
 		int deaths;
 		boolean dead;
+		/** ADR-0146: what the bot was at when the body last looked (AiQuest.labNote) - for the log line of a FAIL, not kept in the file. */
+		String doing = "";
 
 		Active(String bot, int quest, int classId, int level, long since)
 		{
@@ -180,6 +188,25 @@ final class AiQuestLabRun
 		return AiQuestLabCast.nameFor(quest, classId);
 	}
 
+	// ---------------------------------------------------------------- the time a quest may take
+
+	/**
+	 * @param minutes the plan's estimate of the quest
+	 * @param matrix the run is {@code all}
+	 * @return the time before FAIL TIMEOUT, ms
+	 */
+	static long limitMs(double minutes, boolean matrix)
+	{
+		return matrix ? LIMIT_MS : Math.max(LIMIT_MS, (long) (minutes * LIMIT_BY_PLAN * 60_000L));
+	}
+
+	/** The limit of a quest in the run going on now. */
+	static synchronized long limitMs(int quest)
+	{
+		final AiQuestPlan.Plan p = AiQuestPlan.get(quest);
+		return limitMs(p == null ? 0 : p.minutes(), "all".equals(_mode));
+	}
+
 	// ---------------------------------------------------------------- the GM
 
 	/**
@@ -220,7 +247,7 @@ final class AiQuestLabRun
 		}
 		save();
 		line("START " + _mode + ": " + added + " quest(s) queued" + (skipped > 0 ? ", " + skipped + " not in the plan (SKIP)" : ""));
-		return "Quest lab: " + added + " quest(s) queued" + (skipped > 0 ? ", " + skipped + " not in the plan (SKIP NOT_IN_PLAN)" : "") + "; " + BATCH + " at once, " + LIMIT_MIN + " min each.";
+		return "Quest lab: " + added + " quest(s) queued" + (skipped > 0 ? ", " + skipped + " not in the plan (SKIP NOT_IN_PLAN)" : "") + "; " + BATCH + " at once, " + (all || "all".equals(_mode) ? LIMIT_MIN + " min each." : "the plan's estimate x " + LIMIT_BY_PLAN + " each (" + LIMIT_MIN + " min at least).");
 	}
 
 	/** The queue is emptied; the active quests play on. */
@@ -308,6 +335,16 @@ final class AiQuestLabRun
 		a.dead = dead;
 	}
 
+	/** ADR-0146: the body's note of what an active bot is at (its action, stage, item counters) - printed with a FAIL. */
+	static synchronized void doing(String bot, String note)
+	{
+		final Active a = activeOf(bot);
+		if ((a != null) && (note != null))
+		{
+			a.doing = note;
+		}
+	}
+
 	/**
 	 * What the body does now: the timeouts first (their bots to remove), then new bots for the free places, then the bots still to remove
 	 * (a bot at once, then again {@value #REMOVE_RETRY_MS} ms after its last try).
@@ -319,7 +356,7 @@ final class AiQuestLabRun
 		boolean changed = false;
 		for (Active a : new ArrayList<>(ACTIVE.values()))
 		{
-			if (a.created && ((now - a.since) >= LIMIT_MS) && !AiAgentQuests.holds(a.quest))
+			if (a.created && ((now - a.since) >= limitMs(a.quest)) && !AiAgentQuests.holds(a.quest))
 			{
 				finish(result(a, FAIL, AiQuestLog.CODE_TIMEOUT, now), a);
 				changed = true;
@@ -627,7 +664,7 @@ final class AiQuestLabRun
 			REMOVE.add(a.bot);
 		}
 		reknow();
-		line(r.verdict() + (r.code().isEmpty() ? "" : " " + r.code()) + " #" + r.quest() + " " + r.name() + (r.bot().isEmpty() ? "" : " - " + r.bot() + " class " + r.classId() + " Lv " + r.level()) + ", cond " + r.cond() + (r.step().isEmpty() ? "" : " (" + r.step() + ")") + ", " + r.minutes() + " min, deaths " + r.deaths() + (r.x() != 0 || r.y() != 0 ? ", at " + r.x() + "," + r.y() + "," + r.z() : ""));
+		line(r.verdict() + (r.code().isEmpty() ? "" : " " + r.code()) + " #" + r.quest() + " " + r.name() + (r.bot().isEmpty() ? "" : " - " + r.bot() + " class " + r.classId() + " Lv " + r.level()) + ", cond " + r.cond() + (r.step().isEmpty() ? "" : " (" + r.step() + ")") + ", " + r.minutes() + " min, deaths " + r.deaths() + (r.x() != 0 || r.y() != 0 ? ", at " + r.x() + "," + r.y() + "," + r.z() : "") + (FAIL.equals(r.verdict()) && (a != null) && !a.doing.isEmpty() ? ", was at: " + a.doing : ""));
 	}
 
 	private static void reknow()

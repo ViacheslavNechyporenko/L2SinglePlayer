@@ -136,7 +136,28 @@
 | 18zzzl | [18zzzl-oblachnyj-agent-so-svobodnymi.md](architecture/18zzzl-oblachnyj-agent-so-svobodnymi.md) | Облачный агент со свободными командами (21.12, ADR-0095) |
 | 18zzzo | [18zzzo-kristally-gemy-mammony-svita.md](architecture/18zzzo-kristally-gemy-mammony-svita.md) | Кристаллы и гемы, Маммоны, катакомбы пачкой, бижа, свита боссов (23.12, ADR-0101) |
 | 18zzzp | [18zzzp-spisok-kristallizacii-stranicej.md](architecture/18zzzp-spisok-kristallizacii-stranicej.md) | Список кристаллизации страницей, иконки вещей (24.12, ADR-0103) |
-| 18zzzq | [18zzzq-stranica-rejting.md](architecture/18zzzq-stranica-rejting.md) | Страница «Рейтинг»: топы, статистика, история (24.12, ADR-0105) |
+| 18zzzq | [18zzzq-stranica-rejting.md](architecture/18zzzq-stranica-rejting.md) | Страница «Рейтинг»: топы, статистика, история (24.12, ADR-0105, ADR-0110, ADR-0139) |
 | 18zzzu | [18zzzu-pati-po-sile-vybor-moba-hodba.md](architecture/18zzzu-pati-po-sile-vybor-moba-hodba.md) | Пати по силе, выбор моба и ходьба «как у людей», Семь Печатей всегда открыты, спойл только гномам, доли классов (24.12, ADR-0108) |
 | 18zzzv | [18zzzv-kraj-mira-otagr-i-sapporty.md](architecture/18zzzv-kraj-mira-otagr-i-sapporty.md) | Край мира, отагр монстра и уязвимые саппорты (25.12, ADR-0117) |
+| 18zzzs | [18zzzs-devotion-vsem-magam-do-d.md](architecture/18zzzs-devotion-vsem-magam-do-d.md) | Devotion всем магам до D-сета (25.12, ADR-0112) |
+| 18zzzr | [18zzzr-populyarnye-mesta-ohoty.md](architecture/18zzzr-populyarnye-mesta-ohoty.md) | Популярные места охоты (24.12, ADR-0109) |
+| 18zzzt | [18zzzt-sostav-pati-na-spotah.md](architecture/18zzzt-sostav-pati-na-spotah.md) | Состав пати на спотах и её данные (25.12, ADR-0114) |
+| 18zzzw | [18zzzw-sputniki-na-kvest-professii.md](architecture/18zzzw-sputniki-na-kvest-professii.md) | Спутники на квест второй профессии (25.12, ADR-0122) |
+| 18zzzx | [18zzzx-pravki-po-progonu-obshchej-vetki.md](architecture/18zzzx-pravki-po-progonu-obshchej-vetki.md) | Правки по прогону общей ветки (25.12, ADR-0126) |
+| 18zzzy | [18zzzy-kvesty-pri-vhode-i-zal-krumy.md](architecture/18zzzy-kvesty-pri-vhode-i-zal-krumy.md) | Квесты при входе бота и зал Cruma Tower (25.12, ADR-0127) |
+| 18zzzza | [18zzzza-bystraya-okhota.md](architecture/18zzzza-bystraya-okhota.md) | Быстрая охота (25.12, ADR-0129) |
+| 18zzzzb | [18zzzzb-ochered-k-mobu-kvesta.md](architecture/18zzzzb-ochered-k-mobu-kvesta.md) | Очередь к единственному мобу квеста (26.12, ADR-0131) |
+| 18zzzzc | [18zzzzc-umeniya-na-ohote.md](architecture/18zzzzc-umeniya-na-ohote.md) | Умения на охоте и оверхит (26.12, ADR-0132) |
+| 18zzzze | [18zzzze-ochered-putey.md](architecture/18zzzze-ochered-putey.md) | Очередь расчёта путей без затора (26.12, ADR-0136) |
+| 18zzzzd | [18zzzzd-sapport-chya-gruppa-daleko.md](architecture/18zzzzd-sapport-chya-gruppa-daleko.md) | Саппорт, чья группа далеко (26.12, ADR-0133) |
+| 18zzzzf | [18zzzzf-laboratoriya-rejdov.md](architecture/18zzzzf-laboratoriya-rejdov.md) | Лаборатория рейдов (27.12, ADR-0144) |
+| 18zzzzg | [18zzzzg-laboratoriya-podzemelij.md](architecture/18zzzzg-laboratoriya-podzemelij.md) | Лаборатория подземелий (25.12, ADR-0143) |
+| 18zzzzh | [18zzzzh-npc-bafer.md](architecture/18zzzzh-npc-bafer.md) | NPC-бафер со своей страницей (28.12, ADR-1004) |
+| 18zzzzi | [18zzzzi-uchebnik-i-obhod-katakomb.md](architecture/18zzzzi-uchebnik-i-obhod-katakomb.md) | Учебник ботов и обход катакомб живыми ботами (28.12, ADR-1005) |
+| 18zzzzj | [18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md](architecture/18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md) | Отложенная запись файлов, память составов, последний хил мага (28.12, ADR-1003, ADR-1005) |
+| 19 | [19-launcher-okno-statusy-zapusk.md](architecture/19-launcher-okno-statusy-zapusk.md) | Лаунчер: окно, статусы, запуск мира и настройки (`launcher\app`, 2026-12-15, квизы, ADR-0079, ADR-0067 … ADR-0069, ADR-0100, ADR-2001, ADR-2002, ADR-2005, ADR-2008, ADR-2009, ADR-2011, ADR-2012, ADR-2013) |
+| 19a | [19a-ostanovka-mira-so-stranicy.md](architecture/19a-ostanovka-mira-so-stranicy.md) | Остановка мира со страницы (26.12, ADR-2003) |
+| 19b | [19b-launcher-okna-serverov-i-znachok-u-chasov.md](architecture/19b-launcher-okna-serverov-i-znachok-u-chasov.md) | Лаунчер: мир без чёрных окон, окна серверов и значок у часов (29.12, ADR-2013) |
+| 19c | [19c-launcher-golos-prava-zagruzki-zaselenie.md](architecture/19c-launcher-golos-prava-zagruzki-zaselenie.md) | Лаунчер: голос, права администратора, остановка загрузок и заселение мира (29.12, ADR-2015, ADR-2016) |
+| 19d | [19d-launcher-ustanovshchik.md](architecture/19d-launcher-ustanovshchik.md) | Лаунчер: установщик `setup.exe` и версии (30.12, ADR-2017, ADR-2018, ADR-2019) |
 <!-- dev-docs:toc end -->

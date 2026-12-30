@@ -6,6 +6,8 @@
 # "C:\Program Files\MariaDB 12.0" and the service name "MariaDB"; several servers on the PC - the list is shown and the user picks.
 # 05.12 (owner's quiz): temporary files in a folder of this run (setup\tmp\02a_<PID>_<start>, removed by the finally); no usable server
 # with a Windows service, but a usable one without - the stop says so and names it, nothing is touched.
+# 24.12 (owner's quiz "Launcher, local database"; step 32): a folder with the mark database\local_db.json (in any state) is refused
+# before anything is changed - step 02 sets the root password of the local database itself.
 $ErrorActionPreference = 'Continue'
 $Service = $null   # step 0: the Windows service of the chosen server
 $MyIni   = $null   # its my.ini
@@ -22,6 +24,8 @@ Set-Content -Path $LogFile -Value "02a_reset_root $(Get-Date)" -Encoding UTF8
 $tmp = @(); $proc = $null
 
 try {
+  # 24.12 (step 32): the local database of this folder - not this step's; refused before the temporary folder and the service.
+  if ([IO.File]::Exists((Join-Path (Split-Path -Parent $PSScriptRoot) 'database\local_db.json'))) { throw "this folder uses its local database (database\local_db.json) - the root password of the local database is set by step 02 itself: run 02_database.bat. Nothing was changed." }
   # 04.12: temporary files in setup\tmp (Get-L2TempDir of step 19), not the Windows TEMP - a short 8.3 TEMP broke step 02; files
   # older than 1 hour there (a window closed in the middle - its finally did not run) are removed first.
   # 05.12 (owner's quiz): a folder of this run (setup\tmp\02a_<PID>_<start>); the folders of runs that ended are removed, never one

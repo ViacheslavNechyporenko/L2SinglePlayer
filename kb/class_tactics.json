@@ -245,12 +245,9 @@
    "name": "Human Wizard",
    "focus": 3,
    "control": [
-    1069,
     1160
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1160
@@ -262,14 +259,11 @@
    "name": "Sorcerer",
    "focus": 3,
    "control": [
-    1069,
     1160,
     1169,
     1056
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1160,
@@ -290,14 +284,12 @@
      1083
     ],
     "mage": [
-     1069,
      1083
     ],
     "summoner": [
      1083
     ],
     "healer": [
-     1069,
      1083
     ]
    }
@@ -308,13 +300,10 @@
    "control": [
     1064,
     1170,
-    1069,
     1169,
     1298
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1298,
@@ -327,17 +316,14 @@
      1170
     ],
     "dagger": [
-     1069,
      1263,
      1170
     ],
     "tank": [
-     1069,
      1263,
      1170
     ],
     "archer": [
-     1069,
      1263,
      1170
     ],
@@ -363,23 +349,18 @@
    "name": "Warlock",
    "focus": 3,
    "control": [
-    1069,
     1160
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
-     1160,
-     1069
+     1160
     ],
     "any": [
      1386,
      1380
     ],
     "dagger": [
-     1069,
      1160
     ]
    }
@@ -676,12 +657,8 @@
   "26": {
    "name": "Elven Wizard",
    "focus": 3,
-   "control": [
-    1069
-   ],
-   "addControl": [
-    1069
-   ],
+   "control": [],
+   "addControl": [],
    "openers": {
     "any": []
    }
@@ -691,13 +668,10 @@
    "focus": 3,
    "control": [
     1236,
-    1069,
     1169,
     1056
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1071
@@ -718,14 +692,12 @@
      1071
     ],
     "mage": [
-     1069,
      1071
     ],
     "summoner": [
      1071
     ],
     "healer": [
-     1069,
      1071
     ]
    }
@@ -734,23 +706,18 @@
    "name": "Elemental Summoner",
    "focus": 3,
    "control": [
-    1069,
     1206
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1223,
      1380
     ],
     "melee": [
-     1206,
-     1069
+     1206
     ],
     "dagger": [
-     1069,
      1206
     ]
    }
@@ -1013,12 +980,8 @@
   "39": {
    "name": "Dark Wizard",
    "focus": 3,
-   "control": [
-    1069
-   ],
-   "addControl": [
-    1069
-   ],
+   "control": [],
+   "addControl": [],
    "openers": {
     "any": []
    }
@@ -1028,13 +991,10 @@
    "focus": 3,
    "control": [
     1064,
-    1069,
     1169,
     1160
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1074
@@ -1071,24 +1031,19 @@
    "name": "Phantom Summoner",
    "focus": 3,
    "control": [
-    1069,
     1160,
     1206
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1224,
      1380
     ],
     "melee": [
-     1160,
-     1069
+     1160
     ],
     "dagger": [
-     1069,
      1160
     ]
    }
@@ -1607,14 +1562,11 @@
    "name": "Archmage",
    "focus": 3,
    "control": [
-    1069,
     1160,
     1169,
     1056
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1160,
@@ -1638,7 +1590,6 @@
      1083
     ],
     "mage": [
-     1069,
      1083,
      1339
     ],
@@ -1646,7 +1597,6 @@
      1083
     ],
     "healer": [
-     1069,
      1083
     ]
    }
@@ -1657,13 +1607,10 @@
    "control": [
     1064,
     1170,
-    1069,
     1169,
     1298
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1298,
@@ -1678,17 +1625,14 @@
      1343
     ],
     "dagger": [
-     1069,
      1263,
      1170
     ],
     "tank": [
-     1069,
      1263,
      1170
     ],
     "archer": [
-     1069,
      1263,
      1170
     ],
@@ -1717,12 +1661,9 @@
    "name": "Arcana Lord",
    "focus": 3,
    "control": [
-    1069,
     1160
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "melee": [
      1350,
@@ -1733,7 +1674,6 @@
      1351
     ],
     "dagger": [
-     1069,
      1160
     ],
     "mage": [
@@ -1988,13 +1928,10 @@
    "focus": 3,
    "control": [
     1236,
-    1069,
     1169,
     1056
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1071,
@@ -2018,14 +1955,12 @@
      1071
     ],
     "mage": [
-     1069,
      1071
     ],
     "summoner": [
      1071
     ],
     "healer": [
-     1069,
      1071
     ]
    }
@@ -2033,12 +1968,8 @@
   "104": {
    "name": "Elemental Master",
    "focus": 3,
-   "control": [
-    1069
-   ],
-   "addControl": [
-    1069
-   ],
+   "control": [],
+   "addControl": [],
    "openers": {
     "any": [
      1350,
@@ -2258,13 +2189,10 @@
    "focus": 3,
    "control": [
     1064,
-    1069,
     1169,
     1160
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1074,
@@ -2305,13 +2233,10 @@
    "name": "Spectral Master",
    "focus": 3,
    "control": [
-    1069,
     1160,
     1206
    ],
-   "addControl": [
-    1069
-   ],
+   "addControl": [],
    "openers": {
     "any": [
      1351
@@ -2320,7 +2245,6 @@
      1160
     ],
     "dagger": [
-     1069,
      1160
     ],
     "mage": [

@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.entity.item.type.EtcItemType;
 
 /**
  * The page "Rating" (ADR-0105) without the game: the race and the role of every class of the core, the JSON of the page, the clans, the
@@ -34,7 +35,7 @@ public class RankTest
 
 	private static AiMapRank.Row row(String name, int level, PlayerClass prof, String clan, int pvp, int pk, long adena, boolean human)
 	{
-		return new AiMapRank.Row(name, level, prof, clan, pvp, pk, adena, human);
+		return new AiMapRank.Row(name, level, prof, clan, clan.isEmpty() ? "" : "member", pvp, pk, adena, human);
 	}
 
 	private static Object get(Object from, String... path)
@@ -92,6 +93,32 @@ public class RankTest
 		check(!AiMapRank.unfinished(true, 1, 0) && !AiMapRank.unfinished(false, 1, 5) && !AiMapRank.unfinished(false, 2, 0), "a live player, a bot with adena, a bot of level 2 stay");
 	}
 
+	private static void posts(List<AiMapRank.Row> people)
+	{
+		check(AiMapRank.post(true, true, true, 0).equals("leader"), "the leader is the leader whatever else");
+		check(AiMapRank.post(false, true, true, 0).equals("officer") && AiMapRank.post(false, true, false, 100).equals("officer"), "an officer, also of a guard");
+		check(AiMapRank.post(false, false, true, 0).equals("captain"), "the head of a guard");
+		check(AiMapRank.post(false, false, false, 0).equals("member") && AiMapRank.post(false, false, false, 1001).equals("member"), "a member of the main clan and of the knights");
+		check(AiMapRank.post(false, true, false, -1).equals("academy"), "an academy pupil is never an officer");
+		final List<?> rows = (List<?>) get(AiData.parseJson(AiMapRank.toJson(5, people, List.of())), "people");
+		check(((Map<?, ?>) rows.get(0)).get("post").equals("") && ((Map<?, ?>) rows.get(1)).get("post").equals("member"), "the page gets the place in the clan");
+	}
+
+	private static AiMapRank.Thing thing(int id, int enchant, long count, int mana, boolean worn)
+	{
+		return new AiMapRank.Thing(id, enchant, count, mana, worn);
+	}
+
+	private static void things()
+	{
+		final List<AiMapRank.Thing> lines = AiMapRank.merged(List.of(thing(1, 0, 1, -1, false), thing(2, 0, 3_000_000_000L, -1, false), thing(1, 0, 1, -1, false), thing(1, 3, 1, -1, false), thing(1, 0, 1, -1, true), thing(1, 0, 1, 40, false), thing(2, 0, 5, -60, false)));
+		check(lines.equals(List.of(thing(1, 0, 2, -1, false), thing(2, 0, 3_000_000_005L, -1, false), thing(1, 3, 1, -1, false), thing(1, 0, 1, -1, true), thing(1, 0, 1, 40, false))), "the same things - one line; enchanted, worn and Shadow ones - apart: " + lines);
+		check(AiMapRank.merged(List.of()).isEmpty(), "an empty bag");
+		check(AiMapRank.icon("icon.Weapon_Saber_i00").equals("weapon_saber_i00") && AiMapRank.icon("x").equals("x") && AiMapRank.icon(null).isEmpty(), "the file of an icon");
+		check(AiMapRank.kind(EtcItemType.NONE, "SOULSHOT").equals("supply") && AiMapRank.kind(EtcItemType.NONE, "SUMMON_SPIRITSHOT").equals("supply") && AiMapRank.kind(EtcItemType.ARROW, "EQUIP").equals("supply") && AiMapRank.kind(EtcItemType.POTION, "SKILL_REDUCE").equals("supply"), "shots, arrows, potions - supplies");
+		check(AiMapRank.kind(EtcItemType.MATERIAL, "NONE").equals("res") && AiMapRank.kind(EtcItemType.RECIPE, "RECIPE").equals("recipe") && AiMapRank.kind(EtcItemType.COUPON, "null").equals("other"), "materials, recipes, the rest");
+	}
+
 	private static void history(List<AiMapRank.Row> people) throws Exception
 	{
 		final Path file = Path.of("history", "rank_history.jsonl");
@@ -144,6 +171,8 @@ public class RankTest
 		roles();
 		final List<AiMapRank.Row> people = people();
 		page(people);
+		posts(people);
+		things();
 		history(people);
 		System.out.println(_failed == 0 ? "RANK TEST ALL OK (" + _count + ")" : "RANK TEST FAILED (" + _failed + " of " + _count + ")");
 		System.exit(_failed == 0 ? 0 : 1);

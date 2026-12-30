@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лаборатория рейдов — L2 Interlude</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="nav.css">
+<style>
+/* The page of the raid lab: the squad, the boss, the plan, the rules, the timeline - top to bottom in the order of work. */
+body { min-width: 0; }
+.top { flex-wrap: wrap; gap: 8px 14px; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+main.rlab { max-width: 1500px; margin: 0 auto; padding: 12px 16px 24px; }
+section.box, details.box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; scroll-margin-top: 90px; }
+section.box h2 { margin: 0 0 2px; font-size: 18px; }
+section.box h3 { margin: 12px 0 6px; font-size: 14px; color: var(--accent); }
+details.box summary { cursor: pointer; font-size: 18px; font-weight: 700; }
+details.box ol { margin: 10px 0 0; padding-left: 26px; font-size: 14px; line-height: 1.5; }
+details.box li { margin: 5px 0; }
+.lead { color: var(--muted); margin: 0 0 10px; font-size: 13px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 8px 0; }
+.row label { color: var(--muted); display: flex; gap: 5px; align-items: center; }
+input[type=text], input[type=search], input[type=number], select, textarea { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; font: inherit; max-width: 100%; }
+input[type=number] { width: 74px; }
+input.grow { flex: 1 1 260px; }
+select { color-scheme: dark; }
+textarea { width: 100%; min-height: 50px; resize: vertical; }
+.scrollx { overflow-x: auto; }
+table.t { width: 100%; border-collapse: collapse; }
+table.t th, table.t td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.t th { color: var(--muted); font-weight: 500; }
+table.steps td { vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+td.acts { white-space: nowrap; }
+td.acts button { margin-right: 4px; }
+button.go { background: #14532d; border-color: #166534; }
+button.stop { background: #7f1d1d; border-color: #991b1b; }
+button.main { background: #0e7490; border-color: #0891b2; font-weight: 600; padding: 7px 14px; }
+button.small { padding: 2px 8px; font-size: 12px; }
+.dead { color: var(--bad); font-weight: 600; }
+.off { color: var(--muted); }
+.pbar { position: relative; width: 96px; height: 17px; background: #0b0f15; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.pbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; }
+.pbar.hp i { background: #b91c1c; }
+.pbar.mp i { background: #1d4ed8; }
+.pbar span { position: relative; display: block; text-align: center; font-size: 11px; line-height: 15px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.two > div { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px 10px; min-width: 0; }
+.two > div input, .two > div select { background: var(--panel); }
+@media (max-width: 1000px) { .two { grid-template-columns: minmax(0, 1fr); } }
+select.list { width: 100%; }
+.card2 { border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 6px; background: var(--panel2); padding: 8px 12px; margin: 10px 0; }
+.card2.ok { border-left-color: var(--ok); }
+.card2 .head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.card2 .head b { font-size: 15px; }
+.card2 .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+.tag { padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 700; background: #facc15; color: #1c1917; }
+.tag.ok { background: #22c55e; color: #052e16; }
+.must { border: 1px solid #a16207; background: #422006; color: #fde68a; border-radius: 6px; padding: 7px 11px; margin: 8px 0; font-weight: 600; }
+.formbox { border: 1px dashed #4b5a70; border-radius: 6px; padding: 8px 12px; margin: 10px 0; }
+.step { display: grid; grid-template-columns: 26px 1fr 2fr 2fr 2fr auto; gap: 6px; margin: 6px 0; align-items: start; }
+.step .no { padding-top: 5px; color: var(--muted); text-align: right; }
+@media (max-width: 900px) { .step { grid-template-columns: 26px minmax(0, 1fr); } .step > * { grid-column: 2; } .step > .no { grid-column: 1; } }
+#log { height: 52vh; overflow: auto; background: #0b0f15; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#log .RAID { color: #fdba74; font-weight: 700; background: #2a1708; }
+#log .INTENT { color: #9fb3c8; }
+#log .FACT { color: #e6e9ee; }
+#log .MARK { color: #fbbf24; font-weight: 700; }
+#log .OWNER { color: #f0abfc; font-weight: 600; }
+#log .CLAUDE { color: #67e8f9; font-weight: 600; }
+#log .CMD { color: #86efac; }
+#log .SYS { color: #fca5a5; }
+.hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
+.err { background: #3f1113; border: 1px solid #991b1b; color: #fecaca; border-radius: 6px; padding: 7px 11px; overflow-wrap: anywhere; }
+.banner { background: #7c2d12; border: 1px solid #ea580c; color: #ffedd5; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<nav class="topnav" aria-label="Разделы сервера">
+	<a class="brand" href="index.html">L2 Single Player</a>
+	<a href="index.html" class="item">Карта</a>
+	<a href="settings.html" class="item">Настройки сервера</a>
+	<a href="rank.html" class="item">Рейтинг</a>
+	<a href="gmshop.html" class="item">ГМ-шоп</a>
+	<a href="buffer.html" class="item">Бафер</a>
+	<a href="quests.html" class="item">Квесты</a>
+	<a href="dlab.html" class="item">Катакомбы</a>
+	<a href="rlab.html" class="item on" aria-current="page">Рейды</a>
+	<a href="ai.html" class="item">ИИ и спутники</a>
+	<a href="crystals.html" class="item">Кристаллизация</a>
+</nav>
+<header class="top">
+	<h1>Лаборатория рейдов</h1>
+	<a href="textbook.html" class="item" title="Стартовые планы против боссов и кнопка «Выпустить ботам»">Учебник ботов →</a>
+	<nav aria-label="Блоки страницы"><a href="#squad">Пачка</a><a href="#boss">Босс</a><a href="#plan">План боя</a><a href="#rules">Правила</a><a href="#feed">Лента</a></nav>
+	<span id="status"></span>
+	<span id="conn" role="status" aria-live="polite">загрузка…</span>
+</header>
+
+<main class="rlab">
+	<div id="gmBanner" class="banner" role="status" hidden>Зайдите в игру ГМом — без вас в игре пачку и босса ставить некуда.</div>
+	<div id="stateErr" class="err" role="alert"></div>
+
+	<details class="box" id="help" open>
+		<summary>Как это работает</summary>
+		<ol id="helpSteps">
+			<li>Зайдите в игру ГМом и встаньте там, где будет бой (у настоящего босса или в любом удобном месте).</li>
+			<li>Соберите пачку: блок «Пачка» — класс, уровень, грейд, сколько; «в пачку» или «резерв (вне пати)».</li>
+			<li>Нажмите «Пачку ко мне» — боты встанут рядом, живые, полные, в одной пати.</li>
+			<li>Нужен тестовый босс — выберите его в блоке «Босс» и нажмите «Поставить рядом». Он как настоящий (добыча, опыт), но не возрождается. Настоящего босса после убийства можно «Поднять сразу».</li>
+			<li>Продиктуйте Claude план боя. Он запишет его шагами в блок «План боя» и повторит. Проверьте и нажмите «Подтвердить» — до этого Claude по плану не действует.</li>
+			<li>Скажите «начинай». По ходу боя давайте короткие команды голосом или кнопками у бота. Одна правка за раз: дождитесь, пока Claude закончит предыдущую.</li>
+			<li>После боя: «Пачку ко мне» поднимает всех; что сработало — Claude записывает правилом, вы подтверждаете.</li>
+		</ol>
+	</details>
+
+	<section class="box" id="squad">
+		<h2>1. Пачка</h2>
+		<p class="lead">Кто идёт на босса. Резерв стоит рядом вне пати и в бой не лезет — например, чтобы поднять пачку, если все умерли.</p>
+		<h3>Добавить ботов</h3>
+		<div class="row">
+			<label>Найти класс <input type="search" id="cFind" size="14" placeholder="bishop"></label>
+			<label>Класс <select id="cClass"></select></label>
+			<label>Уровень <input type="number" id="cLevel" value="40" min="1" max="80"></label>
+			<label>Грейд <select id="cGrade">
+				<option value="-1">по уровню</option><option value="0">No grade</option><option value="1">D</option><option value="2">C</option><option value="3">B</option><option value="4">A</option><option value="5">S</option>
+			</select></label>
+			<label>Заточка +<input type="number" id="cEnchant" value="0" min="0" max="16"></label>
+			<label>Сколько <input type="number" id="cCount" value="1" min="1" max="9"></label>
+		</div>
+		<div class="row">
+			<label><input type="radio" name="cWhere" id="cToPack" checked> в пачку</label>
+			<label><input type="radio" name="cWhere" id="cToReserve"> в резерв (вне пати)</label>
+			<button type="button" id="cCreate" class="go">Создать</button>
+		</div>
+		<div id="cOk" class="okline" role="status"></div>
+		<h3>Управление</h3>
+		<div class="row">
+			<button type="button" id="packHere" class="main">Пачку ко мне</button>
+			<button type="button" id="packFight" class="go" title="Пачка сама бьёт рейд-босса рядом с вами (того, что у вас в цели, иначе ближайшего): танк держит босса, урон сначала бьёт свиту, лекари лечат и воскрешают">В бой</button>
+			<button type="button" id="packStop" class="stop" title="Пачка встаёт, где стоит">Стоп</button>
+			<button type="button" id="packManaOff" title="Боты пачки не пьют банки маны (до «Мана: можно» или перезапуска сервера)">Мана: запретить</button>
+			<button type="button" id="packManaOn" title="Боты пачки снова пьют банки маны">Мана: можно</button>
+			<button type="button" id="reserveHere">Резерв ко мне</button>
+			<button type="button" id="allStop" class="stop">Всем стоп</button>
+		</div>
+		<div class="row">
+			<label for="packCmd">Команда всей пачке</label>
+			<input type="text" id="packCmd" class="grow" maxlength="2000" placeholder="attack Имя босса">
+			<button type="button" id="packSend">Выполнить</button>
+		</div>
+		<p class="hint">Команды через «;». Основные: look, self, bag, skills, go x,y,z, attack имя, kill имя, skill название, use предмет, pickup, say текст, wait секунд, walk / run / near / away / circle / turn.</p>
+		<div id="sErr" class="err" role="alert"></div>
+		<h3 id="packTitle">Пачка</h3>
+		<div class="scrollx"><table class="t"><thead><tr><th>Имя</th><th>Класс и уровень</th><th>HP</th><th>MP</th><th>Что делает</th><th>Быстрая команда (Enter)</th><th>Действия</th></tr></thead><tbody id="packRows"></tbody></table></div>
+		<p id="packEmpty" class="empty">В пачке пока никого. Добавьте ботов формой выше.</p>
+		<h3 id="reserveTitle">Резерв (вне пати)</h3>
+		<div class="scrollx"><table class="t"><thead><tr><th>Имя</th><th>Класс и уровень</th><th>HP</th><th>MP</th><th>Что делает</th><th>Быстрая команда (Enter)</th><th>Действия</th></tr></thead><tbody id="reserveRows"></tbody></table></div>
+		<p id="reserveEmpty" class="empty">В резерве никого. Он не обязателен.</p>
+		<div class="row">
+			<label>Пачка — группа <select id="packGroup"></select></label>
+			<label>Резерв — группа <select id="reserveGroup"></select></label>
+			<span id="others" class="hint"></span>
+		</div>
+		<p class="hint">Переведённый в пачку или в резерв бот меняет пати, когда вы нажмёте «Пачку ко мне» или «Резерв ко мне».</p>
+	</section>
+
+	<section class="box" id="boss">
+		<h2>2. Босс</h2>
+		<p class="lead">Кого бьём. Тестового можно поставить где угодно; настоящий стоит на своём месте в мире.</p>
+		<div id="bErr" class="err" role="alert"></div>
+		<div class="two">
+			<div>
+				<h3>Тестовый босс</h3>
+				<p class="hint">Как настоящий: добыча и опыт есть. После смерти не возрождается.</p>
+				<div class="row"><input type="search" id="tFind" class="grow" placeholder="Найти по имени или уровню" aria-label="Найти тестового босса"></div>
+				<select id="tBoss" class="list" size="6" aria-label="Тестовый босс"></select>
+				<div class="row">
+					<button type="button" id="tSpawn" class="main">Поставить рядом со мной</button>
+					<button type="button" id="tRemoveAll">Убрать всех тестовых</button>
+				</div>
+				<div class="scrollx"><table class="t"><tbody id="tests"></tbody></table></div>
+				<p id="testsEmpty" class="empty">Тестовых боссов сейчас нет.</p>
+			</div>
+			<div>
+				<h3>Настоящий босс</h3>
+				<p class="hint">Боссы рядом с вами. Убитого можно поднять сразу, не дожидаясь возрождения.</p>
+				<div class="scrollx"><table class="t"><tbody id="near"></tbody></table></div>
+				<p id="nearEmpty" class="empty">Рядом с вами настоящих боссов нет.</p>
+				<div class="row"><input type="search" id="nFind" class="grow" placeholder="Любой босс мира: найти по имени или уровню" aria-label="Найти настоящего босса"></div>
+				<select id="nBoss" class="list" size="6" aria-label="Настоящий босс"></select>
+				<div class="row">
+					<button type="button" id="nGoto" class="main">Перенести меня к нему</button>
+					<button type="button" id="nRevive">Поднять сразу</button>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="box" id="plan">
+		<h2>3. План боя</h2>
+		<p class="lead">Кто что делает и в каком порядке. План записывает Claude с ваших слов, вы проверяете.</p>
+		<div class="must">Claude действует только по подтверждённому плану</div>
+		<div id="planWait" class="warnline"></div>
+		<div id="pErr" class="err" role="alert"></div>
+		<div id="plans"></div>
+		<p id="plansEmpty" class="empty">Планов пока нет. Продиктуйте план Claude или запишите его сами.</p>
+		<button type="button" id="planNew">Записать план самому</button>
+		<div id="planForm" class="formbox" hidden>
+			<h3 id="planFormTitle">Новый план</h3>
+			<div class="row">
+				<label>Название <input type="text" id="pTitle" size="36" maxlength="200"></label>
+				<label>Найти босса <input type="search" id="pFind" size="14"></label>
+				<label>Босс <select id="pBoss"></select></label>
+			</div>
+			<div id="pSteps"></div>
+			<button type="button" id="pAdd" class="small">+ шаг</button>
+			<div class="row"><label for="pNote">Заметка</label></div>
+			<textarea id="pNote" maxlength="2000" placeholder="Что ещё важно помнить"></textarea>
+			<p class="hint">После сохранения план снова станет черновиком — его нужно подтвердить.</p>
+			<div id="pfErr" class="err" role="alert"></div>
+			<div class="row">
+				<button type="button" id="pSave" class="go">Сохранить</button>
+				<button type="button" id="pCancel">Отмена</button>
+			</div>
+		</div>
+	</section>
+
+	<section class="box" id="rules">
+		<h2>4. Правила</h2>
+		<p class="lead">Что сработало и пригодится в следующих боях. Правило действует, когда вы его подтвердили.</p>
+		<div id="ruleWait" class="warnline"></div>
+		<div id="rErr" class="err" role="alert"></div>
+		<div id="ruleList"></div>
+		<p id="rulesEmpty" class="empty">Правил пока нет.</p>
+		<div class="formbox">
+			<h3>Добавить правило</h3>
+			<div class="row">
+				<label>Для кого <select id="rScope"></select></label>
+				<span id="rBossRow" class="row" hidden>
+					<label>Найти босса <input type="search" id="rFind" size="14"></label>
+					<label>Босс <select id="rBoss"></select></label>
+				</span>
+			</div>
+			<textarea id="rText" maxlength="2000" aria-label="Текст правила" placeholder="Например: сначала убить лекарей свиты, босса до этого только держит танк"></textarea>
+			<div class="row"><button type="button" id="rAdd" class="go">Добавить</button></div>
+		</div>
+	</section>
+
+	<section class="box" id="feed">
+		<h2>5. Лента боя</h2>
+		<p class="lead">Всё по секундам: что решили боты, что было на самом деле, события рейда, команды и ваши заметки.</p>
+		<div class="row" id="kinds"></div>
+		<div class="row">
+			<label>Бот <select id="logWho"><option value="">все</option></select></label>
+			<label><input type="checkbox" id="logFollow" checked> прокручивать</label>
+			<button type="button" id="logClear" class="small">Очистить экран</button>
+		</div>
+		<div id="log" aria-live="off"></div>
+		<div class="row">
+			<label for="markText">Заметка в ленту</label>
+			<input type="text" id="markText" class="grow" maxlength="2000" placeholder="Например: здесь танк потерял босса">
+			<button type="button" id="markSend">Записать</button>
+		</div>
+		<div id="lErr" class="err" role="alert"></div>
+	</section>
+</main>
+<script src="rlab.js"></script>
+</body>
+</html>

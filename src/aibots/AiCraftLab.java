@@ -207,7 +207,7 @@ final class AiCraftLab
 	 */
 	static boolean isLab(String name)
 	{
-		return isCraftLab(name) || AiQuestLab.is(name);
+		return isCraftLab(name) || AiQuestLab.is(name) || AiDungeonLab.is(name); // ADR-0143: the dungeon lab's bots are cut off the same way.
 	}
 
 	/** A bot of the running craft lab only. */

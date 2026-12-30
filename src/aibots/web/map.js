@@ -2063,6 +2063,20 @@
 		}
 	}
 
+	/** Owner 29.12: the plan of a dungeon is an opaque picture above the canvases - who is inside it is drawn once more above the plan. */
+	function under(o) {
+		return !!window.AiMapDungeons && !!window.AiMapDungeons.inside && window.AiMapDungeons.inside(o.x, o.y, o.z);
+	}
+
+	function topMark(o, text, fill, onClick) {
+		if (!map.getPane('p-top')) map.createPane('p-top').style.zIndex = 680;
+		const dot = '<i style="display:block;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:1px solid #000;background:' + fill + '"></i>';
+		const m = L.marker(ll(o.x, o.y), { pane: 'p-top', keyboard: false, bubblingMouseEvents: false, icon: L.divIcon({ className: '', html: dot, iconSize: null }) });
+		m.bindTooltip(text, { className: 'lbl', direction: 'right', permanent: true, offset: [6, 0], pane: 'p-top' });
+		m.on('click', (ev) => pick(ev, onClick));
+		return m;
+	}
+
 	function drawBots() {
 		if (!map) return;
 		G.bots.clearLayers();
@@ -2086,12 +2100,14 @@
 			m.bindTooltip(b.name + ' ' + b.lvl, { className: 'lbl', direction: 'right', permanent: labels, offset: [6, 0] });
 			m.on('click', (ev) => pick(ev, () => selectBot(b, true)));
 			G.bots.addLayer(m);
+			if (under(b)) G.bots.addLayer(topMark(b, b.name + ' ' + b.lvl, b.dead ? '#6b7280' : '#22c55e', () => selectBot(b, true)));
 		}
 		for (const p of S.players) {
 			const m = L.circleMarker(ll(p.x, p.y), { renderer: R.bots, radius: 6, color: '#000', weight: 1, fillColor: p.gm ? '#fde047' : '#f8fafc', fillOpacity: 1, bubblingMouseEvents: false });
 			m.bindTooltip(p.name + (p.gm ? ' (GM)' : ''), { className: 'lbl', direction: 'right', permanent: labels, offset: [6, 0] });
 			m.on('click', (ev) => pick(ev, () => selectPlayer(p)));
 			G.players.addLayer(m);
+			if (under(p)) G.players.addLayer(topMark(p, p.name + (p.gm ? ' (GM)' : ''), p.gm ? '#fde047' : '#f8fafc', () => selectPlayer(p)));
 		}
 		setCount('bots', S.bots.length);
 		setCount('players', S.players.length);
@@ -2377,6 +2393,7 @@
 			return;
 		}
 		createMap(S.meta);
+		if (window.AiMapDungeons) window.AiMapDungeons.attach(window.AiMapPage); // ADR-1001: the inside of the Seven Signs dungeons (map_dungeons.js)
 		if (T.attach) T.attach(window.AiMapPage); // ADR-0059: map_tools.js gets the map (and goes to ?goto=x,y,z of the address)
 		try {
 			await loadAll();
@@ -2409,6 +2426,7 @@
 			return map;
 		},
 		ll, toXY, h, api, btn, toast, fmt, when, setCount, restack, pick, card, closeCard, highlight, gmButtons, setMode, showTab,
+		redrawBots: drawBots,
 		startDraw, startDraftWith, afterEdit, showEdit, selectLearned, loadLearned, drawLearned, restyleLearned,
 		layerOn: (id) => !!map && !!G[id] && map.hasLayer(G[id]),
 	};

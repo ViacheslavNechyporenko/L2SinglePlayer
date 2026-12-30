@@ -1,0 +1,248 @@
+/* The screen "Settings" (ADR-2001): the blocks of the author's page settings.html. Shared classes - styles.css. */
+
+.settings-screen {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-screen > .tabs {
+	flex-wrap: wrap;
+}
+
+@container (max-width: 900px) {
+	.settings-screen .tab {
+		padding: 0 11px;
+	}
+}
+
+/* The explanations of the author. */
+.author-note {
+	max-width: 900px;
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 1.45;
+	user-select: text;
+}
+
+.author-note.tone-attention {
+	color: var(--gold);
+}
+
+.author-note code {
+	color: var(--text);
+	font: 13px Consolas, monospace;
+	overflow-wrap: anywhere;
+}
+
+/* A block of a tab with its own name ("Seven Signs", "GM shop"); the keys stand in the same columns in all of them. */
+.author-block {
+	display: grid;
+	gap: 10px;
+	margin-top: 10px;
+	padding-top: 14px;
+	border-top: 1px solid var(--gold);
+}
+
+.author-block h2 {
+	color: #ecd9b4;
+	font-size: 22px;
+	line-height: 1.2;
+}
+
+.author-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+}
+
+.author-button {
+	flex: none;
+	height: 34px;
+	padding: 0 14px;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.author-button[aria-disabled="true"] {
+	border-style: dashed;
+	cursor: not-allowed;
+}
+
+.primary.author-button[aria-disabled="true"] {
+	background: linear-gradient(180deg, #5d4d31, #43371f);
+	color: #e8d6b0;
+}
+
+.secondary.author-button[aria-disabled="true"] {
+	border-color: var(--muted);
+	color: var(--muted);
+}
+
+.author-result {
+	min-width: 0;
+	min-height: 18px;
+	font-size: 14px;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.page-button {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 12px;
+	font-size: 14px;
+}
+
+/* In the head of the screen: the failure stands under the button. */
+.page-button-head {
+	flex: none;
+	flex-direction: column;
+	align-items: flex-end;
+	max-width: 50%;
+}
+
+/* The goods of the Luxury Shop */
+.traders-head p {
+	font-size: 15px;
+}
+
+.goods {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 14px;
+}
+
+.goods th,
+.goods td {
+	padding: 6px 12px 4px 0;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+}
+
+.goods th:last-child,
+.goods td:last-child {
+	width: 1%;
+	padding-right: 0;
+}
+
+.goods thead th {
+	color: var(--muted);
+	font-size: 13px;
+	font-weight: 400;
+	vertical-align: bottom;
+}
+
+.goods tbody th {
+	min-width: 90px;
+	font-size: 15px;
+	font-weight: 400;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.goods .price {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.goods td.price {
+	padding-top: 11px;
+	white-space: nowrap;
+	user-select: text;
+}
+
+.goods small {
+	display: block;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.goods .price + :not(.price) {
+	padding-left: 12px;
+}
+
+/* A narrow window: the buttons go under the field before anything is cut off. */
+.goods .setting-line {
+	flex-wrap: wrap;
+}
+
+@container (max-width: 900px) {
+	.goods th,
+	.goods td {
+		padding-right: 8px;
+	}
+
+	.goods .price + :not(.price) {
+		padding-left: 4px;
+	}
+}
+
+.setting-input.good-price {
+	flex: 0 1 130px;
+	width: 96px;
+}
+
+.good-result {
+	max-width: 330px;
+	margin-top: 2px;
+	font-size: 13px;
+	line-height: 18px;
+}
+
+.add-good label {
+	font-size: 14px;
+}
+
+.add-good .setting-input {
+	flex: 0 0 120px;
+}
+
+/* The rates (ADR-2002) */
+.rates {
+	display: grid;
+	gap: 10px;
+}
+
+.rate-times {
+	flex: none;
+	width: 10px;
+	color: var(--muted);
+}
+
+/* Counted or not changeable now: it is read, not typed. */
+.rate-closed {
+	border-style: dashed;
+	background: none;
+	color: var(--muted);
+}
+
+.rates-preset[aria-pressed="true"] {
+	border-color: var(--gold);
+	color: var(--gold);
+}
+
+.rates-presets-note {
+	font-size: 14px;
+}
+
+.rates-more {
+	border-top: 1px solid var(--line);
+}
+
+.rates-more > summary {
+	padding: 10px 0;
+	cursor: pointer;
+}
+
+/* "Save" is always in sight: the tab scrolls behind it. */
+.rates-bar {
+	position: sticky;
+	bottom: 0;
+	display: grid;
+	gap: 8px;
+	padding: 10px 0;
+	border-top: 1px solid var(--gold);
+	background: var(--bg);
+}

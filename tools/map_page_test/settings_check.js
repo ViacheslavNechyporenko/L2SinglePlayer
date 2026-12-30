@@ -77,7 +77,8 @@ eq(['true', 'True', 'TRUE', ' true ', 'false', 'False', '', null, undefined, '1'
 
 // ---------------------------------------------------------------- words
 eq(S.labelOf(rows[0]), { title: 'ГМ-шоп включён', hint: 'Выключено: торговец ГМ-шопа убран из мира для всех — ботов и игроков; боты добывают и крафтят вещи сами.' }, 'GmShop: the Russian title and explanation');
-eq(S.labelOf(rows[1]), { title: 'ProfessionFee1', hint: 'Class Manager fees' }, 'another key: the key and the comment of life.ini');
+eq(S.labelOf({ key: 'SomeNewKey', note: 'A comment of life.ini' }), { title: 'SomeNewKey', hint: 'A comment of life.ini' }, 'a key without Russian words: the key and the comment of life.ini');
+check(/[А-я]/.test(S.labelOf(rows[1]).title), 'the profession fee has Russian words now (owner 28.12)');
 eq(S.labelOf({ key: 'X' }), { title: 'X', hint: '' }, 'no comment - empty explanation');
 
 // ---------------------------------------------------------------- the tab of the address
@@ -191,7 +192,7 @@ check(/<button[^>]*id="signsNextBtn"[^>]*\bdisabled\b[^>]*>Следующий п
 check(script.includes('next.disabled = signsBusy || n.disabled;') && script.includes("text($('signsNextNote'), n.note);") && script.includes('post(SIGNS_NEXT_PATH, {})'), 'settings.js: the page draws the button and the note by signsNextButton, the press is a POST');
 
 // ---------------------------------------------------------------- ADR-0108: the words of the new keys, the block of the class shares
-const words = { SignsAlwaysOpen: 'Запись Семи Печатей открыта всегда', SpoilDwarvesOnly: 'Spoil и Sweeper только у гномов', HumanTargets: 'Выбор моба как у человека', HuntSearchRange: 'Радиус поиска моба, игровых единиц', HumanWalk: 'Человечная ходьба', PartyPairs: 'Пати ботов охотится парами', ShowMobLevel: 'Уровень над именем монстра', ShowMobAggro: 'Значки [A] и [G] над именем монстра', MobDropInfo: 'Дроп и спойл по Shift+клику' };
+const words = { SignsAlwaysOpen: 'Запись Семи Печатей открыта всегда', SignsDungeons: 'Походы ботов в катакомбы и некрополи', Festival: 'Походы ботов на Фестиваль Тьмы',SpoilDwarvesOnly: 'Spoil и Sweeper только у гномов', HumanTargets: 'Выбор моба как у человека', HuntSearchRange: 'Радиус поиска моба, игровых единиц', HumanWalk: 'Человечная ходьба', PartyPairs: 'Пати ботов охотится парами', ShowMobLevel: 'Уровень над именем монстра', ShowMobAggro: 'Значки [A] и [G] над именем монстра', MobDropInfo: 'Дроп и спойл по Shift+клику' };
 for (const key of Object.keys(words)) {
 	const label = S.labelOf({ key: key, note: 'the comment of life.ini' });
 	check(label.title === words[key] && label.hint.length > 20 && label.hint !== 'the comment of life.ini', key + ': the Russian title and explanation');
@@ -208,6 +209,20 @@ eq(S.forList(mixed, 'bots').map((s) => s.key), ['GoalRoads', 'HumanWalk'], 'list
 eq(S.forList(mixed, 'mix').map((s) => s.key), ['MixTanks', 'MixSpoilers'], 'list mix: only the class shares of the tab bots, in the order of the answer');
 eq(S.forList(mixed, 'server').map((s) => s.key), ['GmShop'], 'list server: the tab server as before');
 eq(S.forList(null, 'mix'), [], 'list mix: no settings - nothing');
+
+// Owner 28.12: the tab "server" by blocks, everything in Russian.
+{
+	const k = (key) => ({ key, tab: 'server' });
+	const got = S.blocksOf([k('GmShop'), k('KarmaWashRate'), k('ProfessionFee2'), k('ProfessionFee1'), k('PanelWidth'), k('BrandNew'), k('ClanCrests')], S.SERVER_BLOCKS);
+	eq(got.map((b) => b.title), ['Класс-менеджер', 'ГМ-шоп', 'Карма и проклятое оружие', 'Второстепенное'], 'blocks: only those that have a setting, in the order of the page');
+	eq(got[0].items.map((s) => s.key), ['ProfessionFee1', 'ProfessionFee2'], 'blocks: the keys in the order of the block, not of the answer');
+	eq(got[3].items.map((s) => s.key), ['BrandNew', 'ClanCrests', 'PanelWidth'], 'blocks: a key no block names joins the last block; the panel width is the very last');
+	eq(S.blocksOf([], S.SERVER_BLOCKS), [], 'blocks: no settings - no blocks');
+	const all = [].concat(...S.SERVER_BLOCKS.map((b) => b.keys));
+	check(new Set(all).size === all.length, 'blocks: every key stands in one block only');
+	for (const key of all) check(S.LABELS[key] && /[А-Яа-я]/.test(S.LABELS[key].title) && /[А-Яа-я]/.test(S.LABELS[key].hint), 'blocks: ' + key + ' has a Russian title and explanation');
+	check(S.SERVER_BLOCKS[S.SERVER_BLOCKS.length - 1].keys.slice(-1)[0] === 'PanelWidth', 'blocks: the panel width closes the page');
+}
 check(page.includes('id="mixList"') && page.includes('Доли классов новых ботов') && script.includes("renderTab('mix', s.settings)"), 'the block "shares of the classes" is on the page and drawn');
 
 console.log(failed ? 'SETTINGS CHECK FAILED (' + failed + ' of ' + total + ')' : 'SETTINGS CHECK ALL OK (' + total + ')');

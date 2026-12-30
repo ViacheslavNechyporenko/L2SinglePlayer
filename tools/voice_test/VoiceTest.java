@@ -27,7 +27,7 @@ import com.sun.net.httpserver.HttpServer;
  * Harness of the voice helper (src\voice): pure functions (WAV header, recognition filter, voice.ini, key names, joining of lines,
  * voice of a speaker), the engines end to end without a microphone (piper says a phrase, it is resampled to 16 kHz, whisper-server
  * recognizes it), the helper in test mode against a stub of the bot server, and the step 25 reference hashes against the files on disk.
- * Args: project root, work folder. Prints ok / FAIL lines and ALL OK, N or FAILED: k of N; exit code 0 / 1.
+ * Args: project root, work folder, no-engines (without everything that needs the files of step 25 in voice\). Prints ok / FAIL lines and ALL OK, N or FAILED: k of N; exit code 0 / 1.
  */
 public final class VoiceTest
 {
@@ -60,9 +60,12 @@ public final class VoiceTest
 			sources(root);
 			win32();
 			diag(work);
-			voiceConfigs(root);
-			stepHashes(root);
-			engines(root);
+			if ((args.length < 3) || !args[2].equals("no-engines"))
+			{
+				voiceConfigs(root);
+				stepHashes(root);
+				engines(root);
+			}
 			testMode(work);
 		}
 		catch (Throwable e)

@@ -154,3 +154,7 @@ table.grid tr.on td { background: var(--panel2); font-weight: 600; }
 [hidden] { display: none !important; }
 @media (max-width: 760px) { .pick { grid-template-columns: minmax(0, 1fr); } }
 .guide { border: 1px solid #334155; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+/* Owner 28.12: the tab "server" of the settings page is drawn by blocks (settings.js SERVER_BLOCKS). */
+.opts .block { border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px 2px; margin: 0 0 12px; background: var(--panel2); }
+.opts .block .blocktitle { margin: 8px 0 2px; font-size: 14px; color: var(--text); font-weight: 700; }
+.opts .block .opt:last-child { border-bottom: none; }

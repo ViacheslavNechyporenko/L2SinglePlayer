@@ -11,8 +11,10 @@ import java.util.Set;
  * hour from the bank, the rest from SupplySharePercent of the bag, never more than the need), the meter, the decision point, the user's
  * numbers for a necromancer's Cursed Bone (x1 / x25 / x100+), the plans of AiBrain without freebies. Core 07.12 (user quiz 07.12): a
  * share of 10-30 % once (no ping-pong), one HP line of all HP potions and the best lower one where the level's is not sold, an item not
- * sold anywhere - 2 h without a trip of its own. Run from a folder with
- * data/aibots/kb (the kb\*.json); classes of the module and the core in the classpath.
+ * sold anywhere - 2 h without a trip of its own. User 25.12: a party for an hour of farm (60 minutes to join, 15 to ask, 10 to leave), a loan
+ * of a clanmate for that hour and its repayment in parts. Run from a folder with data/aibots/kb (the kb\*.json); classes of the module
+ * and the core in the classpath. The argument - the folder of the module's sources (the wiring by text, left out without it). The record
+ * of a debt over a restart writes data/aibots/memory: only where that folder does not exist (never in the folder of the server).
  */
 public class SupplyTest
 {
@@ -75,6 +77,144 @@ public class SupplyTest
 			m.tick(t, false);
 		}
 		return t;
+	}
+
+	/** User 25.12: what a snapshot holds of an item with the plan bought. */
+	static AiSupply.Line bought(AiBrain.Snapshot s, AiSupply.Rates r, AiSupply.Plan pl, int id)
+	{
+		final AiSupply.Line l = line(AiSupply.lines(s, r), id);
+		return new AiSupply.Line(id, l.group(), l.perHour(), l.price(), l.target(), l.topUpBelow(), l.tripBelow(), l.urgentBelow(), l.have() + pl.buy().getOrDefault(id, 0), 0);
+	}
+
+	static void partyHour(AiBrain.Profile fighter, AiBrain.Profile mage, AiBrain.Profile necro)
+	{
+		System.out.println("P15 a party for an hour of farm (user 25.12): 60 minutes to join, 15 to ask, 10 to leave - never earlier");
+		check((AiSupply.PARTY_STOCK_MIN == 60) && (AiSupply.PARTY_ASK_MIN == 15) && (AiSupply.PARTY_LEAVE_MIN == 10), "60 / 15 / 10 minutes");
+		final AiSupply.Rates none = AiSupply.Rates.NONE; // 1 350 soulshots and 10 potions an hour, a stock of 4 h.
+		check(AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 1_350, AiBrain.GHP, 10), Map.of(), 1, false, Map.of()), none, 60) == null, "1 350 soulshots and 10 potions - exactly an hour: joins (0 CP potions do not matter)");
+		final AiSupply.Line shots = AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 1_349, AiBrain.GHP, 10), Map.of(), 1, false, Map.of()), none, 60);
+		check((shots != null) && (shots.itemId() == 1463) && (shots.minutesLeft() == 59), "one soulshot less - 59 minutes: to town first");
+		final AiSupply.Line potions = AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 900, AiBrain.GHP, 3), Map.of(), 1, false, Map.of()), none, 60);
+		check((potions != null) && (potions.itemId() == AiBrain.GHP) && (potions.minutesLeft() == 18), "40 min of soulshots, 18 of potions - the potions run out first");
+		check(AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 338, AiBrain.GHP, 3), Map.of(), 1, false, Map.of()), none, 15) == null, "15 minutes of everything - does not ask its party yet");
+		check(AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 337, AiBrain.GHP, 3), Map.of(), 1, false, Map.of()), none, 15) != null, "less than 15 - asks");
+		final AiSupply.Rates rich = new AiSupply.Rates(Map.of(1463, 1_350.0, AiBrain.GHP, 10.0, AiBrain.CP_POTION, 0.0), 50_000_000);
+		final AiBrain.Snapshot shots44 = snap(50, fighter, 1_000_000, Map.of(1463, 1_000, AiBrain.GHP, 200), Map.of(), 1, false, Map.of());
+		check((AiSupply.needed(shots44, rich, 1_000_000, 0) != null) && (AiSupply.leavesFor(shots44, rich, 1_000_000, 0) == null), "a stock of 12 h, 44 minutes left: a trip on its own (an eighth is 90 minutes), but it does not leave a party (was: it left)");
+		int early = 0;
+		int looked = 0;
+		for (double income : new double[] { -1, 0, 100_000, 50_000_000 })
+		{
+			for (int have = 0; have <= 3_000; have += 25)
+			{
+				final AiSupply.Line l = AiSupply.leavesFor(snap(50, fighter, 1_000_000, Map.of(1463, have, AiBrain.GHP, 200), Map.of(), 1, false, Map.of()), new AiSupply.Rates(rich.perHour(), income), 1_000_000, 0);
+				looked++;
+				early += (l != null) != (have < 225) ? 1 : 0;
+			}
+		}
+		check((early == 0) && (looked > 400), "whatever the stock, it leaves below 225 soulshots (10 minutes) and never earlier (" + looked + " bags, " + early + " wrong)");
+		check(AiSupply.leavesFor(snap(50, fighter, 0, Map.of(1463, 0, AiBrain.GHP, 200), Map.of(), 1, false, Map.of()), rich, 0, 0) == null, "no money - it does not leave: the town would give nothing");
+		check(AiSupply.shortOf(snap(50, fighter, 0, Map.of(1463, 0, AiBrain.GHP, 10), Map.of(), 1, false, Map.of()), new AiSupply.Rates(Map.of(), -1, Set.of(1463)), 60) == null, "an item no town sold lately keeps nobody from a party");
+		final AiBrain.Snapshot water = snap(78, mage, 5_000_000, Map.of(3952, 5_000, AiBrain.GHP, 200, AiBrain.CP_POTION, 100), Map.of(), 5, false, Map.of(8874, new AiSupply.Use(AiSupply.Group.FIGHT, 30)));
+		check(AiSupply.shortOf(water, none, 60) == null, "neither does holy water (20 000 a piece)");
+
+		System.out.println("P15b the trip and the loan bring that hour");
+		final AiSupply.Rates poor = new AiSupply.Rates(Map.of(1463, 1_350.0, AiBrain.GHP, 10.0, AiBrain.CP_POTION, 0.0), 1_000); // 2 h of stock, a third - 40 minutes
+		final AiBrain.Snapshot window = snap(50, fighter, 1_000_000, Map.of(1463, 1_000, AiBrain.GHP, 20), Map.of(), 1, false, Map.of());
+		check(AiSupply.lines(window, poor).stream().anyMatch(l -> (l.itemId() == 1463) && (l.have() > l.topUpBelow())) && (AiSupply.plan(window, poor, 1_000_000, 0, false).buy().getOrDefault(1463, 0) == 1_700), "44 minutes, above a third of 2 h: bought to the full stock (was: not bought - no party for ever)");
+		check(AiSupply.plan(snap(50, fighter, 1_000_000, Map.of(1463, 1_350, AiBrain.GHP, 20), Map.of(), 1, false, Map.of()), poor, 1_000_000, 0, false).buy().isEmpty(), "an hour in the bag - a trip buys nothing, as before");
+		check(AiSupply.lack(snap(50, fighter, 0, Map.of(), Map.of(), 1, false, Map.of()), none, 60) == ((1_350 * 10) + (10 * 900)), "nothing in the bag, no adena: 1 350 soulshots and 10 potions - 22 500 short");
+		check(AiSupply.lack(snap(50, fighter, 22_499, Map.of(), Map.of(), 1, false, Map.of()), none, 60) == 1, "22 499 adena - exactly 1 short");
+		check(AiSupply.lack(snap(50, fighter, 22_500, Map.of(), Map.of(), 1, false, Map.of()), none, 60) == 0, "22 500 - no loan");
+		check(AiSupply.lack(snap(50, fighter, 0, Map.of(), Map.of(57, 22_500), 1, false, Map.of()), none, 60) == 0, "the bank pays them too");
+		final Map<Integer, AiSupply.Use> bones = Map.of(2508, new AiSupply.Use(AiSupply.Group.FIGHT, 60));
+		final AiSupply.Rates bonesRate = new AiSupply.Rates(Map.of(2508, 300.0, 3948, 800.0, AiBrain.GHP, 10.0, AiBrain.CP_POTION, 0.0), 1_000);
+		check(AiSupply.lack(snap(50, necro, 0, Map.of(), Map.of(57, 50_000_000), 1, false, bones), bonesRate, 60) == (300 * 240), "...but not the attack reagents");
+		final long lack = AiSupply.lack(snap(50, necro, 0, Map.of(), Map.of(), 1, false, bones), bonesRate, 60);
+		final AiBrain.Snapshot lent = snap(50, necro, (int) lack, Map.of(), Map.of(), 1, false, bones);
+		final AiSupply.Plan pl = AiSupply.plan(lent, bonesRate, lack, 0, false);
+		System.out.println("     a necromancer with a loan of " + lack + ": " + pl.why());
+		check((pl.cost() <= lack) && AiSupply.lasts(bought(lent, bonesRate, pl, 2508), 60) && AiSupply.lasts(bought(lent, bonesRate, pl, 3948), 60) && AiSupply.lasts(bought(lent, bonesRate, pl, AiBrain.GHP), 60), "the loan buys an hour of everything, the bones too");
+		check(AiSupply.cost(snap(50, fighter, 0, Map.of(1463, 5_400, AiBrain.GHP, 30), Map.of(), 1, false, Map.of()), none, Integer.MAX_VALUE) == (10 * 900), "what the full stock still costs: 10 potions");
+	}
+
+	static void loan() throws Exception
+	{
+		System.out.println("P16 a loan of a clanmate (user 25.12): who may lend, the parts, one at a time, the record");
+		check(AiSupplyShare.spareAdena(100_000, 5_000, 20_000, 60_000, 10_000) == 25_000, "a lender keeps the road, its own stock and what its bank lacks to its profession fund: 25 000 of 100 000");
+		check(AiSupplyShare.spareAdena(100_000, 5_000, 20_000, 60_000, 500_000) == 75_000, "the fund is in the bank - 75 000");
+		check(AiSupplyShare.spareAdena(10_000, 5_000, 20_000, 0, 0) < 0, "a poor one lends nothing");
+		final AiSupplyShare.Debt d = new AiSupplyShare.Debt("Turgrim", 10_000, 10_000, 1_900_000_000_000L);
+		check((AiSupplyShare.payment(d, 20_000) == 10_000) && (AiSupplyShare.payment(d, 5_000_000) == 10_000), "twice the debt is free - all of it, never more");
+		check(AiSupplyShare.payment(d, 6_000) == 3_000, "less - half of what is free");
+		check((AiSupplyShare.payment(d, 4_999) == 0) && (AiSupplyShare.payment(d, 0) == 0) && (AiSupplyShare.payment(d, -50_000) == 0), "a part below a quarter of the loan - farms on; below its own hour - pays nothing");
+		AiSupplyShare.Debt left = d;
+		long paid = 0;
+		int parts = 0;
+		while ((left != null) && (parts < 100))
+		{
+			final long now = AiSupplyShare.payment(left, 8_000);
+			paid += now;
+			parts++;
+			left = left.after(now);
+		}
+		check((left == null) && (paid == 10_000) && (parts > 1), "8 000 free each time: paid off in " + parts + " parts, " + paid + " in all");
+		check(d.equals(AiSupplyShare.Debt.of(d.text())), "the record is read as it was written: " + d.text());
+		check((AiSupplyShare.Debt.of("") == null) && (AiSupplyShare.Debt.of(null) == null) && (AiSupplyShare.Debt.of("Turgrim|x|1|1") == null) && (AiSupplyShare.Debt.of("Turgrim|0|100|1") == null) && (AiSupplyShare.Debt.of("|5|5|5") == null), "nothing, a broken record, a paid one - no debt");
+		String mirror = AiSupplyShare.lent("", "Fenka", 5_000);
+		mirror = AiSupplyShare.lent(mirror, "Dimok", 700);
+		mirror = AiSupplyShare.lent(mirror, "Fenka", 1_000);
+		check(AiSupplyShare.lentOf(mirror).equals(Map.of("Fenka", 1_000L, "Dimok", 700L)), "the lender's side: " + mirror);
+		check(AiSupplyShare.lent(AiSupplyShare.lent(mirror, "Fenka", 0), "Dimok", 0).isEmpty(), "paid off - nothing is left of it");
+		if (java.nio.file.Files.exists(AiPersona.DIR))
+		{
+			System.out.println("     the record over a restart: left out, " + AiPersona.DIR.toAbsolutePath() + " exists");
+			return;
+		}
+		final AiBot debtor = new AiBot("LoanDebtor");
+		final AiBot lender = new AiBot("LoanLender");
+		check(!AiSupplyShare.handed(lender, debtor, 9_000, "телепорт к квесту") && (AiSupplyShare.debt(debtor) == null), "a gift for a quest is no debt");
+		check(AiSupplyShare.handed(lender, debtor, 9_000, AiSupplyShare.LOAN), "9 000 handed over as a loan");
+		check((AiSupplyShare.debt(debtor).left() == 9_000) && AiSupplyShare.debt(debtor).lender().equals("LoanLender") && (AiSupplyShare.lentOf(lender.getPersona().career(AiSupplyShare.LENT_KEY, "")).get("LoanDebtor") == 9_000L), "written on both sides");
+		check(AiSupplyShare.handed(debtor, lender, 4_000, AiSupplyShare.REPAY) && (AiSupplyShare.debt(debtor).left() == 5_000), "4 000 paid back - 5 000 left");
+		debtor.getPersona().save();
+		lender.getPersona().save();
+		final AiSupplyShare.Debt read = AiSupplyShare.Debt.of(AiPersona.load("LoanDebtor").career(AiSupplyShare.DEBT_KEY, ""));
+		check((read != null) && (read.left() == 5_000) && (read.total() == 9_000) && read.lender().equals("LoanLender"), "after a restart the debtor remembers: " + read);
+		check(AiSupplyShare.lentOf(AiPersona.load("LoanLender").career(AiSupplyShare.LENT_KEY, "")).equals(Map.of("LoanDebtor", 5_000L)), "...and the lender");
+		check(!AiSupplyShare.handed(debtor, new AiBot("LoanOther"), 1_000, AiSupplyShare.REPAY) && (AiSupplyShare.debt(debtor).left() == 5_000), "only the lender is paid");
+		check(AiSupplyShare.handed(debtor, lender, 5_000, AiSupplyShare.REPAY) && (AiSupplyShare.debt(debtor) == null) && lender.getPersona().career(AiSupplyShare.LENT_KEY, "").isEmpty(), "paid off - both sides are clean, a new loan is possible");
+	}
+
+	/** The wiring by text; a copy without the part is caught. */
+	static void wiring(java.nio.file.Path src) throws Exception
+	{
+		System.out.println("P17 the wiring");
+		final Map<String, List<String>> parts = Map.of(
+			"AiGroup.java", List.of("AiSupply.shortOf(s, rates, AiSupply.PARTY_STOCK_MIN);", "AiSupplyShare.borrow(_bot, p, low, lack, now)", "AiSupply.shortOf(s, rates, AiSupply.PARTY_ASK_MIN);", "AiSupply.leavesFor(s, rates,", "if (AiSupplyShare.repayTick(_bot, p, now))", "AiSignsCrew.wish(_bot, p) == null ? partyLater(p, now) != null : stocksUp(p, now)"),
+			"AiMeet.java", List.of("if (AiSupplyShare.handed(m.donor, m.asker, got, m.purpose))"),
+			"AiQuestMates.java", List.of("if (!b.getGroup().packReady(o, now))", "if (bot.getGroup().stocksUp(p, now))"),
+			"AiBotManager.java", List.of("isBot(requestor) ? bot.getGroup().partyLater(target,", "bot.getGroup().stockWarning(target)"),
+			"AiSupplyShare.java", List.of("final Debt old = debt(bot);\n\t\tif (old != null)", "&& (debt(b) == null)", "handed(bot, lender, AiSocial.giveAdena(me, lp, pay), REPAY)"));
+		for (Map.Entry<String, List<String>> e : parts.entrySet())
+		{
+			final String text = java.nio.file.Files.readString(src.resolve(e.getKey())).replace("\r\n", "\n");
+			for (String part : e.getValue())
+			{
+				check(text.contains(part) && !text.replace(part, "").contains(part), e.getKey() + ": " + part.replaceAll("\\s+", " "));
+			}
+		}
+		// The debt has one writer.
+		try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(src))
+		{
+			for (java.nio.file.Path f : files.filter(x -> x.toString().endsWith(".java")).toList())
+			{
+				if (!f.endsWith("AiSupplyShare.java") && java.nio.file.Files.readString(f).matches("(?s).*(DEBT_KEY|LENT_KEY|supply\\.debt|supply\\.lent).*"))
+				{
+					check(false, f.getFileName() + " touches the record of a loan");
+				}
+			}
+		}
 	}
 
 	public static void main(String[] args)
@@ -406,6 +546,13 @@ public class SupplyTest
 			final AiBrain.TripPlan broke = AiBrain.planTrip(snap(45, fighter, 0, new HashMap<>(Map.of(1463, 0, AiBrain.GHP, 0)), Map.of(), 1, false, Map.of()));
 			check(broke.supplies().isEmpty(), "0 adena - nothing planned (was: 10 000 free soulshots and 1 000 GHP)");
 			check(AiSupply.reserve(1463, AiSupply.SOULSHOTS_PER_HOUR) == 5_400, "AiShots keeps 4 h of soulshots (5 400) before it sells");
+
+			partyHour(fighter, mage, necro);
+			loan();
+			if (args.length > 0)
+			{
+				wiring(java.nio.file.Path.of(args[0]));
+			}
 		}
 		catch (Throwable e)
 		{

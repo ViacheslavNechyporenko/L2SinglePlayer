@@ -27,6 +27,9 @@ ADENA = 57
 LISTS = ("NORMAL", "OTHER")
 SKIP_FILES = ("Ketra.xml", "Varka.xml")
 SKIP_NPCS = {50009, 900103}  # custom: GM teleporter and the start folk, no spawn in the world
+# ADR-0120: teleports of a script, not of a teleporter list: npc -> (places, highest level let in).
+# Mozella, the only way into the Cruma Tower - scripts/ai/areas/CrumaTower/CrumaTower.java (MAX_LEVEL, TELEPORT_LOC1).
+SCRIPT_LISTS = {30483: ([("Cruma Tower Entrance -> Cruma Tower 1st floor", 17776, 113968, -11671, 0)], 55)}
 COMMENT = re.compile(r"<location\b([^>]*)/>\s*<!--(.*?)-->")
 # Datapack shorthands -> the names players use.
 ALIASES = {"TI Dungeon": "Elven Ruins", "Cruma level": "Cruma Tower level"}
@@ -97,6 +100,9 @@ def main():
     zf = zipfile.ZipFile(a.datapack)
     files = [n for n in zf.namelist() if re.search(r"teleporters/(town|others)/.*\.xml$", n) and os.path.basename(n) not in SKIP_FILES]
     lists = read_lists(zf, files)
+    for npc_id, (places, _) in SCRIPT_LISTS.items():
+        lists.setdefault(npc_id, []).extend({"name": n, "label": label_of(n), "x": x, "y": y, "z": z, "fee": fee, "list": "OTHER", "index": i}
+                                            for i, (n, x, y, z, fee) in enumerate(places))
 
     out = []
     skipped = []
@@ -115,8 +121,11 @@ def main():
             seen.add(key)
             unique.append(d)
         for sp in npc["spawns"]:
-            out.append({"npc": npc_id, "name": npc["name"], "x": sp["x"], "y": sp["y"], "z": sp["z"],
-                        "town": town_of.get(npc_id, -1), "region": npc.get("region") or "", "dests": unique})
+            entry = {"npc": npc_id, "name": npc["name"], "x": sp["x"], "y": sp["y"], "z": sp["z"],
+                     "town": town_of.get(npc_id, -1), "region": npc.get("region") or "", "dests": unique}
+            if npc_id in SCRIPT_LISTS:
+                entry["max_level"] = SCRIPT_LISTS[npc_id][1]
+            out.append(entry)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "teleports.json"), "w", encoding="utf-8") as f:
         json.dump({"teleporters": out}, f, ensure_ascii=False, separators=(",", ":"))

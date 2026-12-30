@@ -260,7 +260,7 @@ final class AiTacticsPos
 		double bs = Double.MAX_VALUE;
 		for (Player o : World.getVisibleObjectsInRange(me, Player.class, reach + 200))
 		{
-			if ((o == target) || o.isDead() || !enemy(me, o, target, siege) || AiTacticsOdds.asleep(o) || !sees(me.getX(), me.getY(), me.getZ(), o, me.getInstanceId()))
+			if ((o == target) || o.isDead() || !enemy(me, o, target, siege) || AiTacticsFight.barred(me, o) || AiTacticsOdds.asleep(o) || !sees(me.getX(), me.getY(), me.getZ(), o, me.getInstanceId()))
 			{
 				continue;
 			}

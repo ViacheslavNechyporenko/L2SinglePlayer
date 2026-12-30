@@ -1,22 +1,23 @@
 {
   "format": 1,
   "generator": "tools/litany/clone_build.py",
-  "built": "2026-12-22T10:54:13Z",
-  "source_commit": "bc17789",
-  "source_dirty": true,
+  "built": "2026-12-28T17:28:46Z",
+  "source_commit": "a47733a",
+  "source_dirty": false,
   "placeholder": "{{PROJECT_ROOT}}",
+  "placeholder_slash": "{{PROJECT_ROOT_SLASH}}",
   "files": [
     {
       "path": "README.md",
       "target": null,
       "kind": "doc",
-      "sha256": "21e049c5bc3d82aeec3c09c832217a67faca8bed1dfc4a0c01cc779bd4ff20a2",
+      "sha256": "baf3ec81dc5208f61348a7fef6f374bd35c2de8e2e1160edbcfb6b910cb58532",
       "placeholder": false,
       "source": "tools/litany/clone_src/README.md",
       "tracks": [
         {
           "path": "tools/litany/clone_src/README.md",
-          "sha256": "c87b66a9bf3680cb9991aa97ca41d2ca2eb4b1edc68c350c95a0fb70505faf07"
+          "sha256": "84e77e83b4219860768c161a9c65aace21a4a0c975a5f03777a5c05b13db73c6"
         }
       ]
     },
@@ -80,13 +81,13 @@
       "path": "claude/agents/module-engineer.md",
       "target": ".claude/agents/module-engineer.md",
       "kind": "rules",
-      "sha256": "30e3829dab0e2d92b8a7cf6df683d0166e210e9b8bbb8d0051845b93021758b7",
+      "sha256": "eb22305efed5901e0a51e8097f93ef1b15ebe51f548905c77711a2a9fa0cfb21",
       "placeholder": true,
       "source": ".claude/agents/module-engineer.md",
       "tracks": [
         {
           "path": ".claude/agents/module-engineer.md",
-          "sha256": "e7f322b58b440267e44478e77e49780e54517dc64632fab89ae24b716533e0ef"
+          "sha256": "e5034b34448d9ab49c7c89b2662a225b866960b2f19e0468a64bba1e7aa4c76a"
         }
       ]
     },
@@ -108,13 +109,13 @@
       "path": "claude/hooks/guard.py",
       "target": ".claude/hooks/guard.py",
       "kind": "rules",
-      "sha256": "de65817c2656a45af1af87773511bfea1cd877e91175b2d786cc48f38281e2e2",
+      "sha256": "81014aa59928febffe68ed2615fb7b70e68630d964be84513bf0b0b35b844473",
       "placeholder": false,
       "source": ".claude/hooks/guard.py",
       "tracks": [
         {
           "path": ".claude/hooks/guard.py",
-          "sha256": "de65817c2656a45af1af87773511bfea1cd877e91175b2d786cc48f38281e2e2"
+          "sha256": "81014aa59928febffe68ed2615fb7b70e68630d964be84513bf0b0b35b844473"
         }
       ]
     },
@@ -122,13 +123,13 @@
       "path": "claude/hooks/session_start.py",
       "target": ".claude/hooks/session_start.py",
       "kind": "rules",
-      "sha256": "7e309abe841ff3dd2087e295769abef18084e2942a2f6f8b8c40ddf61b74954a",
+      "sha256": "2a5c6798332e886c76283493467b6448e5f9acf12f2d45a26203ee6e206a0141",
       "placeholder": false,
       "source": ".claude/hooks/session_start.py",
       "tracks": [
         {
           "path": ".claude/hooks/session_start.py",
-          "sha256": "a413c94db1041bce872aa6b930a4ca128db42bd59d194c9a0b653b44667fbe63"
+          "sha256": "fc15aa3e89b626f6d81eebe76f8f70931718261d030d621671c19265c953b350"
         }
       ]
     },
@@ -136,13 +137,13 @@
       "path": "claude/hooks/test_guard.py",
       "target": ".claude/hooks/test_guard.py",
       "kind": "rules",
-      "sha256": "acacb24ed056e55aa971032ab73d210235f6dc0853aca3079daa4aaf68c1e1d4",
+      "sha256": "536ff7354fcaeb5543c3a818aaba84d7b1fcaeccbc8501ac8cd5afe925b69063",
       "placeholder": false,
       "source": ".claude/hooks/test_guard.py",
       "tracks": [
         {
           "path": ".claude/hooks/test_guard.py",
-          "sha256": "acacb24ed056e55aa971032ab73d210235f6dc0853aca3079daa4aaf68c1e1d4"
+          "sha256": "536ff7354fcaeb5543c3a818aaba84d7b1fcaeccbc8501ac8cd5afe925b69063"
         }
       ]
     },
@@ -150,17 +151,17 @@
       "path": "claude/rules/litany.md",
       "target": ".claude/rules/litany.md",
       "kind": "rules",
-      "sha256": "126857b4a19d1aa1bf89ece8053991b20b5593df86ed8461645a8886abf56179",
+      "sha256": "43f8ce85e49ee4eaa93e37b539b7fb9a67195822ce585ff0e409b28c280c422a",
       "placeholder": true,
       "source": "tools/litany/clone_src/litany.md",
       "tracks": [
         {
           "path": "tools/litany/clone_src/litany.md",
-          "sha256": "126857b4a19d1aa1bf89ece8053991b20b5593df86ed8461645a8886abf56179"
+          "sha256": "43f8ce85e49ee4eaa93e37b539b7fb9a67195822ce585ff0e409b28c280c422a"
         },
         {
           "path": ".claude/rules/litany.md",
-          "sha256": "71754127aabac9c97d69ed0e81bb427c5a73bd82f98dd384c8ad742b58d6da01"
+          "sha256": "d66699afc3a6afdda6312953b6979d69748684982135ce32b50761254eab833d"
         }
       ]
     },
@@ -182,13 +183,69 @@
       "path": "claude/skills/close-session/SKILL.md",
       "target": ".claude/skills/close-session/SKILL.md",
       "kind": "rules",
-      "sha256": "0eac89610591089c7409f79b161fdc90ce378d982fcb5e884eb3c14a5bb9f101",
+      "sha256": "a74120c84f208cecdd40bc297ffa34a8fe3d6294a6bd09f7b3c48863b05bf8e8",
       "placeholder": true,
       "source": ".claude/skills/close-session/SKILL.md",
       "tracks": [
         {
           "path": ".claude/skills/close-session/SKILL.md",
-          "sha256": "3956091cf3417d6c6d7b6c239aa4018082ff7beb54388669b85ba278283355ba"
+          "sha256": "7bbe91214143f7c44651751c804e800a6cb783d6112496cc6149c76b1656ebdf"
+        }
+      ]
+    },
+    {
+      "path": "codex/hooks.json",
+      "target": ".codex/hooks.json",
+      "kind": "rules",
+      "sha256": "ebd3b1439766291e88663758fe631544eeee147ad8f7b7586e2461b9257f90eb",
+      "placeholder": true,
+      "source": ".codex/hooks.json",
+      "tracks": [
+        {
+          "path": ".codex/hooks.json",
+          "sha256": "43d4584b38a77cc5a6d4d859c2e3f9351c2c37aae57673a1d5cfefd8f63dc9b0"
+        }
+      ]
+    },
+    {
+      "path": "codex/hooks/codex_guard.py",
+      "target": ".codex/hooks/codex_guard.py",
+      "kind": "rules",
+      "sha256": "e4890fbab6889827d2fe19f5f7c00d6ad7e8658976666c0233031de453fdb8b0",
+      "placeholder": false,
+      "source": ".codex/hooks/codex_guard.py",
+      "tracks": [
+        {
+          "path": ".codex/hooks/codex_guard.py",
+          "sha256": "e4890fbab6889827d2fe19f5f7c00d6ad7e8658976666c0233031de453fdb8b0"
+        }
+      ]
+    },
+    {
+      "path": "codex/hooks/codex_session_start.py",
+      "target": ".codex/hooks/codex_session_start.py",
+      "kind": "rules",
+      "sha256": "2ffa288ce38c5409bb7c0de783a628f5f14c430ac7bc4c64dca3f3c3cee29fba",
+      "placeholder": false,
+      "source": ".codex/hooks/codex_session_start.py",
+      "tracks": [
+        {
+          "path": ".codex/hooks/codex_session_start.py",
+          "sha256": "2ffa288ce38c5409bb7c0de783a628f5f14c430ac7bc4c64dca3f3c3cee29fba"
+        }
+      ]
+    },
+    {
+      "path": "codex/hooks/test_codex_guard.py",
+      "target": ".codex/hooks/test_codex_guard.py",
+      "kind": "rules",
+      "sha256": "b516ffa2691009121dbd7e2868436af607e5cc8fb4b57a7f81f7add7a9beb95f",
+      "placeholder": false,
+      "source": ".codex/hooks/test_codex_guard.py",
+      "tracks": [
+        {
+          "path": ".codex/hooks/test_codex_guard.py",
+          "sha256": "b516ffa2691009121dbd7e2868436af607e5cc8fb4b57a7f81f7add7a9beb95f"
         }
       ]
     },
@@ -224,17 +281,17 @@
       "path": "docs/README.md",
       "target": "docs/litany/README.md",
       "kind": "state",
-      "sha256": "bd26028a7e6796311c14854095e045fff722d5d85bec6c549e3d0ada48359e05",
+      "sha256": "36165d99c835ba515ba0dfdb162a1197d0a352592b815135be6907c3ed3bdb4f",
       "placeholder": true,
       "source": "tools/litany/clone_src/layer_index.md",
       "tracks": [
         {
           "path": "tools/litany/clone_src/layer_index.md",
-          "sha256": "4b12ff62b73ff0f275b6f9cd738aa57dc9f5cef4e461ef09d112469ab8501d17"
+          "sha256": "72df8403ac935e279cd0aa4af3b70daa49cd75db3a6841623ec98542a3ad284d"
         },
         {
           "path": "docs/litany/README.md",
-          "sha256": "eea95b345bcfee9dba75188a65d3533ce4f43dac7c590a27ca37e5f0a3b1c787"
+          "sha256": "ce6221b83e7621775adbfcccb0fbc05039df6e6793e9f2bf73b5b44d82446d1b"
         }
       ]
     },
@@ -267,6 +324,20 @@
       ]
     },
     {
+      "path": "tools/agents_check.py",
+      "target": "tools/litany/agents_check.py",
+      "kind": "rules",
+      "sha256": "50fdf6d25f882a9ac9b1134d966a97bddd5386bfafa8fe4433b07cb539cacb1c",
+      "placeholder": false,
+      "source": "tools/litany/agents_check.py",
+      "tracks": [
+        {
+          "path": "tools/litany/agents_check.py",
+          "sha256": "50fdf6d25f882a9ac9b1134d966a97bddd5386bfafa8fe4433b07cb539cacb1c"
+        }
+      ]
+    },
+    {
       "path": "tools/module_map.py",
       "target": "tools/litany/module_map.py",
       "kind": "rules",
@@ -277,6 +348,20 @@
         {
           "path": "tools/litany/module_map.py",
           "sha256": "fa08ec1cbc976faa9c686fe849d0181ec9681888f81bc1299cfbfea568b54ba8"
+        }
+      ]
+    },
+    {
+      "path": "tools/rules_text.py",
+      "target": "tools/litany/rules_text.py",
+      "kind": "rules",
+      "sha256": "0783d0c3d60d502d8fbf40ea2d0531148210619c04a7a852c4bf0748055e3f1a",
+      "placeholder": false,
+      "source": "tools/litany/rules_text.py",
+      "tracks": [
+        {
+          "path": "tools/litany/rules_text.py",
+          "sha256": "0783d0c3d60d502d8fbf40ea2d0531148210619c04a7a852c4bf0748055e3f1a"
         }
       ]
     },

@@ -510,7 +510,7 @@ public class HuntPickTest
 	{
 		final List<String> out = new ArrayList<>();
 		final String socket = body(hunt, "Creature autoPlayTarget(Player me, Creature core)");
-		rule(out, "socket: the order of the rules", ordered(socket, "me.isCursedWeaponEquipped()", "_reflex.sweeping()", "assistPick(me, core)", "pressing(me)", "lootWaiting()", "humanPick(me))", "picked = ownPick(me, picked);", "AiPull.crewCrowded(_bot, me, pm)", "petFirst(me, picked)", "pressTarget("));
+		rule(out, "socket: the order of the rules", ordered(socket, "me.isCursedWeaponEquipped()", "_reflex.sweeping()", "assistPick(me, core)", "pressing(me)", "lootWaiting()", "humanPick(me))", "picked = ownPick(me, picked);", "AiPull.crewCrowded(_bot, me, pm)", "petFirst(me, fatFirst(me, picked))", "pressTarget("));
 		rule(out, "socket: only while the bot hunts its zone", socket.contains("(System.currentTimeMillis() - _huntAt) < HUNT_FRESH_MS"));
 		final String own = body(hunt, "private Creature ownPick(Player me, Creature picked)") + body(hunt, "private Pick keptPick(Player player, long now)") + body(hunt, "private AiHuntPick.Held held(Monster m, Player me)") + body(hunt, "private static boolean fights(Monster m)") + body(hunt, "private Player holderOf(Monster m, boolean fights)") + body(hunt, "private AiHuntPick.Held heldBy(Player me, Player other, boolean fights)") + body(hunt, "private static boolean livingSide(Player other)") + body(hunt, "private AiHuntPick.Access pickAccess(Monster m, Player player)") + body(hunt, "private void takePick(Player player, Monster m)");
 		final String by = body(hunt, "private AiHuntPick.Held heldBy(Player me, Player other, boolean fights)");

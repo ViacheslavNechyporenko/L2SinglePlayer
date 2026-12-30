@@ -103,6 +103,7 @@ final class AiCombat
 	private volatile ScheduledFuture<?> _supportTask;
 	private volatile ScheduledFuture<?> _fightTask;
 	private volatile ConsumerEventListener _listener;
+	private volatile ConsumerEventListener _castListener;
 	private volatile Creature _enemy;
 	private volatile String _reason = "";
 	private volatile long _fightStarted;
@@ -181,6 +182,8 @@ final class AiCombat
 		final Consumer<OnCreatureDamageReceived> onDamage = this::onDamage;
 		_listener = new ConsumerEventListener(player, EventType.ON_CREATURE_DAMAGE_RECEIVED, onDamage, this);
 		player.addListener(_listener);
+		_castListener = AiHuntSkills.listener(player, this); // ADR-0132: the casts of the hunt for the KILL line.
+		player.addListener(_castListener);
 		_nextPkCheck = System.currentTimeMillis() + PK_CHECK_MS + Rnd.get(60_000);
 		_supportTask = ThreadPool.scheduleAtFixedRate(this::support, SUPPORT_MS + Rnd.get(500), SUPPORT_MS);
 	}
@@ -198,6 +201,12 @@ final class AiCombat
 		{
 			player.removeListener(_listener);
 		}
+		if ((player != null) && (_castListener != null))
+		{
+			player.removeListener(_castListener);
+		}
+		_castListener = null;
+		AiHuntSkills.forget(_bot.getName());
 		_listener = null;
 	}
 
@@ -314,6 +323,10 @@ final class AiCombat
 		{
 			return; // Core 26.11c (user quiz 26.11): the drain under the limits it asked for - no attack, no grudge, no help call.
 		}
+		if (AiCursed.truce(me, enemy))
+		{
+			return; // ADR-0111: a stray hit of another hunter of the cursed weapon - no answer, no grudge, no help call.
+		}
 		final boolean enemyIsBot = AiBotManager.getInstance().isBot(enemy);
 		final boolean fresh = _bot.getPersona().onAttackedBy(enemy.getName(), enemyIsBot);
 		if (fresh)
@@ -352,9 +365,9 @@ final class AiCombat
 		{
 			return;
 		}
-		if (AiLimits.expected(me, enemy) || own(me, enemy))
+		if (AiLimits.expected(me, enemy) || own(me, enemy) || AiCursed.truce(me, enemy))
 		{
-			return; // Its own side / a drainer on request: no fight over the pet.
+			return; // Its own side / a drainer on request / another hunter of the cursed weapon (ADR-0111): no fight over the pet.
 		}
 		final boolean enemyIsBot = AiBotManager.getInstance().isBot(enemy);
 		if (_bot.getPersona().onAttackedBy(enemy.getName(), enemyIsBot))
@@ -710,6 +723,10 @@ final class AiCombat
 		{
 			return;
 		}
+		if (AiCursed.truce(me, enemy) || AiCursed.holderAlone(friend, enemy))
+		{
+			return; // ADR-0111: the hunters of a cursed weapon keep a truce; the holder fights them alone.
+		}
 		// Core 03.12 (user quiz 03.12): out of a siege / raid only the party and the clan help - a friend of another clan stays out.
 		final boolean squad = AiSiege.busy(_bot) || AiRaid.busy(_bot);
 		if (!squad && !mate && !helpSide(me, friend))
@@ -880,6 +897,14 @@ final class AiCombat
 			}
 			return;
 		}
+		if ((foe != null) && AiCursed.truce(me, foe))
+		{
+			if (dbg())
+			{
+				dbg("ENGAGE REFUSED " + foe.getName() + " - both hunt the holder of the cursed weapon (" + reason + ")"); // ADR-0111
+			}
+			return;
+		}
 		if (_bot.isEscaping())
 		{
 			if (_bot.escapeFirm())
@@ -920,7 +945,8 @@ final class AiCombat
 	 * Core 03.12 (user quiz 03.12 "white": "the fight breaks off as soon as the enemy turns white; the first hit is allowed"): a foe that
 	 * was flagged / red and is white now - the fight ends at once; a foe white from the start has {@value #WHITE_GRACE_MS} ms to answer the
 	 * first hit; a white foe below {@value #WHITE_LOW_HP_PCT} % is not hit again. The PREDATOR's PK and a war both ways go on (the caller).
-	 * @return {@code true} if the fight was ended
+	 * ADR-0142 (user quiz 26.12): only the white one is left alone - while another enemy still fights, the fight goes on with that one.
+	 * @return {@code true} if the fight was ended or went over to another enemy
 	 */
 	private boolean whiteStop(Player me, Player foe)
 	{
@@ -955,12 +981,38 @@ final class AiCombat
 		}
 		_whiteLeft.values().removeIf(t -> t < now);
 		_whiteLeft.put(foe.getName().toLowerCase(), now + WHITE_LEFT_MS);
+		final Player next = AiTacticsFight.nextFighting(me, foe);
+		if ((next != null) && goOnWith(me, foe, next, why))
+		{
+			return true;
+		}
 		final boolean feud = _feud;
 		_feud = false; // No "next enemy of the other side" after this one.
 		endFight("WHITE: " + why + " - a kill would give karma, the fight is over", false);
 		if (feud)
 		{
 			AiRival.noAnswer(me, foe); // The fight over the place: the silent side gives way.
+		}
+		return true;
+	}
+
+	/** ADR-0142: the running fight leaves the white {@code foe} and goes on with {@code next} - no hunt in between. */
+	private synchronized boolean goOnWith(Player me, Player foe, Player next, String why)
+	{
+		if (_enemy != foe)
+		{
+			return false; // Ended or turned to another one meanwhile.
+		}
+		_enemy = next;
+		_whiteSince = 0;
+		_foeAnswered = false;
+		_fightStarted = System.currentTimeMillis();
+		_blindSince = 0;
+		me.getAI().setIntentionActive(); // The attack on the white one stops.
+		me.setTarget(next);
+		if (dbg())
+		{
+			dbg("WHITE: " + foe.getName() + " - " + why + "; goes on with " + next.getName());
 		}
 		return true;
 	}
@@ -989,6 +1041,11 @@ final class AiCombat
 			if (enemy.isPlayable() && (own(me, enemy.asPlayer()) || AiLimits.isDrainer(enemy.asPlayer())))
 			{
 				endFight("own side now (party / clan / alliance) or a drainer under the limits", false); // Core 26.11c
+				return;
+			}
+			if (enemy.isPlayable() && !_duel && AiCursed.truce(me, enemy.asPlayer()))
+			{
+				endFight("both hunt the holder of the cursed weapon - a truce", false); // ADR-0111: a fight begun before the hunt, the holder who lost the weapon.
 				return;
 			}
 			if (enemy.isPlayer() && !_duel && !_pk && whiteStop(me, enemy.asPlayer()))
@@ -1132,9 +1189,9 @@ final class AiCombat
 					}
 					case SWITCH ->
 					{
-						if ((step.target() != null) && step.target().isPlayable() && (own(me, step.target().asPlayer()) || AiLimits.isDrainer(step.target().asPlayer())))
+						if ((step.target() != null) && step.target().isPlayable() && (own(me, step.target().asPlayer()) || AiLimits.isDrainer(step.target().asPlayer()) || AiCursed.truce(me, step.target().asPlayer())))
 						{
-							return; // Core 26.11c (user quiz 26.11 "свои"): never switches to its own side.
+							return; // Core 26.11c (user quiz 26.11 "свои"): never switches to its own side; ADR-0111: nor to another hunter.
 						}
 						if (dbg())
 						{
@@ -1356,7 +1413,7 @@ final class AiCombat
 		double bestD = Double.MAX_VALUE;
 		for (org.l2jmobius.gameserver.entity.actor.instance.Monster m : World.getVisibleObjectsInRange(me, org.l2jmobius.gameserver.entity.actor.instance.Monster.class, range))
 		{
-			if (m.isAlikeDead() || !(AiBot.victimOf(m) instanceof Player victim) || (victim == me) || !me.getParty().containsPlayer(victim) || !(AiGroup.isSupport(victim) || AiGroup.isMystic(victim)) || !m.isAutoAttackable(me))
+			if (m.isAlikeDead() || !(AiBot.victimOf(m) instanceof Player victim) || (victim == me) || !me.getParty().containsPlayer(victim) || !(AiGroup.isSupport(victim) || AiGroup.isMystic(victim)) || !m.isAutoAttackable(me) || AiHunt.tooStrong(me, m)) // User quiz 25.12: far above this fighter.
 			{
 				continue;
 			}
@@ -2014,7 +2071,15 @@ final class AiCombat
 		final Player me = _bot.getPlayer();
 		try
 		{
-			if ((me == null) || me.isDead() || me.isTeleporting() || AiSocial.isSelling(me) || me.isCastingNow() || _bot.isEscaping())
+			if ((me == null) || me.isDead() || me.isTeleporting() || AiSocial.isSelling(me) || _bot.isEscaping())
+			{
+				return;
+			}
+			if (lastHeal(me))
+			{
+				return; // Owner 28.12: a mage saves a dying member of a party with no healer (or with a dry one) - its own cast stops for it.
+			}
+			if (me.isCastingNow())
 			{
 				return;
 			}
@@ -2090,6 +2155,104 @@ final class AiCombat
 		}
 		return (hp < SELF_HEAL_URGENT) || ((System.currentTimeMillis() - _selfHealAt) >= SELF_HEAL_GAP_MS);
 	}
+
+	/**
+	 * Owner 28.12 (AiLastHeal): on a hunt a bot that is no healer but has a heal and the mana for it saves a party member (or itself)
+	 * that is about to die, when the party has no healer near with mana. The reflex below waits for the end of a cast, and a mage on a
+	 * hunt casts all the time: its own cast is stopped for the heal (a heal already being cast goes on). Not in a fight with players.
+	 */
+	private boolean lastHeal(Player me)
+	{
+		final long now = System.currentTimeMillis();
+		if ((_enemy != null) || isFleeing() || AiGroup.isHealer(me) || AiSiege.busy(_bot) || (now < _lastHealMute))
+		{
+			return false;
+		}
+		List<Player> members = me.isInParty() ? me.getParty().getMembers() : List.of(me);
+		if ((me.getClanId() > 0) && (now >= _lastHealLook))
+		{
+			// The review of 28.12 (owner: "the party and the clan in the line of sight"): the dying clan mates near, once a second.
+			_lastHealLook = now + 1_000;
+			final List<Player> clan = World.getVisibleObjectsInRange(me, Player.class, AiLastHeal.HEALER_RANGE, c -> (c.getClanId() == me.getClanId()) && AiLastHeal.low((int) c.getCurrentHpPercent(), c.isDead()) && (!me.isInParty() || (c.getParty() != me.getParty())));
+			if (!clan.isEmpty())
+			{
+				members = new ArrayList<>(members);
+				members.addAll(clan);
+			}
+		}
+		boolean low = false;
+		for (Player m : members)
+		{
+			if (AiLastHeal.low((int) m.getCurrentHpPercent(), m.isDead()))
+			{
+				low = true;
+				break;
+			}
+		}
+		if (!low)
+		{
+			return false; // The usual tick: nobody is dying, nothing more is looked at.
+		}
+		final Skill any = bestSkill(me, true, s -> s.hasEffectType(EffectType.HEAL) && ((s.getTargetType() == TargetType.ONE) || (s.getTargetType() == TargetType.PARTY_MEMBER)));
+		final List<AiLastHeal.Mate> party = new ArrayList<>(members.size());
+		for (Player m : members)
+		{
+			final int dist = m == me ? 0 : org.l2jmobius.gameserver.geoengine.GeoEngine.getInstance().canSeeTarget(me, m) ? (int) me.calculateDistance3D(m) : AiLastHeal.UNSEEN; // Behind a wall: no heal goes there.
+			party.add(new AiLastHeal.Mate((int) m.getCurrentHpPercent(), m.isDead(), (m != me) && AiGroup.isHealer(m), (int) ((m.getCurrentMp() * 100) / Math.max(1, m.getMaxMp())), dist));
+		}
+		final int pick = AiLastHeal.pick(false, any != null, false, party, any == null ? 0 : Math.max(600, any.getCastRange() + 200));
+		if (pick < 0)
+		{
+			return false;
+		}
+		final Player target = members.get(pick);
+		final Skill planned = AiTacticsPlan.heal(me, target, true);
+		final Skill heal = planned != null ? planned : any;
+		if ((target == me) && !selfTargetable(heal))
+		{
+			return false;
+		}
+		final Skill running = me.isCastingNow() ? me.getLastSkillCast() : null;
+		final boolean healRuns = (running != null) && running.hasEffectType(EffectType.HEAL);
+		final int hp = (int) target.getCurrentHpPercent();
+		_lastHealFails = AiLastHeal.fails(_lastHealFails, healRuns, (target.getObjectId() != _lastHealId) || (hp > _lastHealHp), now - _lastHealTry);
+		if (healRuns)
+		{
+			return true; // A heal is on its way.
+		}
+		if (AiLastHeal.backsOff(_lastHealFails))
+		{
+			// The review of 28.12: the game refuses the cast - the mage does not stop its own attack for it again and again.
+			_lastHealFails = 0;
+			_lastHealMute = now + AiLastHeal.BACK_OFF_MS;
+			if (dbg())
+			{
+				dbg("LAST HEAL gives up for " + (AiLastHeal.BACK_OFF_MS / 1000) + " s: " + AiLastHeal.TRIES + " tries for " + target.getName() + " started no heal");
+			}
+			return false;
+		}
+		_lastHealFails++;
+		_lastHealTry = now;
+		_lastHealId = target.getObjectId();
+		_lastHealHp = hp;
+		if (me.isCastingNow())
+		{
+			me.abortCast();
+		}
+		if (dbg())
+		{
+			dbg("LAST HEAL " + target.getName() + " (HP " + hp + "%) with " + heal.getName() + " - no healer with mana in the party");
+		}
+		cast(me, target, heal, false);
+		return true;
+	}
+
+	private long _lastHealMute;
+	private long _lastHealLook;
+	private long _lastHealTry;
+	private int _lastHealFails;
+	private int _lastHealId;
+	private int _lastHealHp;
 
 	/** Heals a party member / friend below 55% HP, or self below {@value #SELF_HEAL_HP}% (hunting too). */
 	private boolean healAlly(Player me)

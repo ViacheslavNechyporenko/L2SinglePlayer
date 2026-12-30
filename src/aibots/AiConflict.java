@@ -7,6 +7,7 @@ package org.l2jmobius.gameserver.aibots;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,6 +54,11 @@ final class AiConflict
 	static final long AWAY_MS = 60 * 60_000L;
 	static final long WAR_ENGAGE_GAP_MS = 15 * 60_000L;
 	static final long SQUAD_GAP_MS = 60 * 60_000L;
+	/** ADR-0138: Devil's Isle - seven hunting zones and one arrival of the gatekeeper; x, y, radius (the nearest zone outside is 22 900 away). */
+	private static final int[] ISLE = {47_000, 208_500, 14_000};
+	/** ADR-0138: this many deaths of one party from players on the isle within {@link #ISLE_WINDOW_MS} - its leader takes everybody away. */
+	static final int ISLE_DEATHS = 2;
+	static final long ISLE_WINDOW_MS = 15 * 60_000L;
 	/** A lone war enemy this many levels below the bot is the upper hand too. */
 	static final int EASY_LEVELS = 5;
 
@@ -135,6 +141,8 @@ final class AiConflict
 	private static final Map<String, Map<String, Track>> LEDGERS = new ConcurrentHashMap<>();
 	/** "bot>enemy" (lower-case names) -> the last attack on sight of a war enemy. */
 	private static final Map<String, Long> ENGAGED = new ConcurrentHashMap<>();
+	/** ADR-0138: the leader of a party (key) -> the times its people were killed by players on the isle. */
+	private static final Map<String, Deque<Long>> ISLE_LOSSES = new ConcurrentHashMap<>();
 
 	private AiConflict()
 	{
@@ -368,6 +376,69 @@ final class AiConflict
 		giveWay(bot, other, bot.getHunt().currentZone(), why);
 	}
 
+	// ---------------------------------------------------------------- ADR-0138: Devil's Isle is left as a whole
+
+	static boolean onIsle(int x, int y)
+	{
+		return Math.hypot(x - ISLE[0], y - ISLE[1]) <= ISLE[2];
+	}
+
+	/** Pure: one more death of the party at {@code now}. @return {@code true} - it is time to go (the count starts anew) */
+	static boolean isleLoss(Deque<Long> deaths, long now)
+	{
+		synchronized (deaths)
+		{
+			deaths.removeIf(at -> (now - at) > ISLE_WINDOW_MS);
+			deaths.addLast(now);
+			if (deaths.size() < ISLE_DEATHS)
+			{
+				return false;
+			}
+			deaths.clear();
+			return true;
+		}
+	}
+
+	/**
+	 * Every hunting zone of the isle and the bot's own quest there wait for {@value #AWAY_MS} ms. Run of 26.12: 211 of 733 bot kills were
+	 * there, 138 of 287 who gave way were back - they closed one zone of seven, a quest place was not left at all, and the arrival is one.
+	 */
+	private static void leaveIsle(AiBot bot, String why)
+	{
+		final long until = System.currentTimeMillis() + AWAY_MS;
+		for (AiData.Zone z : AiData.getZones())
+		{
+			if (onIsle(z.x(), z.y()))
+			{
+				bot.getHunt().avoidPlace(z.id(), until, why);
+			}
+		}
+		bot.getQuest().leaveIsle(until);
+		if (AiDebugLog.on(bot.getName()))
+		{
+			AiDebugLog.log(bot.getName(), "PVP", "LEAVES THE ISLE for " + (AWAY_MS / 60_000) + " min: " + why);
+		}
+	}
+
+	/** The party of a bot loses people on the isle again and again: the leader takes it away, whatever the count of each conflict says. */
+	private static void isleParty(Player me, Player killer, long now)
+	{
+		if (!me.isInParty() || !onIsle(me.getX(), me.getY()))
+		{
+			return;
+		}
+		final Player leader = me.getParty().getLeader();
+		if ((botOf(leader) == null) || !isleLoss(ISLE_LOSSES.computeIfAbsent(key(leader.getName()), k -> new ArrayDeque<>()), now))
+		{
+			return;
+		}
+		for (AiBot b : botsOf(me))
+		{
+			b.getHunt().endRevenge();
+			leaveIsle(b, ISLE_DEATHS + " deaths of the party of " + leader.getName() + " in " + (ISLE_WINDOW_MS / 60_000) + " min, the last one from " + killer.getName());
+		}
+	}
+
 	/** Core 04.12: the same, {@code zone} left (the place of a feud - the bot may be in town gathering to come back). */
 	static void giveWay(AiBot bot, Player other, AiData.Zone zone, String why)
 	{
@@ -376,6 +447,11 @@ final class AiConflict
 		if (leavable(zone))
 		{
 			hunt.avoidPlace(zone.id(), System.currentTimeMillis() + AWAY_MS, why); // A manual spot or a quest place (id below 0) is kept.
+		}
+		final Player me = bot.getPlayer();
+		if (((zone != null) && onIsle(zone.x(), zone.y())) || ((me != null) && onIsle(me.getX(), me.getY())))
+		{
+			leaveIsle(bot, why);
 		}
 		bot.event("pvp", why + " - ухожу качаться в другое место на час, первым " + other.getName() + " и его людей не трогаю");
 		if (AiDebugLog.on(bot.getName()))
@@ -419,6 +495,10 @@ final class AiConflict
 			}
 			b.getHunt().endRevenge(); // A revenge holds its place as a manual one - it would keep the bot there.
 			b.getHunt().avoidPlace(zone.id(), until, why);
+			if (onIsle(zone.x(), zone.y()) || onIsle(me.getX(), me.getY()))
+			{
+				leaveIsle(b, why);
+			}
 			b.event("pvp", why + " - ухожу качаться в другое место на час, но война продолжается");
 			if (AiDebugLog.on(b.getName()))
 			{
@@ -484,6 +564,10 @@ final class AiConflict
 		{
 			t.death(now);
 			tired |= t.tired(now);
+		}
+		if (!freeSide(me))
+		{
+			isleParty(me, killer, now);
 		}
 		if (AiRival.enemies(me, killer))
 		{

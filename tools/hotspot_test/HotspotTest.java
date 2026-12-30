@@ -241,6 +241,11 @@ public final class HotspotTest
 		jump.addAll(line(10_500, 4000, 10_500, 6000, 4));
 		final AiLearned.Route jumped = route(jump);
 		check("".equals(AiLearned.junkWhy(through)), "no wall - the route is not junk");
+		// ADR-0126: a trail that ends above its goal (the basement of the Ivory Tower) is no way to it.
+		check(!AiLearned.endsAbove(through), "a trail on the floor of the goal is a way");
+		check(AiLearned.endsAbove(new AiLearned.Route("t", 0, 500, 0, -5260, "b", "bot", 0, List.of(new int[] { 0, 0, -3700 }, new int[] { 100, 0, -3760 }, new int[] { 500, 0, -5260 }))), "the last leg is a drop of 1 500 - no way");
+		check(AiLearned.endsAbove(new AiLearned.Route("t", 0, 500, 0, -5260, "b", "bot", 0, List.of(new int[] { 0, 0, -3700 }, new int[] { 490, 0, -3760 }))), "ends above the goal - no way");
+		check(!AiLearned.endsAbove(new AiLearned.Route("t", 0, 3000, 0, -5260, "b", "bot", 0, List.of(new int[] { 0, 0, -3700 }, new int[] { 3000, 0, -5260 }))), "a long slope down - a way");
 		final AiLearned.Route walled = add("Walled", line(10_000, 0, 10_000, 3000, 6));
 		check(AiLearned.wayTo(10_000, 0, 10_000, 3000) != null, "no wall - wayTo takes the learned route");
 		AiWalls.set(List.of(new AiRoutes.RouteEdit("w1", "wall", new int[][]

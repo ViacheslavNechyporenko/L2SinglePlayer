@@ -4,7 +4,7 @@
 # 00_wizard_world.ps1. Only functions here, no top-level code; they use T, New-L2Action, New-L2Step, Get-L2NewerLog and
 # Test-L2StepLock of 00_wizard_steps.ps1, Read-L2Text and $Setup / $Root of the wizard, Test-L2DbPort of setup\19_find_mariadb.ps1.
 # Read-only: nothing here starts a step; only a click of a button of kind open starts something (Start-L2OpenAction).
-#  Get-L2VoiceState       the engines (the 7 files start_voice.bat checks), a stopped download (*.part), the lock of the running helper,
+#  Get-L2VoiceState       the engines (the 7 files start_voice.bat checks), a stopped download (*.part, *.partN), the lock of the running helper,
 #                         the engines working, the guide, MapPort of the game server's life.ini and whether the page answers
 #  Get-L2VoiceStep        step 6: status, lines, buttons
 #  Start-L2OpenAction     a button of kind open: a local address in the browser or a .pdf / .html file with its program - nothing else
@@ -12,7 +12,7 @@
 
 # The voice side of this PC for step 6 ($ServerRunning - the game or login server runs, Get-L2State): Missing - the files of the 7
 # start_voice.bat checks that are not there (paths from the root); Engines - ok (none missing), partial (some there, or a stopped
-# download), none; Part - a *.part under voice\ (setup\25_voice downloads into <file>.part and goes on from it); Any - voice\ holds
+# download), none; Part - a *.part or *.partN under voice\ (setup\25_voice downloads into <file>.part1 / .part2 and goes on from it); Any - voice\ holds
 # something but voice.ini (what the undo removes); HelperRunning - voice\tmp\helper.lock held (the helper keeps it open while it
 # lives, src\voice\VoiceDiag.java); EngineBusy - a process whisper-server or piper (by name only: the path of a process run as
 # administrator is not seen from a window without the rights); Guide, StartVoice - the files are there; MapPort - the value of the
@@ -30,7 +30,7 @@ function Get-L2VoiceState {
   try { $seen.Missing = @($engineFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $RootDir $_) -PathType Leaf) }) } catch { }
   try {
     if (Test-Path -LiteralPath $voiceDir -PathType Container) {
-      $seen.Part = [bool](Get-ChildItem -LiteralPath $voiceDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.part' } | Select-Object -First 1)
+      $seen.Part = [bool](Get-ChildItem -LiteralPath $voiceDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.part\d*$' } | Select-Object -First 1)
       $seen.Any = [bool](Get-ChildItem -LiteralPath $voiceDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'voice.ini' } | Select-Object -First 1)
     }
   } catch { }

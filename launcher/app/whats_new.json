@@ -1,0 +1,75 @@
+[
+  {
+    "version": "0.1.0",
+    "ru": [
+      "Первая версия лаунчера для всех. Ставит игру целиком: сервер, базу, карты, клиент, нейросеть и голос.",
+      "Запускает мир без чёрных окон и усыпляет его с сохранением.",
+      "Заселяет мир ботами и прибавляет их, когда захотите.",
+      "Меняет рейты, память сервера и настройки ботов.",
+      "Обновляет игру, меняет канал, чинит базу и сборку.",
+      "Справочник и помощь — на странице «О проекте», поддержать разработчиков — «Поддержать проект»."
+    ],
+    "en": [
+      "The first version of the launcher for everybody. It sets up the whole game: the server, the database, the maps, the client, the bot AI and the voice.",
+      "It runs the world without black windows and puts it to sleep with everything saved.",
+      "It fills the world with bots and adds more whenever you like.",
+      "It changes the rates, the memory of the server and the settings of the bots.",
+      "It updates the game, changes the channel, repairs the database and the build.",
+      "The guide and the help are on the page “About”, the ways to support the developers - on “Support us”."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.4",
+    "ru": [
+      "Канал обновлений меняется в самом лаунчере: «Установка» → «Версия» → «Сменить канал». Мир уснёт сам, персонажи и память ботов останутся.",
+      "Перейти можно только на версию не старше вашей. Если перейти нельзя, лаунчер говорит почему.",
+      "Мастер установки предупреждает, если на выбранной ветке ещё нет базы данных в папке игры."
+    ],
+    "en": [
+      "The update channel is changed in the launcher itself: “Setup” → “Version” → “Change the channel”. The world falls asleep by itself, the characters and the memory of the bots stay.",
+      "You can only go to a version that is not older than yours. When there is no way, the launcher says why.",
+      "The setup wizard warns when the chosen branch does not have the database in the game folder yet."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.3",
+    "ru": [
+      "Ботов можно прибавить в любой момент: «Главная» → «Прибавить ботов». Недостающие придут в мир, где вы уже играете.",
+      "Число ботов до 500 видно сразу. Рядом с закрытыми числами написано, сколько памяти нужно серверу, и как её добавить.",
+      "На компьютере с 16 ГБ памяти и больше новый сервер сразу получает 6 ГБ. В настройках появилась кнопка «6 ГБ».",
+      "Старый установщик больше не ставит прежний лаунчер поверх нового.",
+      "Перед обновлением игры лаунчер проверяет, умеет ли он с ней работать, и если нет — просит сначала обновить его самого."
+    ],
+    "en": [
+      "Bots can be added at any time: “Home” → “Add bots”. The missing ones come into the world you already play in.",
+      "Bot numbers up to 500 are always shown. A closed number says how much memory the server needs and how to add it.",
+      "On a computer with 16 GB of memory or more a new server gets 6 GB at once. The settings have a “6 GB” button.",
+      "An older setup no longer puts an earlier launcher over a newer one.",
+      "Before updating the game the launcher checks that it can work with it, and if not, asks to be updated first."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.2",
+    "ru": [
+      "Лаунчер сообщает о новой версии игры и в папке, которую поставил установщик или вы скачали архивом.",
+      "Рядом с каналами main и stage написано, какая версия игры там сейчас."
+    ],
+    "en": [
+      "The launcher tells about a new version of the game in a folder made by the setup or taken from an archive too.",
+      "The version of the game is shown beside the channels main and stage."
+    ]
+  },
+  {
+    "version": "0.1.0-beta.1",
+    "ru": [
+      "Один файл L2SinglePlayer-setup.exe ставит лаунчер вместе с игрой.",
+      "Лаунчер сам узнаёт о своей новой версии и открывает страницу, где её скачать.",
+      "Загрузки продолжаются с того же места после обрыва связи."
+    ],
+    "en": [
+      "One file, L2SinglePlayer-setup.exe, puts the launcher together with the game.",
+      "The launcher finds out about its own new version and opens the page to download it from.",
+      "Downloads go on from the same place after the connection breaks."
+    ]
+  }
+]

@@ -358,11 +358,11 @@ public class GmShopTest
 		// 14.12 (craft goals D / C): the gear choice of planTrip moved to AiGearDeal - the GM shop channel is still gated by AiGmShop.sellsGear.
 		r.put("gate: AiBrain.planTrip picks the gear by AiGearDeal.pickBuys, the GM shop channel by AiGmShop.sellsGear", src.getOrDefault("AiBrain.java", "").contains("AiGearDeal.pickBuys(") && src.getOrDefault("AiGearDeal.java", "").contains("if (!AiGmShop.sellsGear(g))") ? "" : "not so");
 		r.put("gate: AiOutfit.reachable by AiGmShop.sellsGear", body(src.getOrDefault("AiOutfit.java", ""), "public static boolean reachable(int itemId)").contains("AiGmShop.sellsGear(g) ||") ? "" : "not so");
-		r.put("gate: AiCraftChain.source counts the sellers of AiGmShop.sellers", body(src.getOrDefault("AiCraftChain.java", ""), "static String source(int itemId, int level)").contains("AiGmShop.sellers(sup.sellers())") ? "" : "not so");
+		r.put("gate: AiCraftChain.source counts the sellers of AiGmShop.sellers", body(src.getOrDefault("AiCraftChain.java", ""), "static String source(int itemId, int level)").contains("AiGmShop.sellers(itemId, sup.sellers())") ? "" : "not so"); // ADR-1002: the sellers of an item.
 		final String trip = src.getOrDefault("AiTrip.java", "");
 		r.put("gate: AiTrip step GM_SHOP only with the shop open", trip.contains("case GM_SHOP -> AiGmShop.open() && !_trip.townGear().isEmpty();") ? "" : "not so");
 		// S (owner quiz 14.12): unless the Luxury Shop sells it while the GM shop is closed (AiShotKit.counterSells - tools\shot_kit_test).
-		r.put("gate: AiTrip CRAFT_BUY plans no purchase only a closed GM shop sells", trip.contains("if ((sup == null) || (AiGmShop.sellers(sup.sellers()).isEmpty() && !AiShotKit.counterSells(sup)))") ? "" : "not so");
+		r.put("gate: AiTrip CRAFT_BUY plans no purchase only a closed GM shop sells", trip.contains("if ((sup == null) || (AiGmShop.sellers(sup.itemId(), sup.sellers()).isEmpty() && !AiShotKit.counterSells(sup)))") ? "" : "not so");
 
 		final String live = body(src.getOrDefault("LiveServer.java", ""), "private void spawnServiceNpcs()");
 		final int place = live.indexOf("AiGmShop.place(pos[0], pos[1], pos[2], gk[3] & 0xFFFF);");

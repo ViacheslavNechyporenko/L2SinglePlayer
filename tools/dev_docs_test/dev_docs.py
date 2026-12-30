@@ -14,7 +14,16 @@ Run from the root of the tree:
                                                    index up to date, one section per file, every section reference in
                                                    CLAUDE.md / README.md / docs / src/aibots / kb/tools / setup exists,
                                                    links and paths of docs/dev exist; with an archive of STATUS.md -
-                                                   its files, months, docs/status/open.md and the index up to date
+                                                   its files, months, docs/status/open.md and the index up to date;
+                                                   numbers of ADRs and sections: no repeats, inside the ranges of the
+                                                   three roles (doc_numbers.py); with docs/changes - one file
+                                                   per pull request, its eight sections, one link to it in
+                                                   docs/CHANGELOG.md (change_files.py)
+  python tools/dev_docs_test/dev_docs.py next     read only: the next free ADR and section number of every role, by the
+                                                   working tree, the other working folders and every branch of the
+                                                   clone; no network - run `git fetch origin` first; the line of this
+                                                   machine (git key l2sp.role) is marked; branches not read, a range
+                                                   used up or an unknown role - code 1
   python tools/dev_docs_test/dev_docs.py status [--today YYYY-MM-DD] [--dry-run]
                                                    move journal entries and sections of docs/STATUS.md older than 14
                                                    days into docs/status/<YYYY-MM>.md, list their open items "[ ]" in
@@ -35,6 +44,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
+import change_files
+import doc_numbers
 import status_archive
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -681,6 +692,10 @@ def check(root: Path, log=print) -> int:
                 verdict((root / MODULE / m.group(1)).is_file(), f"{where}: {m.group(1)} — нет в {MODULE.as_posix()}")
     # 7. Archive of STATUS.md (docs/status), when there is one.
     status_archive.check(root, verdict, log)
+    # 8. Numbers of ADRs and sections, when there is docs/adr.
+    doc_numbers.check(root, verdict, log)
+    # 9. Change journal: one pull request - one file, when there is docs/changes.
+    change_files.check(root, verdict, log)
     if fails:
         log(f"DEV DOCS CHECK FAILED ({len(fails)} of {total[0]})")
         return 1
@@ -849,14 +864,14 @@ def selftest() -> int:
 
         # (a) a section appended to ARCHITECTURE.md the old way
         root = case("a")
-        append(root, ARCH.as_posix(), "\n## 30. Новая тема «важное»\n\nNew text with AiFoo.\n")
+        append(root, ARCH.as_posix(), "\n## 20. Новая тема «важное»\n\nNew text with AiFoo.\n")
         code, out = run(check, root)
-        ck("(a) check catches a section in ARCHITECTURE.md", code == 1 and any("не вынесено разделов: 1 (30)" in line for line in out))
+        ck("(a) check catches a section in ARCHITECTURE.md", code == 1 and any("не вынесено разделов: 1 (20)" in line for line in out))
         code, _ = run(split, root)
-        ck("(a) split moves it", code == 0 and (root / SECTIONS / "30-novaya-tema-vazhnoe.md").is_file())
+        ck("(a) split moves it", code == 0 and (root / SECTIONS / "20-novaya-tema-vazhnoe.md").is_file())
         arch_a = read_lines(root / ARCH)
-        ck("(a) new row last", toc_rows(arch_a, find_markers(arch_a))[-1] == ("30", "30-novaya-tema-vazhnoe.md"))
-        ck("(a) index updated", any(line.startswith("| [AiFoo.java]") and "| 30, 18zzw, 2 |" in line for line in read_lines(root / INDEX)))
+        ck("(a) new row last", toc_rows(arch_a, find_markers(arch_a))[-1] == ("20", "20-novaya-tema-vazhnoe.md"))
+        ck("(a) index updated", any(line.startswith("| [AiFoo.java]") and "| 20, 18zzw, 2 |" in line for line in read_lines(root / INDEX)))
         ck("(a) check ok", run(check, root)[0] == 0)
 
         # (b) same number, different text
@@ -903,7 +918,7 @@ def selftest() -> int:
         root = case("g")
         lines = read_lines(root / ARCH)
         at = next(i for i, line in enumerate(lines) if line.startswith("| 1 | "))
-        write_lines(root / ARCH, lines[:at + 1] + ["## 31. Посреди таблицы"] + lines[at + 1:])
+        write_lines(root / ARCH, lines[:at + 1] + ["## 20. Посреди таблицы"] + lines[at + 1:])
         before = snapshot(root)
         code, out = run(split, root)
         ck("(g) split refuses", code == 1 and any("посреди таблицы" in line for line in out) and snapshot(root) == before)
@@ -940,7 +955,7 @@ def selftest() -> int:
         ck("(m) lossless catches a changed line", not lossless(block, ["## 18zzw. Title", "", "line one", "line 2"]))
         ck("(m) lossless catches a changed heading", not lossless(block, ["## 18zzw. Titl", "", "line one", "line two"]))
         root = case("m")
-        append(root, ARCH.as_posix(), "\n## 30. Новая тема\n\nfirst\nsecond\n")
+        append(root, ARCH.as_posix(), "\n## 20. Новая тема\n\nfirst\nsecond\n")
         before = snapshot(root)
 
         def lossy_write(path: Path, data: bytes) -> None:
@@ -951,7 +966,7 @@ def selftest() -> int:
         result, raised = status_archive.with_writer(lossy_write, lambda: run(split, root))
         code, out = result if result is not None else (None, [])
         ck("(m) post-write check refuses", raised is None and code == 1
-            and any("ОШИБКА ЗАПИСИ" in line and "30-novaya-tema.md" in line for line in out))
+            and any("ОШИБКА ЗАПИСИ" in line and "20-novaya-tema.md" in line for line in out))
         ck("(m) tree rolled back", snapshot(root) == before and not status_archive.leftovers(root))
 
         # (p) a failed or interrupted write of split (6 files: five sections, ARCHITECTURE.md last) puts every file back
@@ -998,9 +1013,28 @@ def selftest() -> int:
 
         # (o) a second section written into a section file
         root = case("o")
-        append(root, (SECTIONS / FIXTURE_NAMES["2"]).as_posix(), "\n## 40. Another section\n\ntext\n")
+        append(root, (SECTIONS / FIXTURE_NAMES["2"]).as_posix(), "\n## 19. Another section\n\ntext\n")
         code, out = run(check, root)
         ck("(o) two sections in one file caught", code == 1 and any("два раздела в одном файле" in line for line in out))
+
+        # (r) numbers of ADRs and sections are a part of check
+        after = f"{doc_numbers.ADR_LEGACY_LAST + 1:04d}"  # the first number out of the ranges
+        for mark, name, text, expect in (("r1", f"docs/adr/ADR-{after}-z.md", f"# ADR-{after}\n", f"номер {after}"),
+                ("r2", "docs/adr/ADR-0002-z.md", "# ADR-0002\n", "ADR-0002-y.md и ADR-0002-z.md"),
+                ("r3", (SECTIONS / "21-novyj.md").as_posix(), "## 21. Новый\n\ntext\n", "раздел 21 ")):
+            root = case(mark)
+            write_raw(root, name, text)
+            run(split, root)
+            code, out = run(check, root)
+            fails = [line for line in out if line.startswith("FAIL")]
+            ck(f"({mark}) check catches {expect}", code == 1 and len(fails) == 1 and expect in fails[0])
+
+        # (s) the change journal is a part of check
+        root = case("s")
+        write_raw(root, "docs/changes/notes.md", "# Notes\n")
+        code, out = run(check, root)
+        fails = [line for line in out if line.startswith("FAIL")]
+        ck("(s) check catches a bad name in docs/changes", code == 1 and len(fails) == 1 and "docs/changes/notes.md" in fails[0])
 
         # slugs
         ck("slug: prefix before colon", slug("Core 04.12b: вспышка вместо эффекта меча (H16)") == "vspyshka-vmesto-effekta-mecha")
@@ -1014,6 +1048,8 @@ def selftest() -> int:
         ck("usage exit 2", main(["nonsense"], usage.append) == 2 and main([], usage.append) == 2
             and main(["split", "extra"], usage.append) == 2 and len(usage) == 3 and usage[0].startswith("Keeps"))
         status_archive.selftest(ck, tmp / "status", main)
+        doc_numbers.selftest(ck, tmp / "numbers", main)
+        change_files.selftest(ck, tmp / "changes")
 
     failed = [name for name, ok in results if not ok]
     if failed:
@@ -1025,7 +1061,7 @@ def selftest() -> int:
 
 # ---------------------------------------------------------------- main
 
-COMMANDS = ("split", "index", "check", "selftest")
+COMMANDS = ("split", "index", "check", "next", "selftest")
 
 
 def main(argv: list[str], log=print) -> int:
@@ -1041,7 +1077,7 @@ def main(argv: list[str], log=print) -> int:
     command = argv[0]
     if command == "selftest":
         return selftest()
-    return {"split": split, "index": index, "check": check}[command](ROOT)
+    return {"split": split, "index": index, "check": check, "next": doc_numbers.run}[command](ROOT)
 
 
 if __name__ == "__main__":

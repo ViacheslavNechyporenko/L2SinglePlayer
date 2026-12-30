@@ -265,6 +265,16 @@ public final class AiGoals
 		return _trip.debugTrip();
 	}
 
+	/** ADR-0129: the hunt's search for the next monster right after the drop (AiHunt.takeNext), not at the next tick. */
+	synchronized void seekSoon()
+	{
+		final Player me = _bot.getPlayer();
+		if ((me != null) && !me.isDead() && !me.isTeleporting() && (_mode == Mode.HUNT) && !hasStep() && !isOnTrip())
+		{
+			_bot.getHunt().seekNow(me);
+		}
+	}
+
 	public Mode getMode()
 	{
 		return _mode;
@@ -311,6 +321,12 @@ public final class AiGoals
 	void forceTrip()
 	{
 		_trip.force();
+	}
+
+	/** ADR-0107: the last Shadow weapon runs out in the field and a coupon waits ({@link AiTrip#weaponRunsOut}). */
+	String weaponRunsOut(org.l2jmobius.gameserver.entity.actor.Player me)
+	{
+		return _trip.weaponRunsOut(me);
 	}
 
 	/** Core 27.11e: drops a running town trip (a siege duty). */
@@ -898,6 +914,10 @@ public final class AiGoals
 				_bot.setHunting(true); // Autoplay fights the target with skills.
 				_bot.attack(threat);
 				return;
+			}
+			if (_bot.getHunt().looting().leads())
+			{
+				return; // ADR-0129 (user quiz 25.12): collects the drop of the party by its own timer; the monsters on it - above.
 			}
 			if (idleHunt(me, leader, false))
 			{
