@@ -365,6 +365,11 @@ final class AiSignsCrew
 			dbg(bot.getName(), "CREW no sign-up (" + how + "): the profession quest first"); // User 25.12: its party contract would end within a minute.
 			return false;
 		}
+		if (AiFarmAsk.holdsOrder(bot.getName()) || AiFarm.holds(bot.getName(), now))
+		{
+			dbg(bot.getName(), "CREW no sign-up (" + how + "): the hunt for an item / another bot's request first"); // ADR-1006 (owner quiz 30.12).
+			return false;
+		}
 		final int work = bot.getHunt().workLevel(me);
 		final AiSignsParty.Pick pick = AiSignsParty.choose(AiSignsParty.candidates(), me.getLevel(), work, work, d -> AiSignsRules.canEnter(me, d.necro()), () -> 0);
 		final int guideId = pick == null ? 0 : pick.dungeon().necro() ? AiSignsRules.NECRO_GUIDE : AiSignsRules.CATA_GUIDE;
@@ -504,7 +509,7 @@ final class AiSignsCrew
 			}
 			return true;
 		}
-		return leads ? leadTick(bot, me, s, now) : true;
+		return leads && me.isInParty() ? leadTick(bot, me, s, now) : true; // 01.01.2027 (java0.log: NPE in leadTick): the party may fall apart within the tick.
 	}
 
 	/** The crew's leader: complete - the buffs; buffed (or the time over) - the order of AiSignsParty. */

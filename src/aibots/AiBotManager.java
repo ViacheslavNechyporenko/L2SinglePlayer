@@ -2253,6 +2253,10 @@ public class AiBotManager
 		{
 			return; // Core 15.11f: «где ты?» / «ты идёшь?» during his deal - the road left and the minutes, by code (no new deal, no model).
 		}
+		if (speakerIsPlayer && !followUp && (requester != null) && (mentioned || (room.focusCount() <= 1)) && bot.getBuffs().mateAsk(requester, text))
+		{
+			return; // ADR-1011: a party mate names the buffs he wants («дай майт») - they are cast as asked, no deal (no model).
+		}
 		final AiGoals.Step buffStep = speakerIsPlayer && !followUp && (requester != null) && (mentioned || (room.focusCount() <= 1)) ? bot.getBuffs().playerBuffLine(speaker, text, mind) : null;
 		if (buffStep != null)
 		{

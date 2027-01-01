@@ -479,7 +479,7 @@ public class ConsoleTest
 		check("bots".equals(AiConsole.TABS.get("GoalRoads")), "tabs: GoalRoads - bots");
 		check("ai".equals(AiConsole.TABS.get("ChatTranslitToLatin")), "tabs: ChatTranslitToLatin - ai");
 		final List<String> server = List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ClassManager", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival", "EpicsLevel80", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange", "DebugLabs", "NpcBuffer", "Buffs2Hours");
-		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs"));
+		final List<String> bots = new ArrayList<>(List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ThriftSharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs"));
 		AiLife.MIX_GROUPS.forEach(g -> bots.add("Mix" + g)); // ADR-0108: the shares of the classes of the new bots.
 		boolean layout = true;
 		for (Map.Entry<String, String> e : AiConsole.TABS.entrySet())
@@ -2219,7 +2219,7 @@ public class ConsoleTest
 		final Object closed = AiData.get(parse(stateText()), "traders");
 		check(Boolean.TRUE.equals(AiData.get(closed, "open")), "traders: the GM shop closed - open true");
 		check(Double.valueOf(-1).equals(AiData.get(goodIn(closed, mana), "live")), "traders: the GM shop closed - an off good is not sold (live -1)");
-		check(Double.valueOf(AiTraders.auto(ref, 25)).equals(AiData.get(goodIn(closed, crystal), "live")) && Double.valueOf(AiTraders.auto(ref, 25)).equals(AiData.get(goodIn(closed, crystal), "auto")), "traders: the GM shop closed - an on good at the auto price (" + AiTraders.auto(ref, 25) + ")");
+		check(Double.valueOf(AiTraders.auto(crystal, ref, 25)).equals(AiData.get(goodIn(closed, crystal), "live")) && Double.valueOf(AiTraders.auto(crystal, ref, 25)).equals(AiData.get(goodIn(closed, crystal), "auto")) && (AiTraders.auto(crystal, ref, 25) == AiTraders.auto(ref, 1)), "traders: the GM shop closed - an on good at the auto price, a crystal without the rate (" + AiTraders.auto(crystal, ref, 25) + ")");
 		check(accepted(trader("op", "on", "id", (double) mana)), "traders: Mana Potion on again");
 		gmShop(true);
 		check(Boolean.FALSE.equals(AiData.get(AiData.get(parse(stateText()), "traders"), "open")), "traders: the GM shop open again - open false");

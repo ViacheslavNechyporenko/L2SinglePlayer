@@ -364,6 +364,36 @@ final class AiSignsTrade
 		return new AiSignsMammon.Bot(me.getLevel(), weaponGrade, cg == null ? 0 : cg.grade(), bag, wish == null ? Map.of() : wish.missing(), shot[0], shot[1], count(me, AiRevive.RES_SCROLL) + count(me, AiRevive.BLESSED_RES_SCROLL));
 	}
 
+	/** ADR-1010: the Ancient Adena {@code count} of this gem costs at the Merchant of Mammon, 0 - he has none (or none is wanted). */
+	static int gemCost(int item, int count)
+	{
+		for (Line l : count > 0 ? list(LIST_MERCHANT) : List.<Line> of())
+		{
+			if ((l.product() == item) && (l.aa() > 0) && (l.ingredients().size() == 1))
+			{
+				final int each = Math.max(1, l.products().getOrDefault(item, 1));
+				return (int) Math.min(Integer.MAX_VALUE, (long) l.aa() * (((count + each) - 1) / each));
+			}
+		}
+		return 0;
+	}
+
+	/** ADR-1010 (AiCrystalWork, AiTrip CRAFT_BUY at the Merchant of Mammon): the gems of the goal for the Ancient Adena in the bag. @return pieces bought */
+	static int buyGems(AiBot bot, Player me, Npc npc, int item, int count)
+	{
+		for (Line l : list(LIST_MERCHANT))
+		{
+			if ((l.product() == item) && (l.aa() > 0) && (l.ingredients().size() == 1))
+			{
+				final int before = count(me, item);
+				final int each = Math.max(1, l.products().getOrDefault(item, 1));
+				buyAll(bot, me, npc, List.of(new Buy(l, AiSignsRules.MAMMON_MERCHANT, false, "купить " + AiSupply.name(item), ((count + each) - 1) / each, "the craft goal lacks it")));
+				return count(me, item) - before;
+			}
+		}
+		return 0;
+	}
+
 	/** The Ancient Adena the stones the bot may exchange are worth (the festival fee of its level stays). */
 	static int spareStoneValue(Player me)
 	{

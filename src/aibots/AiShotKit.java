@@ -297,13 +297,20 @@ final class AiShotKit
 	 * AiBrain.planTrip: the recipe of the weapon's shots when their line in {@code buy} becomes a kit (the GM shop closed, nobody sells them,
 	 * not paused as not sold lately - AiSupply.Rates#unsold); {@code null} - the line stays as it is.
 	 */
+	/** ADR-1011: the shots of the weapon a list buys - a mystic's plain spiritshots when the list has them (AiThrift.shot), else AiBrain.shotFor. */
+	static int shotIn(Map<Integer, Integer> buy, AiBrain.Profile p, int weaponGrade)
+	{
+		final int plain = AiBrain.plainSpiritshotFor(weaponGrade);
+		return p.mage() && (buy.getOrDefault(plain, 0) > 0) ? plain : AiBrain.shotFor(p, weaponGrade);
+	}
+
 	static AiData.Recipe planned(AiBrain.Snapshot s, AiSupply.Rates rates, Map<Integer, Integer> buy)
 	{
 		if (s.profile() == null)
 		{
 			return null;
 		}
-		final int shot = AiBrain.shotFor(s.profile(), s.weaponGrade());
+		final int shot = shotIn(buy, s.profile(), s.weaponGrade()); // ADR-1011: the plain spiritshots of a thrifty mystic.
 		final AiData.Recipe r = AiBrain.shotGrade(shot) >= 1 ? AiBrain.shotRecipe(shot) : null;
 		if ((r == null) || (buy.getOrDefault(shot, 0) <= 0) || rates.unsold().contains(shot))
 		{
@@ -364,7 +371,7 @@ final class AiShotKit
 		{
 			return rates;
 		}
-		final int shot = AiBrain.shotFor(s.profile(), s.weaponGrade());
+		final int shot = AiThrift.shot(s); // ADR-1011: the plain spiritshots of a thrifty mystic.
 		final AiData.Recipe r = AiBrain.shotGrade(shot) >= 1 ? AiBrain.shotRecipe(shot) : null;
 		if ((r == null) || rates.unsold().contains(shot) || !gate(AiGmShop.open(), r.grade(), merchantSells(shot) || (AiTraders.counterPrice(shot) > 0)))
 		{
@@ -377,7 +384,7 @@ final class AiShotKit
 		}
 		final Set<Integer> unsold = new java.util.HashSet<>(rates.unsold());
 		unsold.add(shot);
-		return new AiSupply.Rates(rates.perHour(), rates.income(), Set.copyOf(unsold));
+		return new AiSupply.Rates(rates.perHour(), rates.income(), Set.copyOf(unsold), rates.allowance());
 	}
 
 	/**

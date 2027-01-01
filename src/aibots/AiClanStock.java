@@ -157,6 +157,7 @@ final class AiClanStock
 		}
 		final Roll roll = roll(clan);
 		parts(bot, me, s, clan, keeper, roll, done);
+		AiClanWork.payCraft(bot, me, s, clan, done); // ADR-1008: the gems and crystals of a craft that waits only for them.
 		gear(bot, me, s, clan, keeper, roll, done);
 		AiClanBring.pick(bot, me, s, clan, keeper, roll, done);
 		AiClanFund.plan(bot, me, s, clan, roll, town, done);
@@ -246,6 +247,7 @@ final class AiClanStock
 			}
 			if (!gave.isEmpty())
 			{
+				AiClanWork.delivered(bot, s, gave); // ADR-1008: a task of the clan brought.
 				AiClan.merit(s, name, Math.min(5, 1 + (gave.size() / 4)), "сдал в общий склад клана " + AiMarket.describe(gave));
 				done.add("сдал" + bot.getPersona().g("", "а") + " в общий склад клана: " + AiMarket.describe(gave));
 				if (AiDebugLog.on(name))

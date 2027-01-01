@@ -605,15 +605,15 @@ final class AiQuestMates
 		{
 			return needs(b, quest, cond) && !b.getHunt().atQuestPlace(o); // One already at work there is not called back.
 		}
-		if (!strongEnough(o.getLevel(), p.getLevel()) || b.getQuest().professionFocus())
+		if (!strongEnough(o.getLevel(), p.getLevel()) || b.getQuest().professionFocus() || AiFarmAsk.holdsOrder(b.getName()) || AiFarm.holds(b.getName(), System.currentTimeMillis()))
 		{
-			return false; // Somebody else's own profession quest comes first.
+			return false; // Somebody else's own profession quest comes first. ADR-1006: its hunt for an item / another bot's request - too.
 		}
 		return circle == Circle.CLAN ? (p.getClanId() > 0) && (p.getClanId() == o.getClanId()) : p.calculateDistance2D(o) <= STRANGER_RANGE;
 	}
 
 	/** Bots with a business of their own or cut off from the others (the labs). */
-	private static boolean outsider(AiBot b)
+	static boolean outsider(AiBot b)
 	{
 		return AiCompanion.is(b.getName()) || AiCraftLab.isLab(b.getName()) || AiQuestLab.is(b.getName()) || AiRaid.busy(b) || AiSiege.busy(b) || AiFestival.busy(b) || AiClanDuty.busy(b) || AiSignsCrew.signed(b.getName()) || (b.getHunt().dungeonUntil() > 0);
 	}

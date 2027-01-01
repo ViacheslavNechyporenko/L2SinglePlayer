@@ -236,7 +236,13 @@ public class FarmTest
 		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 11, false, true, false) == AiFarm.End.GOT, "9 of 9 collected: GOT");
 		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, true, true, false) == AiFarm.End.PARTY, "joined a party: PARTY");
 		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, false, false, false) == AiFarm.End.BUSY, "a quest / dungeon / karma came: BUSY");
-		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (7 * m), 2, false, true, false) == AiFarm.End.AWAY, "the hunt did not ask for 3 min (a town trip): AWAY");
+		check(AiFarm.FARM_GAP_MS == (20 * m) && AiFarm.FARM_RETRY_MS == (15 * m) && AiFarm.ORDER_SESSION_MS == (120 * m) && AiFarm.DEATHS_MAX == 1, "ADR-1006: away after 20 min, an interrupted item rests 15 min, a request's session 2 h; ADR-1011 (owner quiz 01.01.2027; was 2): one death");
+		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (7 * m), 2, false, true, false) == null, "ADR-1006: the hunt did not ask for 3 min (a long fight, a rest): goes on");
+		check(AiFarm.endOf(s, t0 + (30 * m), t0 + (10 * m), 2, false, true, false) == null, "ADR-1006: 20 min away (a town trip and back): goes on");
+		check(AiFarm.endOf(s, t0 + (30 * m), t0 + (9 * m), 2, false, true, false) == AiFarm.End.AWAY, "ADR-1006: the hunt did not ask for 21 min (another mode): AWAY");
+		check(AiFarm.holds(s, t0 + (9 * m), t0 + (10 * m)), "ADR-1006: a session asked for a minute ago holds the bot");
+		check(!AiFarm.holds(s, t0 + (9 * m), t0 + (30 * m)), "ADR-1006: not asked for 21 min: holds nobody");
+		check(!AiFarm.holds(s, t0 + (60 * m), t0 + (60 * m)), "ADR-1006: its time over: holds nobody");
 		check(AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, false, true, true) == AiFarm.End.CLOSED, "the place closed for the hunt (empty, unreachable, AiCoach): CLOSED");
 		final Field states = AiFarm.class.getDeclaredField("STATES");
 		states.setAccessible(true);
@@ -244,8 +250,34 @@ public class FarmTest
 		final Map<String, AiFarm.State> map = (Map<String, AiFarm.State>) states.get(null);
 		map.put("farmbot", st);
 		AiFarm.onDeath("FarmBot");
-		check(s.danger && (AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, false, true, false) == AiFarm.End.DANGER), "a death / an escape (AiFarm.onDeath): DANGER");
+		// ADR-1011 (owner quiz 01.01.2027: "one death - further with a group"; was: the first death - the bot comes back, the second - DANGER).
+		check(s.danger && (s.deaths == 1) && (AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, false, true, false) == AiFarm.End.DANGER), "ADR-1011: the first death / escape (AiFarm.onDeath) ends the session of a lone bot: DANGER");
+		AiFarm.onDeath("FarmBot");
+		check(s.danger && (s.deaths == 2) && (AiFarm.endOf(s, t0 + (10 * m), t0 + (10 * m) - 3000, 2, false, true, false) == AiFarm.End.DANGER), "ADR-1011: a second one changes nothing: DANGER");
 		map.remove("farmbot");
+		for (AiFarm.End e : List.of(AiFarm.End.AWAY, AiFarm.End.DANGER, AiFarm.End.CLOSED, AiFarm.End.PARTY, AiFarm.End.BUSY))
+		{
+			final AiFarm.State cut = new AiFarm.State();
+			cut.session = new AiFarm.Session(1941, "Brigandine Temper", AiData.getZone(433), Set.of(20563), t0, 2, 9);
+			AiFarm.close(cut, t0 + (5 * m), e);
+			final long rest = e == AiFarm.End.DANGER ? 120 * m : 15 * m; // ADR-1011 (was 15 min for every interruption): after a death the item rests two hours.
+			check(AiFarm.paused(cut, 1941, t0 + (5 * m) + rest - m) && !AiFarm.paused(cut, 1941, t0 + (5 * m) + rest) && AiFarm.mayLook(cut, t0 + (5 * m), true, false, false), "ADR-1006: interrupted (" + e + ") - the item rests " + (rest / m) + " min, no hour of the plain hunt");
+		}
+		final AiFarm.State got = new AiFarm.State();
+		got.session = new AiFarm.Session(1941, "Brigandine Temper", AiData.getZone(433), Set.of(20563), t0, 2, 9);
+		AiFarm.close(got, t0 + (5 * m), AiFarm.End.GOT);
+		check(AiFarm.paused(got, 1941, t0 + (124 * m)) && !AiFarm.mayLook(got, t0 + (64 * m), true, false, false) && AiFarm.mayLook(got, t0 + (65 * m), true, false, false), "collected (GOT): the item rests 2 h, an hour of the plain hunt");
+		check(AiFarm.mayLook(got, t0 + (6 * m), true, false, false, true) && !AiFarm.mayLook(got, t0 + (6 * m), true, true, false, true), "ADR-1006: a request taken does not wait for the hour of the plain hunt (a party still stops it)");
+		final AiFarm.State ord = new AiFarm.State();
+		final AiFarm.Session os = new AiFarm.Session(1941, "Brigandine Temper", AiData.getZone(433), Set.of(20563), t0, 2, 9);
+		os.order = true;
+		os.limit = AiFarm.ORDER_SESSION_MS;
+		ord.session = os;
+		check(AiFarm.endOf(os, t0 + (119 * m), t0 + (119 * m) - 3000, 2, false, true, false) == null, "ADR-1006: a request's session at 119 min: goes on");
+		check(AiFarm.endOf(os, t0 + (120 * m), t0 + (120 * m) - 3000, 2, false, true, false) == AiFarm.End.TIME, "ADR-1006: a request's session at 2 h: TIME");
+		AiFarm.close(ord, t0 + (120 * m), AiFarm.End.TIME);
+		check(!AiFarm.paused(ord, 1941, t0 + (120 * m)) && AiFarm.mayLook(ord, t0 + (120 * m), true, false, false), "ADR-1006: a request's session after its 2 h: no rest, no plain hunt - it starts anew");
+		check((AiFarm.restOf(os, AiFarm.End.GOT) == (15 * m)) && (AiFarm.restOf(os, AiFarm.End.DANGER) == (15 * m)) && (AiFarm.backOf(os, AiFarm.End.GOT) == 0), "ADR-1006: a request delivered or dangerous: 15 min of rest, no plain hunt");
 		final long t1 = t0 + (30 * m);
 		AiFarm.close(st, t1);
 		check(st.session == null, "closed: no session");
@@ -263,7 +295,7 @@ public class FarmTest
 	static Map<String, String> sources(Path root) throws Exception
 	{
 		final Map<String, String> out = new LinkedHashMap<>();
-		for (String f : List.of("AiFarm.java", "AiHunt.java", "AiReflex.java"))
+		for (String f : List.of("AiFarm.java", "AiHunt.java", "AiReflex.java", "AiGroup.java", "AiQuest.java", "AiSignsCrew.java", "AiSignsWalk.java", "AiQuestMates.java"))
 		{
 			out.put(f, Files.readString(root.resolve("src").resolve("aibots").resolve(f), StandardCharsets.UTF_8).replace("\r\n", "\n"));
 		}
@@ -341,6 +373,15 @@ public class FarmTest
 		final String huntBody = body(hunt, "private void hunt(Player player, AiData.Zone zone)");
 		r.put("hunt: a farm target is not dropped as a weak one", huntBody.contains("!questMobs.contains(m.getId()) && !farmMobs.contains(m.getId()) && !wantsFat(player, m) && triesBetter(") ? "" : "dropped");
 		r.put("hunt: the switch to a farm monster yields to the sweep", huntBody.contains("if (!farmMobs.isEmpty() && !_reflex.sweeping() && (target instanceof Monster m)") ? "" : "not so");
+		// ADR-1006 (owner quiz 30.12): what does not interrupt a hunt for an item - a party of the bots, a crew, an ordinary quest.
+		final String group = src.getOrDefault("AiGroup.java", "");
+		r.put("ADR-1006 AiGroup: no party of the bots while the session is alive or a request is held", body(group, "private String farmHold(long now)").contains("AiFarmAsk.holdsOrder(name)") && body(group, "private String farmHold(long now)").contains("AiFarm.holds(name, now)") && body(group, "String partyLater(Player p, long now)").contains("farmHold(now)") && group.contains("if (professionCalls(p) || (farmHold(now) != null))") ? "" : "a gate is missing");
+		r.put("ADR-1006 AiGroup: a live player's invitation is not asked about the hold", !body(group, "String stockWarning(Player p)").contains("farmHold") ? "" : "asked");
+		r.put("ADR-1006 AiGroup: a member leaves for its request, the leader keeps the party", body(group, "private boolean orderCalls(Player p)").contains("!leadsHunt() && (humanIn(p.getParty()) == null) && AiFarmAsk.holdsOrder(_bot.getName())") ? "" : "not so");
+		r.put("ADR-1006 AiGroup.bargain: a party gone is no error", body(group, "private void bargain(Player p, long now, double ratio, boolean quest)").contains("if (party == null)") ? "" : "no guard");
+		r.put("ADR-1006 AiQuest: an ordinary quest waits, the profession and a forced quest do not", src.getOrDefault("AiQuest.java", "").contains("if ((_forced == 0) && (AiFarm.holds(_bot.getName(), now) || AiFarmPack.inPack(player)) && (proofPick(player) == null) && ((_active == null) || (!_active.kinds().contains(\"prof1\") && !_active.kinds().contains(\"prof2\"))))") ? "" : "no gate");
+		r.put("ADR-1006 AiSignsCrew / AiSignsWalk / AiQuestMates: no crew, no walk, no call", src.getOrDefault("AiSignsCrew.java", "").contains("if (AiFarmAsk.holdsOrder(bot.getName()) || AiFarm.holds(bot.getName(), now))") && src.getOrDefault("AiSignsWalk.java", "").contains("|| AiFarmAsk.holdsOrder(bot.getName()) || AiFarm.holds(bot.getName(), now))") && src.getOrDefault("AiQuestMates.java", "").contains("|| AiFarmAsk.holdsOrder(b.getName()) || AiFarm.holds(b.getName(), System.currentTimeMillis()))") ? "" : "a gate is missing");
+		r.put("ADR-1006 AiHunt: only the leader of a party of the bots with a request farms in a party", free.contains("final boolean ledOrder = player.isInParty() && _bot.getGroup().leadsHunt() && (AiGroup.humanIn(player.getParty()) == null) && AiFarmAsk.holdsOrder(name);") && free.contains("final boolean inParty = player.isInParty() && !ledOrder;") && free.contains("now, blocker), ledOrder);") ? "" : "not so");
 		final Set<String> allowed = Set.of("tick", "Facts", "Target", "onDeath"); // ADR-0108: "can it spoil" is AiSpoilRule.canSpoil, not the skill id.
 		final Matcher calls = Pattern.compile("\\bAiFarm\\.([A-Za-z_]+)").matcher(hunt.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\\n]*", ""));
 		String foreign = "";
@@ -391,6 +432,12 @@ public class FarmTest
 		spoil(src, "AiHunt.java", "&& !farmMobs.contains(m.getId()) && !wantsFat(player, m) && triesBetter(", "&& !wantsFat(player, m) && triesBetter(", "hunt: a farm target is not dropped");
 		spoil(src, "AiHunt.java", "AiFarm.onDeath(_bot.getName());", "AiFarm.onDeath(_bot.getName()); final long hold = AiFarm.FARM_SESSION_MS;", "AiHunt only calls AiFarm");
 		spoil(src, "AiFarm.java", "static final int SALE_SHARE_PCT = 25;", "static final int SALE_SHARE_PCT = 50;", "AiFarm: SALE_SHARE_PCT 25");
+		spoil(src, "AiGroup.java", "if (professionCalls(p) || (farmHold(now) != null))", "if (professionCalls(p))", "ADR-1006 AiGroup: no party of the bots");
+		spoil(src, "AiGroup.java", "final String hold = p.isInParty() ? null : farmHold(now);", "final String hold = null;", "ADR-1006 AiGroup: no party of the bots");
+		spoil(src, "AiGroup.java", "return p.isInParty() && !leadsHunt() && (humanIn(p.getParty()) == null) && AiFarmAsk.holdsOrder(_bot.getName());", "return p.isInParty() && AiFarmAsk.holdsOrder(_bot.getName());", "ADR-1006 AiGroup: a member leaves for its request");
+		spoil(src, "AiQuest.java", "if ((_forced == 0) && (AiFarm.holds(_bot.getName(), now) || AiFarmPack.inPack(player)) && (proofPick(player) == null) &&", "if (AiFarm.holds(_bot.getName(), now) &&", "ADR-1006 AiQuest: an ordinary quest waits");
+		spoil(src, "AiSignsCrew.java", "if (AiFarmAsk.holdsOrder(bot.getName()) || AiFarm.holds(bot.getName(), now))", "if (false)", "ADR-1006 AiSignsCrew");
+		spoil(src, "AiHunt.java", "final boolean inParty = player.isInParty() && !ledOrder;", "final boolean inParty = false;", "ADR-1006 AiHunt: only the leader");
 	}
 
 	public static void main(String[] args) throws Exception

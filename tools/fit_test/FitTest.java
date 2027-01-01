@@ -106,11 +106,11 @@ public final class FitTest
 		check("said keeps a name without au / mute e", "berira".equals(AiNameMatch.said("berira")));
 		// --- the gathering counted from the call
 		final long late = AiRaidGather.GATHER_MS + 1;
-		check("called 9, left 5, 3 here, time up: FAIL (was GO)", AiRaidGather.rule(3, 5, 9, 1, late, false, false, true, true) == AiRaidGather.Go.FAIL);
+		check("called 9, left 5, 3 here, time up: waits on (ADR-1007), FAIL after 15 min", (AiRaidGather.rule(3, 5, 9, 1, late, false, false, true, true) == AiRaidGather.Go.WAIT) && (AiRaidGather.rule(3, 5, 9, 1, AiRaidGather.LONG_GATHER_MS + 1, false, false, true, true) == AiRaidGather.Go.FAIL));
 		check("called 9, left 7, all 7 here: GO at once", AiRaidGather.rule(7, 7, 9, 1, 1000, false, false, true, true) == AiRaidGather.Go.GO);
 		check("called 9, left 5, all 5 here early: WAIT (a seat may be taken)", AiRaidGather.rule(5, 5, 9, 1, 1000, false, false, true, true) == AiRaidGather.Go.WAIT);
 		check("called 9, 7 of 9 here, time up: GO", AiRaidGather.rule(7, 9, 9, 1, late, false, false, true, true) == AiRaidGather.Go.GO);
-		check("called 9, 6 of 9 here, time up: FAIL", AiRaidGather.rule(6, 9, 9, 1, late, false, false, true, true) == AiRaidGather.Go.FAIL);
+		check("called 9, 6 of 9 here, time up: waits on (ADR-1007), FAIL after 15 min", (AiRaidGather.rule(6, 9, 9, 1, late, false, false, true, true) == AiRaidGather.Go.WAIT) && (AiRaidGather.rule(6, 9, 9, 1, AiRaidGather.LONG_GATHER_MS + 1, false, false, true, true) == AiRaidGather.Go.FAIL) && (AiRaidGather.rule(7, 9, 9, 1, (10 * 60_000L), false, false, true, true) == AiRaidGather.Go.GO));
 		check("the old signature = called is full", AiRaidGather.rule(8, 9, 1, 1000, false, false, true, true) == AiRaidGather.Go.WAIT);
 		check("no tank: FAIL", AiRaidGather.rule(9, 9, 9, 1, 1000, false, false, false, true) == AiRaidGather.Go.FAIL);
 		// --- a beaten raid
@@ -124,12 +124,27 @@ public final class FitTest
 		// --- a young boss
 		check("boss 23 for the average 25: too strong (run 20.12)", !AiRaidGather.bossFits(23, 25.0));
 		check("boss 23 for the average 28: fits", AiRaidGather.bossFits(23, 28.0));
-		check("boss 45 for the average 44: as before", AiRaidGather.bossFits(45, 44.0));
+		check("ADR-1011 (owner quiz 01.01.2027; was: 45 for 44 fits): boss 45 for the average 47 - no, for 48 - fits", !AiRaidGather.bossFits(45, 44.0) && !AiRaidGather.bossFits(45, 47.0) && AiRaidGather.bossFits(45, 48.0));
 		check("member 25, boss 23: too low", !AiRaidGather.memberFits(25, 23, true, 1));
 		check("member 26 with D, boss 23: fits", AiRaidGather.memberFits(26, 23, true, 1));
 		check("damage dealer without a grade: no", !AiRaidGather.memberFits(30, 23, true, 0));
 		check("healer without a grade: fits", AiRaidGather.memberFits(30, 23, false, 0));
-		check("boss 45, member 36: as before", AiRaidGather.memberFits(36, 45, true, 0));
+		check("ADR-1011 (was: member 36 fits a boss of 45): every member 3 levels above the boss - 47 no, 48 fits", !AiRaidGather.memberFits(36, 45, true, 0) && !AiRaidGather.memberFits(47, 45, true, 2) && AiRaidGather.memberFits(48, 45, true, 2));
+		check("ADR-1007: a plain boss - a squad from 6 bots, an epic - the full 9", (AiRaidGather.SMALL_SQUAD == 6) && (AiRaidGather.minSeats(9, false) == 6) && (AiRaidGather.minSeats(8, false) == 6) && (AiRaidGather.minSeats(9, true) == 9));
+		check("ADR-1007: a squad of 6 takes a boss of its average level, not one above", AiRaidGather.smallSquadFits(6, 9, 55, 55.0) && !AiRaidGather.smallSquadFits(6, 9, 56, 55.0) && AiRaidGather.smallSquadFits(9, 9, 56, 55.0));
+		check("ADR-1007: 6 at the rally at least - a squad of 6 goes only whole; 9 with 7, 18 with 14 as before", (AiRaidGather.need(6, 1) == 6) && (AiRaidGather.need(9, 1) == 7) && (AiRaidGather.need(18, 2) == 14) && (AiRaidGather.need(4, 1) == 4));
+		check("ADR-1007: 6 of 6 - at once; 5 of 6 - waits 15 min (LONG_GATHER_MS), then called off", (AiRaidGather.LONG_GATHER_MS == (15 * 60_000L)) && (AiRaidGather.rule(6, 6, 6, 1, 1000, false, false, true, true) == AiRaidGather.Go.GO) && (AiRaidGather.rule(5, 6, 6, 1, AiRaidGather.GATHER_MS + 1, false, false, true, true) == AiRaidGather.Go.WAIT) && (AiRaidGather.rule(5, 6, 6, 1, AiRaidGather.LONG_GATHER_MS + 1, false, false, true, true) == AiRaidGather.Go.FAIL) && (AiRaidGather.rule(5, 5, 6, 1, AiRaidGather.LONG_GATHER_MS + 1, false, false, true, true) == AiRaidGather.Go.FAIL));
+		final int[] none = {0, 0, 0, 0, 0};
+		final int[] dSet = {1, 1, 1, 1, 1};
+		final int[] cMost = {2, 2, 2, 1, 0};
+		final int[] cTwo = {2, 2, 1, 1, 1};
+		final int[] empty = {-1, -1, -1, -1, -1};
+		check("ADR-1007 gear: a healer, a buffer, a summoner go in anything", AiRaidGather.gearFits(3, false, true, -1, none, empty, true, true, 0));
+		check("ADR-1011 gear (was: any armor): a damage dealer - the weapon and the body armor of the boss's grade", AiRaidGather.gearFits(2, false, false, 2, cTwo, empty, false, true, 3) && !AiRaidGather.gearFits(2, false, false, 2, none, empty, false, true, 3) && !AiRaidGather.gearFits(2, false, false, 2, new int[] {2, 1, 2, 2, 2}, empty, false, true, 3) && !AiRaidGather.gearFits(2, false, false, 1, cMost, cMost, false, false, 3));
+		check("ADR-1011 gear (was: its weapon is not asked): the tank - the weapon, the body and most of the armor of the grade", AiRaidGather.gearFits(2, true, false, 2, cMost, empty, false, false, 3) && !AiRaidGather.gearFits(2, true, false, 0, cMost, empty, false, false, 3) && !AiRaidGather.gearFits(2, true, false, 2, cTwo, empty, false, false, 3) && !AiRaidGather.gearFits(2, true, false, 2, new int[] {2, 1, 2, 2, 2}, empty, false, false, 3) && !AiRaidGather.gearFits(2, true, false, 2, dSet, empty, false, false, 6));
+		check("ADR-1007 gear: the tank 4+ levels above a boss with guards - armor one grade lower (ADR-1011: the weapon of the grade)", AiRaidGather.gearFits(2, true, false, 2, dSet, empty, true, false, 4) && !AiRaidGather.gearFits(2, true, false, 2, dSet, empty, true, false, 3) && !AiRaidGather.gearFits(2, true, false, 2, none, empty, true, false, 6) && !AiRaidGather.gearFits(2, true, false, 1, dSet, empty, true, false, 4) && AiRaidGather.udOpening(true, 4) && !AiRaidGather.udOpening(false, 9) && !AiRaidGather.udOpening(true, 3));
+		check("ADR-1007 gear: a boss that hits with magic - the tank's jewels of the grade, one lower 5+ levels above", !AiRaidGather.gearFits(2, true, false, 2, cMost, dSet, false, true, 4) && AiRaidGather.gearFits(2, true, false, 2, cMost, cMost, false, true, 4) && AiRaidGather.gearFits(2, true, false, 2, cMost, dSet, false, true, 5) && !AiRaidGather.gearFits(2, true, false, 2, cMost, empty, false, true, 5));
+		check("ADR-1007 gear: a boss below 40 asks no grade", AiRaidGather.gearFits(0, true, false, -1, empty, empty, true, true, 0));
 		// --- a trip waiting in a party
 		check("not waiting yet", !AiTrip.partyWaitOver(0, 10_000_000L));
 		check("waited 1 minute", !AiTrip.partyWaitOver(1000, 61_000));
@@ -147,6 +162,10 @@ public final class FitTest
 		check("the bar from the call", raid.contains("r.calledSize = r.roles.size();") && raid.contains("Math.max(full, r.calledSize)"));
 		check("the guards first", raid.contains("m.getLeader() == boss"));
 		check("the young boss gate in the choice and in the member", raid.contains("AiRaidGather.bossFits(b.getLevel(), avg)") && raid.contains("AiRaidGather.memberFits("));
+		final int slots = raid.indexOf("private static final int[] SET_SLOTS =");
+		final String set = slots < 0 ? "" : raid.substring(slots, raid.indexOf("};", slots));
+		check("ADR-1007: the outfit grade (the clan's strength) - the weapon and the armor, not the jewels; the gate itself by the role", set.contains("PAPERDOLL_RHAND") && set.contains("PAPERDOLL_CHEST") && set.contains("PAPERDOLL_FEET") && !set.contains("PAPERDOLL_NECK") && !set.contains("EAR") && !set.contains("FINGER") && raid.contains("return AiRaidGather.gearFits(need, role == Role.TANK, free,") && raid.contains("(AiTactics.role(p) == AiTactics.Role.SUMMONER)") && raid.contains("AiRaidGather.udOpening(AiRaidGuards.hasGuards(r.bossId), me.getLevel() - r.bossLevel)"));
+		check("ADR-1007: the squad from minSeats, a small one only on a boss of its level, the Destroyers before the buffers", raid.contains("(picked.size() >= minSeats)") && raid.contains("AiRaidGather.minSeats(seats(r), epic)") && raid.contains("!AiRaidGather.smallSquadFits(sq.size(), seats(r), boss.getLevel(), avg)") && (raid.indexOf("need.put(Role.DESTROYER, 2);") > 0) && (raid.indexOf("need.put(Role.DESTROYER, 2);") < raid.indexOf("need.put(Role.BUFFER, 2);")));
 		check("a live member's word before the leader's target", src(dir, "AiHunt.java").contains("AiAssist.giver(me)"));
 		check("the party chat word of any live member", src(dir, "AiAssist.java").contains("(type != ChatType.GENERAL)"));
 		check("a trip does not wait in a party for ever", src(dir, "AiTrip.java").contains("partyWaitOver(_partyWaitSince, now)"));

@@ -180,6 +180,8 @@ final class AiTrip
 	private boolean _goalOut;
 	/** S (owner quiz 14.12): the shots' kit of this trip (AiShotKit) with its crafts left; null - none. */
 	private AiShotKit.Kit _kit;
+	/** ADR-1011: the SHOP step goes on at the merchant of D gear - pieces to break for the Market (AiCrystalWork.sells). */
+	private boolean _crystalSale;
 	/** Core 14.11: SMITH - the jobs of this visit, worked one by one. */
 	private List<AiCraft.SmithJob> _smithJobs;
 	private long _lastWtb;
@@ -196,6 +198,12 @@ final class AiTrip
 	boolean dbg()
 	{
 		return AiDebugLog.on(_bot.getName());
+	}
+
+	/** AiCrystalWork (ADR-1010): something was done - the clock of the step starts again. */
+	void acted()
+	{
+		_stepStarted = System.currentTimeMillis();
 	}
 
 	/** Core 16.11e: the bag's adena without the money the bot owes live players (buffs paid and not given - kept aside for them). */
@@ -628,6 +636,8 @@ final class AiTrip
 			_gear.reset();
 			_bot.getMove().reset();
 			_trip = plan;
+			_crystalSale = false;
+			_bot.getSupply().paid(AiSupply.thriftCost(snap, rates, plan.supplies())); // ADR-1011: the allowance of a bot not dressed yet.
 			_toBuy.clear();
 			_toBuy.putAll(plan.supplies());
 			_toCraft.clear();
@@ -891,7 +901,7 @@ final class AiTrip
 						{
 							dbg("SHOP", "CRYSTALLIZE: " + unbroken + " piece(s) of the list not broken (fee / bag) - sold as junk later, not a reason for Giran");
 						}
-						final AiData.Recipe shots = AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me)));
+						final AiData.Recipe shots = _kit != null ? _kit.recipe() : AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me))); // ADR-1011: the kit's own shots.
 						int made = 0;
 						for (; (shots != null) && (made < AiShotKit.craftsNow(_kit, shots)) && (AiSocial.missingForCraft(me, shots) == null); made++) // S: 3 without a kit, else its crafts left, 10 a tick
 						{
@@ -934,6 +944,7 @@ final class AiTrip
 				{
 					if (keeper != null)
 					{
+						AiDwarfWork.atKeeper(_bot, me, keeper); // ADR-1009: a thing for others, everything for it is there.
 						final Map<AiBrain.Use, List<Item>> bag = AiSocial.sortBag(me, AiSocial.profile(me), _wish.items());
 						final List<Item> store = new ArrayList<>(bag.get(AiBrain.Use.STORE));
 						store.addAll(bag.get(AiBrain.Use.TRADE));
@@ -1586,11 +1597,27 @@ final class AiTrip
 	 */
 	private void shopStep(Player me)
 	{
+		if (_crystalSale) // ADR-1011: the shopping is done - a crystallizer buys cheap D pieces to break for the Market.
+		{
+			if (!AiCrystalWork.sells(this, _bot, me))
+			{
+				_crystalSale = false;
+				nextStep();
+			}
+			return;
+		}
 		if (!_marketTried)
 		{
 			_marketTried = true;
+			AiDwarfWork.shopping(_bot, me).forEach((id, n) ->
+			{
+				if (sellerOf(me, id) != null) // ADR-1009: the gems of a thing a crafter makes for others - only where they are sold, no flight.
+				{
+					_toBuy.merge(id, n, Integer::sum);
+				}
+			});
 			marketSupplies(me);
-			final AiData.Recipe shots = AiBrain.shotRecipe(AiBrain.shotFor(AiSocial.profile(me), AiSocial.weaponGrade(me)));
+			final AiData.Recipe shots = AiBrain.shotRecipe(AiShotKit.shotIn(_toBuy, AiSocial.profile(me), AiSocial.weaponGrade(me))); // ADR-1011: a thrifty mystic's plain ones.
 			if (AiShotKit.applies(shots, _toBuy, _trip.giran(), id -> sellerOf(me, id) != null)) // S (owner quiz 14.12): the shots nobody sells - a kit for the Supply Crafter.
 			{
 				_kit = AiShotKit.swap(_bot.getName(), _toBuy, shots, AiSocial.bagCounts(me), AiSocial.junkCrystals(me, AiShotKit.crystalOf(shots), _wish.items()));
@@ -1731,7 +1758,11 @@ final class AiTrip
 		_trip = _trip.withoutJunk();
 		if (_toBuy.isEmpty())
 		{
-			nextStep();
+			_crystalSale = AiCrystalWork.plansSale(this, _bot, me); // ADR-1011
+			if (!_crystalSale)
+			{
+				nextStep();
+			}
 		}
 		_stepStarted = System.currentTimeMillis();
 	}
@@ -2495,6 +2526,12 @@ final class AiTrip
 				nextStep();
 				return;
 			}
+			if (AiCrystalWork.waitsForMammon(this, _bot, me, buy, System.currentTimeMillis())) // ADR-1010: A / S gems for Ancient Adena first.
+			{
+				_bot.event("shop", "гемы на " + String.join(", ", _wish.targets()) + " возьму у Маммона за Ancient Adena, не за адену");
+				nextStep();
+				return;
+			}
 			_goalBuy = buy;
 			_goalMade = made;
 			_goalOut = false;
@@ -2553,6 +2590,10 @@ final class AiTrip
 			_goalOut = true;
 			_stepStarted = System.currentTimeMillis();
 		}
+		if (AiCrystalWork.step(this, _bot, me, _goalBuy)) // ADR-1010: a crystallizer breaks a cheap piece of the merchant instead of buying crystals.
+		{
+			return;
+		}
 		for (Map.Entry<Integer, Integer> e : new ArrayList<>(_goalBuy.entrySet()))
 		{
 			final AiData.Supply sup = AiData.getSupply(e.getKey());
@@ -2585,6 +2626,10 @@ final class AiTrip
 				}
 			}
 			_stepStarted = System.currentTimeMillis();
+			return;
+		}
+		if (AiCrystalWork.smith(this, _bot, me))
+		{
 			return;
 		}
 		final boolean ready = readyOnTrip(me, r);

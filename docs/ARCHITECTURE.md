@@ -155,6 +155,11 @@
 | 18zzzzh | [18zzzzh-npc-bafer.md](architecture/18zzzzh-npc-bafer.md) | NPC-бафер со своей страницей (28.12, ADR-1004) |
 | 18zzzzi | [18zzzzi-uchebnik-i-obhod-katakomb.md](architecture/18zzzzi-uchebnik-i-obhod-katakomb.md) | Учебник ботов и обход катакомб живыми ботами (28.12, ADR-1005) |
 | 18zzzzj | [18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md](architecture/18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md) | Отложенная запись файлов, память составов, последний хил мага (28.12, ADR-1003, ADR-1005) |
+| 18zzzzk | [18zzzzk-pohod-za-veschyu-ne-obryvaetsya.md](architecture/18zzzzk-pohod-za-veschyu-ne-obryvaetsya.md) | Поход за вещью не обрывается; заказ на добычу — главное дело (30.12, ADR-1006) |
+| 18zzzzl | [18zzzzl-dobycha-gruppoy-i-zadaniya-klana.md](architecture/18zzzzl-dobycha-gruppoy-i-zadaniya-klana.md) | Добыча вещи группой и задания клана (30.12, ADR-1008) |
+| 18zzzzm | [18zzzzm-rabota-gnomov.md](architecture/18zzzzm-rabota-gnomov.md) | Работа гномов (30.12, ADR-1009) |
+| 18zzzzn | [18zzzzn-kvesty-na-retsepty-i-obmen.md](architecture/18zzzzn-kvesty-na-retsepty-i-obmen.md) | Квесты на рецепты, обмен и кристаллы (31.12, ADR-1010) |
+| 18zzzzo | [18zzzzo-odetsya-na-x5.md](architecture/18zzzzo-odetsya-na-x5.md) | Одеться на x5 (01.01.2027, ADR-1011) |
 | 19 | [19-launcher-okno-statusy-zapusk.md](architecture/19-launcher-okno-statusy-zapusk.md) | Лаунчер: окно, статусы, запуск мира и настройки (`launcher\app`, 2026-12-15, квизы, ADR-0079, ADR-0067 … ADR-0069, ADR-0100, ADR-2001, ADR-2002, ADR-2005, ADR-2008, ADR-2009, ADR-2011, ADR-2012, ADR-2013) |
 | 19a | [19a-ostanovka-mira-so-stranicy.md](architecture/19a-ostanovka-mira-so-stranicy.md) | Остановка мира со страницы (26.12, ADR-2003) |
 | 19b | [19b-launcher-okna-serverov-i-znachok-u-chasov.md](architecture/19b-launcher-okna-serverov-i-znachok-u-chasov.md) | Лаунчер: мир без чёрных окон, окна серверов и значок у часов (29.12, ADR-2013) |

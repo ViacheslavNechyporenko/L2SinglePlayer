@@ -537,6 +537,64 @@ public final class AiData
 	{
 	}
 
+	/** ADR-1010: the chapters of one work - a full set of them buys one of the recipes (Q376, Q377). */
+	public record BookSet(List<Integer> items, List<Integer> recipes)
+	{
+	}
+
+	/**
+	 * ADR-1010: what a resource quest needs besides the plan of the journal (kb\craft_quests.json).
+	 * @param minutes of hunting for one reward, 0 - as the plan says
+	 * @param takes the item the start NPC asks for, 0 - none
+	 * @param keys items that open the next cond of the journal: with one of them in the bag the plan's step goes first
+	 * @param shared the script gives the item to a random member of the party who has the quest
+	 * @param zone the hunting zone of a pack, 0 - the quest is done alone
+	 * @param items {item, count} of the hunt; empty - the plan has the hunt
+	 * @param of item -> its monsters, when they differ
+	 */
+	public record RecipeQuest(int id, double minutes, int takes, java.util.Set<Integer> keys, boolean shared, int zone, List<BookSet> sets, List<int[]> items, Map<Integer, java.util.Set<Integer>> of, java.util.Set<Integer> mobs, int[][] spots, int mobMax)
+	{
+	}
+
+	private static volatile Map<Integer, RecipeQuest> _recipeQuests = Map.of();
+
+	/** ADR-1010: the hunt, the chapters and the pack's place of a resource quest, or {@code null}. */
+	public static RecipeQuest getRecipeQuest(int questId)
+	{
+		ensureLoaded();
+		return _recipeQuests.get(questId);
+	}
+
+	public static java.util.Collection<RecipeQuest> getRecipeQuests()
+	{
+		ensureLoaded();
+		return _recipeQuests.values();
+	}
+
+	private static RecipeQuest recipeQuest(Object q)
+	{
+		final Object hunt = q instanceof Map<?, ?> m ? m.get("hunt") : null;
+		final List<BookSet> sets = new ArrayList<>();
+		for (Object s : getList(q, "sets"))
+		{
+			sets.add(new BookSet(List.copyOf(idList(getList(s, "items"))), List.copyOf(idList(getList(s, "recipes")))));
+		}
+		final List<int[]> items = new ArrayList<>();
+		final Map<Integer, java.util.Set<Integer>> of = new HashMap<>();
+		final List<int[]> spots = new ArrayList<>();
+		if (hunt != null)
+		{
+			getList(hunt, "items").forEach(i -> items.add(idList((List<?>) i).stream().mapToInt(Integer::intValue).toArray()));
+			getList(hunt, "spots").forEach(i -> spots.add(idList((List<?>) i).stream().mapToInt(Integer::intValue).toArray()));
+			if (((Map<?, ?>) hunt).get("of") instanceof Map<?, ?> by)
+			{
+				by.forEach((k, v) -> of.put(Integer.valueOf(String.valueOf(k)), ids((List<?>) v)));
+			}
+		}
+		final List<Integer> levels = hunt == null ? List.of() : idList(getList(hunt, "levels"));
+		return new RecipeQuest(getInt(q, "id"), getDouble(q, "minutes"), getInt(q, "takes"), ids(getList(q, "keys")), getBoolean(q, "shared", false), getInt(q, "zone"), List.copyOf(sets), List.copyOf(items), Map.copyOf(of), hunt == null ? java.util.Set.of() : ids(getList(hunt, "mobs")), spots.toArray(new int[0][]), levels.size() < 2 ? 0 : levels.get(1));
+	}
+
 	private static volatile Map<Integer, List<Bestow>> _bestowByWeapon = Map.of();
 	private static volatile Map<Integer, Bestow> _bestowByProduct = Map.of();
 	private static volatile Map<Integer, Unseal> _unsealTo = Map.of();
@@ -643,8 +701,10 @@ public final class AiData
 			return;
 		}
 		final Map<Integer, CraftQuest> quests = new HashMap<>();
+		final Map<Integer, RecipeQuest> hunts = new HashMap<>();
 		for (Object q : getList(root, "quests"))
 		{
+			hunts.put(getInt(q, "id"), recipeQuest(q)); // ADR-1010.
 			final List<QuestOption> options = new ArrayList<>();
 			for (Object o : getList(q, "options"))
 			{
@@ -653,6 +713,7 @@ public final class AiData
 			quests.put(getInt(q, "id"), new CraftQuest(getInt(q, "id"), getInt(q, "collect"), getInt(q, "need"), getString(q, "mode", "choice"), List.copyOf(options), getInt(q, "npc")));
 		}
 		_craftQuests = Collections.unmodifiableMap(quests);
+		_recipeQuests = Collections.unmodifiableMap(hunts);
 		LOGGER.info("AiData: " + quests.size() + " resource quests " + quests.keySet() + ".");
 	}
 
@@ -962,6 +1023,13 @@ public final class AiData
 		return _towns;
 	}
 	
+	/** ADR-1011: the level of the aggressive monsters of a hunting zone ({@link #aggroLevel}), 0 - none or too few. */
+	public static int zoneAggro(int zoneId)
+	{
+		ensureLoaded();
+		return _zoneAggro.getOrDefault(zoneId, 0);
+	}
+
 	public static Zone getZone(int id)
 	{
 		ensureLoaded();

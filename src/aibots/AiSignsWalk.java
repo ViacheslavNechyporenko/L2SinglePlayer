@@ -211,7 +211,7 @@ final class AiSignsWalk
 	{
 		final long now = System.currentTimeMillis();
 		final Long last = LOOKED.get(bot.getName());
-		if (((last != null) && ((now - last) < JOIN_GAP_MS)) || bot.isUnderAttack() || bot.getQuest().professionFocus()) // Third look (ADR-0109): a bot on its profession quest joins nobody.
+		if (((last != null) && ((now - last) < JOIN_GAP_MS)) || bot.isUnderAttack() || bot.getQuest().professionFocus() || AiFarmAsk.holdsOrder(bot.getName()) || AiFarm.holds(bot.getName(), now)) // Third look (ADR-0109): a bot on its profession quest joins nobody. ADR-1006: on its hunt for an item / a request - too.
 		{
 			return;
 		}

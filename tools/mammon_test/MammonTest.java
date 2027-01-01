@@ -188,7 +188,7 @@ public class MammonTest
 			final AiKb.Item it = AiKb.getItem(AiTraders.DEFAULT_IDS[i]);
 			check((it != null) && it.name().equals(AiTraders.DEFAULT_NAMES[i]), "the default " + AiTraders.DEFAULT_IDS[i] + " is " + AiTraders.DEFAULT_NAMES[i] + " in kb\\items.json");
 		}
-		check(AiTraders.price(GEM_D) == 7_500 && AiTraders.price(GEM_A) == 225_000 && AiTraders.price(GEM_S) == 750_000, "x25: gemstone D 7 500, A 225 000, S 750 000 (" + AiTraders.price(GEM_D) + ", " + AiTraders.price(GEM_A) + ", " + AiTraders.price(GEM_S) + ")");
+		check(AiTraders.price(GEM_D) == 1_500 && AiTraders.price(GEM_A) == 45_000 && AiTraders.price(GEM_S) == 150_000, "x25: gemstone D 1 500, A 45 000, S 150 000 - no rate in the price of a gemstone, ADR-1011 (" + AiTraders.price(GEM_D) + ", " + AiTraders.price(GEM_A) + ", " + AiTraders.price(GEM_S) + ")");
 		// An old file (before ADR-0101): the 7 goods, an own price of crystal C, CP off, a record of another NPC, a key of a newer build.
 		final String old = "{\"format\": 1, \"future\": {\"a\": 1}, \"traders\": [{\"npc\": 30098, \"goods\": [" //
 			+ "{\"id\": 728, \"on\": true}, {\"id\": 5592, \"on\": false}, {\"id\": 1458, \"on\": true}, {\"id\": 1459, \"on\": true, \"price\": 30000}, " //
@@ -197,7 +197,7 @@ public class MammonTest
 		AiTraders.load(25);
 		check(ids().equals(all), "an old file with 7 goods: the 5 gemstones added at the end (" + ids() + ")");
 		check(AiTraders.price(CRYSTAL_C) == 30_000 && AiTraders.price(5592) == -1, "an old file: the own price of crystal C and CP off are kept");
-		check(AiTraders.price(GEM_B) == 75_000, "an old file: a gemstone added on, auto price (B 75 000)");
+		check(AiTraders.price(GEM_B) == 15_000, "an old file: a gemstone added on, auto price (B 15 000)");
 		text = read();
 		check(AiData.getInt(AiData.parseJson(text), "format") == 1, "an old file rewritten: still format 1");
 		check(fileOffered(text).equals(all), "an old file rewritten: all 12 offered");
@@ -284,10 +284,12 @@ public class MammonTest
 		check(fp.getOrDefault(GEM_A, 0) == 10, "fighter B 55: the goal's 10 gemstones A at 30 000 AA (Luxury 45 000)");
 		check(!fp.containsKey(BLESSED_RES), "fighter B 55: carries resurrection scrolls - none bought");
 		fp = picks(AiSignsMammon.merchant(fighter, lines, id -> id == GEM_A ? 20_000 : -1));
-		check(!fp.containsKey(GEM_A), "fighter B 55: the adena way cheaper (20 000) - no gemstone A for AA");
+		check(fp.getOrDefault(GEM_A, 0) == 10, "fighter B 55: the adena way cheaper (20 000) - gemstone A still for AA (owner 30.12, ADR-1010: for adena only without AA)");
+		fp = picks(AiSignsMammon.merchant(fighter, lines, id -> id == SCROLL_W_B ? 1 : -1));
+		check(!fp.containsKey(SCROLL_W_B) && (fp.getOrDefault(SCROLL_A_B, 0) > 0), "fighter B 55: the adena way cheaper for the weapon's scroll (1 adena) - none for AA, the armor's ones still bought " + fp);
 		fp = picks(AiSignsMammon.merchant(fighter, lines, AiSignsMammon::adenaPrice));
-		check(AiSignsMammon.adenaPrice(GEM_A) == 225_000 && fp.getOrDefault(GEM_A, 0) == 10, "fighter B 55, the live prices: gemstone A in the Luxury Shop 225 000 > 30 000 AA - bought for AA");
-		check(AiSignsMammon.adenaPrice(GEM_C) > 0 && AiSignsMammon.adenaPrice(CRYSTAL_C) == 22_500, "the adena way: gemstone C at a merchant, crystal C in the Luxury Shop 22 500");
+		check(AiSignsMammon.adenaPrice(GEM_A) == 45_000 && fp.getOrDefault(GEM_A, 0) == 10, "fighter B 55, the live prices: gemstone A in the Luxury Shop 45 000 > 30 000 AA - bought for AA");
+		check(AiSignsMammon.adenaPrice(GEM_C) > 0 && AiSignsMammon.adenaPrice(CRYSTAL_C) == 4_500, "the adena way: gemstone C at a merchant, crystal C in the Luxury Shop 4 500");
 		// An A bot: no Enchant Weapon A in the list; armor A yes.
 		final Map<Integer, Integer> ap = picks(AiSignsMammon.merchant(new AiSignsMammon.Bot(65, 4, 4, Map.of(BLANK, 1000), Map.of(), -1, 0, 1), lines, none));
 		check(ap.getOrDefault(SCROLL_A_A, 0) == 2 && ap.size() == 1, "A bot: Enchant Armor A x2 (480 Blank Scrolls a piece) and nothing else " + ap);

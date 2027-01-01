@@ -361,7 +361,11 @@ public class GearDealTest
 			final AiBrain.TripPlan plan = AiBrain.planTrip(s);
 			final List<AiData.Gear> bought = plan.gmGear().stream().map(AiData::getGear).toList();
 			System.out.println("     Lv " + level + ", 143 000 adena: goals " + goals + ", closed " + closed + ", buys " + bought.stream().map(g -> g.name() + " " + g.price()).toList());
-			check(goals.contains("chest") && closed.stream().allMatch(slot -> slot.equals("weapon") || AiBrain.isJewel(slot)), "Lv " + level + ": the chest stays a D craft goal, no armor slot is closed");
+			// ADR-1011 (owner quiz 01.01.2027: "D is bought, crafted by occasion"): the shop sells the D chest - it is no craft goal any more.
+			check(!goals.contains("chest") && closed.stream().allMatch(slot -> slot.equals("weapon") || AiBrain.isJewel(slot)), "Lv " + level + ": ADR-1011 the shop sells the D chest - no craft goal for it, no armor slot is closed");
+			// ADR-1011 ("the body first + a piece meanwhile"): while the D body is saved for, nothing beside the body above 1/20 of its price.
+			final long bodyPrice = AiData.getAllGear().stream().filter(g -> g.name().equals("Brigandine Tunic")).findFirst().map(AiData.Gear::gmPrice).orElse(0);
+			check((bodyPrice > 143_000) && bought.stream().filter(g -> !AiGearDeal.body(g.slot()) && !g.slot().equals("weapon")).allMatch(g -> g.price() <= (bodyPrice / AiGearDeal.BODY_PART)), "Lv " + level + ": ADR-1011 the body first - no helmet or jewel above 1/20 of the Brigandine Tunic (" + bodyPrice + ")");
 			check(bought.stream().anyMatch(g -> g.slot().equals("chest") || g.slot().equals("legs")), "Lv " + level + ": the trip buys a body piece over the starter one");
 			check(bought.stream().filter(g -> g.slot().equals("chest") || g.slot().equals("legs")).allMatch(g -> g.price() <= (143_000 / 4)), "Lv " + level + ": the body piece within a quarter of the money, as before");
 		}
@@ -402,16 +406,19 @@ public class GearDealTest
 		oneWay("mage 45 (shop open)", m45, false);
 		final AiBrain.Snapshot poor = snap(f, 25, kit("WARRIOR", 0, true), 0);
 		int poorBuy = 0;
+		int poorSold = 0;
 		for (int id : planPieces(f, D))
 		{
 			final AiData.Gear g = AiData.getGear(id);
 			final AiGearDeal.Prices pr = g == null ? null : AiGearDeal.prices(g, poor, null);
 			if ((pr != null) && (pr.craft() >= 0) && (min(pr.gm(), min(pr.merchant(), pr.market())) > 0))
 			{
+				poorSold++;
 				poorBuy += AiGearDeal.deal(g, poor, null).buys() ? 1 : 0;
 			}
 		}
-		check(poorBuy == 0, "fighter 25 with 0 adena: every piece with a recipe and a price above 0 is a craft");
+		// ADR-1011 (was: every such piece is a craft): a D piece somebody sells is a purchase whatever the money - the bot saves for it.
+		check((poorSold > 0) && (poorBuy == poorSold), "ADR-1011 fighter 25 with 0 adena: every D piece with a recipe that somebody sells is still a purchase (" + poorBuy + " of " + poorSold + ")");
 
 		System.out.println("K3 the GM shop closed");
 		setShop(false);
@@ -608,7 +615,11 @@ public class GearDealTest
 		System.out.println("     Lv 12 goals: " + AiCraft.candidates(f12, null).stream().map(t -> t.slot() + " " + name(t.item())).toList());
 		check((AiCraft.armorTarget(f12, null) == D) && (AiCraft.weaponTarget(f12, null) == D) && (AiCraft.craftGrade(f12) == D) && (AiCraft.jewelTarget(f12, null, -1) == D), "Lv 12 in No grade: armor, weapon and jewels D");
 		check(g12.equals(Set.of(D)), "Lv 12 in No grade: the goals are D pieces " + g12);
-		check(AiCraft.candidates(f12, null).stream().anyMatch(t -> t.slot().equals("weapon")) && AiCraft.candidates(f12, null).stream().anyMatch(t -> t.slot().equals("chest")), "Lv 12: a D weapon and a D chest among the goals");
+		// ADR-1011 (was: a D weapon and a D chest among the goals): a piece a merchant sells is bought - the goals are what nobody sells.
+		check(AiCraft.candidates(f12, null).stream().anyMatch(t -> t.slot().equals("weapon")) && AiCraft.candidates(f12, null).stream().noneMatch(t -> AiGearDeal.deal(AiData.getGear(t.item()), f12, null).buys()), "Lv 12: a D weapon among the goals; ADR-1011 no goal is a piece somebody sells");
+		final List<AiData.Gear> sold12 = planPieces(f, D).stream().map(AiData::getGear).filter(g -> (g != null) && AiGearDeal.body(g.slot()) && AiGearDeal.deal(g, f12, null).buys()).toList();
+		System.out.println("     Lv 12 body pieces a merchant sells: " + sold12.stream().map(g -> g.name() + " " + AiGearDeal.deal(g, f12, null)).toList());
+		check(!sold12.isEmpty() && AiCraft.candidates(f12, null).stream().noneMatch(t -> AiGearDeal.body(t.slot()) && sold12.stream().anyMatch(g -> g.id() == t.item())), "Lv 12: ADR-1011 the D body piece a merchant sells is bought (saved for) - no craft goal");
 		check(AiGearDeal.craftSlots(f12).isEmpty(), "Lv 12: the D goals close no slot for a purchase (the bot still buys what it wears today) " + AiGearDeal.craftSlots(f12));
 		final AiBrain.Wish w12 = AiBrain.wishlist(f12, null);
 		check((w12 != null) && !w12.missing().isEmpty(), "Lv 12: the wish list holds the parts of a D piece (" + (w12 == null ? 0 : w12.missing().size()) + " items)");
@@ -690,7 +701,8 @@ public class GearDealTest
 		final List<AiCraft.Target> m12goals = AiCraft.candidates(m12, null);
 		System.out.println("     Sorcerer Lv 12 in Devotion goals: " + m12goals.stream().map(t -> t.slot() + " " + name(t.item())).toList());
 		check((AiCraft.armorTarget(m12, null) == D) && m12goals.stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 12 in Devotion: the plan is D, no goal for the body and the helmet (the other set is not crafted in its place)");
-		check(m12goals.stream().anyMatch(t -> t.slot().equals("weapon")) && (AiCraft.weaponTarget(m12, null) == D), "Sorcerer Lv 12: a D weapon is a goal");
+		// ADR-1011 (was: a D weapon is a goal): the weapon target stays D; the D weapons a merchant sells are bought, not crafted.
+		check((AiCraft.weaponTarget(m12, null) == D) && m12goals.stream().noneMatch(t -> AiGearDeal.deal(AiData.getGear(t.item()), m12, null).buys()), "Sorcerer Lv 12: the weapon target is D; ADR-1011 no goal is a weapon somebody sells");
 		final AiBrain.Snapshot m12bare = snap(sorcerer(12, List.of()), 12, List.of(), 0);
 		check(AiCraft.candidates(m12bare, null).stream().noneMatch(t -> body.contains(t.slot())), "Sorcerer Lv 12 without armor: no goal for the body and the helmet either (Devotion is bought, not crafted)");
 		final AiBrain.Profile s25 = sorcerer(25, devotion);

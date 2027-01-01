@@ -488,6 +488,12 @@ final class AiBuffs
 	}
 
 	/** Core 15.11c: the buff set of the player's profession. */
+	/** ADR-1011: the two are of one party or one clan - a buff asked for by name is given whatever the profession (AiBuffAsk). */
+	static boolean mates(Player a, Player b)
+	{
+		return (a != null) && (b != null) && (a != b) && ((a.isInParty() && (a.getParty() == b.getParty())) || ((a.getClanId() > 0) && (a.getClanId() == b.getClanId())));
+	}
+
 	static Profile profileOf(Player p)
 	{
 		final Profile pr = PROFILES.get(p.getPlayerClass().getId());
@@ -806,12 +812,18 @@ final class AiBuffs
 		final int room0 = buyer.getStat().getMaxBuffCount() - effects.getBuffCount() - effects.getDanceCount();
 		int room = room0;
 		int danceRoom = PlayerConfig.DANCES_MAX_AMOUNT - effects.getDanceCount();
+		// ADR-1011 (owner 01.01.2027: a mystic of the party asks for Might and gets Empower): what a mate asked for by name comes first,
+		// whatever his profession takes (AiBuffAsk) - a buff of the other kind, a banned one, a consent one (he named it himself).
+		final List<Slot> asked = mates(seller, buyer) ? AiBuffAsk.asked(buyer.getName(), System.currentTimeMillis()) : List.of();
+		final List<Slot> wants = new ArrayList<>(asked);
+		pr.wants().stream().filter(slot -> !asked.contains(slot)).forEach(wants::add);
 		for (int pass = 0; pass < 3; pass++)
 		{
-			for (Slot slot : pass == 1 ? List.of(Slot.values()) : pr.wants())
+			for (Slot slot : pass == 1 ? List.of(Slot.values()) : wants)
 			{
 				final Buff b = slot.buff();
-				if ((b == null) || (b.consent() != (pass == 2)) || ((pass == 1) && pr.wants().contains(slot)) || !allowed(pr, slot, buyer) || (b.songOrDance() && !songs) || (b.consent() && !consent) || (choose && (choiceOf(slot) != null)))
+				final boolean byName = asked.contains(slot);
+				if ((b == null) || (b.consent() != (pass == 2)) || ((pass == 1) && wants.contains(slot)) || !(byName ? !(b.shield() && !hasShield(buyer)) : allowed(pr, slot, buyer)) || (b.songOrDance() && !songs) || (b.consent() && !consent && !byName) || (choose && !byName && (choiceOf(slot) != null)))
 				{
 					continue;
 				}
@@ -1648,6 +1660,13 @@ final class AiBuffs
 	 * @param budget the buyer's free adena for buffs
 	 * @param free the seller gives them free (friend, party)
 	 */
+	/**
+	 * ADR-1011 (owner quiz 01.01.2027: "to strangers they may give way in the haggling more than now"): the seller's lowest price is this
+	 * share of its asking one plus {@link #FLOOR_GREED} x its greed - 35-65 % (was 55-90 %).
+	 */
+	static final double FLOOR_BASE = 0.35;
+	static final double FLOOR_GREED = 0.30;
+
 	static Haggle haggle(String list, int ask0, double sGreed, double bGreed, int budget, boolean free)
 	{
 		return haggle(new String[]
@@ -1699,7 +1718,7 @@ final class AiBuffs
 			return new Haggle(lines, 0);
 		}
 		int ask = Math.max(100, ask0);
-		final int floor = Math.max(100, round50(ask0 * (0.55 + (sGreed * 0.35))));
+		final int floor = Math.max(100, round50(ask0 * (FLOOR_BASE + (sGreed * FLOOR_GREED))));
 		final int max = Math.min(budget, round50(ask0 * (0.75 + ((1 - bGreed) * 0.6))));
 		lines.add(new String[]
 		{
@@ -2094,7 +2113,7 @@ final class AiBuffs
 		final int budget = budget(p);
 		int ask = listPrice(List.of(skill), s.getLevel(), greedOf(best));
 		ask = affinity >= 30 ? round50(ask * 0.7) : ask;
-		if (!free && ((ask * 0.55) > budget))
+		if (!free && ((ask * FLOOR_BASE) > budget))
 		{
 			return;
 		}
@@ -3281,6 +3300,41 @@ final class AiBuffs
 	}
 
 	/**
+	 * ADR-1011: a player of this bot's party or clan names the buffs he wants («дай майт», «кинь вв и акумен») - they are kept for him
+	 * (AiBuffAsk) and come first in his set. In the party and near - the line is answered here and the party's buffs go on (no deal);
+	 * else the usual deal follows (free for a clanmate) with the named buffs in the set.
+	 * @return {@code true} - answered, nothing else to do with the line
+	 */
+	boolean mateAsk(Player player, String text)
+	{
+		final Player me = _bot.getPlayer();
+		if ((me == null) || !mates(me, player) || (text == null) || PLAYER_SELLS.matcher(text.toLowerCase(Locale.ROOT)).find() || !(AiBuffAsk.gives(text) || (buffRequest(text) != null)))
+		{
+			return false;
+		}
+		final List<Slot> named = new ArrayList<>(AiBuffAsk.named(text));
+		named.removeIf(slot -> !knowsSlot(me, slot));
+		if (named.isEmpty())
+		{
+			return false;
+		}
+		AiBuffAsk.ask(player.getName(), named, System.currentTimeMillis());
+		final boolean near = me.isInParty() && (me.getParty() == player.getParty()) && (me.calculateDistance3D(player) <= 900);
+		if (dbg())
+		{
+			dbg("mate " + player.getName() + " asks by name: \"" + text + "\" -> " + named + (near ? " - in the party and near, cast with the party's buffs" : " - a deal follows"));
+		}
+		if (!near)
+		{
+			return false;
+		}
+		final List<String> titles = new ArrayList<>();
+		named.forEach(slot -> titles.add(slot.title()));
+		AiSocial.whisper(me, player, "ок, кину " + String.join(", ", titles));
+		return true;
+	}
+
+	/**
 	 * A player's line to this bot: a buff request, the answer to the consent question, or the next line of a buff talk it has with him
 	 * ("ок", a price, a town).
 	 * @return the deal step to run now, or {@code null} (the line goes to the model)
@@ -3392,7 +3446,7 @@ final class AiBuffs
 
 	/** Core 15.11 (user: "buffers spend no more than 5% of their time selling buffs"): the window and the share. */
 	static final long SELL_WINDOW_MS = 2 * 3_600_000L;
-	static final double SELL_SHARE = 0.05;
+	static final double SELL_SHARE = 0.15; // ADR-1011 (owner quiz 01.01.2027: "the buffers buff more actively and agree more readily"); was 0.05.
 	/** Selling time of the last {@link #SELL_WINDOW_MS}: [start, end] of every sale. */
 	private final java.util.ArrayDeque<long[]> _sellLog = new java.util.ArrayDeque<>();
 	private long _sellingSince;
@@ -4105,7 +4159,7 @@ final class AiBuffs
 						{
 							t.ask = round50(t.ask * 0.7);
 						}
-						t.floor = Math.max(MIN_PRICE, round50(t.ask * (0.55 + (greed * 0.35))));
+						t.floor = Math.max(MIN_PRICE, round50(t.ask * (FLOOR_BASE + (greed * FLOOR_GREED))));
 					}
 					if (named == 0)
 					{

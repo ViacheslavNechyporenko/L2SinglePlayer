@@ -90,6 +90,10 @@ final class AiLife
 		"SupplyHoursBase = 4", //
 		"SupplyHoursMax = 12", //
 		"SupplySharePercent = 50", //
+		"# ADR-1011 (owner quiz 01.01.2027): a bot not dressed for its level yet (the weapon and the body armor of the grade, from C the full", //
+		"# set) pays shots, pet supplies, attack reagents and CP potions with at most this share (%) of its income; it buys no speed and", //
+		"# mana potions, a mystic fires plain spiritshots. Not at a raid, a siege, in PvP, in the catacombs. 0 = off.", //
+		"ThriftSharePercent = 50", //
 		"# U4: the route map editor in the browser - http://127.0.0.1:<port>/ on this computer only (0 = off). Changes need a restart.", //
 		"MapPort = 8787", //
 		"# Core 07.11f: width of the GM panel (Alt+B) in pixels: 950 - the big board of setup\\13_board_window.bat (HTML area 987 px),", //
@@ -590,6 +594,8 @@ final class AiLife
 	private static volatile double _supplyHoursBase = 4;
 	private static volatile double _supplyHoursMax = 12;
 	private static volatile int _supplySharePercent = 50;
+	/** ADR-1011: the share (%) of its income a bot not dressed yet pays for the capped consumables (AiThrift), 0 - no thrift. */
+	private static volatile int _thriftSharePercent = 50;
 
 	static double supplyHoursMin()
 	{
@@ -609,6 +615,11 @@ final class AiLife
 	static int supplySharePercent()
 	{
 		return _supplySharePercent;
+	}
+
+	static int thriftSharePercent()
+	{
+		return _thriftSharePercent;
 	}
 	/** U4: port of the map editor (AiMap), 0 = off. */
 	private static volatile int _mapPort = 8787;
@@ -733,6 +744,7 @@ final class AiLife
 					case "supplyhoursbase" -> _supplyHoursBase = Math.max(0.5, Math.min(48, num(value, 4)));
 					case "supplyhoursmax" -> _supplyHoursMax = Math.max(0.5, Math.min(72, num(value, 12)));
 					case "supplysharepercent" -> _supplySharePercent = Math.max(0, Math.min(100, (int) num(value, 50)));
+					case "thriftsharepercent" -> _thriftSharePercent = Math.max(0, Math.min(100, (int) num(value, 50)));
 					case "mapport" -> _mapPort = Math.max(0, Math.min(65535, (int) num(value, 8787)));
 					case "clancrests" -> _clanCrests = !value.equalsIgnoreCase("false");
 					case "cursedaura" -> _cursedAura = value.equalsIgnoreCase("true");

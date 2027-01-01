@@ -66,7 +66,7 @@ $spoils = @(
 	@('a default once offered is not added again', 'AiTraders', 'if (offered.contains(DEFAULT_IDS[i]))', 'if (false)'),
 	@('an old file has been offered the first seven', 'AiTraders', 'for (int i = 0; i < LEGACY_DEFAULTS; i++)', 'for (int i = 0; i < 0; i++)'),
 	@('the unknown keys of the file are kept', 'AiTraders', 'extra.put(String.valueOf(e.getKey()), e.getValue());', 'extra.size();'),
-	@('the adena way cheaper - no AA', 'AiSignsMammon', 'if ((adena >= 0) && (aaEach > adena))', 'if (false)'),
+	@('the adena way cheaper - no AA', 'AiSignsMammon', 'if (!gem && (adena >= 0) && (aaEach > adena))', 'if (false)'),
 	@('the scrolls of the worn grade only', 'AiSignsMammon', '(grade != (weapon ? b.weaponGrade() : b.armorGrade()))', 'false'),
 	@('the Blank Scrolls are shared', 'AiSignsMammon', 'left.merge(ing.getKey(), -(times * ing.getValue()), Integer::sum);', 'left.size();'),
 	@('no resurrection scroll while it carries one', 'AiSignsMammon', '(b.resScrolls() <= 0)', 'true'),

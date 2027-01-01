@@ -250,7 +250,8 @@ final class AiSignsMammon
 			}
 			final int adena = adenaPrice.applyAsInt(product);
 			final long aaEach = l.aa() / (long) each;
-			if ((adena >= 0) && (aaEach > adena))
+			final boolean gem = (product == AiCrystalWork.GEM_A) || (product == AiCrystalWork.GEM_S); // ADR-1010 (owner 30.12): for adena only without AA.
+			if (!gem && (adena >= 0) && (aaEach > adena))
 			{
 				continue; // The adena way is cheaper - the AA waits for a better line or the Market.
 			}
@@ -261,7 +262,7 @@ final class AiSignsMammon
 					left.merge(ing.getKey(), -(times * ing.getValue()), Integer::sum);
 				}
 			}
-			final String because = w[1] + ", " + aaEach + " AA a piece " + (adena < 0 ? "(no adena way)" : "<= " + adena + " adena");
+			final String because = w[1] + ", " + aaEach + " AA a piece " + (adena < 0 ? "(no adena way)" : (aaEach > adena ? "(a gem - AA first) against " : "<= ") + adena + " adena");
 			final Pick p = new Pick(l, times, "купить " + AiSupply.name(product) + (times > 1 ? " x" + (times * each) : ""), because);
 			(scroll(product) != null ? scrolls : product == AiRevive.BLESSED_RES_SCROLL ? last : goods).add(p);
 		}

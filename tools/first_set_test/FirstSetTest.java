@@ -118,8 +118,14 @@ public class FirstSetTest
 		check(!AiFirstSet.waits(rags.profile(), AiFirstSet.due(rags), AiData.getGear(2450)), "the gloves do not wait");
 		final AiBrain.Snapshot dressed = snap(cleric, 33, List.of(), DEVOTION, 390_000, 0);
 		check(!AiFirstSet.waits(dressed.profile(), AiFirstSet.due(dressed), tunic), "in Devotion the D set is open");
-		check(AiCraft.candidates(snap(cleric, 33, List.of(), DEVOTION, 100_000, 0), null).stream().anyMatch(t -> MITHRIL.contains(t.item())), "in Devotion the craft goal of the D set stays");
-		check(AiCraft.candidates(snap(cleric, 33, List.of(), RAGS, 100_000, 0), null).stream().anyMatch(t -> MITHRIL.contains(t.item())), "in rags too (100 000 adena: the D set is a craft goal, it does not close the slots)");
+		// ADR-1011 (owner quiz 01.01.2027: "D is bought, crafted by occasion"; was: the craft goal of the D set stays): every piece of the D
+		// set is still wanted - bought where somebody sells it, a craft goal where nobody does.
+		for (List<Integer> worn : List.of(DEVOTION, RAGS))
+		{
+			final AiBrain.Snapshot s = snap(cleric, 33, List.of(), worn, 100_000, 0);
+			final List<Integer> goals = AiCraft.candidates(s, null).stream().map(AiCraft.Target::item).toList();
+			check(MITHRIL.stream().allMatch(id -> goals.contains(id) != AiGearDeal.deal(AiData.getGear(id), s, null).buys()), (worn == DEVOTION ? "in Devotion" : "in rags (100 000 adena)") + ": ADR-1011 a piece of the D set is bought where it is sold, else a craft goal " + MITHRIL.stream().map(id -> AiData.getGear(id).name() + " " + AiGearDeal.deal(AiData.getGear(id), s, null).way()).toList());
+		}
 
 		for (int[] c : new int[][] {{1, 0}, {4, 0}, {7, 0}, {19, 18}, {21, 19, 18}, {45, 44}, {56, 53}})
 		{

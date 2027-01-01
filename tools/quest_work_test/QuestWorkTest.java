@@ -177,7 +177,7 @@ public final class QuestWorkTest
 		check(choose.contains("AiQuestWork.crowded("), "the crowd (CROWDED) is kept");
 		// ADR-0086 (owner quiz 19.12): the load in the price, the village below level 10, the mark of the chooser.
 		check(choose.contains("load = AiQuestWork.loadFactor(there, monsters);"), "the choice reads the load of the quest's monsters");
-		check(choose.contains("final double minutes = (p.minutes() * load) + (way / WAY_PER_MIN)"), "the plan's minutes are multiplied by the load");
+		check(choose.contains("final double minutes = (AiRecipeQuest.minutes(p) * load) + (way / WAY_PER_MIN)"), "the plan's minutes (a recipe quest: of one visit, ADR-1010) are multiplied by the load");
 		check(choose.contains("AiQuestWork.awayFromHome(level, shotsFarFromHome(player, p, level, classId), (qs != null) && !qs.isCreated(), village, p.startXyz())"), "the choice keeps a small quest around the bot's own village");
 		check(choose.contains("final int[] village = homeVillage(player);"), "the village is the start NPC of the race's shot quest");
 		check(choose.contains("AiQuestWork.noteHunting(best.id(), _bot.getName(), now);"), "the bot counts at the quest's monsters from the choice on");
@@ -187,7 +187,12 @@ public final class QuestWorkTest
 		check(raceQuest.contains("case HUMAN -> 257;") && raceQuest.contains("case ELF -> 260;") && raceQuest.contains("case DARK_ELF -> 265;") && raceQuest.contains("case ORC -> 273;") && raceQuest.contains("case DWARF -> 293;"), "every race has its own shot quest: 257 / 260 / 265 / 273 / 293");
 		final String proof = flat(body(quest, "AiQuestPlan.Plan proofPick(Player player)"));
 		check(!proof.isEmpty() && !proof.toLowerCase(Locale.ROOT).contains("stalled") && proof.contains("if (!_banned.containsKey(p.id()) && (level >= p.min())"), "proofPick: only the bot's own give-ups leave a proof quest out");
-		check(flat(quest).contains("progress(player, plan, now); if (AiQuestWork.timedOut("), "the step: nothing drops the quest between the progress and the bot's own timeout");
+		// ADR-1010 (31.12): the visit of a recipe quest and the step clock's switch stand between the two - neither drops the quest.
+		final String flatQuest = flat(quest);
+		final int progressAt = flatQuest.indexOf("progress(player, plan, now);");
+		final int clockAt = flatQuest.indexOf("if (clocks && AiQuestWork.timedOut(");
+		final String between = (progressAt >= 0) && (clockAt > progressAt) ? flatQuest.substring(progressAt, clockAt) : "drop(";
+		check(!between.contains("drop(") && !between.contains("rescueOrDrop(") && !between.contains("_banned.put(") && between.contains("final Boolean done = recipeQuest(player, plan, recipe, cond, now);") && between.contains("final boolean clocks = (recipe == null) || (_forced == plan.id()) || (journal == null) || !\"hunt\".equals(journal.kind());") && (between.length() < 900), "the step: nothing drops the quest between the progress and the bot's own timeout");
 		// ADR-0059: rescueOrDrop carries the reason code of the drop (AiQuestLog.CODES).
 		final String rescue = body(quest, "private void rescueOrDrop(AiRescue.Kind kind, String say, String why, String code)");
 		check(!rescue.isEmpty(), "AiQuest.rescueOrDrop (with the reason code) is found");

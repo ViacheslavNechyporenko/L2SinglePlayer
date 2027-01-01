@@ -470,7 +470,7 @@ public class FrailTest
 		has(root, "AiRevive.java", "AiSocial.giveFromDead(dead, p, scroll.getId(),");
 		has(root, "AiSocial.java", "(donor.isDead() != deadDonor) || receiver.isDead()");
 		has(root, "AiSocial.java", "if (AiCompanion.keeps(donor, itemId))");
-		has(root, "AiBrain.java", "AiRevive.RES_CARRY - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);");
+		has(root, "AiBrain.java", "(AiThrift.on(s) ? AiThrift.RES_CARRY : AiRevive.RES_CARRY) - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);"); // ADR-1011: fewer scrolls while not dressed.
 		has(root, "AiBrain.java", "if ((s.level() >= AiGroup.MIN_LEVEL) && AiFirstSet.due(s).isEmpty())\n\t\t{\n\t\t\t// ADR-0117");
 
 		System.out.println(_bad == 0 ? "FRAIL TEST ALL OK (" + _ok + ")" : "FRAIL TEST FAILED (" + _bad + " of " + (_ok + _bad) + ")");

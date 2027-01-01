@@ -275,6 +275,20 @@ final class AiRaidGuards
 		return new Look(kind, danger(physical(t.getBasePAtk(), t.getBasePAtkSpd()), bestMagic));
 	}
 
+	/** ADR-1007: the boss of this id comes with guards (its template's minion list); an unknown id - no. */
+	static boolean hasGuards(int bossId)
+	{
+		final NpcTemplate t = bossId <= 0 ? null : NpcData.getInstance().getTemplate(bossId);
+		return (t != null) && !t.getParameters().getMinionList("Privates").isEmpty();
+	}
+
+	/** ADR-1007: the boss of this id hits with magic or from afar ({@link Kind#CASTER} by its template); an unknown id - no. */
+	static boolean casts(int bossId)
+	{
+		final NpcTemplate t = bossId <= 0 ? null : NpcData.getInstance().getTemplate(bossId);
+		return (t != null) && (look(t).kind() == Kind.CASTER);
+	}
+
 	// ---------------------------------------------------------------- the live guards
 
 	/** This member would be petrified hitting {@code c} (the raid curse of the core; off by the server's DisableRaidCurse). */

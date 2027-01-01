@@ -115,6 +115,8 @@ final class AiGearDeal
 	static final long SAVING_TTL_MS = 60 * 60_000L;
 	/** ADR-0074 (lead 16.12): while it saves for the weapon, one deal on the Market costs at most this part of the weapon's price (as {@link #pickBuys}). */
 	static final int SAVING_PART = 20;
+	/** ADR-1011: while it saves for the D body piece, a slot beside the body takes a thing of at most this part of its price ({@link #waitsForBody}). */
+	static final int BODY_PART = 20;
 	/** ADR-0074 (review 16.12): a weapon of a lower grade on the way to the town one - of a higher grade than the hand's and at most this part of its price. */
 	static final int STEP_PART = 4;
 	/** ADR-0076: bot name -> until when (ms) the Luxury Shop is no way for it (a step that failed); memory only, every bot its own. */
@@ -170,6 +172,58 @@ final class AiGearDeal
 		return best >= 0 ? new Deal(buy, best) : Deal.NONE;
 	}
 
+	/**
+	 * ADR-1011 (owner quiz 01.01.2027: "D is bought, crafted by occasion; what is sold they buy, the rest of the set - Brigandine - they
+	 * craft"), the rule of a D piece (pure): crafted by {@code occasion} (the recipe and a key part are in hand); else bought where anybody
+	 * sells it - the bot saves for it, the craft is no way; nobody sells it - crafted.
+	 */
+	static Deal decideD(Prices p, long money, boolean occasion)
+	{
+		if (occasion && (p.craft() >= 0))
+		{
+			return new Deal(Way.CRAFT, p.craft());
+		}
+		final Deal buy = decide(new Prices(p.gm(), p.merchant(), p.market(), NO_PRICE, p.luxury()), money);
+		return (buy.way() != Way.NONE) || (p.craft() < 0) ? buy : new Deal(Way.CRAFT, p.craft());
+	}
+
+	/** ADR-1011: the bot holds the recipe of the piece and a key part of it (a trade good of the class "part") - the occasion of {@link #decideD}. */
+	static boolean occasion(AiData.Gear g, AiBrain.Snapshot s)
+	{
+		for (int rid : g.recipes())
+		{
+			final AiData.Recipe r = AiData.getRecipe(rid);
+			if ((r == null) || (r.recipeItem() <= 0) || (s.have(r.recipeItem()) <= 0))
+			{
+				continue;
+			}
+			for (int[] ing : r.ingredients())
+			{
+				final AiData.Good good = AiData.getGood(ing[0]);
+				if ((good != null) && "part".equals(good.cls()) && (s.have(ing[0]) > 0))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** ADR-1011 (pure): the body armor - the chest and the legs. */
+	static boolean body(String slot)
+	{
+		return slot.equals("chest") || slot.equals("legs");
+	}
+
+	/**
+	 * ADR-1011 (owner quiz 01.01.2027, "the body first + a piece meanwhile"; pure): while the bot saves {@code bodySaving} for the D piece of
+	 * its body, a helmet, gloves, boots, a shield or a jewel is bought only up to 1/{@value #BODY_PART} of that price.
+	 */
+	static boolean waitsForBody(String slot, long price, long bodySaving)
+	{
+		return (bodySaving > 0) && !slot.equals("weapon") && !body(slot) && (price > (bodySaving / BODY_PART));
+	}
+
 	/** Adena the bot may spend on gear: the bag + the bank - the road reserve (not below 0). */
 	static long means(AiBrain.Snapshot s)
 	{
@@ -188,6 +242,10 @@ final class AiGearDeal
 			return townDeal(g, s, weaponMoney(s)); // ADR-0074 (owner quiz 16.12): the money is there - bought at once, whatever the craft or the Market costs.
 		}
 		final Prices p = prices(g, s, bot);
+		if (g.grade() == AiCraft.CRAFT_FROM) // ADR-1011: D is bought; crafted by occasion, or what nobody sells.
+		{
+			return decideD(p.luxury() > slotMoney(g, s) ? new Prices(p.gm(), p.merchant(), p.market(), p.craft()) : p, means(s), occasion(g, s));
+		}
 		if (p.luxury() > slotMoney(g, s)) // ADR-0076 (second pass): a slot leaves the craft for the Luxury Shop only when its trip can buy the piece.
 		{
 			final Deal before = decide(new Prices(p.gm(), p.merchant(), p.market(), p.craft()), means(s));
@@ -842,6 +900,7 @@ final class AiGearDeal
 		// Core 06.11 (user: "for a mage the weapon always comes before armor"): the weapon may take the whole fund; a mage whose next
 		// weapon is not affordable yet saves for it - no armor for slots already covered, only cheap things (< 1/20 of the weapon).
 		int savingFor = 0;
+		long bodySaving = 0; // ADR-1011: the price of the D body piece the money does not reach - the slots after the body wait (waitsForBody).
 		// Core 08.11 (08.11: at 55-66 every bot wore D armor and a Shadow C weapon from the class-change coupons, while it saved
 		// 300 000+ "for" a lasting C weapon of ~2 000 000; 458 of 679 deaths at 45+ came from monsters 5+ levels below): while Shadow
 		// weapons of the grade the GM shop could sell cover the weapon slot for hours, the armor comes first - no saving for a
@@ -906,7 +965,14 @@ final class AiGearDeal
 				{
 					continue; // Saving for the weapon: this slot is covered already.
 				}
-				if ((wanted != null) && (AiBrain.planSet(p, wanted, s.level()) == 1) && (planned[slotIndex] > 0) && (deals.get(wanted.id()).price() <= (gearFund * 3L)))
+				if (waitsForBody(slot, price, bodySaving))
+				{
+					continue; // ADR-1011: the body first.
+				}
+				// ADR-1011 ("a piece meanwhile"): a body slot that is empty or in No grade below 45 takes a cheap piece (the slot's quarter of
+				// the fund) while the bot saves for the D one - as it did beside a craft goal (ADR-0113).
+				final boolean meanwhile = body(slot) && (wanted != null) && AiCraftGrade.armorMeanwhile(s.level(), wanted.grade(), slot, planned[slotIndex]);
+				if (!meanwhile && (wanted != null) && (AiBrain.planSet(p, wanted, s.level()) == 1) && (planned[slotIndex] > 0) && (deals.get(wanted.id()).price() <= (gearFund * 3L)))
 				{
 					if (!why.toString().contains("saving for " + wanted.name()))
 					{
@@ -930,6 +996,11 @@ final class AiGearDeal
 					left = crystalsGone(s, bySlot, deals);
 				}
 				break;
+			}
+			if (body(slot) && (wanted != null) && (wanted.grade() == AiCraft.CRAFT_FROM) && ((planned[slotIndex] / 1_000_000_000L) < AiCraft.CRAFT_FROM))
+			{
+				bodySaving = Math.max(bodySaving, deals.get(wanted.id()).price()); // ADR-1011: the body of D is not worn after this trip either.
+				why.append(" (the body first: saving for ").append(wanted.name()).append(' ').append(deals.get(wanted.id()).price()).append(')');
 			}
 			if (slot.equals("weapon") && !bought && (wanted != null) && (deals.get(wanted.id()).price() <= ((weaponSlot && (wanted.grade() == levelGrade) ? weaponFund : gearFund) * 4L)) && !shadowCovered)
 			{

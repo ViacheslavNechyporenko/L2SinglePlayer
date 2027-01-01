@@ -1115,6 +1115,11 @@ public final class AiSocial
 	 */
 	public static synchronized CraftResult craft(Player player, AiData.Recipe recipe, WorldObject npc)
 	{
+		final CraftResult own = AiDwarfWork.ownCraft(player, recipe); // ADR-1009: a bot dwarf makes it with its own skill - no fee, the recipe stays.
+		if (own != null)
+		{
+			return own;
+		}
 		final String missing = missingForCraft(player, recipe);
 		if (missing != null)
 		{
@@ -1775,6 +1780,77 @@ public final class AiSocial
 			dbg(buyer, "TRADE", (got ? "bought " : "trade FAILED: ") + goods.entrySet().stream().map(e -> itemName(e.getKey()) + " x" + e.getValue()).toList() + " from " + seller.getName() + " for " + price);
 		}
 		return got;
+	}
+
+	/**
+	 * ADR-1010: a thing for a thing between two characters standing together, through one real trade window: both sides change hands or neither.
+	 * @return {@code true} - both got what they traded for
+	 */
+	static boolean swapGoods(Player a, Map<Integer, Integer> fromA, int adenaA, Player b, Map<Integer, Integer> fromB, int adenaB)
+	{
+		if ((a == null) || (b == null) || a.isDead() || b.isDead() || a.isProcessingTransaction() || b.isProcessingTransaction() || isSelling(a) || isSelling(b) || (a.calculateDistance3D(b) > TRADE_RANGE) || (a.getAdena() < adenaA) || (b.getAdena() < adenaB))
+		{
+			return false;
+		}
+		final Map<Integer, Integer> had = new HashMap<>();
+		fromA.keySet().forEach(id -> had.put(id, b.getInventory().getInventoryItemCount(id, -1, false)));
+		final Map<Integer, Integer> hadA = new HashMap<>();
+		fromB.keySet().forEach(id -> hadA.put(id, a.getInventory().getInventoryItemCount(id, -1, false)));
+		a.startTrade(b);
+		final org.l2jmobius.gameserver.network.holders.TradeList mine = a.getActiveTradeList();
+		final org.l2jmobius.gameserver.network.holders.TradeList theirs = b.getActiveTradeList();
+		if ((mine == null) || (theirs == null) || !putIn(mine, a, fromA, adenaA) || !putIn(theirs, b, fromB, adenaB))
+		{
+			a.cancelActiveTrade();
+			return false;
+		}
+		theirs.confirm();
+		mine.confirm();
+		if (a.getActiveTradeList() != null)
+		{
+			a.cancelActiveTrade();
+		}
+		boolean got = true;
+		for (Map.Entry<Integer, Integer> e : fromA.entrySet())
+		{
+			got &= (b.getInventory().getInventoryItemCount(e.getKey(), -1, false) - had.get(e.getKey())) >= e.getValue();
+		}
+		for (Map.Entry<Integer, Integer> e : fromB.entrySet())
+		{
+			got &= (a.getInventory().getInventoryItemCount(e.getKey(), -1, false) - hadA.get(e.getKey())) >= e.getValue();
+		}
+		if (!got && dbg(a))
+		{
+			dbg(a, "TRADE", "swap FAILED: " + fromA + " to " + b.getName() + " for " + fromB);
+		}
+		return got;
+	}
+
+	/** One side of a trade window: the goods (never worn ones) and the adena. */
+	private static boolean putIn(org.l2jmobius.gameserver.network.holders.TradeList list, Player p, Map<Integer, Integer> goods, int adena)
+	{
+		for (Map.Entry<Integer, Integer> e : goods.entrySet())
+		{
+			int left = e.getValue();
+			for (Item it : p.getInventory().getItems())
+			{
+				if ((left > 0) && (it.getId() == e.getKey()) && !it.isEquipped())
+				{
+					final int n = Math.min(left, it.getCount());
+					if (list.addItem(it.getObjectId(), n) == null)
+					{
+						return false;
+					}
+					left -= n;
+				}
+			}
+			if (left > 0)
+			{
+				return false;
+			}
+		}
+		final Item purse = adena > 0 ? p.getInventory().getAdenaInstance() : null;
+		return (adena <= 0) || ((purse != null) && (list.addItem(purse.getObjectId(), adena) != null));
 	}
 
 	public static boolean buyFromNpc(Player player, int itemId, int count, int unitPrice, WorldObject npc)
@@ -2487,6 +2563,12 @@ public final class AiSocial
 				result.get(AiBrain.Use.KEEP).add(item);
 				continue;
 			}
+			if (AiRecipeQuest.keeps(player, item.getId()))
+			{
+				// ADR-1010: the scrolls, chapters, keys and takes of a recipe quest wait in the bag for the quest and the exchange.
+				result.get(AiBrain.Use.KEEP).add(item);
+				continue;
+			}
 			if (petKeep.contains(item.getId()) || clanHeld.contains(item.getObjectId()))
 			{
 				// ADR-0088: the clan's piece is not the bot's to sell, list or store - it waits in the bag for the clan warehouse / its wearer.
@@ -2756,7 +2838,7 @@ public final class AiSocial
 		// A2 (owner quiz 14.12 evening): the profession earned by the class quests - asked only near it (AiQuest decides from the same level).
 		final AiBot bot = AiBotManager.getInstance().getBot(player.getName());
 		final boolean byQuest = (fund > 0) && (bot != null) && (player.getLevel() >= bot.getQuest().proofStart(player)) && bot.getQuest().profByQuestNow();
-		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), plannerCounts(player, player.getInventory().getItems()), wh, worn, weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), fund, reagents(player), byQuest, AiEnchantSpare.sparesToGet(player), AiGearDeal.luxuryOff(player.getName()), bot == null ? Map.of() : AiMultisell.craftCrystals(bot.getGoals().getWish().plan())); // ADR-0076: luxuryOff, craftCrystals.
+		return new AiBrain.Snapshot(player.getLevel(), profile, Math.max(0, player.getAdena() - AiBuffs.owedBy(player.getName())), AiDwarfWork.withBook(player, plannerCounts(player, player.getInventory().getItems())), wh, worn, weaponGrade(player), hasBow(player), bag.get(AiBrain.Use.SELL).size(), bag.get(AiBrain.Use.STORE).size() + bag.get(AiBrain.Use.TRADE).size(), tradeables, full, minutesSinceMarket, AiRoutes.travelReserve(player.getLevel(), player.getX(), player.getY(), player.getAdena()), player.getDeathPenaltyBuffLevel(), fund, reagents(player), byQuest, AiEnchantSpare.sparesToGet(player), AiGearDeal.luxuryOff(player.getName()), bot == null ? Map.of() : AiMultisell.craftCrystals(bot.getGoals().getWish().plan())); // ADR-0076: luxuryOff, craftCrystals.
 	}
 	
 	// ---------------------------------------------------------------- warehouse (same rules as the client packets)

@@ -212,13 +212,13 @@ public class Run1220Test
 		final AiRaidGather.Go go = AiRaidGather.Go.GO;
 		final AiRaidGather.Go fail = AiRaidGather.Go.FAIL;
 		check((AiRaidGather.GATHER_MS == (6 * min)) && (AiRaidGather.ABSENT_PER_SQUAD == 2) && (AiRaidGather.PREP_MS == (3 * min)) && (AiRaidGather.REFILL_MS == (2 * min)), "raid: the numbers of the quiz (6 min, 2 absent a squad, 3 min of purchases, 2 min of refill)");
-		check((AiRaidGather.need(9, 1) == 7) && (AiRaidGather.need(18, 2) == 14) && (AiRaidGather.need(2, 1) == 1) && (AiRaidGather.need(5, 0) == 3), "raid: from 7 of 9, 14 of 18; never below one");
+		check((AiRaidGather.need(9, 1) == 7) && (AiRaidGather.need(18, 2) == 14) && (AiRaidGather.need(2, 1) == 2) && (AiRaidGather.need(5, 0) == 5) && (AiRaidGather.need(6, 1) == 6), "raid: from 7 of 9, 14 of 18; ADR-1007 (owner quiz 30.12): 6 at least, a smaller raid - all of it");
 		check(AiRaidGather.rule(9, 9, 1, 30_000L, false, false, true, true) == go, "raid: everybody at the rally - goes at once");
 		check(AiRaidGather.rule(8, 9, 1, 5 * min, false, false, true, true) == wait, "raid: 8 of 9 at 5 min - waits");
 		check(AiRaidGather.rule(8, 9, 1, 6 * min, false, false, true, true) == wait, "raid: 8 of 9 at exactly 6 min - the last look of the wait");
 		check(AiRaidGather.rule(8, 9, 1, (6 * min) + 1, false, false, true, true) == go, "raid: 8 of 9 after 6 min - goes without the absent");
 		check(AiRaidGather.rule(7, 9, 1, (6 * min) + 1, false, false, true, true) == go, "raid: 7 of 9 after 6 min - goes");
-		check(AiRaidGather.rule(6, 9, 1, (6 * min) + 1, false, false, true, true) == fail, "raid: 6 of 9 after 6 min - called off");
+		check((AiRaidGather.rule(6, 9, 1, (6 * min) + 1, false, false, true, true) == wait) && (AiRaidGather.rule(6, 9, 1, (15 * min) + 1, false, false, true, true) == fail), "raid: 6 of 9 after 6 min - waits on (ADR-1007, owner quiz 30.12), called off after 15 min");
 		check(AiRaidGather.rule(8, 9, 1, (6 * min) + 1, false, false, false, true) == fail, "raid: no tank at the rally - called off");
 		check(AiRaidGather.rule(8, 9, 1, (6 * min) + 1, false, false, true, false) == fail, "raid: no healer at the rally - called off");
 		check(AiRaidGather.rule(0, 0, 1, 0, false, false, true, true) == fail, "raid: nobody in it - called off");

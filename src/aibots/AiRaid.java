@@ -15,6 +15,7 @@ package org.l2jmobius.gameserver.aibots;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,6 +31,8 @@ import org.l2jmobius.gameserver.entity.actor.Attackable;
 import org.l2jmobius.gameserver.entity.actor.Creature;
 import org.l2jmobius.gameserver.entity.actor.Npc;
 import org.l2jmobius.gameserver.entity.actor.Player;
+import org.l2jmobius.gameserver.entity.actor.holders.npc.DropGroupHolder;
+import org.l2jmobius.gameserver.entity.actor.holders.npc.DropHolder;
 import org.l2jmobius.gameserver.entity.actor.enums.npc.RaidBossStatus;
 import org.l2jmobius.gameserver.entity.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.entity.actor.instance.GrandBoss;
@@ -173,6 +176,8 @@ final class AiRaid
 	private static final long EPIC_GAP_MS = 3 * 3_600_000L;
 	/** Core 03.12 (user quiz 03.12: "a raid boss only with a full party"): a squad is 9 (was 7-9); a live caller is one of his squad's 9. */
 	private static final int MIN_PARTY = 9;
+	/** Skill id of Ultimate Defense (the tank's opening against a boss with guards, ADR-1007). */
+	private static final int ULTIMATE_DEFENSE = 110;
 	static final int MAX_PARTY = 9;
 	static final int CURSE_GAP = 8;
 	private static final int SEE_STRIKE = 3000;
@@ -267,6 +272,8 @@ final class AiRaid
 		long phaseAt = System.currentTimeMillis();
 		String partyLeader = "";
 		long tankEngaged;
+		/** ADR-1007: the tank's opening with Ultimate Defense was tried (once a raid). */
+		boolean udOpened;
 		boolean ccDone;
 		boolean brawl;
 		boolean called;
@@ -514,16 +521,12 @@ final class AiRaid
 		Inventory.PAPERDOLL_LEGS,
 		Inventory.PAPERDOLL_HEAD,
 		Inventory.PAPERDOLL_GLOVES,
-		Inventory.PAPERDOLL_FEET,
-		Inventory.PAPERDOLL_NECK,
-		Inventory.PAPERDOLL_LEAR,
-		Inventory.PAPERDOLL_REAR,
-		Inventory.PAPERDOLL_LFINGER,
-		Inventory.PAPERDOLL_RFINGER
+		Inventory.PAPERDOLL_FEET
 	};
 
 	/**
-	 * The grade of the whole outfit - the lowest of the weapon, every armor piece and every jewel (user 18.11 #2: "full set + jewels").
+	 * The grade of the outfit - the lowest of the weapon and every armor piece (user 18.11 #2: "full set + jewels"; ADR-1007, owner quiz
+	 * 30.12: "the jewels need not be checked" - a night of 502 raid calls made no squad, nobody wore the whole outfit of the grade).
 	 * @return 0 (no grade) .. 5 (S), -1 if a slot is empty
 	 */
 	static int outfitGrade(Player p)
@@ -550,14 +553,55 @@ final class AiRaid
 	/** RB 40+ wants C, 52+ B, 62+ A (user 18.11 #2). */
 	static int neededGrade(int bossLevel)
 	{
-		return bossLevel >= 62 ? 4 : bossLevel >= 52 ? 3 : bossLevel >= 40 ? 2 : 0;
+		return bossLevel >= 62 ? 4 : bossLevel >= 52 ? 3 : bossLevel >= 40 ? 2 : bossLevel >= 20 ? 1 : 0; // ADR-1011: D from a boss of 20 (was none below 40).
 	}
 
-	/** The tank and the damage need the grade, healers and buffers one grade lower (user 18.11 #2). */
-	private static boolean gradeOk(Player p, Role role, int bossLevel)
+	private static final int[] ARMOR_SLOTS =
 	{
-		final int need = neededGrade(bossLevel) - (((role == Role.HEALER) || (role == Role.BUFFER)) ? 1 : 0);
-		return (need <= 0) || (outfitGrade(p) >= need);
+		Inventory.PAPERDOLL_CHEST,
+		Inventory.PAPERDOLL_LEGS,
+		Inventory.PAPERDOLL_HEAD,
+		Inventory.PAPERDOLL_GLOVES,
+		Inventory.PAPERDOLL_FEET
+	};
+	private static final int[] JEWEL_SLOTS =
+	{
+		Inventory.PAPERDOLL_NECK,
+		Inventory.PAPERDOLL_LEAR,
+		Inventory.PAPERDOLL_REAR,
+		Inventory.PAPERDOLL_LFINGER,
+		Inventory.PAPERDOLL_RFINGER
+	};
+
+	/** The grades of the items in these slots (0 - no grade ... 5 - S, -1 - empty); the legs under a full armor count as the chest. */
+	private static int[] grades(Player p, int[] slots)
+	{
+		final Item chest = p.getInventory().getPaperdollItem(Inventory.PAPERDOLL_CHEST);
+		final boolean full = (chest != null) && (chest.getTemplate().getBodyPart() == BodyPart.FULL_ARMOR);
+		final int[] out = new int[slots.length];
+		for (int i = 0; i < slots.length; i++)
+		{
+			final Item it = (slots[i] == Inventory.PAPERDOLL_LEGS) && full ? chest : p.getInventory().getPaperdollItem(slots[i]);
+			out[i] = it == null ? -1 : it.getTemplate().getCrystalType().ordinal();
+		}
+		return out;
+	}
+
+	/**
+	 * ADR-1007 (owner 30.12, replaces "the whole outfit of the grade" of 18.11): the gear by the role - AiRaidGather.gearFits. A summoner is
+	 * a damage dealer that goes in what it has (owner: "summoners - the gear does not matter at all").
+	 * @param bossId the boss (its guards and its magic decide the tank's armor and jewels); 0 - not known: no guards, no magic
+	 */
+	private static boolean gradeOk(Player p, Role role, int bossLevel, int bossId)
+	{
+		final int need = neededGrade(bossLevel);
+		if (need <= 0)
+		{
+			return true;
+		}
+		final boolean free = (role == Role.HEALER) || (role == Role.BUFFER) || (AiTactics.role(p) == AiTactics.Role.SUMMONER);
+		final Item weapon = AiSocial.fightWeapon(p); // ADR-0107: the Shadow weapon rests in town.
+		return AiRaidGather.gearFits(need, role == Role.TANK, free, weapon == null ? -1 : weapon.getTemplate().getCrystalType().ordinal(), grades(p, ARMOR_SLOTS), grades(p, JEWEL_SLOTS), AiRaidGuards.hasGuards(bossId), AiRaidGuards.casts(bossId), p.getLevel() - bossLevel);
 	}
 
 	private static String gradeName(int g)
@@ -659,12 +703,17 @@ final class AiRaid
 			{
 				continue;
 			}
+			if (AiRaidReview.postponed(clanId, b.getId(), avg, squad.size()))
+			{
+				continue; // ADR-1011 (owner quiz 01.01.2027): it kept over 80 % last time - not until the squad has grown; a weaker one now.
+			}
 			double score = Math.abs(b.getLevel() - (avg - AiRaidGather.bossBest(b.getLevel())));
 			final int[] q = QUEST_BOSSES.get(b.getId());
 			if ((q != null) && (clanLevel >= q[2]))
 			{
 				score -= 5;
 			}
+			score -= squad.isEmpty() ? 0 : AiClanWork.dropBonus(squad.get(0), dropOf(b)); // ADR-1008: its drop is what the clan's goals lack.
 			if (b.isInCombat())
 			{
 				score += 6; // Someone is on it already.
@@ -676,6 +725,23 @@ final class AiRaid
 		final List<Npc> list = new ArrayList<>(scored.keySet());
 		list.sort(Comparator.comparingDouble(scored::get));
 		return list;
+	}
+
+	/** ADR-1008: the items the boss may drop. */
+	private static Set<Integer> dropOf(Npc boss)
+	{
+		final Set<Integer> out = new HashSet<>();
+		final List<DropGroupHolder> groups = boss.getTemplate().getDropGroups();
+		if (groups != null)
+		{
+			groups.forEach(g -> g.getDropList().forEach(d -> out.add(d.getItemId())));
+		}
+		final List<DropHolder> single = boss.getTemplate().getDropList();
+		if (single != null)
+		{
+			single.forEach(d -> out.add(d.getItemId()));
+		}
+		return out;
 	}
 
 	private static boolean targeted(int bossId)
@@ -707,21 +773,30 @@ final class AiRaid
 	/** @param curseLevel the lowest level of the boss and its guards (ADR-0118, {@link Raid#curseLevel}) */
 	static boolean fits(Player p, Role role, int bossLevel, int curseLevel)
 	{
-		return !AiRaidGuards.curses(p.getLevel(), curseLevel) && AiRaidGather.memberFits(p.getLevel(), bossLevel, (role != Role.HEALER) && (role != Role.BUFFER), AiSocial.weaponGrade(p)) && gradeOk(p, role, bossLevel);
+		return fits(p, role, bossLevel, curseLevel, 0);
+	}
+
+	/** ADR-1007: the same with the boss known - its guards and its magic decide what the tank wears ({@link #gradeOk}). */
+	static boolean fits(Player p, Role role, int bossLevel, int curseLevel, int bossId)
+	{
+		return !AiRaidGuards.curses(p.getLevel(), curseLevel) && AiRaidGather.memberFits(p.getLevel(), bossLevel, (role != Role.HEALER) && (role != Role.BUFFER), AiSocial.weaponGrade(p)) && gradeOk(p, role, bossLevel, bossId);
 	}
 
 	/**
 	 * A full party (user 18.11): a tank, a healer (2 Bishops better), a buffer, damage; every member through the grade gate.
-	 * @param seats the bots of the squad - all of them or none (Core 03.12: 9, 8 beside a live caller)
+	 * ADR-1007 (owner quiz 30.12: "from 6 bots ... a Destroyer is extremely important at any raid boss"): at least {@code minSeats} bots
+	 * make a squad; the Destroyers are seated right after the tank and the healers, before the buffers.
+	 * @param seats the bots of the squad at most (Core 03.12: 9, 8 beside a live caller)
+	 * @param minSeats the bots of the squad at least (AiRaidGather.minSeats)
 	 */
-	private static Map<String, Role> compose(List<AiBot> pool, int bossLevel, int curseLevel, int seats, AiRaidReview.Plan lesson)
+	private static Map<String, Role> compose(List<AiBot> pool, int bossId, int bossLevel, int curseLevel, int seats, int minSeats, AiRaidReview.Plan lesson)
 	{
 		final Map<String, Role> picked = new LinkedHashMap<>();
 		final Map<Role, Integer> need = new LinkedHashMap<>();
 		need.put(Role.TANK, lesson.tanks()); // ADR-0091: the clan's lesson of the last try at this boss; without one - 1 and 2, as before.
 		need.put(Role.HEALER, lesson.healers());
-		need.put(Role.BUFFER, 2);
 		need.put(Role.DESTROYER, 2);
+		need.put(Role.BUFFER, 2);
 		need.put(Role.DD, 4);
 		pool.sort(Comparator.comparingInt((AiBot b) -> b.getPlayer().getLevel()).reversed());
 		for (Map.Entry<Role, Integer> n : need.entrySet())
@@ -733,7 +808,7 @@ final class AiRaid
 					break;
 				}
 				final Player p = b.getPlayer();
-				if (!picked.containsKey(b.getName()) && (role(p) == n.getKey()) && fits(p, n.getKey(), bossLevel, curseLevel))
+				if (!picked.containsKey(b.getName()) && (role(p) == n.getKey()) && fits(p, n.getKey(), bossLevel, curseLevel, bossId))
 				{
 					picked.put(b.getName(), n.getKey());
 				}
@@ -743,12 +818,12 @@ final class AiRaid
 		{
 			final Player p = b.getPlayer();
 			final Role r = role(p) == Role.DESTROYER ? Role.DESTROYER : role(p) == Role.HEALER ? Role.HEALER : Role.DD;
-			if ((picked.size() < seats) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel, curseLevel))
+			if ((picked.size() < seats) && !picked.containsKey(b.getName()) && fits(p, r, bossLevel, curseLevel, bossId))
 			{
 				picked.put(b.getName(), r);
 			}
 		}
-		final boolean ok = picked.containsValue(Role.TANK) && picked.containsValue(Role.HEALER) && (picked.size() >= seats);
+		final boolean ok = picked.containsValue(Role.TANK) && picked.containsValue(Role.HEALER) && (picked.size() >= minSeats);
 		return ok ? picked : Map.of();
 	}
 
@@ -823,7 +898,7 @@ final class AiRaid
 			}
 			if (!call(s, clan, lb, null, "", null))
 			{
-				s.set("raidAt", now - RAID_GAP_MS + 1_800_000L); // No boss / no squad now - look again in 30 min.
+				s.set("raidAt", (now - RAID_GAP_MS) + AiRaidGather.RECHECK_MS); // No boss / no squad now - ADR-1011: looks again in an hour (was 30 min).
 			}
 		}
 	}
@@ -927,11 +1002,25 @@ final class AiRaid
 		{
 			sum += b.getPlayer().getLevel();
 		}
-		final int wanted = packs(boss, willing.isEmpty() ? boss.getLevel() : sum / willing.size());
+		final double avg = willing.isEmpty() ? boss.getLevel() : sum / willing.size();
+		final int wanted = packs(boss, avg);
+		final boolean epic = isEpic(boss.getId());
 		final List<AiBot> rest = new ArrayList<>(willing);
 		while (r.squads.size() < wanted)
 		{
-			final Map<String, Role> sq = compose(rest, boss.getLevel(), r.curseLevel, seats(r), AiRaidReview.plan(r.clanId, r.bossId));
+			final Map<String, Role> sq = compose(rest, boss.getId(), boss.getLevel(), r.curseLevel, seats(r), AiRaidGather.minSeats(seats(r), epic), AiRaidReview.plan(r.clanId, r.bossId));
+			if (sq.isEmpty() || !AiRaidGather.smallSquadFits(sq.size(), seats(r), boss.getLevel(), avg))
+			{
+				break; // ADR-1007: a squad smaller than a full party takes only a boss not above its average level.
+			}
+			addSquad(r, sq, Map.of());
+			rest.removeIf(b -> sq.containsKey(b.getName()));
+		}
+		// ADR-1011 (owner quiz 01.01.2027: "one full group, two or more"): while the squads would hit the boss too long by the estimate
+		// (AiAgentRaid.perSecond against its HP), one more squad of the clan is called - a command channel at most.
+		while (!epic && !r.squads.isEmpty() && AiRaidGather.moreSquads(killMinutes(r, boss), r.squads.size()))
+		{
+			final Map<String, Role> sq = compose(rest, boss.getId(), boss.getLevel(), r.curseLevel, seats(r), AiRaidGather.minSeats(seats(r), false), AiRaidReview.plan(r.clanId, r.bossId));
 			if (sq.isEmpty())
 			{
 				break;
@@ -947,9 +1036,9 @@ final class AiRaid
 			{
 				final List<AiBot> mixed = new ArrayList<>(rest);
 				mixed.addAll(helpers.keySet());
-				final Map<String, Role> sq = compose(mixed, boss.getLevel(), r.curseLevel, seats(r), AiRaidReview.plan(r.clanId, r.bossId));
+				final Map<String, Role> sq = compose(mixed, boss.getId(), boss.getLevel(), r.curseLevel, seats(r), AiRaidGather.minSeats(seats(r), epic), AiRaidReview.plan(r.clanId, r.bossId));
 				dbg(r.caller, tag(r) + "helpers taken: " + helpers.keySet().stream().filter(h -> sq.containsKey(h.getName())).count() + " of " + helpers.size() + ", squad of " + sq.size());
-				if (!sq.isEmpty())
+				if (!sq.isEmpty() && AiRaidGather.smallSquadFits(sq.size(), seats(r), boss.getLevel(), avg))
 				{
 					final Map<String, Help> kinds = new HashMap<>();
 					for (Map.Entry<AiBot, Help> h : helpers.entrySet())
@@ -960,7 +1049,27 @@ final class AiRaid
 				}
 			}
 		}
+		if (!epic && !r.squads.isEmpty() && !AiRaidGather.strongEnough(killMinutes(r, boss)))
+		{
+			dbg(r.caller, tag(r) + "too weak for " + boss.getName() + ": " + r.roles.size() + " member(s) in " + r.squads.size() + " squad(s) would hit it ~" + Math.round(killMinutes(r, boss)) + " min (over " + (int) AiRaidGather.KILL_MAX_MIN + ") - no raid on it");
+			return false; // ADR-1011: the next boss of the list - a weaker one.
+		}
 		return !r.squads.isEmpty();
+	}
+
+	/** ADR-1011: minutes the raid's members need for the boss by the estimate of AiAgentRaid (its HP against their damage a second). */
+	private static double killMinutes(Raid r, Npc boss)
+	{
+		final List<Player> squad = new ArrayList<>();
+		for (String n : r.roles.keySet())
+		{
+			final AiBot b = anyBot(n);
+			if ((b != null) && (b.getPlayer() != null))
+			{
+				squad.add(b.getPlayer());
+			}
+		}
+		return AiAgentRaid.minutes(boss.getMaxHp(), AiAgentRaid.perSecond(squad, boss));
 	}
 
 	/** Core 03.12: the bots of the next squad - a full party, the live caller's own squad one less (he is the 9th). */
@@ -1017,7 +1126,7 @@ final class AiRaid
 				}
 			}
 			dbg(by, "raid call in clan " + clan.getName() + " failed: no level group (" + groups.size() + ") makes a squad of roles and grade for any boss");
-			if (chief != null)
+			if ((chief != null) && (liveCaller != null)) // ADR-1011 (owner quiz 01.01.2027: "a call only with a ready squad"): the chief's own look is silent.
 			{
 				final List<Npc> any = new ArrayList<>();
 				for (List<AiBot> g : groups)
@@ -1068,7 +1177,7 @@ final class AiRaid
 			return true;
 		}
 		dbg(by, "raid call in clan " + clan.getName() + " failed: " + (options.isEmpty() ? "no living boss for the wish / epic" : "no squad of roles and grade for " + options.get(0).getName()));
-		if ((chief != null) && (epic == null))
+		if ((chief != null) && (epic == null) && ((liveCaller != null) || !wish.isEmpty())) // ADR-1011: as above - only when somebody asked for it.
 		{
 			final int need = options.isEmpty() ? 0 : neededGrade(options.get(0).getLevel());
 			AiClanTalk.event(s, clan, chief, "Ты хотел собрать клан на владыку, но не хватает людей нужных ролей (танк, целитель, урон) или грейда" + (need > 0 ? " (нужен полный " + gradeName(need) + " с бижутерией)" : "") + ", и помощи не нашлось. Пожалуйся клану.", "Хотел вести вас на владыку, но нет танка, хила или грейда" + (need > 0 ? " (" + gradeName(need) + ")" : "") + ". В другой раз.");
@@ -3482,6 +3591,19 @@ final class AiRaid
 		if (!bot.getCombat().isFighting())
 		{
 			bot.getCombat().engage(boss, "танкует владыку " + r.bossName);
+		}
+		if (!r.udOpened && (me.calculateDistance3D(boss) <= 250) && AiRaidGather.udOpening(AiRaidGuards.hasGuards(r.bossId), me.getLevel() - r.bossLevel))
+		{
+			// ADR-1007 (owner 30.12: "a boss with guards well below the tank - start through Ultimate Defense + the aggression skill"): once,
+			// at the boss (the skill holds the tank in place), then the taunt.
+			r.udOpened = true;
+			final Skill ud = me.getKnownSkill(ULTIMATE_DEFENSE);
+			if ((ud != null) && !me.isSkillDisabled(ud) && !me.isAffectedBySkill(ULTIMATE_DEFENSE))
+			{
+				bot.getCombat().castBuff(me, me, ud);
+				dbg(r.caller, tag(r) + "the tank " + me.getName() + " opens with Ultimate Defense (guards, " + (me.getLevel() - r.bossLevel) + " levels above the boss)");
+				return;
+			}
 		}
 		final Creature bossTarget = AiBot.victimOf(boss); // ADR-0118 (run 25.12: the boss off the tank in 7 fights of 9): getTarget() of a melee boss is empty.
 		if ((bossTarget != null) && (bossTarget != me) && bossTarget.isPlayer() && (r.roles.get(bossTarget.getName()) != Role.TANK) && taunt(bot, me, boss))

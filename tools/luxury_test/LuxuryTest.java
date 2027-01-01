@@ -168,7 +168,7 @@ public class LuxuryTest
 	{
 		final AiBrain.TripPlan now = plan(who, s);
 		final AiBrain.TripPlan before = AiBrain.planTrip(s.withoutLuxury());
-		check((now.luxury() == 0) && now.gmGear().equals(before.gmGear()) && now.reason().equals(before.reason()) && (now.fromBank() == before.fromBank()) && (now.giran() == before.giran()), who + ": the plan without the Luxury Shop, word for word");
+		check((now.luxury() == 0) && now.gmGear().equals(before.gmGear()) && now.reason().equals(before.reason()) && (now.fromBank() == before.fromBank()) && (now.giran() == before.giran()), who + ": the plan without the Luxury Shop, word for word (luxury " + now.luxury() + ", gear " + now.gmGear() + " / " + before.gmGear() + ", bank " + now.fromBank() + " / " + before.fromBank() + ", giran " + now.giran() + " / " + before.giran() + ", reason [" + now.reason() + "] / [" + before.reason() + "])");
 		check((AiGearDeal.townWeaponGrade(s) == AiGearDeal.townWeaponGrade(s.withoutLuxury())) && (AiGearDeal.weaponCost(s) == AiGearDeal.weaponCost(s.withoutLuxury())), who + ": the weapon it saves for is the same");
 	}
 
@@ -467,13 +467,16 @@ public class LuxuryTest
 			AiTraders.load(10);
 			final long price = (573L * AiTraders.price(CRYSTAL_C)) + (2865L * AiTraders.price(CRYSTAL_D));
 			eq(AiMultisell.luxuryPrice(STORMBRINGER, bot45(0, 0, 0)), price, "no crystals: by the Luxury Shop's prices");
-			check(price > 10_000_000, "... far dearer than the craft (" + price + ")");
+			check(price == 5_371_875, "... the crystals at the reference price x 1.5, no rate in it - ADR-1011 (" + price + ")");
 			final AiBrain.TripPlan full = plan("the full set of crystals, 500 000", bot45(500_000, 2865, 573));
 			check((full.luxury() != 0) && (AiData.getGear(full.luxury()).slot().equals("weapon")) && full.giran(), "the full set of crystals: the weapon in the Luxury Shop");
 			eq(AiGearDeal.townWeaponGrade(bot45(500_000, 2865, 573)), C, "... a C weapon counts as sold in a town");
 			asBefore("no crystals, 500 000", bot45(500_000, 0, 0));
-			asBefore("no crystals, 8 000 000", bot45(8_000_000, 0, 0));
-			asBefore("1 000 D, 2 000 000", bot45(2_000_000, 1000, 0));
+			// ADR-1011: the crystals without the rate mark-up - the money buys them, the Luxury Shop sells the gear for them.
+			final AiBrain.TripPlan rich = plan("no crystals, 8 000 000", bot45(8_000_000, 0, 0));
+			check((rich.luxury() != 0) && AiData.getGear(rich.luxury()).slot().equals("weapon") && rich.giran(), "no crystals, 8 000 000: the weapon in the Luxury Shop, its crystals bought there");
+			final AiBrain.TripPlan some = plan("1 000 D, 2 000 000", bot45(2_000_000, 1000, 0));
+			check((some.luxury() != 0) && !AiData.getGear(some.luxury()).slot().equals("weapon"), "1 000 D, 2 000 000: the weapon is out of reach, a piece of armor in the Luxury Shop");
 			final AiBrain.TripPlan poor = plan("the full set of crystals, 60 000", bot45(60_000, 2865, 573));
 			check(poor.supplies().containsKey(AiBrain.shotFor(profile("DUELIST"), D)) && !poor.reason().contains("from the bank"), "the crystals of the shot kit do not pay for the weapon; nothing is planned from an empty bank");
 			final AiBrain.Snapshot broke = bot45(60_000, 2865, 573);
@@ -491,7 +494,7 @@ public class LuxuryTest
 				check(!waits.crafts().isEmpty() && (waits.luxury() == 0) && ((bare.adena() - spent) >= need), "a craft first, " + more + " above the price of the weapon (" + need + "): it is left for the next trip (gear and fees " + spent + "; crafts " + waits.crafts() + ", luxury " + waits.luxury() + ", gm gear " + waits.gmGear() + ", left " + (bare.adena() - spent) + ", why: " + waits.reason() + ")");
 			}
 			eq(AiGearDeal.weaponPrice(bot45(0, 0, 0), C), price, "(the price is known, the bot does not save for it)");
-			check(!plan("a mage", snap("NUKER", 45, D, D, 8_000_000, new int[2], new int[2], Map.of(), false)).reason().contains(" in the Luxury Shop"), "a mage with 8 000 000 and no crystals: not the Luxury Shop");
+			check(plan("a mage", snap("NUKER", 45, D, D, 8_000_000, new int[2], new int[2], Map.of(), false)).reason().contains(" in the Luxury Shop"), "a mage with 8 000 000 and no crystals: the Luxury Shop, the crystals bought there (ADR-1011)");
 		}
 		finally
 		{

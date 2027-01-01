@@ -92,13 +92,19 @@ final class AiSupply
 	 * {@code unsold} - the items a trip could not buy anywhere (no town sells them, no money for the road, the road failed): for
 	 * {@value #UNSOLD_PAUSE_MS} ms they start no trip of their own and are not urgent ({@link #needed}); bought along the way still.
 	 */
-	record Rates(Map<Integer, Double> perHour, double income, Set<Integer> unsold)
+	record Rates(Map<Integer, Double> perHour, double income, Set<Integer> unsold, long allowance)
 	{
 		static final Rates NONE = new Rates(Map.of(), -1);
 
 		Rates(Map<Integer, Double> perHour, double income)
 		{
 			this(perHour, income, Set.of());
+		}
+
+		/** ADR-1011: no allowance is counted (AiThrift.FREE) - the harnesses, the copies of AiShotKit.tripRates keep their own. */
+		Rates(Map<Integer, Double> perHour, double income, Set<Integer> unsold)
+		{
+			this(perHour, income, unsold, AiThrift.FREE);
 		}
 
 		double of(int itemId, double fallback)
@@ -250,6 +256,16 @@ final class AiSupply
 	 */
 	static Map<Integer, Use> catalogue(AiBrain.Snapshot s)
 	{
+		return catalogue(s, false);
+	}
+
+	/**
+	 * ADR-1011 (owner quiz 01.01.2027): a bot not dressed yet (AiThrift.on) has no line of mana potions and, a mystic, the plain spiritshots
+	 * for the blessed ones. {@code prep} - the stock before a raid / siege / festival: as a dressed one.
+	 */
+	static Map<Integer, Use> catalogue(AiBrain.Snapshot s, boolean prep)
+	{
+		final boolean thrift = !prep && AiThrift.on(s);
 		final Map<Integer, Use> out = new LinkedHashMap<>();
 		out.put(AiBrain.potionFor(s.level()), new Use(Group.HP, HP_POTIONS_PER_HOUR));
 		if (s.level() >= AiBrain.GHP_LEVEL)
@@ -258,8 +274,8 @@ final class AiSupply
 		}
 		if (s.profile() != null)
 		{
-			out.put(AiBrain.shotFor(s.profile(), s.weaponGrade()), new Use(Group.MAIN, s.profile().mage() ? SPIRITSHOTS_PER_HOUR : SOULSHOTS_PER_HOUR));
-			if (s.profile().mage())
+			out.put(AiThrift.shot(s, prep), new Use(Group.MAIN, s.profile().mage() ? SPIRITSHOTS_PER_HOUR : SOULSHOTS_PER_HOUR));
+			if (s.profile().mage() && !thrift)
 			{
 				// Core 07.12b (user quiz 07.12): the mana potions of a mystic - an ordinary line by its own use, topped up along the way only
 				// like the CP potions (no trip of its own, the bank does not pay); drunk little - the rest at AiMana.REST_AT is the way.
@@ -311,7 +327,8 @@ final class AiSupply
 			return count(s.bag(), itemId);
 		}
 		int n = s.bag().getOrDefault(itemId, 0);
-		if ((s.profile() != null) && (itemId == AiBrain.shotFor(s.profile(), s.weaponGrade())))
+		// ADR-1011: the line of a thrifty mystic is the plain spiritshots - the blessed ones of the bag count for it as the plain for theirs.
+		if ((s.profile() != null) && ((itemId == AiBrain.shotFor(s.profile(), s.weaponGrade())) || (s.profile().mage() && (itemId == AiBrain.plainSpiritshotFor(s.weaponGrade())))))
 		{
 			n = AiBrain.shotsHeld(s.bag(), s.profile(), s.weaponGrade());
 			if (s.profile().mage())
@@ -443,12 +460,15 @@ final class AiSupply
 	/** @param prep before a raid / siege / festival: 2 hours while the weapon is behind too, but the CP potions are not cut to the least (ADR-0074, review 16.12) */
 	private static List<Line> lines(AiBrain.Snapshot s, Rates r, boolean prep)
 	{
-		final Map<Integer, Use> uses = catalogue(s);
+		final Map<Integer, Use> uses = catalogue(s, prep);
 		double cost = 0;
 		final Map<Integer, Double> rate = new LinkedHashMap<>();
+		final int plain = (s.profile() != null) && s.profile().mage() ? AiBrain.plainSpiritshotFor(s.weaponGrade()) : -1;
 		for (Map.Entry<Integer, Use> e : uses.entrySet())
 		{
-			final double perHour = Math.max(0, r.of(e.getKey(), e.getValue().perHour()));
+			// ADR-1011: the plain spiritshots not measured yet go by the measured use of the blessed ones - the same casts.
+			final double before = e.getKey() == plain ? r.of(AiBrain.shotFor(s.profile(), s.weaponGrade()), e.getValue().perHour()) : e.getValue().perHour();
+			final double perHour = Math.max(0, r.of(e.getKey(), before));
 			rate.put(e.getKey(), perHour);
 			cost += perHour * price(e.getKey());
 		}
@@ -510,6 +530,10 @@ final class AiSupply
 		long bankLeft = Math.max(0, bank);
 		long fromBank = 0;
 		long cost = 0;
+		// ADR-1011 (owner quiz 01.01.2027: "half of the income"): a bot not dressed yet pays the shots, the pet's supplies, the attack
+		// reagents and the CP potions from its allowance only (AiThrift); the HP potions and the ore of the buffs as ever.
+		final long allowance = AiThrift.allowance(s, r, prep);
+		long allowLeft = allowance < 0 ? Long.MAX_VALUE : allowance;
 		final boolean hourPaid = lack(lines, Set.of(), cash, bank, PARTY_STOCK_MIN) == 0; // User 25.12.
 		// 1. The first hour of the groups the bank pays (user 25.12: and of the attack reagents from the bag, when it pays an hour of all).
 		for (Line l : lines)
@@ -520,12 +544,14 @@ final class AiSupply
 				continue;
 			}
 			final int hour = Math.min(w, Math.max(0, (int) Math.ceil(l.perHour() * BANK_HOURS) - l.have()));
-			int n = (int) Math.min(hour, (cashLeft + (l.group().bank ? bankLeft : 0)) / l.price());
+			final boolean capped = AiThrift.capped(l.group());
+			int n = (int) Math.min(hour, Math.min(capped ? allowLeft : Long.MAX_VALUE, cashLeft + (l.group().bank ? bankLeft : 0)) / l.price());
 			if (n <= 0)
 			{
 				continue;
 			}
 			final long pay = (long) n * l.price();
+			allowLeft -= capped ? pay : 0;
 			final long fromCash = Math.min(cashLeft, pay);
 			cashLeft -= fromCash;
 			bankLeft -= pay - fromCash;
@@ -543,12 +569,14 @@ final class AiSupply
 			{
 				continue;
 			}
-			final int n = (int) Math.min(w, Math.min(share, cashLeft) / l.price());
+			final boolean capped = AiThrift.capped(l.group());
+			final int n = (int) Math.min(w, Math.min(capped ? allowLeft : Long.MAX_VALUE, Math.min(share, cashLeft)) / l.price());
 			if (n <= 0)
 			{
 				continue;
 			}
 			final long pay = (long) n * l.price();
+			allowLeft -= capped ? pay : 0;
 			share -= pay;
 			cashLeft -= pay;
 			cost += pay;
@@ -567,7 +595,7 @@ final class AiSupply
 		}
 		if (why.length() > 0)
 		{
-			why.append(String.format(Locale.ROOT, " [supplies %.1f h, %d adena/h%s]", h, Math.round(costPerHour), r.income() < 0 ? "" : ", income " + Math.round(r.income()) + "/h"));
+			why.append(String.format(Locale.ROOT, " [supplies %.1f h, %d adena/h%s%s]", h, Math.round(costPerHour), r.income() < 0 ? "" : ", income " + Math.round(r.income()) + "/h", allowance < 0 ? "" : ", thrift " + allowance));
 		}
 		return new Plan(buy, cost, fromBank, h, costPerHour, why.toString(), out);
 	}
@@ -593,11 +621,13 @@ final class AiSupply
 	private static Line worst(AiBrain.Snapshot s, Rates r, long cash, long bank, ToIntFunction<Line> below)
 	{
 		Line worst = null;
-		for (Line l : lines(s, r))
+		final List<Line> lines = lines(s, r);
+		final Set<Integer> paused = paused(s, r, lines);
+		for (Line l : lines)
 		{
-			if (!l.group().trip || (l.have() >= below.applyAsInt(l)) || r.unsold().contains(l.itemId()))
+			if (!l.group().trip || (l.have() >= below.applyAsInt(l)) || paused.contains(l.itemId()))
 			{
-				continue; // Core 07.12: an item no town sold lately starts no trip (Rates.unsold).
+				continue; // Core 07.12: an item no town sold lately starts no trip (Rates.unsold); ADR-1011: nor one the thrift does not pay.
 			}
 			final long minimum = (long) Math.ceil((l.perHour() * TRIP_MIN_MINUTES) / 60.0) * l.price();
 			if ((Math.max(0, cash) + (l.group().bank ? Math.max(0, bank) : 0)) < minimum)
@@ -640,9 +670,11 @@ final class AiSupply
 	static Line shortOf(AiBrain.Snapshot s, Rates r, int minutes)
 	{
 		Line worst = null;
-		for (Line l : lines(s, r))
+		final List<Line> lines = lines(s, r);
+		final Set<Integer> paused = paused(s, r, lines);
+		for (Line l : lines)
 		{
-			if (depends(l) && !lasts(l, minutes) && !r.unsold().contains(l.itemId()) && ((worst == null) || (l.minutesLeft() < worst.minutesLeft())))
+			if (depends(l) && !lasts(l, minutes) && !paused.contains(l.itemId()) && ((worst == null) || (l.minutesLeft() < worst.minutesLeft())))
 			{
 				worst = l;
 			}
@@ -653,7 +685,45 @@ final class AiSupply
 	/** Adena missing to so many minutes of every line of {@link #depends}: the bag after the road and the debts, the bank for its groups. */
 	static long lack(AiBrain.Snapshot s, Rates r, int minutes)
 	{
-		return lack(lines(s, r), r.unsold(), Math.max(0, s.adena() - s.travelReserve()), s.bank(), minutes);
+		final List<Line> lines = lines(s, r);
+		return lack(lines, paused(s, r, lines), Math.max(0, s.adena() - s.travelReserve()), s.bank(), minutes);
+	}
+
+	/** ADR-1011: the adena of a trip's list that goes off the allowance of a thrifty bot (AiTrip -> Meter.paid); 0 - nothing is counted. */
+	static long thriftCost(AiBrain.Snapshot s, Rates r, Map<Integer, Integer> buy)
+	{
+		long cost = 0;
+		if (AiThrift.allowance(s, r, false) >= 0)
+		{
+			for (Line l : lines(s, r))
+			{
+				cost += AiThrift.capped(l.group()) ? (long) buy.getOrDefault(l.itemId(), 0) * l.price() : 0;
+			}
+		}
+		return cost;
+	}
+
+	/**
+	 * The items that start no trip, are not urgent and hold nobody out of a party now: those no town sold lately (Rates.unsold) and,
+	 * ADR-1011, the lines of a thrifty bot (AiThrift.on) whose hour of use its allowance does not pay - it hunts without them until the
+	 * income of its fights pays them (bought along the way within the allowance, {@link #plan}).
+	 */
+	static Set<Integer> paused(AiBrain.Snapshot s, Rates r, List<Line> lines)
+	{
+		final long allowance = AiThrift.allowance(s, r, false);
+		if (allowance < 0)
+		{
+			return r.unsold();
+		}
+		final Set<Integer> out = new HashSet<>(r.unsold());
+		for (Line l : lines)
+		{
+			if (AiThrift.capped(l.group()) && (((long) Math.ceil(l.perHour()) * l.price()) > allowance))
+			{
+				out.add(l.itemId());
+			}
+		}
+		return out;
 	}
 
 	private static long lack(List<Line> lines, Set<Integer> unsold, long cash, long bank, int minutes)
@@ -686,9 +756,11 @@ final class AiSupply
 	static long cost(AiBrain.Snapshot s, Rates r, int minutes)
 	{
 		long cost = 0;
-		for (Line l : lines(s, r))
+		final List<Line> lines = lines(s, r);
+		final Set<Integer> paused = paused(s, r, lines);
+		for (Line l : lines)
 		{
-			cost += depends(l) && !lasts(l, minutes) && !r.unsold().contains(l.itemId()) ? (long) (forMinutes(l, minutes) - l.have()) * l.price() : 0;
+			cost += depends(l) && !lasts(l, minutes) && !paused.contains(l.itemId()) ? (long) (forMinutes(l, minutes) - l.have()) * l.price() : 0;
 		}
 		return cost;
 	}
@@ -769,6 +841,9 @@ final class AiSupply
 		private long _markAt;
 		private long _markAdena = -1;
 		private double _income = -1;
+		/** ADR-1011: the fight time (ms) the thrift's allowance is counted from (AiThrift.allowance), the bot is where nothing is counted. */
+		private double _thriftMs = AiThrift.START_HOURS * 3_600_000.0;
+		private boolean _lavish;
 		/** Core 06.12: the time of fighting since the mark, the pause going on now, the last tick, a fight seen since the mark. */
 		private long _fightMs;
 		private long _pauseMs;
@@ -793,6 +868,7 @@ final class AiSupply
 				}
 				_pauseMs = 0;
 				_fightMs += dt;
+				_thriftMs = Math.min(AiThrift.MAX_HOURS * 3_600_000.0, _thriftMs + dt);
 				_fought = true;
 			}
 			else if (_fought)
@@ -822,7 +898,24 @@ final class AiSupply
 		synchronized Rates rates(long now)
 		{
 			_unsold.values().removeIf(until -> until <= now);
-			return new Rates(Map.copyOf(_rate), _income, Set.copyOf(_unsold.keySet()));
+			return new Rates(Map.copyOf(_rate), _income, Set.copyOf(_unsold.keySet()), _lavish ? AiThrift.FREE : AiThrift.allowance(_income, _thriftMs / 3_600_000.0, AiLife.thriftSharePercent()));
+		}
+
+		/** ADR-1011 (owner quiz 01.01.2027: "raid, siege, PvP, catacombs"): the bot is where the thrift counts nothing (AiBot, every tick). */
+		synchronized void lavish(boolean on)
+		{
+			_lavish = on;
+		}
+
+		synchronized boolean lavish()
+		{
+			return _lavish;
+		}
+
+		/** ADR-1011: a trip planned so much adena of the allowance (AiTrip) - the fight hours that earned it are spent. */
+		synchronized void paid(long adena)
+		{
+			_thriftMs = Math.max(0, _thriftMs - (AiThrift.hoursPaid(adena, _income, AiLife.thriftSharePercent()) * 3_600_000.0));
 		}
 
 		/**
@@ -925,6 +1018,8 @@ final class AiSupply
 	/** The item ids the meter of a bot follows: its catalogue. */
 	static Set<Integer> tracked(AiBrain.Snapshot s)
 	{
-		return new HashSet<>(catalogue(s).keySet());
+		final Set<Integer> out = new HashSet<>(catalogue(s).keySet());
+		out.addAll(catalogue(s, true).keySet()); // ADR-1011: the blessed spiritshots and the mana potions of a thrifty bot stay measured.
+		return out;
 	}
 }

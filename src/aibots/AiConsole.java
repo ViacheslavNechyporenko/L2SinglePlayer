@@ -136,7 +136,7 @@ final class AiConsole
 		m.put("SupplyHoursMin", Kind.NUMBER);
 		m.put("SupplyHoursBase", Kind.NUMBER);
 		m.put("SupplyHoursMax", Kind.NUMBER);
-		m.put("SupplySharePercent", Kind.NUMBER);
+		List.of("SupplySharePercent", "ThriftSharePercent").forEach(k -> m.put(k, Kind.NUMBER)); // ADR-1011: the thrift of a bot not dressed yet.
 		m.put("PanelWidth", Kind.NUMBER);
 		m.put("ClanCrests", Kind.BOOL);
 		m.put("CursedAura", Kind.BOOL);
@@ -177,7 +177,7 @@ final class AiConsole
 	{
 		final Map<String, String> t = new LinkedHashMap<>();
 		List.of("GmShop", "KarmaWashRate", "KarmaDeathLossPercent", "ClassManager", "ProfessionFee1", "ProfessionFee2", "ProfessionFee3", "PanelWidth", "ClanCrests", "CursedAura", "SiegeHour", "ClanAnnounce", "SignsAlwaysOpen", "SignsDungeons", "Festival", "EpicsLevel80", "SpoilDwarvesOnly", "ShowMobLevel", "ShowMobAggro", "MobDropInfo", "MobChaseRange", "DebugLabs", "NpcBuffer", "Buffs2Hours").forEach(key -> t.put(key, TAB_SERVER));
-		List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs").forEach(key -> t.put(key, TAB_BOTS));
+		List.of("PkPerHour", "PkPlayers", "DuelPerHour", "PvpPerHour", "BotProfessionFee1", "BotProfessionFee2", "BotProfessionFee3", "BotCraftFeePercent", "SupplyHoursMin", "SupplyHoursBase", "SupplyHoursMax", "SupplySharePercent", "ThriftSharePercent", "ClanChatMinutes", "AmbientTalkMinutes", "StrategyMinutes", "ChronicleWeight", "ChronicleMinutes", "GoalRoads", "HumanTargets", "HuntSearchRange", "HumanWalk", "FastHunt", "PartyPairs").forEach(key -> t.put(key, TAB_BOTS));
 		AiLife.MIX_GROUPS.forEach(group -> t.put(AiLife.MIX_KEY + group, TAB_BOTS)); // ADR-0108: the shares of the classes of the new bots.
 		List.of("LlmTimeoutSeconds", "LifeTimeoutSeconds", "OnlyWhenIdle", "ChatLaneJobs", "ChatJobsPerMinute", "ChatJobQuietSeconds", "ParallelJobs", "TranslitToCyrillic", "ChatTranslitToLatin", "CompanionSwearing", "BanterMinMinutes", "BanterMaxMinutes").forEach(key -> t.put(key, TAB_AI));
 		TABS = Collections.unmodifiableMap(t);

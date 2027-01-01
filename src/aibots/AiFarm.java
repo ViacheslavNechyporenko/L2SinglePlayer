@@ -22,6 +22,7 @@ import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * The farm of the craft goal's leaves (ARCHITECTURE: the targeted farm):
@@ -34,8 +35,12 @@ import java.util.function.Supplier;
  * ask a bot of a fitting level ({@link Verdict#ASK}), the monsters still above the bot ({@link Verdict#WAIT}).</li>
  * <li><b>The session</b> ({@link #tick}): the zone and the monsters of the best fitting row are set directly in the hunt (AiHunt, like the
  * quest place) for {@value #FARM_SESSION_MS} ms at most; then the item rests {@value #FARM_PAUSE_MS} ms and the bot hunts plainly
- * {@value #FARM_BACK_MS} ms before any next session. Early ends: collected, away (a trip / another mode), a death or an escape, the place
- * closed for the hunt (empty, unreachable, AiCoach), a party, other business (a quest, a dungeon, karma).</li>
+ * {@value #FARM_BACK_MS} ms before any next session. Early ends: collected, away {@value #FARM_GAP_MS} ms (another mode; a town trip is
+ * not one), the {@value #DEATHS_MAX}-nd death or escape, the place closed for the hunt (empty, unreachable, AiCoach), a party, other
+ * business (a dungeon, karma, a quest that got past the hold). ADR-1006 (owner quiz 30.12): an interrupted session costs the item
+ * {@value #FARM_RETRY_MS} ms only and no plain hunt; while a session is alive ({@link #holds}) the bot joins no party of the bots and no
+ * Seven Signs crew and its ordinary quest waits - a live player, the clan's call, the profession and an event still take it. The session of
+ * another bot's request lasts {@value #ORDER_SESSION_MS} ms, starts without the hour of the plain hunt and anew while the request is held.</li>
  * <li><b>The stock</b> ({@link #collect}, {@link #keepPlan}): the need of the goal + a second full kit when the recipe's chance is below
  * 100 % + {@value #SALE_SHARE_PCT} % for sale (at least 1), within the same hour.</li>
  * </ol>
@@ -56,8 +61,20 @@ final class AiFarm
 	static final long FARM_BACK_MS = 60 * 60_000L;
 	/** Milliseconds: a free bot without a session looks for one at most this often (the verdicts and the zone check cost). */
 	static final long FARM_CHECK_MS = 5 * 60_000L;
-	/** Milliseconds: the hunt did not ask for the session this long - the bot was away (a town trip, another mode, a party): the session ends. */
-	static final long FARM_GAP_MS = 2 * 60_000L;
+	/**
+	 * Milliseconds: the hunt did not ask for the session this long - the bot was away (another mode): the session ends. ADR-1006 (owner quiz
+	 * 30.12: "come back and go on"): was 2 minutes - 149 of 345 sessions of a night ended AWAY with no town trip at all (a long fight, a rest,
+	 * a rise after a death); a trip to town and back fits now.
+	 */
+	static final long FARM_GAP_MS = 20 * 60_000L;
+	/** Milliseconds: an item whose session was interrupted (not TIME, not GOT) rests this long - ADR-1006, was the full {@link #FARM_PAUSE_MS}. */
+	static final long FARM_RETRY_MS = 15 * 60_000L;
+	/** Milliseconds: one session of another bot's request (ADR-1006, owner 30.12: "at least 2 hours for an order"); it starts anew while the request is held. */
+	static final long ORDER_SESSION_MS = 2 * 60 * 60_000L;
+	/** Looks in a row at which the item of a request taken was not MOBS: the request goes back (AiFarmAsk.giveBack), about half an hour. */
+	static final int ORDER_MISSES = 6;
+	/** Deaths / escapes of one session that end it as dangerous (ADR-1006, owner quiz 30.12: after the first the bot comes back and goes on). */
+	static final int DEATHS_MAX = AiFarmSafe.SOLO_DEATHS; // ADR-1011 (owner quiz 01.01.2027: "one death - further with a group"); was 2.
 	/** Skill id of Spoil - the same id as AiReflex.SPOIL (AiReflex.java:47); a bot without it gets no spoil rows. */
 	static final int SPOIL_SKILL = 254;
 
@@ -133,6 +150,12 @@ final class AiFarm
 		final int bagAtStart;
 		final int collect;
 		volatile boolean danger;
+		/** ADR-1006: deaths / escapes so far ({@link #DEATHS_MAX} of them make the place dangerous). */
+		volatile int deaths;
+		/** ADR-1006: the session of another bot's request - {@link #ORDER_SESSION_MS} long, no rest of the item after its time, no hour of the plain hunt. */
+		volatile boolean order;
+		/** Milliseconds the session lasts at most. */
+		volatile long limit = FARM_SESSION_MS;
 
 		Session(int item, String name, AiData.Zone zone, Set<Integer> mobs, long start, int bagAtStart, int collect)
 		{
@@ -153,7 +176,11 @@ final class AiFarm
 		final Map<Integer, Long> paused = new HashMap<>();
 		long backUntil;
 		long nextCheck;
-		long lastTick;
+		volatile long lastTick;
+		/** ADR-1006: looks in a row at which the request's item was not MOBS. */
+		int orderMisses;
+		/** ADR-1008: the next session is a job of the clan / a dwarf's work (they take turns with the bot's own goal). */
+		boolean jobsFirst;
 		final Map<Integer, Verdict> verdicts = new ConcurrentHashMap<>();
 		/** F2: the facts of the last hunt tick - {@link #judge} rates another bot's request with them (the bot's own thread). */
 		volatile Facts facts;
@@ -234,7 +261,7 @@ final class AiFarm
 	/** The verdict with the live sources: the quest rule of AiCraftChain.source, the bots' surplus of AiMarket.offered. */
 	static Judgement verdict(int itemId, int level, boolean canSpoil, int mobCap, Predicate<AiData.Zone> zoneOk)
 	{
-		return verdict(itemId, level, canSpoil, mobCap, zoneOk, id -> questSource(id, level), id -> AiMarket.offered(id) > 0);
+		return AiFarmSafe.judged(verdict(itemId, level, canSpoil, mobCap, zoneOk, id -> questSource(id, level), id -> AiMarket.offered(id) > 0), level, canSpoil, AiData::zoneAggro, AiFarmSafe::farmersIn); // ADR-1011
 	}
 
 	/**
@@ -453,29 +480,65 @@ final class AiFarm
 		{
 			return End.GOT;
 		}
-		if ((now - s.start) >= FARM_SESSION_MS)
+		if ((now - s.start) >= s.limit)
 		{
 			return End.TIME;
 		}
 		return null;
 	}
 
-	/** Pure (harness): a session ended - the item rests {@value #FARM_PAUSE_MS} ms, the bot hunts plainly {@value #FARM_BACK_MS} ms. */
+	/** Pure (harness): a session that ran its whole time ended - the item rests {@value #FARM_PAUSE_MS} ms, the bot hunts plainly {@value #FARM_BACK_MS} ms. */
 	static void close(State st, long now)
+	{
+		close(st, now, End.TIME);
+	}
+
+	/**
+	 * Pure (harness), ADR-1006: a session ended. Its whole time or the item collected - the item rests {@value #FARM_PAUSE_MS} ms and the bot
+	 * hunts plainly {@value #FARM_BACK_MS} ms; interrupted - the item rests {@value #FARM_RETRY_MS} ms only and no plain hunt is due. The
+	 * session of a request: no plain hunt, the item rests only when it did not run its time (a delivery, a danger - {@value #FARM_RETRY_MS} ms).
+	 */
+	static void close(State st, long now, End end)
 	{
 		final Session s = st.session;
 		st.session = null;
-		if (s != null)
+		final long rest = s == null ? 0 : restOf(s, end);
+		if (rest > 0)
 		{
-			st.paused.put(s.item, now + FARM_PAUSE_MS);
+			st.paused.put(s.item, now + rest);
 		}
-		st.backUntil = now + FARM_BACK_MS;
+		if (backOf(s, end) > 0)
+		{
+			st.backUntil = now + FARM_BACK_MS;
+		}
+	}
+
+	/** Pure (harness), ADR-1006: milliseconds the item of the ended session rests. */
+	static long restOf(Session s, End end)
+	{
+		if (s.order)
+		{
+			return end == End.TIME ? 0 : FARM_RETRY_MS;
+		}
+		return (end == End.TIME) || (end == End.GOT) || (end == End.DANGER) ? FARM_PAUSE_MS : FARM_RETRY_MS; // ADR-1011: a death - two hours (or a group).
+	}
+
+	/** Pure (harness), ADR-1006: milliseconds of the plain hunt after the ended session (0 - none: interrupted, or a request's session). */
+	static long backOf(Session s, End end)
+	{
+		return ((s == null) || !s.order) && ((end == End.TIME) || (end == End.GOT)) ? FARM_BACK_MS : 0;
 	}
 
 	/** Pure (harness): the bot may look for a session now - none running, free, not in a party, not sweeping, the plain hunt and the check due. */
 	static boolean mayLook(State st, long now, boolean free, boolean inParty, boolean sweeping)
 	{
-		return (st.session == null) && free && !inParty && !sweeping && (now >= st.backUntil) && (now >= st.nextCheck);
+		return mayLook(st, now, free, inParty, sweeping, false);
+	}
+
+	/** Pure (harness), ADR-1006: the same; a bot that holds another bot's request does not wait for the end of its plain hunt. */
+	static boolean mayLook(State st, long now, boolean free, boolean inParty, boolean sweeping, boolean order)
+	{
+		return (st.session == null) && free && !inParty && !sweeping && (order || (now >= st.backUntil)) && (now >= st.nextCheck);
 	}
 
 	/** Pure (harness): the item rests after its last session. */
@@ -493,6 +556,11 @@ final class AiFarm
 	}
 
 	/** The verdicts of the bot's last look, item -> verdict (for the request to another bot, the next step). */
+	static java.util.Collection<State> states() // ADR-1011: the farm memories of the bots (AiFarmSafe.farmersIn).
+	{
+		return STATES.values();
+	}
+
 	static Map<Integer, Verdict> verdicts(String bot)
 	{
 		final State st = STATES.get(bot.toLowerCase());
@@ -504,6 +572,23 @@ final class AiFarm
 	{
 		final State st = STATES.get(bot.toLowerCase());
 		return (st != null) && (st.session != null);
+	}
+
+	/**
+	 * ADR-1006 (owner quiz 30.12: a started hunt for an item is not interrupted by a party of the bots, a Seven Signs crew, an ordinary quest):
+	 * the bot's session is alive now - running, asked for by the hunt within {@value #FARM_GAP_MS} ms, its time not over. Any thread.
+	 */
+	static boolean holds(String bot, long now)
+	{
+		final State st = STATES.get(bot.toLowerCase());
+		final Session s = st == null ? null : st.session;
+		return (s != null) && holds(s, st.lastTick, now);
+	}
+
+	/** Pure (harness): {@link #holds(String, long)} of one session. */
+	static boolean holds(Session s, long lastTick, long now)
+	{
+		return ((now - lastTick) <= FARM_GAP_MS) && ((now - s.start) < s.limit);
 	}
 
 	/**
@@ -521,14 +606,21 @@ final class AiFarm
 		return verdict(itemId, f.level(), f.canSpoil().getAsBoolean(), f.mobCap().getAsInt(), huntCut(f.workLevel().getAsInt(), f.x(), f.y(), f.z(), f.adena(), f.excluded().get())).verdict();
 	}
 
-	/** AiHunt.onDeath: a death or an escape - the place turned dangerous, the running session ends at the next tick. */
+	/**
+	 * AiHunt.onDeath: a death or an escape. ADR-1006 (owner quiz 30.12): after the first the bot comes back and goes on; the
+	 * {@value #DEATHS_MAX}-nd makes the place dangerous - the running session ends at the next tick.
+	 */
 	static void onDeath(String bot)
 	{
 		final State st = STATES.get(bot.toLowerCase());
 		final Session s = st == null ? null : st.session;
 		if (s != null)
 		{
-			s.danger = true;
+			s.deaths++;
+			if (s.deaths >= DEATHS_MAX)
+			{
+				s.danger = true;
+			}
 		}
 	}
 
@@ -537,6 +629,15 @@ final class AiFarm
 	 * @return the farm place, or {@code null} - the plain hunt
 	 */
 	static Target tick(Facts f)
+	{
+		return tick(f, false);
+	}
+
+	/**
+	 * ADR-1006: the same.
+	 * @param ordersOnly the bot leads its own party of the bots - only the item of a request it took starts a session (the party follows its leader's place)
+	 */
+	static Target tick(Facts f, boolean ordersOnly)
 	{
 		final String name = f.bot().getName();
 		final State st = state(name);
@@ -554,16 +655,22 @@ final class AiFarm
 				{
 					return new Target(s.zone, s.mobs);
 				}
-				close(st, f.now());
-				log(name, "FARM end " + s.name + " (#" + s.item + ") zone #" + s.zone.id() + " " + s.zone.name() + ": " + end + ", got " + Math.max(0, bag - s.bagAtStart) + " of " + s.collect + " in " + ((f.now() - s.start) / 60_000) + " min - the item rests " + (FARM_PAUSE_MS / 60_000) + " min, the plain hunt " + (FARM_BACK_MS / 60_000) + " min" + interruptionDetail(end, f, lastTick));
+				close(st, f.now(), end);
+				if (end == End.DANGER)
+				{
+					AiFarmPack.afterDeaths(f, s.item, s.name, s.zone, s.mobs); // ADR-1008: not alone - calls a group.
+				}
+				log(name, "FARM end " + s.name + " (#" + s.item + ") zone #" + s.zone.id() + " " + s.zone.name() + ": " + end + ", got " + Math.max(0, bag - s.bagAtStart) + " of " + s.collect + " in " + ((f.now() - s.start) / 60_000) + " min, deaths " + s.deaths + (s.order ? ", a request" : "") + " - the item rests " + (restOf(s, end) / 60_000) + " min, the plain hunt " + (backOf(s, end) / 60_000) + " min" + interruptionDetail(end, f, lastTick));
 				return null;
 			}
-			if (!mayLook(st, f.now(), f.free(), f.inParty(), f.sweeping()))
+			// ADR-1006: a request taken does not wait for the end of the plain hunt (the book is read only when that hour is what stops the look).
+			final boolean order = (f.now() >= st.nextCheck) && (f.now() < st.backUntil) && !AiFarmAsk.ordersOf(name).isEmpty();
+			if (!mayLook(st, f.now(), f.free(), f.inParty(), f.sweeping(), order))
 			{
 				return null;
 			}
 			st.nextCheck = f.now() + FARM_CHECK_MS;
-			return look(f, st, name);
+			return look(f, st, name, ordersOnly || order);
 		}
 	}
 
@@ -585,19 +692,15 @@ final class AiFarm
 	 * One look: the verdict of every candidate leaf (a change goes to the log), the first MOBS one not resting starts a session. F2: the
 	 * item of another bot's request this bot took (AiFarmAsk.ordersOf, item -> what the lot still asks) comes first, collected by that count.
 	 */
-	private static Target look(Facts f, State st, String name)
+	private static Target look(Facts f, State st, String name, boolean ordersOnly)
 	{
 		final AiBrain.Wish wish = f.bot().getGoals().getWish();
-		final List<Integer> leaves = wish == null ? List.of() : leaves(wish);
+		final List<Integer> leaves = (wish == null) || ordersOnly ? List.of() : leaves(wish); // ADR-1006: its own leaves wait for the plain hunt's hour / stay out of its party.
 		final Map<Integer, Integer> orders = AiFarmAsk.ordersOf(name);
-		final List<Integer> items = new ArrayList<>(orders.keySet());
-		for (int leaf : leaves)
-		{
-			if (!items.contains(leaf))
-			{
-				items.add(leaf);
-			}
-		}
+		final Map<Integer, Integer> jobs = ordersOnly ? Map.of() : AiClanWork.jobs(f.bot()); // ADR-1008: the clan's tasks, a dwarf's work.
+		final Set<Integer> items = new LinkedHashSet<>(orders.keySet());
+		items.addAll(st.jobsFirst ? jobs.keySet() : leaves);
+		items.addAll(st.jobsFirst ? leaves : jobs.keySet());
 		if (items.isEmpty())
 		{
 			return null;
@@ -622,6 +725,15 @@ final class AiFarm
 				if (j.verdict() != Verdict.MOBS)
 				{
 					log(name, "FARM order " + itemName + " (#" + item + "): " + j.verdict() + " - " + j.why() + " (Lv " + level + ", Spoil " + canSpoil + ")");
+					if (++st.orderMisses >= ORDER_MISSES)
+					{
+						st.orderMisses = 0;
+						AiFarmAsk.giveBack(name, j.verdict() + " - " + j.why());
+					}
+				}
+				else
+				{
+					st.orderMisses = 0;
 				}
 			}
 			else if (st.verdicts.put(item, j.verdict()) != j.verdict())
@@ -630,6 +742,10 @@ final class AiFarm
 			}
 			if (j.verdict() != Verdict.MOBS)
 			{
+				if (!order && leaves.contains(item) && ((j.verdict() == Verdict.WAIT) || (j.verdict() == Verdict.ASK)))
+				{
+					AiFarmPack.tooHard(f, item, itemName, mobCap); // ADR-1008: a group may take what the bot alone does not.
+				}
 				continue;
 			}
 			if (!order && (item == goalRecipe) && f.bot().getBazaar().getDRecipeBeforeFarm(wish, item))
@@ -638,22 +754,29 @@ final class AiFarm
 			}
 			final AiData.FarmMob best = j.fit().get(0);
 			final AiData.Zone zone = AiData.getZone(best.zoneId());
-			final Set<Integer> mobs = new LinkedHashSet<>();
-			for (AiData.FarmMob m : j.fit())
-			{
-				if (m.zoneId() == best.zoneId())
-				{
-					mobs.add(m.npcId());
-				}
-			}
+			final Set<Integer> mobs = j.fit().stream().filter(m -> m.zoneId() == best.zoneId()).map(AiData.FarmMob::npcId).collect(Collectors.toCollection(LinkedHashSet::new));
 			final Set<Integer> fixed = Set.copyOf(mobs);
 			if (order)
 			{
 				final int asked = orders.get(item);
-				st.session = new Session(item, itemName, zone, fixed, f.now(), f.bag().applyAsInt(item), asked);
-				log(name, "FARM start " + itemName + " (#" + item + ") in zone #" + zone.id() + " " + zone.name() + ", mobs " + mobs + ", collect " + asked + " for another bot's request (AiFarmAsk), at most " + (FARM_SESSION_MS / 60_000) + " min");
+				final Session os = new Session(item, itemName, zone, fixed, f.now(), f.bag().applyAsInt(item), asked);
+				os.order = true;
+				os.limit = ORDER_SESSION_MS;
+				st.session = os;
+				log(name, "FARM start " + itemName + " (#" + item + ") in zone #" + zone.id() + " " + zone.name() + ", mobs " + mobs + ", collect " + asked + " for another bot's request (AiFarmAsk), at most " + (ORDER_SESSION_MS / 60_000) + " min, then anew while the request is held");
 				return new Target(zone, fixed);
 			}
+			if (!leaves.contains(item))
+			{
+				final int count = jobs.get(item);
+				st.jobsFirst = false;
+				st.session = new Session(item, itemName, zone, fixed, f.now(), f.bag().applyAsInt(item), count);
+				AiClanWork.started(f.bot(), item, count);
+				log(name, "FARM start " + itemName + " (#" + item + ") in zone #" + zone.id() + " " + zone.name() + ", mobs " + mobs + ", collect " + count + " - a job of the clan / a dwarf's work, at most " + (FARM_SESSION_MS / 60_000) + " min");
+				return new Target(zone, fixed);
+			}
+			st.jobsFirst = true;
+			AiFarmPack.together(f, item, itemName, j.fit()); // ADR-1008: a sociable bot offers to go together.
 			final AiData.Recipe r = wish.recipe() > 0 ? AiData.getRecipe(wish.recipe()) : null;
 			final int rate = r == null ? 100 : r.rate();
 			final int lack = wish.missing().getOrDefault(item, 0);

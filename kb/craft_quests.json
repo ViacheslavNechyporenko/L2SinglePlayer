@@ -1,8 +1,8 @@
 {
  "_meta": {
   "generator": "kb/tools/kb_craft_quests.py",
-  "built": "2026-11-16T10:39:22Z",
-  "note": "repeatable quests paying in crafting resources: collect = quest item, need = items for one reward; mode choice = one option per turn-in (event = the dialog link), exchange = any number of options while the items last, random = one random option (chance)"
+  "built": "2026-12-31T00:55:04Z",
+  "note": "repeatable quests paying in crafting resources: collect = quest item, need = items for one reward; mode choice = one option per turn-in (event = the dialog link), exchange = any number of options while the items last, random = one random option (chance), books = the scrolls (collect) are opened, a full set of chapters buys one of its recipes (need = scrolls opened till the first full set, on average)"
  },
  "quests": [
   {
@@ -48,7 +48,8 @@
      "cost": 120
     }
    ],
-   "npc": 31537
+   "npc": 31537,
+   "shared": true
   },
   {
    "id": 627,
@@ -92,7 +93,8 @@
      "cost": 300
     }
    ],
-   "npc": 31518
+   "npc": 31518,
+   "shared": false
   },
   {
    "id": 640,
@@ -155,7 +157,9 @@
      "count": 5
     }
    ],
-   "npc": 31554
+   "npc": 31554,
+   "shared": true,
+   "zone": 723
   },
   {
    "id": 647,
@@ -234,7 +238,9 @@
      "chance": 0.1
     }
    ],
-   "npc": 32069
+   "npc": 32069,
+   "shared": true,
+   "zone": 533
   },
   {
    "id": 358,
@@ -299,7 +305,8 @@
      "chance": 0.125
     }
    ],
-   "npc": 30862
+   "npc": 30862,
+   "shared": false
   },
   {
    "id": 617,
@@ -378,7 +385,9 @@
      "chance": 0.1
     }
    ],
-   "npc": 31539
+   "npc": 31539,
+   "shared": true,
+   "zone": 756
   },
   {
    "id": 619,
@@ -457,7 +466,9 @@
      "chance": 0.1
     }
    ],
-   "npc": 31538
+   "npc": 31538,
+   "shared": true,
+   "zone": 787
   },
   {
    "id": 623,
@@ -498,7 +509,661 @@
      "chance": 0.67
     }
    ],
-   "npc": 31521
+   "npc": 31521,
+   "shared": true,
+   "zone": 729
+  },
+  {
+   "id": 374,
+   "collect": 5884,
+   "need": 65,
+   "mode": "choice",
+   "options": [
+    {
+     "event": "30515-06-0.htm",
+     "item": 5486,
+     "count": 3,
+     "adena": 2950,
+     "cost": 65
+    },
+    {
+     "event": "30515-06-1.htm",
+     "item": 5487,
+     "count": 2,
+     "adena": 18050,
+     "cost": 65
+    },
+    {
+     "event": "30515-06-2.htm",
+     "item": 5488,
+     "count": 2,
+     "adena": 18050,
+     "cost": 65
+    },
+    {
+     "event": "30515-06-3.htm",
+     "item": 5485,
+     "count": 4,
+     "adena": 10450,
+     "cost": 65
+    },
+    {
+     "event": "30515-06-4.htm",
+     "item": 5489,
+     "count": 6,
+     "adena": 15550,
+     "cost": 65
+    }
+   ],
+   "npc": 30515,
+   "keys": [
+    5886
+   ],
+   "solo": true,
+   "hunt": {
+    "items": [
+     [
+      5884,
+      65
+     ],
+     [
+      5885,
+      65
+     ]
+    ],
+    "mobs": [
+     20620,
+     20621
+    ],
+    "of": {
+     "5884": [
+      20620
+     ],
+     "5885": [
+      20621
+     ]
+    },
+    "spots": [
+     [
+      143615,
+      112421,
+      -3883,
+      9
+     ],
+     [
+      140415,
+      114425,
+      -3676,
+      8
+     ],
+     [
+      144356,
+      114642,
+      -3675,
+      7
+     ],
+     [
+      136669,
+      114287,
+      -3660,
+      6
+     ],
+     [
+      135443,
+      114405,
+      -3648,
+      5
+     ],
+     [
+      140455,
+      118400,
+      -3865,
+      5
+     ],
+     [
+      140869,
+      113092,
+      -3657,
+      4
+     ],
+     [
+      141722,
+      112366,
+      -3683,
+      4
+     ]
+    ],
+    "levels": [
+     61,
+     62
+    ]
+   },
+   "minutes": 7.2,
+   "shared": true
+  },
+  {
+   "id": 375,
+   "collect": 5888,
+   "need": 100,
+   "mode": "random",
+   "options": [
+    {
+     "event": "",
+     "item": 5348,
+     "count": 1,
+     "cost": 100,
+     "chance": 0.3333
+    },
+    {
+     "event": "",
+     "item": 5350,
+     "count": 1,
+     "cost": 100,
+     "chance": 0.3333
+    },
+    {
+     "event": "",
+     "item": 5352,
+     "count": 1,
+     "cost": 100,
+     "chance": 0.3333
+    }
+   ],
+   "npc": 30515,
+   "takes": 5887,
+   "hunt": {
+    "items": [
+     [
+      5888,
+      100
+     ],
+     [
+      5889,
+      100
+     ]
+    ],
+    "mobs": [
+     20624,
+     20629
+    ],
+    "of": {
+     "5888": [
+      20629
+     ],
+     "5889": [
+      20624
+     ]
+    },
+    "spots": [
+     [
+      150718,
+      115073,
+      -5419,
+      11
+     ],
+     [
+      142899,
+      116926,
+      -3865,
+      10
+     ],
+     [
+      143546,
+      120754,
+      -3853,
+      10
+     ],
+     [
+      140836,
+      109545,
+      -3884,
+      9
+     ],
+     [
+      150442,
+      111712,
+      -5455,
+      7
+     ],
+     [
+      153734,
+      109148,
+      -5087,
+      7
+     ],
+     [
+      140455,
+      118400,
+      -3865,
+      6
+     ],
+     [
+      147774,
+      110071,
+      -3887,
+      6
+     ]
+    ],
+    "levels": [
+     65,
+     70
+    ]
+   },
+   "minutes": 94.5,
+   "shared": true,
+   "zone": 700
+  },
+  {
+   "id": 376,
+   "collect": 5944,
+   "need": 49,
+   "mode": "books",
+   "options": [
+    {
+     "event": "",
+     "item": 5346,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5354,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5332,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5334,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5416,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5418,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5424,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    },
+    {
+     "event": "",
+     "item": 5340,
+     "count": 1,
+     "cost": 49,
+     "chance": 0.125
+    }
+   ],
+   "npc": 31147,
+   "keys": [
+    5890
+   ],
+   "takes": 0,
+   "sets": [
+    {
+     "items": [
+      5937,
+      5938,
+      5939,
+      5940,
+      5941
+     ],
+     "recipes": [
+      5346,
+      5354
+     ]
+    },
+    {
+     "items": [
+      5932,
+      5933,
+      5934,
+      5935,
+      5936
+     ],
+     "recipes": [
+      5332,
+      5334
+     ]
+    },
+    {
+     "items": [
+      5922,
+      5923,
+      5924,
+      5925,
+      5926
+     ],
+     "recipes": [
+      5416,
+      5418
+     ]
+    },
+    {
+     "items": [
+      5927,
+      5928,
+      5929,
+      5930,
+      5931
+     ],
+     "recipes": [
+      5424,
+      5340
+     ]
+    }
+   ],
+   "hunt": {
+    "items": [
+     [
+      5944,
+      49
+     ]
+    ],
+    "mobs": [
+     20647,
+     20648,
+     20649,
+     20650
+    ],
+    "spots": [
+     [
+      174771,
+      61840,
+      -4300,
+      18
+     ],
+     [
+      180671,
+      59517,
+      -3900,
+      18
+     ],
+     [
+      174449,
+      55384,
+      -4259,
+      16
+     ],
+     [
+      178896,
+      54607,
+      -3900,
+      16
+     ],
+     [
+      185836,
+      48819,
+      -4284,
+      16
+     ],
+     [
+      191559,
+      50135,
+      -4284,
+      12
+     ],
+     [
+      182133,
+      61959,
+      -3900,
+      10
+     ],
+     [
+      190298,
+      52453,
+      -4284,
+      10
+     ]
+    ],
+    "levels": [
+     56,
+     59
+    ]
+   },
+   "minutes": 110.2,
+   "shared": true,
+   "zone": 622
+  },
+  {
+   "id": 377,
+   "collect": 5955,
+   "need": 33,
+   "mode": "books",
+   "options": [
+    {
+     "event": "",
+     "item": 5338,
+     "count": 1,
+     "cost": 33,
+     "chance": 0.25
+    },
+    {
+     "event": "",
+     "item": 5336,
+     "count": 1,
+     "cost": 33,
+     "chance": 0.25
+    },
+    {
+     "event": "",
+     "item": 5420,
+     "count": 1,
+     "cost": 33,
+     "chance": 0.25
+    },
+    {
+     "event": "",
+     "item": 5422,
+     "count": 1,
+     "cost": 33,
+     "chance": 0.25
+    }
+   ],
+   "npc": 31147,
+   "keys": [],
+   "takes": 5892,
+   "sets": [
+    {
+     "items": [
+      5945,
+      5946,
+      5947,
+      5948,
+      5949
+     ],
+     "recipes": [
+      5338,
+      5336
+     ]
+    },
+    {
+     "items": [
+      5950,
+      5951,
+      5952,
+      5953,
+      5954
+     ],
+     "recipes": [
+      5420,
+      5422
+     ]
+    }
+   ],
+   "hunt": {
+    "items": [
+     [
+      5955,
+      33
+     ]
+    ],
+    "mobs": [
+     20654,
+     20656,
+     20657,
+     20658
+    ],
+    "spots": [
+     [
+      186855,
+      56277,
+      -4502,
+      30
+     ],
+     [
+      191930,
+      61646,
+      -4892,
+      27
+     ],
+     [
+      187009,
+      56338,
+      -7171,
+      21
+     ],
+     [
+      191985,
+      60787,
+      -7180,
+      21
+     ],
+     [
+      183869,
+      58902,
+      -3926,
+      18
+     ],
+     [
+      183882,
+      61576,
+      -3925,
+      18
+     ],
+     [
+      190917,
+      61647,
+      -6044,
+      15
+     ],
+     [
+      193002,
+      61657,
+      -6056,
+      15
+     ]
+    ],
+    "levels": [
+     62,
+     65
+    ]
+   },
+   "minutes": 18.6,
+   "shared": true,
+   "zone": 644
+  },
+  {
+   "id": 621,
+   "collect": 0,
+   "need": 0,
+   "mode": "random",
+   "options": [
+    {
+     "event": "",
+     "item": 6847,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 6849,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 6851,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 0,
+     "count": 0,
+     "adena": 18800,
+     "cost": 0,
+     "chance": 0.8
+    }
+   ],
+   "npc": 31521,
+   "solo": true,
+   "shared": false
+  },
+  {
+   "id": 622,
+   "collect": 0,
+   "need": 0,
+   "mode": "random",
+   "options": [
+    {
+     "event": "",
+     "item": 6847,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 6849,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 6851,
+     "count": 1,
+     "cost": 0,
+     "chance": 0.0667
+    },
+    {
+     "event": "",
+     "item": 0,
+     "count": 0,
+     "adena": 18800,
+     "cost": 0,
+     "chance": 0.8
+    }
+   ],
+   "npc": 31521,
+   "solo": true,
+   "shared": false
   }
  ]
 }

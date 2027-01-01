@@ -292,6 +292,36 @@ final class AiQuestWork
 	}
 
 	/**
+	 * ADR-1011 (owner quiz 01.01.2027: "the quests for money - as few as possible, only the starting ones, up to level 16 or so; less time for
+	 * the quests for experience and money, more for the farm of the parts of the gear"): from this level an ordinary quest is not taken.
+	 */
+	static final int MONEY_QUEST_BELOW = 16;
+
+	/**
+	 * ADR-1011: the quest is left out - the bot is of {@value #MONEY_QUEST_BELOW} or above and the quest is only money and experience.
+	 * @param useful it gives beginner shots, a reward the bot lacks (ADR-1010), recipes / parts / materials (kb craft_quests.json), or a player suggested it
+	 * @param begun the bot has begun it already - it is finished
+	 */
+	static boolean moneyOnly(int level, boolean useful, boolean begun)
+	{
+		return (level >= MONEY_QUEST_BELOW) && !useful && !begun;
+	}
+
+	/** ADR-1008: the share of the time online the small quests may take while the bot's gear goal lacks something it may farm. */
+	static final double GEAR_QUEST_SHARE = 0.1;
+	/** ADR-1008: an ordinary quest is worth this much of itself meanwhile. */
+	static final double GEAR_QUEST_FACTOR = 0.35;
+
+	/**
+	 * ADR-1008 (owner 30.12: quests for recipes, soulshots, resources rank higher, the rest only now and then): the factor of a quest's score.
+	 * @param useful it gives beginner shots or is a resource quest (kb craft_quests.json: recipes, parts, materials)
+	 */
+	static double gearFactor(boolean gearLacks, boolean useful)
+	{
+		return gearLacks && !useful ? GEAR_QUEST_FACTOR : 1.0;
+	}
+
+	/**
 	 * ADR-0086 (owner quiz 19.12, "the price of a quest by its load"; the run of 19.12: 89 of 101 bots took Bring Wolf Pelts, 20-87
 	 * minutes instead of the plan's 30, {@link #crowded} never said a word): how many times longer the hunt of the quest takes with
 	 * {@code bots} other bots at its {@code monsters} monsters. A bot hunts at full speed with {@value #LOAD_MOBS_PER_BOT} monsters to

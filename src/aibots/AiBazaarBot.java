@@ -314,9 +314,9 @@ final class AiBazaarBot
 		try
 		{
 			final AiBrain.Wish wish = _bot.getGoals().getWish();
-			if (!buyGear(p))
+			if (!buyGear(p) && !buy(p, wish))
 			{
-				buy(p, wish);
+				AiDwarfWork.buyToBreak(_bot, p, budget(p)); // ADR-1009: a crystallizer buys what is cheaper than its crystals.
 			}
 			fill(p, wish);
 			list(p, wish);
@@ -453,7 +453,7 @@ final class AiBazaarBot
 	}
 
 	/** Takes SELL lots with what the goal needs. */
-	private void buy(Player p, AiBrain.Wish wish)
+	private boolean buy(Player p, AiBrain.Wish wish)
 	{
 		final Map<Integer, Integer> need = needs(wish, p);
 		_bot.getQuest().marketNeeds().forEach((id, n) -> need.merge(id, n, Math::max)); // ADR-0146: what a stage of its quest waits for.
@@ -462,7 +462,7 @@ final class AiBazaarBot
 		{
 			need.remove(recipe); // A market or farm purchase can be newer than the town trip's wish.
 		}
-		buy(p, wish, need, null);
+		return buy(p, wish, need, null);
 	}
 
 	private boolean buy(Player p, AiBrain.Wish wish, Map<Integer, Integer> need, RecipePurchaseLog trace)
@@ -857,7 +857,7 @@ final class AiBazaarBot
 		{
 			final int id = e.getKey();
 			final ItemTemplate t = ItemData.getInstance().getTemplate(id);
-			if ((t == null) || !t.isStackable() || petKeep.contains(id) || (value(id) <= 0))
+			if ((t == null) || !t.isStackable() || petKeep.contains(id) || (value(id) <= 0) || AiClanWork.holds(_bot.getName(), id) || AiDwarfWork.holds(_bot.getName(), id)) // ADR-1008 / 1009: farmed for the clan, for its own craft.
 			{
 				continue;
 			}
@@ -867,7 +867,7 @@ final class AiBazaarBot
 				continue;
 			}
 			final long raw = AiBazaar.marketRange(id) != null ? premium(id, 0, greed()) : Math.max(1, Math.round(value(id) * mult)); // Core 16.11c
-			placeStack(p, id, free, raw, home, placed, stacks, uncapped);
+			placeStack(p, id, free, AiCrystalWork.asking(id, raw), home, placed, stacks, uncapped); // ADR-1010: A / S gems - dearer.
 		}
 		// Core 16.11d: enchant scrolls - the bots never read them (user: "sell what they do not need"); one at a time, not stackable.
 		for (Map.Entry<Integer, Integer> e : scrolls(p).entrySet())
