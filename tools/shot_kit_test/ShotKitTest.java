@@ -358,9 +358,9 @@ public class ShotKitTest
 		final String need = AiBrain.tripNeed(rich, none);
 		check((openNeed != null) && openNeed.contains(AiSupply.name(SOULSHOT_C)) && (need != null) && need.contains(AiSupply.name(SOULSHOT_C)), "closed - a rich fighter without soulshots needs a trip for them as with the shop open (" + need + ")");
 		check(AiShotKit.tripRates(rich, none) == none, "closed - a rich fighter: the rates as they were");
-		final AiBrain.Snapshot poor = fighter(20_000);
+		final AiBrain.Snapshot poor = fighter(5_000); // ADR-1011: the crystals of the Luxury Shop cost no rate mark-up - a craft is ~8 500, not over 20 000.
 		final AiSupply.Rates poorRates = AiShotKit.tripRates(poor, none);
-		check(poorRates.unsold().contains(SOULSHOT_C), "closed - 20 000 adena pay no craft of Soulshot C: the shots start no trip");
+		check(poorRates.unsold().contains(SOULSHOT_C), "closed - 5 000 adena pay no craft of Soulshot C: the shots start no trip");
 		shop(true);
 		final String poorOpen = AiBrain.tripNeed(poor, none);
 		shop(false);

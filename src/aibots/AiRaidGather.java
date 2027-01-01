@@ -80,7 +80,96 @@ final class AiRaidGather
 	/** With how many of {@code full} the raid still goes when the time is up. */
 	static int need(int full, int squads)
 	{
-		return Math.max(1, full - (ABSENT_PER_SQUAD * Math.max(1, squads)));
+		// ADR-1007 (owner quiz 30.12: "6 at least"): never fewer than SMALL_SQUAD at the rally (all of a raid smaller than that).
+		return Math.max(1, Math.max(Math.min(full, SMALL_SQUAD), full - (ABSENT_PER_SQUAD * Math.max(1, squads))));
+	}
+
+	/** ADR-1007 (owner quiz 30.12: "if 6 did not gather in 15 minutes - called off or another boss"): a raid too few waits this long in all (ms). */
+	static final long LONG_GATHER_MS = 15 * 60_000L;
+
+	// ADR-1007 (owner 30.12, by roles): the gear a raid asks of a member.
+
+	/** A tank this many levels above a boss with guards goes in armor one grade lower and opens with Ultimate Defense (owner: "more than 3-5 levels"). */
+	static final int TANK_GUARD_MARGIN = 4;
+	/** A tank this many levels above a boss that hits with magic wears jewels one grade lower (owner: "5 and more levels"). */
+	static final int JEWEL_MARGIN = 5;
+	/** "Most of" five pieces (owner: "the greater part of the armor of its grade"). */
+	static final int MOST = 3;
+
+	/** How many of {@code grades} (0 - no grade, 1 - D ...; -1 - an empty slot) are of the grade {@code need} or better. */
+	static int atGrade(int[] grades, int need)
+	{
+		int n = 0;
+		for (int g : grades)
+		{
+			if (g >= need)
+			{
+				n++;
+			}
+		}
+		return n;
+	}
+
+	/**
+	 * The gear gate of one member (owner 30.12, 01.01.2027): a healer, a buffer, a recharger and a summoner go in what they have; a damage
+	 * dealer needs the weapon of the boss's grade (a Shadow one is fine) and the body armor of it; the tank needs the weapon, the body and
+	 * most of its armor of that grade - the armor one grade lower against a boss with guards {@value #TANK_GUARD_MARGIN}+ levels below it -
+	 * and, against a boss that hits with magic, most of its jewels of that grade (one lower {@value #JEWEL_MARGIN}+ levels above the boss).
+	 * @param need the grade the boss asks (AiRaid.neededGrade; 0 - none)
+	 * @param free a healer, a buffer or a summoner
+	 * @param weapon the grade of the weapon the member fights with (-1 - none)
+	 * @param armor the grades of the chest, the legs (the chest's again under a full armor), the helmet, the gloves, the boots
+	 * @param jewels the grades of the necklace, the earrings, the rings
+	 * @param above the member's level minus the boss's
+	 */
+	static boolean gearFits(int need, boolean tank, boolean free, int weapon, int[] armor, int[] jewels, boolean guards, boolean magic, int above)
+	{
+		if ((need <= 0) || free)
+		{
+			return true;
+		}
+		// ADR-1011 (owner quiz 01.01.2027: "dressed and above the boss" - the weapon and the body armor of the boss's grade): the chest and
+		// the legs (the chest again under a full armor) are asked of a damage dealer too, the weapon - of the tank too.
+		if (!tank)
+		{
+			return (weapon >= need) && bodyAt(armor, need);
+		}
+		final int armorNeed = udOpening(guards, above) ? need - 1 : need;
+		if ((weapon < need) || ((armorNeed > 0) && ((atGrade(armor, armorNeed) < MOST) || !bodyAt(armor, armorNeed))))
+		{
+			return false;
+		}
+		final int jewelNeed = above >= JEWEL_MARGIN ? need - 1 : need;
+		return !magic || (jewelNeed <= 0) || (atGrade(jewels, jewelNeed) >= MOST);
+	}
+
+	/** ADR-1011: the body armor - the chest and the legs, the first two of {@code armor} - is of the grade or better. */
+	static boolean bodyAt(int[] armor, int need)
+	{
+		return (armor.length >= 2) && (armor[0] >= need) && (armor[1] >= need);
+	}
+
+	/** Owner 30.12: against a boss with guards well below it the tank starts with Ultimate Defense and its aggression skill. */
+	static boolean udOpening(boolean guards, int above)
+	{
+		return guards && (above >= TANK_GUARD_MARGIN);
+	}
+
+	// ADR-1007 (owner quiz 30.12: "from 6 bots"): a squad of a plain raid boss need not be a full party.
+
+	/** The fewest bots of a squad against a plain raid boss (owner quiz 30.12); a minor epic keeps full parties. */
+	static final int SMALL_SQUAD = 6;
+
+	/** The fewest bots a squad of {@code seats} seats is made of: all of them on a minor epic, {@value #SMALL_SQUAD} (or the seats, if fewer) else. */
+	static int minSeats(int seats, boolean epic)
+	{
+		return epic ? seats : Math.min(seats, SMALL_SQUAD);
+	}
+
+	/** A squad smaller than a full party of {@code full} takes only a boss not above its bots' average level. */
+	static boolean smallSquadFits(int size, int full, int bossLevel, double avg)
+	{
+		return (size >= full) || (bossLevel <= avg);
 	}
 
 	/**
@@ -109,9 +198,9 @@ final class AiRaidGather
 			return Go.FAIL;
 		}
 		final boolean enough = here >= need(Math.max(full, called), squads);
-		if (epic ? (!epicStart && (waitedMs <= EPIC_LATE_MS)) : ((waitedMs <= GATHER_MS) && !((here >= full) && enough)))
+		if (epic ? (!epicStart && (waitedMs <= EPIC_LATE_MS)) : (((waitedMs <= GATHER_MS) && !((here >= full) && enough)) || (!enough && (waitedMs <= LONG_GATHER_MS))))
 		{
-			return Go.WAIT;
+			return Go.WAIT; // ADR-1007: too few after GATHER_MS - the raid waits on (a freed seat may be taken) till LONG_GATHER_MS.
 		}
 		return enough && tank && healer ? Go.GO : Go.FAIL;
 	}
@@ -128,7 +217,7 @@ final class AiRaidGather
 	/** The boss is not too strong for a squad of that average level (a boss of 40+ - as before: up to the average + 1). */
 	static boolean bossFits(int bossLevel, double avg)
 	{
-		return bossLevel < YOUNG_BOSS ? bossLevel <= (avg - YOUNG_AVG_MARGIN) : bossLevel <= (avg + 1);
+		return bossLevel < YOUNG_BOSS ? bossLevel <= (avg - YOUNG_AVG_MARGIN) : bossLevel <= (avg - MEMBER_MARGIN); // ADR-1011: was the average + 1.
 	}
 
 	/** How far below the squad's average a boss may be. */
@@ -140,7 +229,7 @@ final class AiRaidGather
 	/** The best boss is this many levels below the squad's average. */
 	static int bossBest(int bossLevel)
 	{
-		return bossLevel < YOUNG_BOSS ? YOUNG_AVG_MARGIN + 1 : 3;
+		return bossLevel < YOUNG_BOSS ? YOUNG_AVG_MARGIN + 1 : MEMBER_MARGIN + 1;
 	}
 
 	/**
@@ -151,7 +240,48 @@ final class AiRaidGather
 	 */
 	static boolean memberFits(int level, int bossLevel, boolean damage, int weaponGrade)
 	{
-		return bossLevel >= YOUNG_BOSS ? level >= (bossLevel - 10) : (level >= (bossLevel + YOUNG_MEMBER_MARGIN)) && (!damage || (weaponGrade >= 1));
+		return bossLevel >= YOUNG_BOSS ? level >= (bossLevel + MEMBER_MARGIN) : (level >= (bossLevel + YOUNG_MEMBER_MARGIN)) && (!damage || (weaponGrade >= 1));
+	}
+
+	// ADR-1011 (owner quiz 01.01.2027): "dressed and above the boss"; "at least one group of 6, but one full group, two or more may go";
+	// "a call only with a ready squad"; "a boss that kept over 80 % waits until the squad has grown".
+	/** Every member is at least this many levels above the boss (a boss of 40+ took members down to 10 levels below it). */
+	static final int MEMBER_MARGIN = 3;
+	/** A clan whose call made no squad looks again this much later, without a word in its chat (ms; was 30 min and a line of the chief). */
+	static final long RECHECK_MS = 60 * 60_000L;
+	/** The squads kill the boss in this many minutes by the estimate (AiAgentRaid.minutes) - no more squads are called. */
+	static final double KILL_GOOD_MIN = 12;
+	/** Slower than this by the estimate - the boss is not for this raid (the fight lasts 25 minutes at most). */
+	static final double KILL_MAX_MIN = 20;
+	/** The squads of one raid at most (a command channel). */
+	static final int SQUADS_MAX = 4;
+	/** A boss that kept more than this share of its HP (%) at the clan's last try waits for a stronger squad. */
+	static final int POSTPONE_PCT = 80;
+	/** ...until the squad's average level is this much higher, or it has this many members more. */
+	static final int GROWN_LEVELS = 2;
+	static final int GROWN_MEMBERS = 3;
+
+	/** One more squad is called: the estimate of the kill is over {@link #KILL_GOOD_MIN} minutes and the raid has room. */
+	static boolean moreSquads(double minutes, int squads)
+	{
+		return (minutes > KILL_GOOD_MIN) && (squads < SQUADS_MAX);
+	}
+
+	/** The raid is strong enough for the boss: the estimate of the kill is within {@link #KILL_MAX_MIN} minutes. */
+	static boolean strongEnough(double minutes)
+	{
+		return minutes <= KILL_MAX_MIN;
+	}
+
+	/**
+	 * The boss waits: the clan's last try left it over {@value #POSTPONE_PCT} % of its HP, and the squad of now is neither {@value #GROWN_LEVELS}
+	 * levels higher on average nor {@value #GROWN_MEMBERS} members bigger than the one that lost.
+	 * @param lastPct the HP the boss kept at the last try (%; below 0 - no try)
+	 * @param sizeThen the members of the raid that lost (0 - not known: only the level counts)
+	 */
+	static boolean postponed(int lastPct, double avgThen, double avgNow, int sizeThen, int sizeNow)
+	{
+		return (lastPct > POSTPONE_PCT) && (avgNow < (avgThen + GROWN_LEVELS)) && ((sizeThen <= 0) || (sizeNow < (sizeThen + GROWN_MEMBERS)));
 	}
 
 	/** ADR-0090: fewer than half of the raid alive at the boss for this long - the raid is beaten (ms). */
@@ -400,7 +530,7 @@ final class AiRaidGather
 					}
 					final AiRaid.Role own = AiRaid.role(p);
 					final AiRaid.Role as = (own == AiRaid.Role.TANK) && noTank ? AiRaid.Role.TANK : (own == AiRaid.Role.HEALER) || (own == AiRaid.Role.DESTROYER) ? own : AiRaid.Role.DD;
-					if (!AiRaid.fits(p, as, r.bossLevel, r.curseLevel) || (noTank && (as != AiRaid.Role.TANK)) || (!noTank && noHealer && (as != AiRaid.Role.HEALER)))
+					if (!AiRaid.fits(p, as, r.bossLevel, r.curseLevel, r.bossId) || (noTank && (as != AiRaid.Role.TANK)) || (!noTank && noHealer && (as != AiRaid.Role.HEALER)))
 					{
 						continue;
 					}

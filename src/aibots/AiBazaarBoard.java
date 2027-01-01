@@ -239,7 +239,7 @@ public final class AiBazaarBoard
 		final View v = VIEWS.computeIfAbsent(player.getObjectId(), k -> new View());
 		String note = "";
 		boolean bad = false;
-		if (player.isInCombat() && Set.of("buy", "fill", "take", "sf", "wf", "del", "price", "oacc").contains(op))
+		if (player.isInCombat() && Set.of("buy", "fill", "take", "swap", "sf", "wf", "del", "price", "oacc").contains(op))
 		{
 			note = "Not in a fight - the market waits until you are out of it.";
 			bad = true;
@@ -343,6 +343,10 @@ public final class AiBazaarBoard
 					v.page = v.itemId > 0 ? "item" : v.tab;
 				}
 				return r;
+			}
+			case "swap" ->
+			{
+				return result(AiSwap.swap(p, num(w, 1, 0), num(w, 2, -1)));
 			}
 			case "del" ->
 			{
@@ -2206,6 +2210,7 @@ public final class AiBazaarBoard
 			}
 		}
 		offersHtml(p, l, mine, sb, w);
+		swapHtml(p, l, sb, w);
 		sb.append("<br1><table width=").append(w).append("><tr>");
 		if (mine)
 		{
@@ -2216,6 +2221,23 @@ public final class AiBazaarBoard
 			sb.append("<td width=170>").append(button(l.kind == AiBazaar.Kind.BUY ? "Sell to him" : l.barter() ? "Trade" : "Buy", "take " + l.id + vars, 160, 25, BIG)).append("</td>");
 		}
 		sb.append("<td width=130>").append(button("Back", v.itemId > 0 ? "item " + v.itemId : "tab " + v.tab, 120, 25, BIG)).append("</td><td width=").append(w - 300).append("><font color=").append(GRAY).append(">").append(l.perUnit && !mine ? "type how many of each line you take. " : "").append(l.bot ? "Bargain: whisper " + esc(l.owner) + " \"#" + l.id + " za ...\"." : "&nbsp;").append("</font></td></tr></table>");
+	}
+
+	/** ADR-1010: what the bot that offered this lot to the player takes instead of adena - a button a thing. */
+	private static void swapHtml(Player p, AiBazaar.Lot l, StringBuilder sb, int w)
+	{
+		final AiSwap.Takes t = AiSwap.takes(l.id, p);
+		if ((t == null) || (l.ownerId == p.getObjectId()))
+		{
+			return;
+		}
+		section(sb, w, "Or swap", "one " + esc(AiBazaar.name(t.item())) + " for any of these");
+		for (int i = 0; i < t.wants().size(); i++)
+		{
+			final AiBazaar.Want x = t.wants().get(i);
+			sb.append("<table width=").append(w).append("><tr><td width=44 height=36>").append(img(x.itemId())).append("</td><td width=").append(w - 44 - 270).append(">").append(itemName(x.itemId(), 0, false)).append(x.count() > 1 ? " x" + AiBazaar.fmt(x.count()) : "").append("</td><td width=170><font color=").append(GRAY).append(">you have ").append(AiBazaar.fmt(AiBazaar.countFree(p, x.itemId()))).append("</font></td><td width=100>").append(button("Swap", "swap " + l.id + " " + i, 90, 21, SMALL)).append("</td></tr></table>");
+			line(sb, w);
+		}
 	}
 
 	/**

@@ -281,7 +281,7 @@ public class FarmAskTest
 		String badCall = "";
 		while (playerCall.find())
 		{
-			if (!Set.of("getObjectId", "getName", "isInParty").contains(playerCall.group(2)))
+			if (!Set.of("getObjectId", "getName", "isInParty", "getParty").contains(playerCall.group(2)))
 			{
 				badCall = playerCall.group();
 			}
@@ -295,7 +295,7 @@ public class FarmAskTest
 		r.put("marketTick: a lab bot and a serving companion take no part", tick.contains("AiCraftLab.isLab(name) || AiQuestLab.is(name) || AiCompanion.serving(bot)") ? "" : "a check is missing");
 		final String exec = body(ask, "private static void executor(AiBot bot, Player p, AiBrain.Wish wish, long now)");
 		r.put("executor: a lab / companion customer is skipped", exec.contains("AiCraftLab.isLab(a.customer) || AiQuestLab.is(a.customer) || AiCompanion.serving(a.customer)") ? "" : "a check is missing");
-		r.put("executor: AiMarket.free, the party, the session, its own goal, the verdict by AiFarm.judge", exec.contains("AiMarket.free(bot)") && exec.contains("p.isInParty()") && exec.contains("AiFarm.inSession(name)") && exec.contains("wish.items().contains(a.item)") && exec.contains("AiFarm.judge(name, a.item)") && exec.contains("canServe(") ? "" : "a condition is missing");
+		r.put("executor: AiMarket.free, the party, the session, its own goal, the verdict by AiFarm.judge", exec.contains("AiMarket.free(bot, true)") && exec.contains("final boolean party = p.isInParty() && (AiGroup.humanIn(p.getParty()) != null);") && exec.contains("if (holds || !free || party || inSession)") && exec.contains("AiFarm.inSession(name)") && exec.contains("wish.items().contains(a.item)") && exec.contains("AiFarm.judge(name, a.item)") && exec.contains("canServe(") ? "" : "a condition is missing");
 		final String deal = body(ask, "private static void deal(AiBot bot, Ask a, long now)");
 		r.put("deal: AiMarket.haggle, the floor, AiBazaar.reprice", deal.contains("AiMarket.haggle(customer, new AiMarket.Offer(bot, goods, value * count, 0))") && deal.contains("takes(unit, value)") && deal.contains("AiBazaar.reprice(cp, a.lotId, unit)") ? "" : "not so");
 		r.put("askable: only a bot's lot", body(ask, "static boolean askable(AiBazaar.Lot lot, int itemId)").contains("lot.bot") ? "" : "a player's lot passes");
@@ -311,11 +311,11 @@ public class FarmAskTest
 		r.put("AiBazaarBot.tick: AiFarmAsk after the orders", (ord >= 0) && (hook > ord) ? "" : "not so");
 		r.put("order: the price a piece by orderUnit (one rule with the requests)", body(bazaar, "private void order(Player p, AiBrain.Wish wish)").contains("l.unitAdena = orderUnit(e.getKey());") ? "" : "two rules");
 		r.put("AiBazaarBot only calls AiFarmAsk (marketTick, pinnedAway, onFilled)", calls(bazaar, "AiFarmAsk", Set.of("marketTick", "pinnedAway", "onFilled")));
-		final String look = body(farm, "private static Target look(Facts f, State st, String name)");
+		final String look = body(farm, "private static Target look(Facts f, State st, String name, boolean ordersOnly)");
 		r.put("AiFarm.look: the request's item among the candidates", look.contains("final Map<Integer, Integer> orders = AiFarmAsk.ordersOf(name);") ? "" : "no orders");
 		r.put("AiFarm.look: the request's item collected by what the lot asks", look.contains("new Session(item, itemName, zone, fixed, f.now(), f.bag().applyAsInt(item), asked)") ? "" : "not so");
-		r.put("AiFarm.tick keeps the facts for judge", body(farm, "static Target tick(Facts f)").contains("st.facts = f;") ? "" : "no facts");
-		r.put("AiFarm only calls AiFarmAsk.ordersOf", calls(farm, "AiFarmAsk", Set.of("ordersOf")));
+		r.put("AiFarm.tick keeps the facts for judge", body(farm, "static Target tick(Facts f, boolean ordersOnly)").contains("st.facts = f;") ? "" : "no facts");
+		r.put("AiFarm only calls AiFarmAsk.ordersOf and giveBack (ADR-1006)", calls(farm, "AiFarmAsk", Set.of("ordersOf", "giveBack")));
 		return r;
 	}
 

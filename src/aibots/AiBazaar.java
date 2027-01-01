@@ -1214,9 +1214,9 @@ public final class AiBazaar
 			{
 				return Result.fail("It is your own lot.");
 			}
-			if (lot.reservedFor != null)
+			if ((lot.reservedFor != null) && !lot.reservedFor.equalsIgnoreCase(from.getName()))
 			{
-				return Result.fail("This lot is private - no offers.");
+				return Result.fail("This lot is private - no offers."); // ADR-1010: the one it is for may offer things instead of adena.
 			}
 			final List<Want> give = items == null ? List.of() : items;
 			if ((give.isEmpty() && (adena <= 0)) || (give.size() > MAX_WANTS) || (adena < 0))

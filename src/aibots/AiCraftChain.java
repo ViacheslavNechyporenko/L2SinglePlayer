@@ -467,6 +467,24 @@ final class AiCraftChain
 	 */
 	static int readyCost(AiBrain.Snapshot s, AiBrain.Wish wish)
 	{
+		final long cost = goalCost(s, wish);
+		return (cost >= 0) && (cost <= freeMoney(s)) ? (int) cost : -1;
+	}
+
+	/** ADR-1008: the adena the craft of the goal lacks when everything else of it is there or sold in a shop; 0 - it lacks none, or not only adena. */
+	static long shortfall(AiBrain.Snapshot s, AiBrain.Wish wish)
+	{
+		return Math.max(0, goalCost(s, wish) - freeMoney(s));
+	}
+
+	private static long freeMoney(AiBrain.Snapshot s)
+	{
+		return ((long) s.adena() + s.wh().getOrDefault(57, 0)) - s.travelReserve();
+	}
+
+	/** What the craft of the goal costs now (shop items + fees), -1 - not everything is there or sold in a shop. */
+	private static long goalCost(AiBrain.Snapshot s, AiBrain.Wish wish)
+	{
 		final AiData.Recipe r = wish.recipe() > 0 ? AiData.getRecipe(wish.recipe()) : null;
 		if (r == null)
 		{
@@ -487,8 +505,7 @@ final class AiCraftChain
 			}
 			cost += (long) unit * e.getValue();
 		}
-		final long money = s.adena() + s.wh().getOrDefault(57, 0);
-		return cost <= (money - s.travelReserve()) ? (int) cost : -1;
+		return cost;
 	}
 
 	/**

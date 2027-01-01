@@ -121,7 +121,7 @@
 - **Что.** Поход в город (лавки, склад, кристаллизация, крафт, Рынок), расходники, план шмота по классу, «купить или скрафтить», цели
   крафта, заточка и запасная вещь, ГМ-шоп и торговцы Luxury, целевой фарм.
 - **Файлы и вход.** `AiGoals` → `AiTrip.tick` (план похода — `AiBrain.planTrip`); рядом `AiTripGear`, `AiSupply`, `AiSupplyShare`,
-  `AiBag`, `AiOutfit*`, `AiGearDeal`, `AiCraft`, `AiCraftGrade`, `AiCraftChain`, `AiEnchant*`, `AiShotKit`, `AiFarm`, `AiFarmAsk`,
+  `AiBag`, `AiOutfit*`, `AiGearDeal`, `AiCraft`, `AiCraftGrade`, `AiCraftChain`, `AiEnchant*`, `AiShotKit`, `AiFarm`, `AiFarmAsk`, `AiFarmPack`, `AiFarmShare`, `AiClanWork`, `AiDwarfWork`, `AiRecipeQuest`, `AiSwap`, `AiCrystalWork`, `AiThrift`, `AiFarmSafe`,
   `AiGmShop`, `AiGmShopBody`, `AiTraders`, `AiMultisell`, `AiGearGift`, `AiEconomy`, `AiCraftLab`.
 - **Описана.** 18zzzb (цель на грейд вперёд, строка `ECONOMY`), 18zzz, 18zzy (Luxury), 18zzx, 18zzw, 18zzv (крафт D / C, ГМ-шоп),
   18zzf (шмот по классам), 18zza (расходники). ADR-0085, ADR-0084, ADR-0076, ADR-0063.

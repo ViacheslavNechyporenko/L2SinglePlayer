@@ -971,12 +971,13 @@ final class AiClan
 				s.style == Style.KIND ? "6" : "3"
 			});
 		}
+		final boolean poor = AiClanWork.poorlyDressed(leader.getPlayer()); // ADR-1008 (owner quiz 30.12): "a clan hall helps little if all of them run about in rags".
 		options.add(new String[]
 		{
 			"GEAR",
 			Long.toString(Math.max(1_000_000, clan.getMembersCount() * 300_000L)),
 			"фонд снаряжения сокланам",
-			s.style == Style.KIND ? "7" : s.style == Style.HONOR ? "4" : "2"
+			poor ? "25" : s.style == Style.KIND ? "7" : s.style == Style.HONOR ? "4" : "2"
 		});
 		if ((s.style == Style.CRUEL) || (s.style == Style.WAR) || (s.style == Style.GREED))
 		{
@@ -988,7 +989,10 @@ final class AiClan
 				s.style == Style.GREED ? "5" : "6"
 			});
 		}
-		AiClanHall.goalOption(s, clan, options);
+		if (!poor)
+		{
+			AiClanHall.goalOption(s, clan, options);
+		}
 		AiSiege.goalOption(s, clan, options);
 		if (options.isEmpty())
 		{

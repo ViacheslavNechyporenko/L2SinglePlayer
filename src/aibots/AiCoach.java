@@ -227,7 +227,7 @@ final class AiCoach
 		final int need = Math.min(2, AiBrain.gradeForLevel(level));
 		final int grade = AiSocial.weaponGrade(me);
 		final int armor = AiSocial.armorGrade(me);
-		final int shots = (int) me.getInventory().getInventoryItemCount(AiBrain.shotFor(AiSocial.profile(me), grade), -1);
+		final int shots = (int) (me.getInventory().getInventoryItemCount(AiBrain.shotFor(AiSocial.profile(me), grade), -1) + (AiSocial.profile(me).mage() ? me.getInventory().getInventoryItemCount(AiBrain.plainSpiritshotFor(grade), -1) : 0)); // ADR-1011: a thrifty mystic's plain ones.
 		final int potions = (int) (me.getInventory().getInventoryItemCount(1060, -1) + me.getInventory().getInventoryItemCount(1061, -1) + me.getInventory().getInventoryItemCount(1539, -1));
 		final boolean geared = dungeonReady(level, grade, shots, potions);
 		final boolean help = AiSignsTactic.help(bot.getName(), now);

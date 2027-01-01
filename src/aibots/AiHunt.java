@@ -606,10 +606,19 @@ final class AiHunt
 	private AiData.Zone farmZone(Player player)
 	{
 		final String name = _bot.getName();
-		final boolean inParty = player.isInParty();
+		final AiFarmPack.Place pack = AiFarmPack.place(player, excludedZones()); // ADR-1008: the leader of a pack for an item hunts at its place.
+		if (pack != null)
+		{
+			setFarmTarget(pack.zone(), pack.mobs());
+			return _farmZone;
+		}
+		// ADR-1006 (owner quiz 30.12: a request - "alone or with its own party"): the leader of a party of the bots that holds a request runs
+		// its session with the party (the members follow the leader's place); everybody else - no session in a party.
+		final boolean ledOrder = player.isInParty() && _bot.getGroup().leadsHunt() && (AiGroup.humanIn(player.getParty()) == null) && AiFarmAsk.holdsOrder(name);
+		final boolean inParty = player.isInParty() && !ledOrder;
 		final String blocker = farmBlocker(player, name, inParty);
 		final long now = System.currentTimeMillis();
-		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), blocker.isEmpty(), inParty, _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> AiSpoilRule.canSpoil(player), player.getX(), player.getY(), player.getZ(), travelAdena(player), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now, blocker));
+		final AiFarm.Target target = AiFarm.tick(new AiFarm.Facts(_bot, player.getLevel(), blocker.isEmpty(), inParty, _reflex.sweeping(), () -> workLevel(player), () -> capLevel(player.getLevel(), new int[0], false) + levelAbove(player) + _bot.getGroup().levelBonus(), () -> AiSpoilRule.canSpoil(player), player.getX(), player.getY(), player.getZ(), travelAdena(player), this::excludedZones, id -> player.getInventory().getInventoryItemCount(id, -1), now, blocker), ledOrder);
 		setFarmTarget(target == null ? null : target.zone(), target == null ? null : target.mobs());
 		return _farmZone;
 	}
@@ -855,7 +864,7 @@ final class AiHunt
 		final AiBrain.Profile profile = AiSocial.profile(player);
 		final int shot = AiBrain.shotFor(profile, AiSocial.weaponGrade(player));
 		final int potions = (int) (player.getInventory().getInventoryItemCount(1060, -1) + player.getInventory().getInventoryItemCount(1061, -1) + player.getInventory().getInventoryItemCount(1539, -1));
-		final int shots = (int) player.getInventory().getInventoryItemCount(shot, -1);
+		final int shots = (int) (player.getInventory().getInventoryItemCount(shot, -1) + (profile.mage() ? player.getInventory().getInventoryItemCount(AiBrain.plainSpiritshotFor(AiSocial.weaponGrade(player)), -1) : 0)); // ADR-1011: a thrifty mystic's plain ones.
 		final boolean noWeapon = player.getInventory().getPaperdollItem(org.l2jmobius.gameserver.entity.itemcontainer.Inventory.PAPERDOLL_RHAND) == null;
 		final boolean noChest = player.getInventory().getPaperdollItem(org.l2jmobius.gameserver.entity.itemcontainer.Inventory.PAPERDOLL_CHEST) == null;
 		final boolean weaponLow = AiSocial.weaponGrade(player) < AiBrain.gradeForLevel(player.getLevel());

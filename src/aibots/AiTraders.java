@@ -2,7 +2,7 @@
  * L2_Bot_Build - AI bots for L2J Mobius CT_0 Interlude.
  * T1 (owner quiz 14.12): the goods of the Luxury Shop of Giran (Trader Alexandria, NPC 30098) while the GM shop is closed - Mana Potion,
  * Greater CP Potion, the crystals D - S by default, "dear, and the prices follow the rates of the server - never cheap": the auto price is
- * the reference price x 1.5 x sqrt(the adena rate), up to three significant figures; the owner switches every good on / off, sets a price
+ * the reference price x 1.5 x sqrt(the adena rate) (crystals and gemstones - x 1.5 alone, ADR-1011), up to three significant figures; the owner switches every good on / off, sets a price
  * of his own (not below the reference one), adds and removes goods on the settings page (AiConsole, tab "Traders"). The ready shots are
  * not among the defaults (only the craft from crystals and ore); the owner may add any good himself.
  * ADR-0101 (owner quiz 23.12: "the gemstones D - S, on"): the gemstones D - S are defaults too. A default the file has never been offered is
@@ -353,6 +353,21 @@ public final class AiTraders
 		return (int) Math.min(Integer.MAX_VALUE, price);
 	}
 
+	/**
+	 * ADR-1011 (owner quiz 01.01.2027: "remove the rate mark-up"): the grade crystals and gemstones - what the bots' shots and crafts are
+	 * made of - cost the reference price x 1.5 at any adena rate (x5: a D crystal 980 instead of 2 190, a quarter of all the bots spent).
+	 */
+	static boolean plain(int itemId)
+	{
+		return ((itemId >= 1458) && (itemId <= 1462)) || ((itemId >= 2130) && (itemId <= 2134));
+	}
+
+	/** The auto price of this item: {@link #auto(int, double)}, the crystals and gemstones ({@link #plain}) - without the rate. */
+	static int auto(int itemId, int ref, double adenaRate)
+	{
+		return auto(ref, plain(itemId) ? 1 : adenaRate);
+	}
+
 	/** @return {@code value} rounded up to three significant figures (999 -> 999, 1001 -> 1010, 4875 -> 4880) */
 	static long up3(long value)
 	{
@@ -382,7 +397,7 @@ public final class AiTraders
 		final int ref = ref(g.id());
 		if (g.price() == null)
 		{
-			return auto(ref, adenaRate);
+			return auto(g.id(), ref, adenaRate);
 		}
 		return (g.price() < 1) || (g.price() < ref) ? -1 : g.price();
 	}
@@ -501,7 +516,7 @@ public final class AiTraders
 			m.put("name", nameOf(g));
 			m.put("on", g.on());
 			m.put("price", g.price());
-			m.put("auto", auto(ref(g.id()), rate));
+			m.put("auto", auto(g.id(), ref(g.id()), rate));
 			m.put("ref", ref(g.id()));
 			m.put("live", open() && g.on() ? live(g, rate) : -1);
 			goods.add(m);

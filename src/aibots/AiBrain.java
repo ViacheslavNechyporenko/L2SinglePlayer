@@ -839,12 +839,12 @@ public final class AiBrain
 		return false;
 	}
 
-	/** Core 15.11: the grade (0 = No grade .. 5 = S) of a soulshot / blessed spiritshot, -1 if not one. */
+	/** Core 15.11: the grade (0 = No grade .. 5 = S) of a soulshot / blessed spiritshot (ADR-1011: a plain spiritshot too), -1 if not one. */
 	public static int shotGrade(int itemId)
 	{
 		for (int i = 0; i < SOULSHOTS.length; i++)
 		{
-			if ((SOULSHOTS[i] == itemId) || (BLESSED_SPIRITSHOTS[i] == itemId))
+			if ((SOULSHOTS[i] == itemId) || (BLESSED_SPIRITSHOTS[i] == itemId) || (SPIRITSHOTS[i] == itemId))
 			{
 				return i;
 			}
@@ -1495,8 +1495,9 @@ public final class AiBrain
 			// ADR-0117 (owner 25.12: "everyone always has resurrection scrolls; fewer than 20 - topped up to 20 on a town trip"); was 5,
 			// bought below 3, from level 20 (Core 19.11). The count is looked at only here, on a trip - it starts none (tripNeed).
 			// At most half of the money left: the scroll costs as much as six escape scrolls, and the penalty scrolls come next.
+			// ADR-1011 (owner quiz 01.01.2027: "saves on the scrolls"): a bot not dressed yet carries AiThrift.RES_CARRY of them.
 			final int part = budget / 2;
-			budget = (budget - part) + want(buy, s.bag(), AiRevive.RES_SCROLL, AiRevive.RES_CARRY - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);
+			budget = (budget - part) + want(buy, s.bag(), AiRevive.RES_SCROLL, (AiThrift.on(s) ? AiThrift.RES_CARRY : AiRevive.RES_CARRY) - s.bag().getOrDefault(AiRevive.BLESSED_RES_SCROLL, 0), part, why, true);
 		}
 		// Core 15.11 (user 15.11: "buy Scroll: Recovery of your level and take the death penalty off"; 15.11 night: 1 050 deaths, the
 		// penalty at a death was 7-10 on average - P. Atk x0.41-0.47, P. Def x0.53-0.59, 410 trips "штраф смерти" bought 10 scrolls in
@@ -1644,8 +1645,8 @@ public final class AiBrain
 				why.append(' ').append(itemName(newShot)).append(" x").append(n).append(" (the new weapon's grade)");
 			}
 		}
-		// R4-fix2: buff potions last - only from money left after supplies and gear.
-		if ((s.level() >= 10) && (budget >= BUFF_POTION_BUDGET))
+		// R4-fix2: buff potions last - only from money left after supplies and gear. ADR-1011: not while the bot is not dressed (AiThrift).
+		if ((s.level() >= 10) && (budget >= BUFF_POTION_BUDGET) && !AiThrift.on(s))
 		{
 			budget = want(buy, s.bag(), HASTE_POTION, 4, budget - (BUFF_POTION_BUDGET / 2), why) + (BUFF_POTION_BUDGET / 2);
 			budget = want(buy, s.bag(), p.mage() ? MAGIC_HASTE_POTION : ALACRITY_POTION, 4, budget - (BUFF_POTION_BUDGET / 2), why) + (BUFF_POTION_BUDGET / 2);

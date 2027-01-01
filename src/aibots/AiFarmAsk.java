@@ -28,14 +28,16 @@ import org.l2jmobius.gameserver.entity.actor.Player;
  * sells (AiMarket.wanted) gets its own one-line WTB lot - the lot of AiBazaarBot.order (a lot of several lines is split: removed and posted
  * again as the item alone + the rest), or a new one by the same price rule when order did not post it; the lot is marked as a request in
  * memory. At most {@value #ASKS_PER_BOT} requests a customer.</li>
- * <li><b>The executor</b> (its own market tick): free (AiMarket.free), not in a party, no farm session of its own, no request taken, its own
+ * <li><b>The executor</b> (its own market tick): free (AiMarket.free; ADR-1006: a party of the bots is no obstacle, a live player's is), no farm session of its own, no request taken, its own
  * goal does not use the item, its AiFarm verdict for the item MOBS (a quest-only source does not take it). A lab bot and a serving companion take no part on either
  * side; a live player's lot is never a request.</li>
  * <li><b>The haggle</b> before the work: AiMarket.haggle on the lot's whole count (the executor sells); the price a piece - the batch price
  * divided, rounded up. Under value x {@link AiBazaarBot#MIN_SELL} (the floor under which AiBazaarBot.fill never sells) the executor refuses;
  * else the customer reprices the lot (AiBazaar.reprice) and it is pinned to the executor: the other bots' fill skips it ({@link #pinnedAway}).</li>
- * <li><b>The work</b>: AiFarm takes the item into its session candidates ({@link #ordersOf}, the count the lot still asks); the session, the
- * pause and the hour of the plain hunt are AiFarm's own.</li>
+ * <li><b>The work</b>: AiFarm takes the item into its session candidates ({@link #ordersOf}, the count the lot still asks). ADR-1006 (owner
+ * 30.12: "at least 2 hours for an order", "it may last longer"): the request is the executor's main business - its session lasts
+ * {@value AiFarm#ORDER_SESSION_MS} ms, starts without the hour of the plain hunt and anew while the request is held; meanwhile the executor
+ * joins no party of the bots ({@link #holdsOrder}); a verdict that is no longer MOBS gives the request back ({@link #giveBack}).</li>
  * <li><b>The term</b>: {@value #ASK_TERM_MS} ms without a delivery - the pin goes, the price returns to the order rule, the executor is free
  * (it does not take this request again). One executor a request, one request an executor. The customer out of the world, the lot gone, the item
  * no longer needed - the request goes, the executor is free.</li>
@@ -351,6 +353,33 @@ final class AiFarmAsk
 		return BOOK.ordersOf(bot, AiFarmAsk::leftOf);
 	}
 
+	/** ADR-1006: the bot holds a request it agreed on (AiGroup: no party of the bots meanwhile; AiHunt: the leader's session in its own party). */
+	static boolean holdsOrder(String bot)
+	{
+		final Ask a = BOOK.held(bot);
+		return (a != null) && a.agreed;
+	}
+
+	/**
+	 * ADR-1006, AiFarm's look on the executor's own thread: its verdict for the item of the request it took was not MOBS
+	 * {@value AiFarm#ORDER_MISSES} looks in a row - the request goes back to the book (this bot does not take it again), else the bot
+	 * would stay out of every party of the bots for the whole term without farming anything.
+	 */
+	static void giveBack(String executor, String why)
+	{
+		final Ask a = BOOK.held(executor);
+		if ((a == null) || !a.agreed || !BOOK.release(a, true))
+		{
+			return;
+		}
+		final Player cp = online(a.customer);
+		if (cp != null)
+		{
+			restore(cp, a);
+		}
+		log("FARM ASK given back " + a.customer + ": " + AiBazaar.name(a.item) + " (#" + a.item + ") - " + executor + " cannot farm it now (" + why + "), the lot is common again at " + a.base, a.customer, executor);
+	}
+
 	/** What the lot still asks of its request's item (0 - the lot is gone or holds it no more). */
 	private static int leftOf(int lotId)
 	{
@@ -572,9 +601,12 @@ final class AiFarmAsk
 	{
 		final String name = bot.getName();
 		final boolean holds = BOOK.held(name) != null;
-		final boolean free = AiMarket.free(bot);
+		final boolean free = AiMarket.free(bot, true);
 		final boolean inSession = AiFarm.inSession(name);
-		if (holds || !free || p.isInParty() || inSession)
+		// ADR-1006 (owner quiz 30.12: "alone or with its own party"): a party of the bots does not stop it - its leader takes the party along,
+		// a member leaves for the request (AiGroup.orderCalls); with a live player in the party it takes none.
+		final boolean party = p.isInParty() && (AiGroup.humanIn(p.getParty()) != null);
+		if (holds || !free || party || inSession)
 		{
 			return;
 		}
@@ -592,7 +624,7 @@ final class AiFarmAsk
 				continue;
 			}
 			final AiFarm.Verdict v = AiFarm.judge(name, a.item);
-			if (canServe(new Candidate(free, p.isInParty(), false, false, inSession, holds, wish.items().contains(a.item), v)) && (rank(v) < bestRank))
+			if (canServe(new Candidate(free, party, false, false, inSession, holds, wish.items().contains(a.item), v)) && (rank(v) < bestRank))
 			{
 				best = a;
 				bestRank = rank(v);

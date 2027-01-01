@@ -181,6 +181,8 @@ final class AiRaidReview
 		int wins;
 		int lastPct = -1;
 		double avg;
+		/** ADR-1011: the members of the raid at the last try. */
+		int size;
 		String lesson = "";
 		long at;
 	}
@@ -333,6 +335,17 @@ final class AiRaidReview
 	static void learned(int bossId, Plan won, String from)
 	{
 		AiTextbook.setRaid(bossId, new AiTextbook.Raid(won.healers(), won.tanks(), won.waitMs(), won.manaPct(), won.retreatDead(), won.margin(), won.bossFirst(), from));
+	}
+
+	/** ADR-1011 (owner quiz 01.01.2027): the boss kept over 80 % at the clan's last try and the squad has not grown since - AiRaidGather.postponed. */
+	static boolean postponed(int clanId, int bossId, double avg, int size)
+	{
+		synchronized (LESSONS)
+		{
+			load();
+			final Entry e = LESSONS.get(key(clanId, bossId));
+			return (e != null) && (e.wins == 0) && AiRaidGather.postponed(e.lastPct, e.avg, avg, e.size, size);
+		}
 	}
 
 	static double penalty(int clanId, int bossId, double avg)
@@ -554,6 +567,7 @@ final class AiRaidReview
 			e.wins += won ? 1 : 0;
 			e.lastPct = f.bossPct();
 			e.avg = AiRaid.members(r).stream().mapToInt(b -> b.getPlayer().getLevel()).average().orElse(0);
+			e.size = r.roles.size();
 			e.lesson = won ? "" : AiChronicle.cut(words(causes) + ". Теперь: " + say(own), 200);
 			e.at = System.currentTimeMillis();
 			now = e.plan;
@@ -775,6 +789,7 @@ final class AiRaidReview
 				e.wins = AiData.getInt(o, "wins");
 				e.lastPct = AiData.getInt(o, "lastPct");
 				e.avg = AiData.getDouble(o, "avg");
+				e.size = AiData.getInt(o, "size");
 				e.lesson = AiData.getString(o, "lesson", "");
 				e.at = (long) AiData.getDouble(o, "at");
 				LESSONS.put(key(AiData.getInt(o, "clan"), AiData.getInt(o, "boss")), e);
@@ -830,6 +845,7 @@ final class AiRaidReview
 			m.put("wins", e.wins);
 			m.put("lastPct", e.lastPct);
 			m.put("avg", e.avg);
+			m.put("size", e.size);
 			m.put("lesson", e.lesson);
 			m.put("at", e.at);
 			list.add(m);

@@ -981,6 +981,7 @@ public class AiBot
 				_group.sample(p);
 				_buffs.watchEffects(p); // Core 02.12 (quiz 02.12): buffs stripped at once (a monster's Cancel), monsters' debuffs - debug only.
 				_supply.tick(System.currentTimeMillis(), !p.isDead() && (p.isInCombat() || _combat.isFighting())); // Core 06.12: fight hours only.
+				_supply.lavish((p.getPvpFlag() > 0) || AiRaid.busy(this) || AiSiege.busy(this) || AiSignsDungeon.busy(this)); // ADR-1011: no thrift there.
 				_coach.tick(); // Owner quiz 14.12: a model analysis refused by a busy chat model waits here (retry 15 s, up to 10 min).
 				_deaths.watch(p); // User 25.12: the clock of its memory of deaths, the gear that ends a refusal.
 				shadowWatch(p, System.currentTimeMillis()); // ADR-0107: the Shadow weapon off in town, on outside.
@@ -1015,6 +1016,8 @@ public class AiBot
 					_enchant.tick(p); // Core 28.11b: one enchant scroll on a worn piece, gated inside (out of a fight, 6 s).
 					AiSignsTrade.marketTick(this, p); // Core 19.11b: the surplus Ancient Adena on the Market, gated inside (10 min).
 					AiCrystal.tick(this, p); // ADR-0101: a crystallizer's orders of live players and its own Low pieces, gated inside (20 s / 10 min).
+					AiRecipeQuest.tick(this, p, System.currentTimeMillis()); // ADR-1010: opens the scrolls of a recipe quest, gated inside (3 s).
+					AiDwarfWork.tick(this, p); // ADR-1009: a crafter makes a thing for sale out of its spare materials, gated inside (10 min).
 				}
 			}
 			if ((p != null) && waterGuard(p))
@@ -2320,6 +2323,8 @@ public class AiBot
 		_combat.dropFight(why);
 		_move.reset();
 		_hunt.replan(why);
+		AiRecipeQuest.forget(this);
+		AiCrystalWork.forget(this);
 		AiTacticsPos.forget(getName()); // Core 27.11j: its ranged spot.
 		if (p.isDead())
 		{
@@ -3118,9 +3123,11 @@ public class AiBot
 		// Core 06.11: the beginner shots from the newbie quests first (a No grade weapon), the shop ones when they are gone.
 		final int beginner = AiBrain.beginnerShotFor(profile);
 		int shot = (grade == 0) && (player.getInventory().getItemByItemId(beginner) != null) ? beginner : AiBrain.shotFor(profile, grade);
-		if (profile.mage() && (player.getInventory().getItemByItemId(shot) == null) && (player.getInventory().getItemByItemId(AiBrain.plainSpiritshotFor(grade)) != null))
+		if (profile.mage() && (player.getInventory().getItemByItemId(AiBrain.plainSpiritshotFor(grade)) != null) && ((player.getInventory().getItemByItemId(shot) == null) || savesBlessed(player)))
 		{
-			shot = AiBrain.plainSpiritshotFor(grade); // Core 15.11: the old plain spiritshots are used up until the blessed ones come.
+			// Core 15.11: the plain spiritshots are used up when there are no blessed ones. ADR-1011 (owner quiz 01.01.2027: "plain for the
+			// blessed"): a mystic not dressed yet fires the plain ones first - the blessed wait for a raid, a siege, PvP, the catacombs.
+			shot = AiBrain.plainSpiritshotFor(grade);
 		}
 		for (int old : new ArrayList<>(player.getAutoSoulShot()))
 		{
@@ -3134,6 +3141,13 @@ public class AiBot
 			player.addAutoSoulShot(shot);
 			player.rechargeShots(true, true);
 		}
+	}
+
+	/** ADR-1011: the mystic is thrifty (AiThrift.on) and not where the thrift counts nothing (AiSupply.Meter.lavish) - its blessed spiritshots wait. */
+	private static boolean savesBlessed(Player player)
+	{
+		final AiBot bot = AiClan.bot(player.getName());
+		return (bot != null) && !bot.getSupply().lavish() && AiThrift.on(AiSocial.snapshot(player, 0, java.util.Set.of()));
 	}
 
 	/**

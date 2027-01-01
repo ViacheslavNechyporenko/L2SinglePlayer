@@ -600,6 +600,7 @@ final class AiQuest
 				_activeSince += dt; // ADR-0131: the queue for the only monster of the step is not a stuck quest.
 				_condSince += dt;
 			}
+			_visitMs += dt; // ADR-1010: the fights at the quest belong to the visit.
 			if (_bot.isUnderAttack())
 			{
 				return false; // Fight first (AiHunt).
@@ -607,6 +608,18 @@ final class AiQuest
 			if (profession(player))
 			{
 				return true;
+			}
+			if ((_forced == 0) && (AiFarm.holds(_bot.getName(), now) || AiFarmPack.inPack(player)) && (proofPick(player) == null) && ((_active == null) || (!_active.kinds().contains("prof1") && !_active.kinds().contains("prof2"))))
+			{
+				// ADR-1006 (owner quiz 30.12: a hunt for an item is interrupted by "the profession quest", not by an ordinary one - 68 sessions
+				// of a night ended by a quest's place): while the farm session is alive the ordinary quest waits, its clocks with it.
+				if (_active != null)
+				{
+					_activeSince += dt;
+					_condSince += dt;
+					_visitMs -= dt;
+				}
+				return false;
 			}
 			if (AiQuestMates.holds(_bot, player))
 			{
@@ -719,6 +732,7 @@ final class AiQuest
 				_cond = -1;
 				_started = false;
 				_asked.clear();
+				newVisit(player);
 			}
 			return work(player, _active);
 		}
@@ -730,6 +744,19 @@ final class AiQuest
 				drop("ошибка в квесте", "exception " + e, AiQuestLog.CODE_OTHER);
 			}
 			return false;
+		}
+	}
+
+	private void newVisit(Player player)
+	{
+		final AiData.RecipeQuest q = AiData.getRecipeQuest(_active.id());
+		_visitMs = 0;
+		_visitCount = q == null ? 0 : AiRecipeQuest.count(q, player);
+		_visitGained = false;
+		_visitCalled = false;
+		if (_active.id() == _suggested)
+		{
+			_suggested = 0;
 		}
 	}
 
@@ -767,6 +794,7 @@ final class AiQuest
 				AiAgentGuides.passed(_bot.getName(), plan.id(), _cond); // ADR-0095: a corrected step that worked is proven by this bot.
 				journal(plan, AiQuestLog.Ev.COND, cond, "", "cond " + _cond + " -> " + cond);
 			}
+			_visitGained |= _cond > 0;
 			_cond = cond;
 			_condSince = now;
 			_asked.clear();
@@ -778,7 +806,20 @@ final class AiQuest
 			scriptOver();
 		}
 		progress(player, plan, now);
-		if (AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, AiQuestWork.questLimit(plan.minutes(), QUEST_TIMEOUT_MS)))
+		final AiData.RecipeQuest recipe = AiData.getRecipeQuest(plan.id());
+		if (recipe != null)
+		{
+			final Boolean done = recipeQuest(player, plan, recipe, cond, now);
+			if (done != null)
+			{
+				return done;
+			}
+		}
+		// ADR-1010: the hunt of a recipe quest has visits instead of these clocks (Q647 given up 21 times in a night while the bot was away on
+		// calls); its talk steps keep them.
+		final AiQuestPlan.Step journal = AiAgentGuides.step(_bot.getName(), plan, cond);
+		final boolean clocks = (recipe == null) || (_forced == plan.id()) || (journal == null) || !"hunt".equals(journal.kind());
+		if (clocks && AiQuestWork.timedOut(now - _condSince, now - _activeSince, STEP_TIMEOUT_MS, AiQuestWork.questLimit(plan.minutes(), QUEST_TIMEOUT_MS)))
 		{
 			journal(plan, AiQuestLog.Ev.TIMEOUT, cond, AiQuestLog.CODE_TIMEOUT, (now - _condSince) >= STEP_TIMEOUT_MS ? "step " + ((now - _condSince) / 60_000) + " min" : "quest " + ((now - _activeSince) / 60_000) + " min");
 			rescueOrDrop(AiRescue.Kind.CONFUSED, "слишком долго не выходит шаг " + cond, "timeout at cond " + cond, AiQuestLog.CODE_TIMEOUT);
@@ -1441,6 +1482,11 @@ final class AiQuest
 	/** Monsters of the plan's first hunt / kill step that stand in the world (0 = none / spawned by the script). */
 	private static int huntMonsters(AiQuestPlan.Plan plan)
 	{
+		final AiData.RecipeQuest recipe = AiData.getRecipeQuest(plan.id());
+		if ((recipe != null) && !recipe.mobs().isEmpty())
+		{
+			return recipe.mobs().stream().mapToInt(AiKb::spawnTotal).sum(); // ADR-1010.
+		}
 		for (AiQuestPlan.Step s : plan.steps())
 		{
 			if ("hunt".equals(s.kind()) || "kill".equals(s.kind()))
@@ -1528,6 +1574,13 @@ final class AiQuest
 			pause(AiCoach.deadlyUntil(plan.id()), deadly);
 			_bot.getHunt().setQuestTarget(null, null, false);
 			_bot.event("quest", "у места квеста «" + plan.name() + "» уже погибли другие (" + AiCoach.deadlyKiller(plan.id()) + ") - вернусь к нему на " + deadly + " ур.");
+			return false;
+		}
+		if (_bot.getHunt().isQuestDeadly() && (AiData.getRecipeQuest(plan.id()) != null) && (_forced != plan.id()))
+		{
+			// ADR-1010: two deaths do not end a recipe quest - an hour of rest, and a group with a front and a healer is called.
+			AiRecipeQuest.together(_bot, player, plan, true, System.currentTimeMillis());
+			aside(plan, AiRecipeQuest.REST_MS, "погиб" + _bot.getPersona().g("", "ла") + " там два раза, зову группу", "2 deaths at its monsters");
 			return false;
 		}
 		if (_bot.getHunt().isQuestDeadly())
@@ -2173,10 +2226,121 @@ final class AiQuest
 		return !player.isSubClassActive() && (tier < 3) && (AiBrain.professionFee(tier) >= 0) && (player.getLevel() >= AiBrain.professionLevel(tier));
 	}
 
+	/** ADR-1010: the recipe quests that rest after a visit (quest id -> until), the visit under way, the quest a group has asked to take. */
+	private final Map<Integer, Long> _resting = new ConcurrentHashMap<>();
+	private long _visitMs;
+	private long _visitCount;
+	private boolean _visitGained;
+	private boolean _visitCalled;
+	private volatile int _suggested;
+	private volatile long _suggestedUntil;
+
+	/**
+	 * ADR-1010: a group goes for a recipe quest this bot does not have yet - it takes it next.
+	 * @return {@code false} - busy with another quest, or this one was given up
+	 */
+	boolean suggest(int quest)
+	{
+		if ((_active != null) || (_forced > 0) || _banned.containsKey(quest))
+		{
+			return false;
+		}
+		_resting.remove(quest);
+		_suggested = quest;
+		_suggestedUntil = System.currentTimeMillis() + AiRecipeQuest.INVITE_MS;
+		_nextChoose = 0;
+		return true;
+	}
+
+	/** ADR-1010: the visit to a recipe quest is over: everything collected stays, the quest rests. */
+	private void aside(AiQuestPlan.Plan plan, long ms, String say, String why)
+	{
+		_resting.put(plan.id(), System.currentTimeMillis() + ms);
+		_bot.event("quest", "откладываю квест «" + plan.name() + "»: " + say);
+		if (dbg())
+		{
+			dbg("QUEST #" + plan.id() + " " + plan.name() + " ASIDE: " + why + ", " + _visitCount + " item(s) in the bag, not chosen for " + (ms / 60_000) + " min");
+		}
+		_bot.getRescue().questEnded(plan.id());
+		end();
+	}
+
+	/**
+	 * ADR-1010: a quest of kb\craft_quests.json under way - the end of a visit, the group, and the hunt and hand-in of the quests whose journal
+	 * has no hunt (Q374 - Q377).
+	 * @return {@code null} - the plan's step goes on
+	 */
+	private Boolean recipeQuest(Player player, AiQuestPlan.Plan plan, AiData.RecipeQuest q, int cond, long now)
+	{
+		final long count = AiRecipeQuest.count(q, player);
+		_visitGained |= count > _visitCount;
+		_visitCount = count;
+		final boolean pays = AiRecipeQuest.paysNow(player, plan.id());
+		if ((_forced != plan.id()) && !pays && !_openHandIn && AiRecipeQuest.over(_visitMs))
+		{
+			aside(plan, AiRecipeQuest.rest(_visitGained), _visitGained ? "на сегодня хватит, добытое при мне, вернусь через час" : "за полтора часа ничего не добыл" + _bot.getPersona().g("", "а"), "visit over (" + (_visitGained ? "gained" : "nothing gained") + ")");
+			return false;
+		}
+		final AiQuestPlan.Step now1 = AiAgentGuides.step(_bot.getName(), plan, cond);
+		final boolean own = !q.items().isEmpty() && !AiRecipeQuest.keyHeld(q, id -> player.getInventory().getInventoryItemCount(id, -1));
+		if (!own)
+		{
+			callForQuest(player, plan, !pays && (now1 != null) && "hunt".equals(now1.kind()) && (now1.npc() == 0), now);
+			return null;
+		}
+		if (_openHandIn && (count < _handInHave))
+		{
+			_handInHave = count;
+			_openTalks = 0;
+			if (!pays)
+			{
+				_openHandIn = false;
+				finished(player, plan);
+				return false;
+			}
+		}
+		if (pays)
+		{
+			_openHandIn = true;
+			_handInHave = count;
+			_activity = "по квесту «" + plan.name() + "» несёшь добытое " + plan.startName();
+			if (!_asked.contains(plan.startNpc()))
+			{
+				return talkTo(player, plan, plan.startNpc(), plan.startXyz(), "сдать добытое");
+			}
+			if (++_openTalks > 3)
+			{
+				drop("сдать добытое не вышло: " + plan.startName() + " не берёт", "recipe quest hand-in refused 3 times (" + count + " items)", AiQuestLog.CODE_STUCK_STEP);
+				return false;
+			}
+			_asked.clear(); // Talked and the full count is still here: once more.
+			return true;
+		}
+		_openHandIn = false;
+		callForQuest(player, plan, true, now);
+		final AiQuestPlan.Step step = AiRecipeQuest.step(q, cond, now1 == null ? plan.name() : now1.title());
+		_activity = "по квесту «" + plan.name() + "» добываешь: " + needText(player, step) + targetText(step);
+		return huntFor(player, plan, step);
+	}
+
+	private void callForQuest(Player player, AiQuestPlan.Plan plan, boolean hunts, long now)
+	{
+		if (hunts && !_visitCalled && (_forced != plan.id()))
+		{
+			_visitCalled = true;
+			AiRecipeQuest.together(_bot, player, plan, false, now);
+		}
+	}
+
 	private AiQuestPlan.Plan choose(Player player)
 	{
 		final long now = System.currentTimeMillis();
 		_banned.entrySet().removeIf(e -> e.getValue() < now);
+		_resting.entrySet().removeIf(e -> e.getValue() < now);
+		if (_suggestedUntil < now)
+		{
+			_suggested = 0;
+		}
 		final int level = player.getLevel();
 		final int classId = player.getPlayerClass().getId();
 		// 1. Profession quests the bot decided to do (owner quiz 18.12: from the level of the proof quests themselves, proofStart).
@@ -2210,10 +2374,23 @@ final class AiQuest
 				}
 			}
 		}
+		for (AiData.RecipeQuest q : AiData.getRecipeQuests())
+		{
+			final AiQuestPlan.Plan p = _banned.containsKey(q.id()) || !AiRecipeQuest.paysNow(player, q.id()) ? null : AiQuestPlan.get(q.id());
+			if (p != null)
+			{
+				if (dbg())
+				{
+					dbg("CHOSE quest #" + p.id() + " " + p.name() + ": the whole count is in the bag - hands it in first");
+				}
+				return p; // ADR-1010: collected in a pack or before the rest - no level, no pause counts any more.
+			}
+		}
 		// 2. Best other quest near: value per minute (travel counted), monsters not too strong.
 		// Core 06.11: profitable quests and the newbie milestones are for everybody (15 of 35 bots had route GRIND and took no
 		// quest at all); the career route and the time share only limit the small ones.
-		final boolean shareSpent = (_onlineMs > (20 * 60_000)) && (((double) _questMs / _onlineMs) > MAX_QUEST_SHARE);
+		final boolean gearLacks = !AiFarm.leaves(wishOf(player)).isEmpty(); // ADR-1008: the goal of its gear lacks something it may farm.
+		final boolean shareSpent = (_onlineMs > (20 * 60_000)) && (((double) _questMs / _onlineMs) > (gearLacks ? AiQuestWork.GEAR_QUEST_SHARE : MAX_QUEST_SHARE));
 		final boolean smallOnes = _bot.getCareer().wantsSideQuests() && !shareSpent;
 		final String done = player.getVariables().getString(VAR_DONE, "");
 		final AiRoutes.Field field = AiRoutes.field(player.getX(), player.getY(), player.getZ(), player.getLevel(), _bot.getName());
@@ -2228,7 +2405,8 @@ final class AiQuest
 		final int[] village = homeVillage(player); // ADR-0086: the start NPC of the race's own beginner-shot quest stands in its village.
 		for (AiQuestPlan.Plan p : AiQuestPlan.all())
 		{
-			if (p.kinds().contains("prof1") || p.kinds().contains("prof2") || _banned.containsKey(p.id()) || isleWaits(p) || refusedToAll(p.id(), level) || AiLearned.isNpcBanned(p.startNpc()) || (level < p.min()) || (level > (p.max() > 0 ? p.max() : p.min() + 12)) || (!p.classes().isEmpty() && !p.classes().contains(classId)) || done.contains("," + p.id() + ",") || (p.startXyz().length < 3))
+			final boolean wanted = AiRecipeQuest.wanted(_bot, player, p.id()); // ADR-1010: one of its rewards is lacking.
+			if (p.kinds().contains("prof1") || p.kinds().contains("prof2") || _banned.containsKey(p.id()) || _resting.containsKey(p.id()) || isleWaits(p) || refusedToAll(p.id(), level) || AiLearned.isNpcBanned(p.startNpc()) || (level < p.min()) || (level > (p.max() > 0 ? p.max() : p.min() + 12)) || (!p.classes().isEmpty() && !p.classes().contains(classId)) || (!wanted && done.contains("," + p.id() + ",")) || (p.startXyz().length < 3))
 			{
 				continue;
 			}
@@ -2241,7 +2419,7 @@ final class AiQuest
 			{
 				continue; // ADR-0147: taken only inside its quest (stageQuests); one already begun is finished like any other.
 			}
-			if (!mobsFit(p, level) || (level < AiCoach.deadlyLevel(p.id())))
+			if (!mobsFit(p, level) || (AiRecipeQuest.mobMax(p.id()) > (level + MOB_LEVEL_ABOVE)) || (level < AiCoach.deadlyLevel(p.id())))
 			{
 				continue; // Core 16.11: a hunting place where 3+ bots died from monsters far above them waits for the level.
 			}
@@ -2292,13 +2470,17 @@ final class AiQuest
 			final boolean openCraft = (cq != null) && (exGoal == null) && !p.steps().isEmpty() && openHunt(p, p.steps().get(0));
 			// ADR-0086 (owner quiz 19.12, "the price of a quest by its load"): the plan's minutes times the load of its monsters - the more
 			// bots hunt them, the less the quest pays, and the bots part over the quests and the villages by themselves.
-			final double minutes = (p.minutes() * load) + (way / WAY_PER_MIN) + 2 + (exGoal == null ? 0 : exGoal.cost() * EXCHANGE_MIN_PER_ITEM) + (openCraft ? cq.need() * EXCHANGE_MIN_PER_ITEM : 0); // Core 14.11
+			final double minutes = (AiRecipeQuest.minutes(p) * load) + (way / WAY_PER_MIN) + 2 + (exGoal == null ? 0 : exGoal.cost() * EXCHANGE_MIN_PER_ITEM) + (openCraft ? cq.need() * EXCHANGE_MIN_PER_ITEM : 0); // Core 14.11
 			final long value = value(player, p);
-			final double score = (value + 500.0) / minutes; // +500: every quest is also exp, journal and talk for the bot.
 			final boolean milestone = newbieShots(player, p) > 0;
-			if (!milestone && (score < PROFIT_SCORE) && !smallOnes)
+			final double score = ((value + 500.0) / minutes) * AiQuestWork.gearFactor(gearLacks, milestone || (cq != null)) * AiRecipeQuest.factor(wanted) * (p.id() == _suggested ? 100 : 1); // +500: every quest is also exp, journal and talk for the bot. ADR-1008.
+			if (!milestone && !wanted && (score < PROFIT_SCORE) && !smallOnes)
 			{
 				continue;
+			}
+			if (AiQuestWork.moneyOnly(level, milestone || wanted || (cq != null) || (p.id() == _suggested), (qs != null) && qs.isStarted()))
+			{
+				continue; // ADR-1011 (owner quiz 01.01.2027): from 16 no quest for money and experience alone - the hunt and the farm of the gear.
 			}
 			candidates++;
 			if (score > bestScore)
@@ -2375,7 +2557,7 @@ final class AiQuest
 	private static long craftValue(Player player, AiData.CraftQuest q)
 	{
 		final AiBrain.Wish wish = wishOf(player);
-		if ("random".equals(q.mode()))
+		if ("random".equals(q.mode()) || "books".equals(q.mode()))
 		{
 			double v = 0;
 			for (AiData.QuestOption o : q.options())
@@ -2663,7 +2845,10 @@ final class AiQuest
 		if (plan.repeatable())
 		{
 			final String done = player.getVariables().getString(VAR_DONE, ",");
-			player.getVariables().set(VAR_DONE, (done.isEmpty() ? "," : done) + plan.id() + ",");
+			if (!done.contains("," + plan.id() + ",")) // ADR-1010: a recipe quest is done many times.
+			{
+				player.getVariables().set(VAR_DONE, (done.isEmpty() ? "," : done) + plan.id() + ",");
+			}
 		}
 		end();
 		_bot.equipBestNow(); // Rewards are often armor / weapons.
@@ -2834,6 +3019,7 @@ final class AiQuest
 		_helpFee = 0;
 		_helpGuide = false;
 		_banned.clear();
+		_resting.clear();
 		_nextChoose = 0;
 	}
 
@@ -3108,6 +3294,7 @@ final class AiQuest
 	void resetBans()
 	{
 		_banned.clear();
+		_resting.clear();
 		_offers.clear();
 		_pausedUntil = 0;
 		_nextChoose = 0;

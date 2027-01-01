@@ -155,4 +155,9 @@
 | 18zzzzh | [18zzzzh-npc-bafer.md](architecture/18zzzzh-npc-bafer.md) | NPC-бафер со своей страницей (28.12, ADR-1004) |
 | 18zzzzi | [18zzzzi-uchebnik-i-obhod-katakomb.md](architecture/18zzzzi-uchebnik-i-obhod-katakomb.md) | Учебник ботов и обход катакомб живыми ботами (28.12, ADR-1005) |
 | 18zzzzj | [18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md](architecture/18zzzzj-otlozhennaya-zapis-pamyat-sostavov.md) | Отложенная запись файлов, память составов, последний хил мага (28.12, ADR-1003, ADR-1005) |
+| 18zzzzk | [18zzzzk-pohod-za-veschyu-ne-obryvaetsya.md](architecture/18zzzzk-pohod-za-veschyu-ne-obryvaetsya.md) | Поход за вещью не обрывается; заказ на добычу — главное дело (30.12, ADR-1006) |
+| 18zzzzl | [18zzzzl-dobycha-gruppoy-i-zadaniya-klana.md](architecture/18zzzzl-dobycha-gruppoy-i-zadaniya-klana.md) | Добыча вещи группой и задания клана (30.12, ADR-1008) |
+| 18zzzzm | [18zzzzm-rabota-gnomov.md](architecture/18zzzzm-rabota-gnomov.md) | Работа гномов (30.12, ADR-1009) |
+| 18zzzzn | [18zzzzn-kvesty-na-retsepty-i-obmen.md](architecture/18zzzzn-kvesty-na-retsepty-i-obmen.md) | Квесты на рецепты, обмен и кристаллы (31.12, ADR-1010) |
+| 18zzzzo | [18zzzzo-odetsya-na-x5.md](architecture/18zzzzo-odetsya-na-x5.md) | Одеться на x5 (01.01.2027, ADR-1011) |
 <!-- dev-docs:toc end -->

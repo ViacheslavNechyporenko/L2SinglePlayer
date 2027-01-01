@@ -546,9 +546,31 @@ final class AiGroup
 		return false;
 	}
 
+	/**
+	 * ADR-1006 (owner quiz 30.12: what may interrupt a hunt for an item - "a live player calls into a party, the clan calls to a raid or a
+	 * siege, the profession quest, events"; not a party of the bots): the bot's farm session is alive (AiFarm.holds) or it holds another
+	 * bot's request (AiFarmAsk.holdsOrder) - why it joins no party of the bots now, {@code null} - nothing holds it.
+	 */
+	private String farmHold(long now)
+	{
+		final String name = _bot.getName();
+		return AiFarmAsk.holdsOrder(name) ? "сначала выполню заказ на добычу" : AiFarm.holds(name, now) ? "сначала добуду вещь, за которой пошёл" : null;
+	}
+
+	/** ADR-1006: a member (not the leader) of a party of the bots took a request - it leaves for it; the leader takes its party along (AiHunt.farmZone). */
+	private boolean orderCalls(Player p)
+	{
+		return p.isInParty() && !leadsHunt() && (humanIn(p.getParty()) == null) && AiFarmAsk.holdsOrder(_bot.getName());
+	}
+
 	/** User 25.12: an invitation to a party of the bots - why not now ({@link #affairs}), {@code null} - it may go. */
 	String partyLater(Player p, long now)
 	{
+		final String hold = p.isInParty() ? null : farmHold(now);
+		if (hold != null)
+		{
+			return hold;
+		}
 		return p.isInParty() || (p.getLevel() < YOUNG_BELOW) || !available(p) ? null : affairs(p, now);
 	}
 
@@ -1241,8 +1263,15 @@ final class AiGroup
 		{
 			return; // User 25.12: goes to the clanmate it owes.
 		}
+		AiSwap.tick(_bot, p, now); // ADR-1010: an idle recipe for something it lacks - first; what is left over is given or sold.
+		AiFarmShare.tick(_bot, p, now); // ADR-1008: a mate next to it lacks what lies here idle.
 		if (_managed)
 		{
+			if (orderCalls(p))
+			{
+				leave("взял заказ на добычу - иду выполнять", false);
+				return;
+			}
 			contract(p, now);
 			if (_managed && leadsHunt() && (humanIn(p.getParty()) == null))
 			{
@@ -1291,8 +1320,14 @@ final class AiGroup
 			BOARD.remove(key(_bot.getName())); // ADR-0122: calls for companions to its quest of the 2nd profession.
 			return;
 		}
-		if (professionCalls(p))
+		if (!professionCalls(p) && AiFarmPack.seek(_bot, p, now))
 		{
+			BOARD.remove(key(_bot.getName())); // ADR-1008: somebody goes for the item with it.
+			return;
+		}
+		if (professionCalls(p) || (farmHold(now) != null))
+		{
+			// ADR-1006: the same for a bot on its hunt for an item or on another bot's request (45 sessions of a night ended by a party).
 			// User 25.12: the profession quest comes first (user quiz 03.12) - so it neither calls others nor joins, a Seven Signs crew too: 542 of
 			// 635 parties in an hour lost such a bot within a minute (contract), and the group never grew.
 			BOARD.remove(key(_bot.getName()));
@@ -1643,6 +1678,33 @@ final class AiGroup
 		return true;
 	}
 
+	/** ADR-1008: this bot goes with the caller for an item (AiFarmPack chose it). The caller leads. */
+	boolean joinFarmPack(Player p, AiBot caller, Player cp, long now, AiFarmPack.Circle circle, AiFarmPack.Aim aim)
+	{
+		synchronized (LOCK)
+		{
+			if (p.isInParty() || !available(p) || cp.isDead() || !AiFarmPack.open(caller, cp))
+			{
+				return false;
+			}
+			final String result = AiSocial.acceptPartyInvite(p, cp);
+			if (!p.isInParty() || (p.getParty() != cp.getParty()))
+			{
+				note("не смог пойти за вещью с " + caller.getName() + ": " + result);
+				return false;
+			}
+			AiFarmPack.joined(caller, cp, _bot, now);
+			caller.getGroup().startContract(cp, now);
+			startContract(p, now);
+		}
+		final boolean own = (circle == AiFarmPack.Circle.SAME_ITEM) || (circle == AiFarmPack.Circle.SAME_PLACE);
+		note("иду с " + caller.getName() + " добывать " + aim.name() + (own ? " - мне там тоже нужно" : circle == AiFarmPack.Circle.CLAN ? " - помогу соклану" : " - помогу"));
+		caller.getGroup().note(_bot.getName() + " (" + className(p) + " " + p.getLevel() + ") идёт со мной добывать " + aim.name());
+		_bot.getPersona().adjust(caller.getName(), 2, 1, null);
+		AiSocial.say(p, ChatType.PARTY, own ? pick("мне оттуда тоже нужно, пошли", "как раз туда собирался, давай вместе", "+ я тоже это собираю") : pick("помогу, иду к тебе", "+ пойдём", "жди, сейчас подойду"));
+		return true;
+	}
+
 	/** This bot is now in a managed party: a contract of 60-90 minutes (longer for the sociable). */
 	void startContract(Player p, long now)
 	{
@@ -1849,6 +1911,16 @@ final class AiGroup
 		if (deaths >= 3)
 		{
 			leave("в группе погиб " + deaths + " раза за час - опасно, ухожу", false);
+			return;
+		}
+		if (AiFarmPack.inPack(p))
+		{
+			// ADR-1008: a pack for an item - no pay, no table: it parts when nobody needs the place any more, or by its time.
+			final String over = professionCalls(p) ? "пора делать квест на профессию" : AiFarmPack.packTick(_bot, p, now);
+			if (over != null)
+			{
+				leave(over, false);
+			}
 			return;
 		}
 		if ((now >= _nextPayCheck) && noExp())
@@ -2275,6 +2347,10 @@ final class AiGroup
 	private void bargain(Player p, long now, double ratio, boolean quest)
 	{
 		final Party party = p.getParty();
+		if (party == null)
+		{
+			return; // ADR-1006: the party broke up between the contract's check and here (NullPointerException, 17 times a night for one bot).
+		}
 		AiBot payer = null;
 		double payerGain = -1;
 		for (Player m : party.getMembers())
@@ -2436,6 +2512,7 @@ final class AiGroup
 			AiQuestMates.left(_bot);
 			_bot.getQuest().setPartyQuest(false);
 		}
+		AiFarmPack.left(_bot);
 		final long now = System.currentTimeMillis();
 		_noLfgUntil = now + AFTER_PARTY_MS;
 		_noJoinUntil = now + 600_000;
@@ -2475,6 +2552,8 @@ final class AiGroup
 	void onDespawn()
 	{
 		AiQuestMates.forget(_bot);
+		AiFarmPack.forget(_bot);
+		AiSwap.forget(_bot);
 		BOARD.remove(key(_bot.getName()));
 		_segment.close(_bot.getName(), System.currentTimeMillis());
 		if (_managed)

@@ -200,15 +200,15 @@ public class TradersTest
 		{
 			22_500,
 			3_750,
-			4_880,
+			975, // ADR-1011: the crystals and gemstones - the reference price x 1.5 at any rate.
+			4_500,
+			13_500,
 			22_500,
-			67_500,
-			113_000,
-			188_000
+			37_500
 		};
 		for (int i = 0; i < goods.length; i++)
 		{
-			check(AiTraders.auto(refs[i], 25) == at25[i], "x25: " + goods[i] + " -> " + at25[i] + " (got " + AiTraders.auto(refs[i], 25) + ")");
+			check(AiTraders.auto(goods[i], refs[i], 25) == at25[i], "x25: " + goods[i] + " -> " + at25[i] + " (got " + AiTraders.auto(goods[i], refs[i], 25) + ")");
 			check(AiTraders.price(goods[i]) == at25[i], "x25 price() of " + goods[i] + " = " + at25[i] + " (got " + AiTraders.price(goods[i]) + ")");
 		}
 		for (double rate : new double[]
@@ -240,15 +240,15 @@ public class TradersTest
 		check(contains(AiTraders.setPrice(1459, 0), "1 adena"), "a price 0 is refused (" + AiTraders.setPrice(1459, 0) + ")");
 		check(AiTraders.setPrice(1459, -5) != null, "a negative price is refused");
 		check(contains(AiTraders.setPrice(1459, 2999), "reference"), "a price below the reference 3 000 is refused (" + AiTraders.setPrice(1459, 2999) + ")");
-		check(AiTraders.price(1459) == 22_500, "a refused price changes nothing (22 500)");
+		check(AiTraders.price(1459) == 4_500, "a refused price changes nothing (4 500)");
 		check(AiTraders.setPrice(1459, 3000) == null && AiTraders.price(1459) == 3000, "a price equal to the reference one is taken");
 		check(AiTraders.setPrice(1459, 30_000) == null && AiTraders.price(1459) == 30_000, "an own price 30 000");
-		check(AiTraders.resetPrice(1459) == null && AiTraders.price(1459) == 22_500, "back to auto: 22 500");
+		check(AiTraders.resetPrice(1459) == null && AiTraders.price(1459) == 4_500, "back to auto: 4 500");
 		check(contains(AiTraders.setPrice(SOULSHOT_D, 100), "not in the list"), "a price of a good not in the list is refused");
 		check(AiTraders.setOn(1460, false) == null && AiTraders.price(1460) == -1, "a good switched off: -1");
 		check(AiTraders.offers().stream().noneMatch(o -> o.id() == 1460) && (AiTraders.offers().size() == 11), "the window shows the 11 goods on");
 		check(contains(AiTraders.buy(null, null, 1460, 1), "not sold"), "buying a good switched off is refused");
-		check(AiTraders.setOn(1460, true) == null && AiTraders.price(1460) == 67_500, "switched on again: 67 500");
+		check(AiTraders.setOn(1460, true) == null && AiTraders.price(1460) == 13_500, "switched on again: 13 500");
 		check(contains(AiTraders.add(57, -1), "Adena"), "adena is not added");
 		check(contains(AiTraders.add(1458, -1), "already"), "a good twice is not added");
 		check(contains(AiTraders.add(99_999_999, -1), "no item"), "an item the KB does not know is not added");
@@ -322,7 +322,7 @@ public class TradersTest
 		check((AiData.getInt(reread, "format") == 1) && (AiData.getList(reread, "traders").size() == 2), "the written file parses: format 1, two records");
 		Files.delete(FILE);
 		AiTraders.load(25);
-		check(AiTraders.price(1459) == 22_500 && AiTraders.offers().size() == 12, "file deleted -> the defaults again");
+		check(AiTraders.price(1459) == 4_500 && AiTraders.offers().size() == 12, "file deleted -> the defaults again");
 	}
 
 	static void brokenChecks() throws Exception
@@ -367,9 +367,9 @@ public class TradersTest
 		check(AiTraders.open() && AiTraders.counterNpc() == 30098, "the GM shop closed: the counter is NPC 30098");
 		check(AiTraders.counterPrice(MANA) == 22_500 && AiTraders.counterPrice(57) == -1, "the GM shop closed: the counter price is the Luxury Shop's");
 		check(AiTraders.luxuryAt(30098) && !AiTraders.luxuryAt(50100) && !AiTraders.luxuryAt(30097), "the GM shop closed: the Luxury purchase only at 30098");
-		check(AiMultisell.gmPrice(1458) == 4_880 && AiMultisell.gmPrice(57) == -1 && AiMultisell.gmPrice(SOULSHOT_D) == -1, "the Market cap price while closed: Luxury 4 880, -1 for what it does not sell");
-		check(AiBazaar.gmWorth(1458, 0, 100_000) == 4_880, "the barter worth of crystal D is cut to the Luxury price");
-		check(AiBazaar.gmCapped(1458, 0, 100_000, 0.0) < 4_880, "a bot sells crystal D on the Market under the Luxury price");
+		check(AiMultisell.gmPrice(1458) == 975 && AiMultisell.gmPrice(57) == -1 && AiMultisell.gmPrice(SOULSHOT_D) == -1, "the Market cap price while closed: Luxury 975, -1 for what it does not sell");
+		check(AiBazaar.gmWorth(1458, 0, 100_000) == 975, "the barter worth of crystal D is cut to the Luxury price");
+		check(AiBazaar.gmCapped(1458, 0, 100_000, 0.0) < 975, "a bot sells crystal D on the Market under the Luxury price");
 		check(AiBazaar.gmWorth(SOULSHOT_D, 0, 900) == 900, "an item the Luxury Shop does not sell is not cut");
 		final Map<String, Object> st = AiTraders.state();
 		check(((Boolean) st.get("open")) && ((Double) st.get("adenaRate")) == 25.0 && ((List<?>) st.get("goods")).size() == 12, "state(): open, x25, 12 goods");
@@ -394,7 +394,7 @@ public class TradersTest
 					while (!stop.get())
 					{
 						final int p = AiTraders.price(1459);
-						if ((p != 22_500) && (p != 30_000))
+						if ((p != 4_500) && (p != 30_000))
 						{
 							wrong.incrementAndGet();
 						}
@@ -433,7 +433,7 @@ public class TradersTest
 		check(failed == null && writes == 200, "the writer wrote 200 times (" + failed + ")");
 		check(errors.isEmpty(), "the readers threw nothing " + errors);
 		check(wrong.get() == 0 && reads.get() > 0, "the readers saw only whole states (" + reads.get() + " reads, " + wrong.get() + " wrong)");
-		check(AiTraders.price(1459) == 22_500, "the last write (back to auto) is the state");
+		check(AiTraders.price(1459) == 4_500, "the last write (back to auto) is the state");
 		final Object reread = AiData.parseJson(Files.readString(FILE, StandardCharsets.UTF_8));
 		check(AiData.getList(AiData.getList(reread, "traders").get(0), "goods").size() == 12, "the file after the writes is whole");
 	}
@@ -545,7 +545,7 @@ public class TradersTest
 		final String clanNeed = body(src.getOrDefault("AiClanLife.java", ""), "static String tripNeed(AiBot bot)");
 		r.put("AiClanLife: a GM shop errand is dropped while the shop is closed, no trip for it", clanNeed.contains("if (gmShopOnly(e) && !AiGmShop.open())") && clanNeed.contains("AiClan.errandDone(") ? "" : "not so");
 		final String chain = src.getOrDefault("AiCraftChain.java", "");
-		r.put("AiCraftChain: readyCost and shopSells count only the sellers of AiGmShop.sellers", body(chain, "static int readyCost(").contains("leafPrice(e.getKey())") && body(chain, "private static boolean shopSells(").contains("leafPrice(itemId)") && body(chain, "private static int leafPrice(").contains("AiGmShop.sellers(itemId, sup.sellers())") ? "" : "not so");
+		r.put("AiCraftChain: readyCost and shopSells count only the sellers of AiGmShop.sellers", body(chain, "static int readyCost(").contains("goalCost(s, wish)") && body(chain, "private static long goalCost(").contains("leafPrice(e.getKey())") && body(chain, "private static boolean shopSells(").contains("leafPrice(itemId)") && body(chain, "private static int leafPrice(").contains("AiGmShop.sellers(itemId, sup.sellers())") ? "" : "not so");
 		final String brain = src.getOrDefault("AiBrain.java", "");
 		r.put("AiBrain: want / recovery plan only what can be bought now (buyable)", (count(code(brain), "buyable(") >= 5) && !code(brain).contains("recovery.sellers().isEmpty()") && body(brain, "private static boolean buyable(").contains("AiGmShop.sellers(s.itemId(), s.sellers())") ? "" : "not so");
 		final String manager = src.getOrDefault("AiBotManager.java", "");

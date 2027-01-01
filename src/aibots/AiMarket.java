@@ -375,8 +375,14 @@ final class AiMarket
 	/** A bot that may leave its hunt to sell: in the world, hunting on its own, nothing else going on. */
 	static boolean free(AiBot b)
 	{
+		return free(b, false);
+	}
+
+	/** ADR-1006: the same; {@code partyToo} - a bot in a party counts as free too (AiFarmAsk: a request is taken in a party of the bots). */
+	static boolean free(AiBot b, boolean partyToo)
+	{
 		final Player p = b.getPlayer();
-		return b.isSpawned() && (p != null) && !p.isDead() && !p.isInParty() && (AiMeet.of(b) == null) && !b.getBuffs().isDealing() && !b.getGoals().hasStep() && (b.getGoals().getMode() == AiGoals.Mode.HUNT) && !b.getGoals().isOnTrip() && !b.isEscaping() && !p.isInCombat() && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she leaves for no sale.
+		return b.isSpawned() && (p != null) && !p.isDead() && (partyToo || !p.isInParty()) && (AiMeet.of(b) == null) && !b.getBuffs().isDealing() && !b.getGoals().hasStep() && (b.getGoals().getMode() == AiGoals.Mode.HUNT) && !b.getGoals().isOnTrip() && !b.isEscaping() && !p.isInCombat() && !AiCompanion.serving(b); // Companion (09.12, owner quiz): on service she leaves for no sale.
 	}
 
 	/** One possible deal: the seller, the goods (id -> count) from the buyer's list it holds, their value, its way in seconds. */
