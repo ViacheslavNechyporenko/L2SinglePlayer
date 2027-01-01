@@ -1,0 +1,34 @@
+[package]
+name = "l2sp-launcher-prototype"
+version = "0.0.0"
+description = "L2SinglePlayer launcher prototype: process mechanics experiments (plan section 5)"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Win32 API for the process mechanics (plan 5.2): CreateProcessW, Job Objects, process checks of 4.3,
+# SetWinEventHook, DPAPI, BCrypt. Same version as the one tauri already uses (Cargo.lock: 0.62.2).
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]

@@ -141,6 +141,7 @@ public class AiBotManager
 		AiQuestLab.init(); // ADR-0059: the quest lab (questlab.json: the active quests back in the queue, their bots deleted; the sink of AiQuestLog).
 		AiSiegeSmith.init(); // Core 27.11 (user quiz 27.11): a Warsmith for every bot clan without one (3 min after the start).
 		dynamicLoad(); // Owner quiz 14.12 evening: a running //aibot dynamic plan goes on after a restart (dynamic.json).
+		AiPopulation.load(); // ADR-2015: the launcher's order of bots; a stop ordered while the world slept - before the plan's first tick.
 		ThreadPool.scheduleAtFixedRate(() ->
 		{
 			try
@@ -168,6 +169,7 @@ public class AiBotManager
 		{
 			try
 			{
+				AiPopulation.tick(); // ADR-2015: the launcher's order (population_order.json) and its state (never throws).
 				greetTick(); // Core 18.11: a bot that knows a player greets him first after a long parting (by character).
 				AiBanter.tick(); // ADR-0038: the banter of the companions (never throws).
 			}
@@ -186,6 +188,8 @@ public class AiBotManager
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_CHAT, onChat, this));
 		final Consumer<OnPlayerLogin> onLogin = event -> spoilRuleSoon(event.getPlayer()); // ADR-0108 (owner quiz 24.12): Spoil only for the dwarves.
 		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LOGIN, onLogin, this));
+		final Consumer<OnPlayerLogin> onArrival = event -> AiPopulation.onLogin(isBot(event.getPlayer())); // ADR-2015: the ordered bots come with the first live player.
+		Containers.Global().addListener(new ConsumerEventListener(Containers.Global(), EventType.ON_PLAYER_LOGIN, onArrival, this));
 
 		int restored = 0;
 		for (String name : readActiveList())
@@ -210,6 +214,7 @@ public class AiBotManager
 		{
 			LOGGER.log(Level.WARNING, "AiBotManager: the companion " + AiCompanion.NAME + " could not be brought into the world", e);
 		}
+		AiPopulation.ready(); // ADR-2015: the bots of the world are back - from here on they are counted.
 		LOGGER.info("AiBotManager: initialized, restored " + restored + " bot(s).");
 		if (AiDebugLog.on())
 		{
@@ -526,6 +531,23 @@ public class AiBotManager
 		}
 	}
 
+	/** ADR-2015: @return the bots of {@link #callings} in all, a calling of any kind, without the companion */
+	int population()
+	{
+		synchronized (_mixLock)
+		{
+			int n = java.util.Arrays.stream(_coming).sum();
+			for (AiBot bot : getBots())
+			{
+				if (mixed(bot) && !AiCompanion.is(bot.getName()))
+				{
+					n++;
+				}
+			}
+			return n;
+		}
+	}
+
 	/** ADR-0108: does the bot count in the class mix (called under _mixLock)? */
 	private boolean mixed(AiBot bot)
 	{
@@ -632,7 +654,7 @@ public class AiBotManager
 	}
 
 	/** Owner quiz 14.12 evening: every {@value #DYNAMIC_TICK_MS} ms - starts the chain of bot creations if a batch is due. */
-	private void dynamicTick()
+	void dynamicTick()
 	{
 		final AiDynamic plan;
 		synchronized (_dynamicLock)
@@ -717,6 +739,59 @@ public class AiBotManager
 		}
 	}
 
+	/** ADR-2015: a new plan or its refusal; {@code written} - its file is on the disk. */
+	record DynamicStart(AiDynamic.Build build, boolean written)
+	{
+	}
+
+	/** ADR-2015: a new plan and its file; the caller starts it by {@link #dynamicTick}. @return {@code null} - a plan is running */
+	DynamicStart dynamicStart(int total, int maxBatch, int windowMin, int stepMin, int now, String by)
+	{
+		synchronized (_dynamicLock)
+		{
+			if (_dynamic != null)
+			{
+				return null;
+			}
+			final AiDynamic.Build build = AiDynamic.within(total, maxBatch, windowMin, stepMin, now, System.currentTimeMillis(), 0, new java.util.Random());
+			_dynamic = build.plan();
+			if (_dynamic != null)
+			{
+				LOGGER.info("AiBotManager: dynamic plan started by " + by + " - " + total + " " + maxBatch + " " + _dynamic.hours + " " + stepMin + " " + now + ", " + _dynamic.batches.size() + " batch(es)");
+			}
+			return new DynamicStart(build, (_dynamic != null) && _dynamic.save(AiDynamic.FILE));
+		}
+	}
+
+	/**
+	 * ADR-2015: stops the plan that began at {@code startMs} - the running one, or the one lying in dynamic.json while none runs. Compared and
+	 * carried out under the lock: a plan a GM began meanwhile is not touched. Without its file removed the plan goes on, else a restart would
+	 * bring it back.
+	 */
+	AiPopulation.Stop dynamicStop(long startMs, String by)
+	{
+		synchronized (_dynamicLock)
+		{
+			final AiPopulation.Stop stop = AiPopulation.stopPlan(_dynamic, startMs);
+			if (stop == AiPopulation.Stop.DONE)
+			{
+				LOGGER.info("AiBotManager: dynamic plan stopped by " + by + " - " + (_dynamic == null ? "it lay in the file" : _dynamic.summary()));
+				_dynamic = null;
+				_dynamicBusy = false;
+			}
+			return stop;
+		}
+	}
+
+	/** ADR-2015: @return how far the running plan is, {@code null} - none is running */
+	AiPopulation.Plan dynamicProgress()
+	{
+		synchronized (_dynamicLock)
+		{
+			return _dynamic == null ? null : AiPopulation.Plan.of(_dynamic);
+		}
+	}
+
 	/** Owner quiz 14.12 evening: {@code //aibot dynamic <total> <max per batch> <hours> <min step minutes> [now] | status | stop}. */
 	private boolean dynamicCommand(List<String> words, Player gm)
 	{
@@ -781,23 +856,20 @@ public class AiBotManager
 		}
 		synchronized (_dynamicLock)
 		{
-			if (_dynamic != null)
+			final DynamicStart start = dynamicStart(n[0], n[1], n[2] * 60, n[3], n[4], gm.getName());
+			if (start == null)
 			{
 				gm.sendMessage("A dynamic plan is running (//aibot dynamic status) - stop it first: //aibot dynamic stop");
 				return false;
 			}
-			final AiDynamic.Build build = AiDynamic.build(n[0], n[1], n[2], n[3], n[4], System.currentTimeMillis(), 0, new java.util.Random());
-			if (build.plan() == null)
+			if (start.build().plan() == null)
 			{
-				gm.sendMessage("Does not fit: " + build.refusal() + ".");
+				gm.sendMessage("Does not fit: " + start.build().refusal() + ".");
 				return false;
 			}
-			final AiDynamic plan = build.plan();
-			_dynamic = plan;
-			LOGGER.info("AiBotManager: dynamic plan started by " + gm.getName() + " - " + n[0] + " " + n[1] + " " + n[2] + " " + n[3] + " " + n[4] + ", " + plan.batches.size() + " batch(es)");
-			gm.sendMessage(plan.startText(java.time.ZoneId.systemDefault()));
+			gm.sendMessage(start.build().plan().startText(java.time.ZoneId.systemDefault()));
 			gm.sendMessage("Callings by the shares of life.ini Mix* (//aibot mix).");
-			if (!plan.save(AiDynamic.FILE))
+			if (!start.written())
 			{
 				gm.sendMessage("The plan file " + AiDynamic.FILE + " could not be written (see the server log) - the plan runs, but a restart ends it.");
 			}

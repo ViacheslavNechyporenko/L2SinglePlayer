@@ -1,0 +1,431 @@
+/* The page "Setup" and what Home says of it. Shared classes - styles.css. */
+
+/* The head stays in place, the cards scroll under it. */
+.setup-screen {
+	grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.setup-cards {
+	display: grid;
+	gap: 10px;
+	align-content: start;
+	min-width: 0;
+}
+
+.setup-lines {
+	display: grid;
+	gap: 4px;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+/* The words of the step as they are. */
+.setup-details {
+	font-size: 14px;
+	white-space: pre-line;
+}
+
+.setup-course {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 16px;
+}
+
+.setup-course h2 {
+	margin: 0;
+	font-size: 26px;
+}
+
+.setup-percent {
+	min-width: 88px;
+	color: var(--gold);
+	font: 40px/1.1 var(--heading);
+	font-variant-numeric: lining-nums tabular-nums;
+}
+
+.setup-passed {
+	margin-left: auto;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.setup-track {
+	height: 14px;
+	overflow: hidden;
+	border: 1px solid var(--muted);
+	border-radius: 7px;
+	background: var(--bg);
+}
+
+/* As long as the pause between two checks (JOB_POLL_MS): the bar never stands still while the percent goes. */
+.setup-fill {
+	height: 100%;
+	background: linear-gradient(90deg, #a98547, #d9bb84);
+	transition: width 1s linear;
+}
+
+.setup-now {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.setup-stages {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* Mark, name, state, time. */
+.panel .setup-stage {
+	display: grid;
+	grid-template-columns: 20px minmax(0, 1fr) 130px 64px;
+	align-items: center;
+	gap: 0 12px;
+	min-height: 30px;
+}
+
+.setup-stage > .tone-attention,
+.setup-stage > .tone-ok,
+.setup-stage > .tone-quiet,
+.setup-stage > .tone-error {
+	display: flex;
+}
+
+.setup-stage-waiting,
+.setup-stage-skipped {
+	color: var(--muted);
+}
+
+.setup-stage-running {
+	font-weight: 600;
+}
+
+.setup-time {
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+	font-weight: 400;
+	text-align: right;
+}
+
+.setup-small {
+	font-size: 14px;
+}
+
+.setup-news {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 24px;
+}
+
+/* "Repair" on the page "Diagnostics": a row for each work. */
+.repair {
+	display: grid;
+	gap: 6px;
+}
+
+.repair .repair-row {
+	display: grid;
+	gap: 4px;
+	padding: 8px 0;
+}
+
+.repair-actions {
+	flex-wrap: wrap;
+	padding-top: 2px;
+}
+
+.repair .repair-row p.tone-attention {
+	color: var(--gold);
+}
+
+/* A second way beside a button. */
+.quiet-link {
+	padding: 4px 2px;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+
+.quiet-link[aria-disabled="true"] {
+	color: var(--muted);
+	cursor: default;
+}
+
+/* The copy that is about to be replaced: not one of the quiet lines. */
+.repair-warning {
+	padding-left: 12px;
+	border-left: 3px solid currentcolor;
+	font-weight: 600;
+}
+
+/* Up to four buttons: a narrow window has no room for them in a row. */
+.setup-end-actions,
+.actions-wrap {
+	flex-wrap: wrap;
+}
+
+/* The ticks of the bot AI model and of the game: what is to be known of them stands under their names. */
+.llm-tick {
+	display: grid;
+	gap: 4px;
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+
+.llm-tick .check {
+	flex-wrap: wrap;
+	font-weight: 600;
+}
+
+.llm-tick .check .tone-quiet {
+	font-weight: 400;
+}
+
+.llm-about {
+	display: grid;
+	gap: 4px;
+	padding-left: 21px;
+	overflow-wrap: anywhere;
+}
+
+/* The folder with a game of one's own, and the way into the server: the button and its words, one under the other. */
+.client-own,
+.client-entry {
+	display: grid;
+	gap: 6px;
+	justify-items: start;
+	overflow-wrap: anywhere;
+}
+
+.llm-tick .client-own {
+	padding-left: 21px;
+}
+
+.home .client-own,
+.home .client-entry,
+.home-game {
+	display: grid;
+	gap: 6px;
+	justify-items: center;
+	margin-top: 8px;
+	text-wrap: balance;
+	text-shadow: 0 1px 6px #000;
+}
+
+.home-game {
+	width: 100%;
+}
+
+.setup-geodata {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+
+/* The switch stands before its longer words. */
+.updates-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 2px 16px;
+}
+
+.updates-row > * {
+	grid-column: 1;
+}
+
+/* The page of the new launcher, beside its line. */
+.updates-row > button {
+	grid-area: 1 / 2 / span 2;
+	align-self: center;
+}
+
+.updates-switch {
+	flex: none;
+}
+
+/* Home: the percent under the word of the state. */
+.status-word {
+	display: grid;
+	line-height: 1.25;
+}
+
+.status-word small {
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+.home-update {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 8px 16px;
+	margin-top: 12px;
+	text-shadow: 0 1px 6px #000;
+}
+
+/* The download of the bot AI model beside the game. */
+.llm-loads {
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Home: how far the download is and the way to stop it, which comes and goes: the row keeps its height. */
+.home-loads {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 0 14px;
+	text-shadow: 0 1px 6px #000;
+}
+
+.home-loads:not(:empty) {
+	min-height: 32px;
+	margin-top: 4px;
+}
+
+.home-loads .quiet-link {
+	font-size: 13px;
+}
+
+/* Home: the voice says it in one line, narrower than the page. */
+.home-voice p {
+	max-width: 520px;
+	text-wrap: balance;
+}
+
+/* Home: the bots that settle the world, as the voice. */
+.home-population p {
+	max-width: 560px;
+	text-wrap: balance;
+}
+
+.home-details {
+	max-width: 560px;
+	margin-top: 4px;
+}
+
+/* How many bots and how fast: under the tick of "Setup" and in the window of Home. */
+.population-choice {
+	display: grid;
+	gap: 6px;
+	max-width: 680px;
+	margin-top: 4px;
+}
+
+/* All of it fits the smallest window without scrolling. */
+.question .population-choice {
+	gap: 4px;
+}
+
+.population-name {
+	font-weight: 600;
+}
+
+.population-choices {
+	grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+	gap: 8px;
+}
+
+.population-choices .choice {
+	padding: 6px 10px;
+}
+
+/* Seven numbers stand in one line of the smallest window, and one is no wider than one of them. */
+.population-counts {
+	grid-template-columns: repeat(7, minmax(0, 90px));
+	gap: 6px;
+}
+
+.population-counts .choice {
+	gap: 0 6px;
+	padding: 6px;
+}
+
+.population-choices .choice-size {
+	font-size: 16px;
+}
+
+/* How much memory a closed number needs: under it, as wide as its place. */
+.choice-needs {
+	grid-column: 1 / -1;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.population-choice .quiet-link {
+	padding: 0 2px;
+}
+
+.population-fields {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	margin-top: 4px;
+}
+
+/* The fields stand in a line, however long their names are. */
+.population-field {
+	display: grid;
+	grid-template-rows: subgrid;
+	grid-row: span 3;
+	gap: 4px;
+}
+
+.population-field span:first-child {
+	align-self: end;
+	font-size: 13px;
+}
+
+.population-field small {
+	align-self: start;
+}
+
+/* The place is kept: a wrong number does not move the page. */
+.population-sum {
+	min-height: 3em;
+	margin-top: 4px;
+}
+
+/* The characters of the world: a long list scrolls inside its card. */
+.admin-list {
+	display: grid;
+	/* A row is as high as its words: with the height of the list bounded it would shrink to its least. */
+	grid-auto-rows: max-content;
+	max-height: 320px;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.admin-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	min-height: 56px;
+	padding: 6px 8px 6px 0;
+	border-top: 1px solid var(--line);
+}
+
+.admin-name {
+	display: grid;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* The same width whatever its word is: the buttons of the list stand in a column. */
+.admin-row .action {
+	width: 240px;
+}

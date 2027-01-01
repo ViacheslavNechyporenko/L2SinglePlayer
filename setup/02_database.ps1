@@ -44,6 +44,21 @@
 #   than 1 hour right in setup\tmp), the finally removes this run's folder. A client of the picked server that answers without
 #   utf8mb4 - when another usable server is in the list, the stop names its number (Enter would take the same server again); with
 #   -MariaDbDir the list is read at the stop and the other one is named with 02_database.bat -MariaDbDir "<folder>".
+# - 24.12 (owner's quiz "Launcher, local database"; step 32): a folder with the mark database\local_db.json uses the local database of
+#   the folder (setup\32_local_db_lib.ps1). Step 2: a mark not ready - a refusal (creating - step 32 is not finished; one that cannot be
+#   read - its reason), -MariaDbDir - a refusal (the key is for a database of the system), a Login / Game server of this folder that runs
+#   or may run - a refusal; the client is tools\mariadb\bin\mariadb.exe, the port that of database\my.ini, the list of step 19 is not
+#   read. Step 3 asks no password: the local database is stopped (the login of Database.ini) when it runs, New-L2LocalDbRoot gives a new
+#   root password (only in memory; into the temporary file of the run as before). The client goes to --host=127.0.0.1 (the database
+#   listens only there). Step 5 also grants SHUTDOWN to l2bot (the keeper and 32_local_db_stop.bat stop the database as l2bot). At the
+#   end (success or failure) the database this run started is stopped again (the login of Database.ini) - start_server.bat starts it
+#   with the server (its block runs setup\32_local_db_run.ps1 -Start). No mark - not a line of the path of the system database changes.
+# - 24.12 (the review of P1b, owner's quiz): the mark is read and its refusals are made before step 1 (nothing is unpacked into server\
+#   yet - "Nothing was changed" is true; none of them reads server\). The local branch holds the lock of the local database
+#   (setup\logs\32_local_db.lock, Open-L2LocalDbLock of the library) from then to the end of the finally - after the database is stopped
+#   again: start_server.bat (-Start), the keeper and the other steps never stop or take its database with --skip-grant-tables in the
+#   middle of the run. A held lock - a refusal that names its holder, nothing changed. The finally removes the temporary files (the
+#   root login among them) before it stops the database (that may take minutes), the folder of the run after.
 param([string]$MariaDbDir = '', [switch]$Reimport)
 $ErrorActionPreference = 'Continue'
 $Root    = Split-Path -Parent $PSScriptRoot
@@ -59,11 +74,33 @@ $dbList  = @()     # step 2: the servers of the list (empty when the folder is g
 $dbPick  = $null   # step 2: the picked one of them
 $TmpDir  = $null   # step 3: the folder of this run in setup\tmp - removed by the finally
 $SchemaMark = Join-Path $Server 'setup_state\db_schema_incomplete.txt'   # 03.12: written when the import starts, removed after a complete one - step 7
+$LocalDb = $null   # 24.12 (step 32): the local database of this folder (Get-L2LocalDbState) - $null: no mark, the database of the system
+$LocalUp = $false  # 24.12: this run started the local database (step 3) - the finally stops it again
+$LocalLock = $null # 24.12 (the review of P1b): the lock of the local database (its stream) - held to the end of the finally
 . (Join-Path $PSScriptRoot '19_find_mariadb.ps1')
+. (Join-Path $PSScriptRoot '32_local_db_lib.ps1')
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Set-Content -Path $LogFile -Value "02_database $(Get-Date)" -Encoding UTF8
 
 function Log($m) { Write-Host $m; Add-Content -Path $LogFile -Value $m -Encoding UTF8 }
+# 24.12: the messages of the library of step 32 go to the log of this step.
+$L2LocalDbNote = { param($noteLine) Log $noteLine }
+# 24.12 (step 32): the local database of this folder for step 2 - @{ Refusal; Client; Port }: a mark not ready, -MariaDbDir, no client
+# or no port - Refusal says why (the step stops, nothing changed); otherwise the client tools\mariadb\bin\mariadb.exe and the port of
+# database\my.ini. The same function is in setup\05_admin.ps1.
+function Get-L2LocalPick {
+  param($LocalState, [string]$GivenDir, [string]$RootDir, [string]$StepBat)
+  $pick = @{ Refusal = ''; Client = ''; Port = 0 }
+  if ($LocalState.State -eq 'creating') { $pick.Refusal = "step 32 (the local database of this folder) is not finished - run setup\32_local_db.bat, then $StepBat again. Nothing was changed."; return $pick }
+  if ($LocalState.State -ne 'ready') { $pick.Refusal = "the mark of the local database (database\local_db.json) cannot be used: $($LocalState.Why) - run setup\32_local_db.bat, its log says what to do. Nothing was changed."; return $pick }
+  if ($GivenDir) { $pick.Refusal = "-MariaDbDir is for a database of the system; this folder has its local database (database\local_db.json) - run $StepBat without -MariaDbDir. Nothing was changed."; return $pick }
+  $localClient = Join-Path ([IO.Path]::GetFullPath($RootDir).TrimEnd('\')) 'tools\mariadb\bin\mariadb.exe'
+  if (-not [IO.File]::Exists($localClient)) { $pick.Refusal = "there is no $localClient - run setup\32_local_db.bat again, it puts the program back (the data stay). Nothing was changed."; return $pick }
+  if ($LocalState.Port -le 0) { $pick.Refusal = "database\my.ini of the local database has no line port = N - run setup\32_local_db.bat again. Nothing was changed."; return $pick }
+  $pick.Client = $localClient
+  $pick.Port = [int]$LocalState.Port
+  return $pick
+}
 function New-Cnf($user, $pass) {
   $esc = $pass.Replace('\','\\').Replace('"','\"')
   $f = Join-Path $TmpDir ("l2cnf_" + [guid]::NewGuid().ToString('N') + '.cnf')
@@ -72,7 +109,12 @@ function New-Cnf($user, $pass) {
 }
 # Runs mysql with a credentials file; SQL comes from a file. Returns combined output, sets $script:rc.
 function Invoke-Sql($cnf, $sqlFile, $db = '') {
-  $out = cmd /c "`"$Mysql`" --defaults-extra-file=`"$cnf`" --protocol=TCP --port=$DbPort --default-character-set=utf8mb4 $db < `"$sqlFile`" 2>&1"
+  # 24.12 (step 32): the local database listens only on 127.0.0.1 - its client is sent there; the database of the system as before.
+  if ($LocalDb) {
+    $out = cmd /c "`"$Mysql`" --defaults-extra-file=`"$cnf`" --protocol=TCP --host=127.0.0.1 --port=$DbPort --default-character-set=utf8mb4 $db < `"$sqlFile`" 2>&1"
+  } else {
+    $out = cmd /c "`"$Mysql`" --defaults-extra-file=`"$cnf`" --protocol=TCP --port=$DbPort --default-character-set=utf8mb4 $db < `"$sqlFile`" 2>&1"
+  }
   $script:rc = $LASTEXITCODE
   return $out
 }
@@ -198,12 +240,29 @@ try {
   $running = @(Select-L2ServerProcess $javaList)
   if ($running.Count -gt 0) { throw "Server is running (java pid $($running.ProcessId -join ', ')). Close the Login and Game server windows and run again - this step changes the database password of the server." }
 
+  # 24.12 (step 32; the review of P1b): the mark of the local database of this folder and its refusals - before step 1, so that nothing
+  # is unpacked yet ("Nothing was changed" is true); the mark, the client and the port lie in database\ and tools\mariadb, not in server\.
+  # The lock of the local database is taken here, before the database is stopped or started, and freed at the end of the finally.
+  $LocalDb = Get-L2LocalDbState $Root
+  if ($LocalDb) {
+    $localPick = Get-L2LocalPick $LocalDb $MariaDbDir $Root '02_database.bat'
+    if ($localPick.Refusal) { throw $localPick.Refusal }
+    $localLockTry = Open-L2LocalDbLock (Get-L2LocalDbLockPath $Root) "step 02 PID $PID"
+    if (-not $localLockTry.Lock) { throw "$($localLockTry.Why), then run this step again. Nothing was changed." }
+    $LocalLock = $localLockTry.Lock
+    # The rule of the library: a server of this folder that runs or may run (a java whose path cannot be read) - a refusal.
+    try { $localBusy = Get-L2LocalDbServerRefusal $Root }
+    catch { throw "$($_.Exception.Message) - nothing was changed. Run this step again." }
+    if ($localBusy) { throw "$localBusy - nothing was changed. Close the Login and Game server windows and run again." }
+  }
+
   # ---------- 1. Unpack server ----------
   Log "`n== 1. Unpack server =="
-  if (-not (Test-Path $Build)) { throw "Build zip not found: $Build (run 01_setup.bat first)" }
+  # 28.12 (ADR-2011): the build zip is asked for only when it is unpacked - a new world on a finished server goes without L2J_Mobius\build.
   if (Test-Path (Join-Path $Server 'game')) {
     Log "server\ already exists - not overwriting (configs are kept)."
   } else {
+    if (-not (Test-Path $Build)) { throw "Build zip not found: $Build (run 01_setup.bat first)" }
     Expand-Archive -Path $Build -DestinationPath $Server -Force -ErrorAction Stop
     Log "Unpacked to $Server"
   }
@@ -217,7 +276,14 @@ try {
 
   # ---------- 2. Which MariaDB ----------
   Log "`n== 2. MariaDB =="
-  if ($MariaDbDir) {
+  # 24.12 (step 32): the mark of the local database of this folder decides (read and checked before step 1); no mark - the database of
+  # the system as before.
+  if ($LocalDb) {
+    $Mysql = $localPick.Client
+    $DbPort = $localPick.Port
+    Log "Local database of this folder: MariaDB $($LocalDb.Version), port $DbPort"
+  }
+  elseif ($MariaDbDir) {
     $Mysql = @('mariadb.exe', 'mysql.exe') | ForEach-Object { Join-Path (Join-Path $MariaDbDir 'bin') $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $Mysql) { throw "No bin\mariadb.exe or bin\mysql.exe in $MariaDbDir" }
     # 04.12: the version check of step 19 for a folder given by hand - a server without utf8mb4 stops here, before the password.
@@ -265,6 +331,30 @@ try {
   foreach ($stuckPath in $leftOver.Failed) { Log "WARNING: $stuckPath (left by a run that ended) could not be removed - delete it by hand." }
   $rootCnf = $null
   $rootSec = $null
+  # 24.12 (step 32): the local database - no question. Its root password of step 32 is forgotten: the database is stopped (it runs -
+  # the login of Database.ini; the servers were checked before step 1) and New-L2LocalDbRoot gives a new one (only in memory), started.
+  # This run holds the lock of the local database (taken before step 1) - nobody else stops or starts it meanwhile.
+  if ($LocalDb) {
+    $ownNow = @(Find-L2LocalDbProcess $Root)
+    if ($ownNow.Count -gt 0) {
+      Log "The local database runs (PID $(($ownNow | ForEach-Object { $_.ProcessId }) -join ', ')) - it is stopped first: a new root password needs it stopped."
+      $dbLogin = Get-L2LocalDbLogin $Root
+      $stopText = if ($dbLogin) { Stop-L2LocalDb $Root -User $dbLogin.User -Password $dbLogin.Password } else { Stop-L2LocalDb $Root }
+      $dbLogin = $null
+      Log "  $stopText"
+    }
+    $LocalUp = $true
+    $plain = New-L2LocalDbRoot $Root
+    $rootSec = New-Object Security.SecureString
+    foreach ($secretChar in $plain.ToCharArray()) { $rootSec.AppendChar($secretChar) }
+    $rootSec.MakeReadOnly()
+    $rootCnf = New-Cnf 'root' $plain; $tmpFiles += $rootCnf
+    $plain = $null
+    $probe = Join-Path $TmpDir 'l2probe.sql'; 'SELECT VERSION();' | Set-Content -LiteralPath $probe -Encoding ASCII; $tmpFiles += $probe
+    $out = Invoke-Sql $rootCnf $probe
+    if ($rc -ne 0) { throw "The new root password of the local database does not log in: $($out -join ' ')" }
+    Log "Root login OK (the local database, the new root password is not shown). Server version: $($out | Select-Object -Last 1)"
+  }
   for ($i = 1; $i -le 3 -and -not $rootCnf; $i++) {
     $sec = Read-Host "Enter MariaDB ROOT password (attempt $i of 3; input is hidden)" -AsSecureString
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
@@ -369,7 +459,7 @@ try {
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $botPass = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
   $setup = Join-Path $TmpDir ("l2setup_" + [guid]::NewGuid().ToString('N') + '.sql'); $tmpFiles += $setup
-  @"
+  $setupSql = @"
 CREATE DATABASE IF NOT EXISTS $DbName CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '$DbUser'@'localhost' IDENTIFIED BY '$botPass';
 CREATE USER IF NOT EXISTS '$DbUser'@'127.0.0.1' IDENTIFIED BY '$botPass';
@@ -378,7 +468,12 @@ ALTER USER '$DbUser'@'127.0.0.1' IDENTIFIED BY '$botPass';
 GRANT ALL PRIVILEGES ON $DbName.* TO '$DbUser'@'localhost';
 GRANT ALL PRIVILEGES ON $DbName.* TO '$DbUser'@'127.0.0.1';
 FLUSH PRIVILEGES;
-"@ | Set-Content -LiteralPath $setup -Encoding ASCII
+"@
+  # 24.12 (step 32): the local database - l2bot may also stop it (the keeper of setup\32_local_db_run.ps1 and 32_local_db_stop.bat);
+  # the SQL for the database of the system stays as it was.
+  if ($LocalDb) { $setupSql += "`nGRANT SHUTDOWN ON *.* TO '$DbUser'@'localhost';`nGRANT SHUTDOWN ON *.* TO '$DbUser'@'127.0.0.1';`nFLUSH PRIVILEGES;" }
+  $setupSql | Set-Content -LiteralPath $setup -Encoding ASCII
+  $setupSql = $null
   $out = Invoke-Sql $rootCnf $setup
   $setupRc = $rc
   Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
@@ -471,6 +566,8 @@ pause
   # written here before started only Login and Game, and a fresh install had silent bots until the models were started by hand.
   # 11.12 (ADR-0050): the launcher refuses a second start (ports 2106 / 7777 busy) - two game servers on one database froze the
   # world and corrupted item saves on 11.12. Keep this template equal to the project root's start_server.bat.
+  # 24.12 (step 32): after the check of the ports and before the models / Login - the local database of the folder, when it has the
+  # mark (the keeper starts it and stops it after the servers; a database that does not start stops the launcher with exit /b 1).
   $all = (@(
     '@echo off',
     'rem Starts: local LLM (if the chat model is not running yet - llm\start_llm.bat opens its own windows) -> Login server -> Game server.',
@@ -488,6 +585,17 @@ pause
     '  pause',
     '  exit /b 1',
     ')',
+    'rem 24.12 (step 32): the local database of this folder (database\local_db.json) - started before the models and the Login server.',
+    'if exist "%~dp0database\local_db.json" (',
+    '  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup\32_local_db_run.ps1" -Start',
+    '  if errorlevel 1 (',
+    '    echo.',
+    '    echo LOCAL DATABASE DID NOT START - see setup\logs\32_local_db_run.log',
+    '    echo.',
+    '    pause',
+    '    exit /b 1',
+    '  )',
+    ')',
     'netstat -ano | findstr /c:":8080 " | findstr /c:"LISTENING" >nul',
     'if errorlevel 1 (',
     '  if exist "%~dp0llm\start_llm.bat" start "L2 LLM launcher" "%~dp0llm\start_llm.bat"',
@@ -504,9 +612,23 @@ pause
   Log "`nSETUP 02 FAILED: $($_.Exception.Message)"
   exit 1
 } finally {
+  # 24.12 (the review of P1b): the temporary files first - the file of the root login among them must not lie on disk while the local
+  # database is stopped below (up to minutes).
   foreach ($f in $tmpFiles) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  # 24.12 (step 32): the local database this run started is stopped again (success or failure) with the login of Database.ini (the new
+  # l2bot after step 6) - start_server.bat starts it with the server. A stop that fails is a WARNING; the end of the step stays.
+  if ($LocalUp) {
+    try {
+      $endLogin = Get-L2LocalDbLogin $Root
+      $endText = if ($endLogin) { Stop-L2LocalDb $Root -User $endLogin.User -Password $endLogin.Password } else { Stop-L2LocalDb $Root }
+      Log "The local database is stopped again: $endText (start_server.bat starts it with the server)."
+    } catch { Log "WARNING: the local database could not be stopped ($($_.Exception.Message)) - start_server.bat takes it as it is, or stop it with setup\32_local_db_stop.bat." }
+    $endLogin = $null
+  }
   # 05.12 (owner's quiz): the folder of this run goes after its files; one that cannot go is named (the next run of 02 / 02a / 05 removes it).
   if ($TmpDir -and [IO.Directory]::Exists($TmpDir)) {
     try { [IO.Directory]::Delete($TmpDir, $true) } catch { Log "WARNING: the temporary folder $TmpDir could not be removed - the next run of step 02, 02a or 05 removes it, or delete it by hand." }
   }
+  # 24.12 (the review of P1b): the lock of the local database is freed last - after the database is stopped again.
+  if ($LocalLock) { $LocalLock.Dispose() }
 }

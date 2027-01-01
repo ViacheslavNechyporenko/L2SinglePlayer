@@ -160,4 +160,9 @@
 | 18zzzzm | [18zzzzm-rabota-gnomov.md](architecture/18zzzzm-rabota-gnomov.md) | Работа гномов (30.12, ADR-1009) |
 | 18zzzzn | [18zzzzn-kvesty-na-retsepty-i-obmen.md](architecture/18zzzzn-kvesty-na-retsepty-i-obmen.md) | Квесты на рецепты, обмен и кристаллы (31.12, ADR-1010) |
 | 18zzzzo | [18zzzzo-odetsya-na-x5.md](architecture/18zzzzo-odetsya-na-x5.md) | Одеться на x5 (01.01.2027, ADR-1011) |
+| 19 | [19-launcher-okno-statusy-zapusk.md](architecture/19-launcher-okno-statusy-zapusk.md) | Лаунчер: окно, статусы, запуск мира и настройки (`launcher\app`, 2026-12-15, квизы, ADR-0079, ADR-0067 … ADR-0069, ADR-0100, ADR-2001, ADR-2002, ADR-2005, ADR-2008, ADR-2009, ADR-2011, ADR-2012, ADR-2013) |
+| 19a | [19a-ostanovka-mira-so-stranicy.md](architecture/19a-ostanovka-mira-so-stranicy.md) | Остановка мира со страницы (26.12, ADR-2003) |
+| 19b | [19b-launcher-okna-serverov-i-znachok-u-chasov.md](architecture/19b-launcher-okna-serverov-i-znachok-u-chasov.md) | Лаунчер: мир без чёрных окон, окна серверов и значок у часов (29.12, ADR-2013) |
+| 19c | [19c-launcher-golos-prava-zagruzki-zaselenie.md](architecture/19c-launcher-golos-prava-zagruzki-zaselenie.md) | Лаунчер: голос, права администратора, остановка загрузок и заселение мира (29.12, ADR-2015, ADR-2016) |
+| 19d | [19d-launcher-ustanovshchik.md](architecture/19d-launcher-ustanovshchik.md) | Лаунчер: установщик `setup.exe` и версии (30.12, ADR-2017, ADR-2018, ADR-2019) |
 <!-- dev-docs:toc end -->

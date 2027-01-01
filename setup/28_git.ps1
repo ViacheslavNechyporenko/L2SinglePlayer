@@ -26,9 +26,10 @@
 #     with nothing to press; not made by this step - a refusal naming the folder, nothing deleted;
 #   - nothing - MinGit is downloaded and unpacked.
 #  The download: 64-bit Windows, else a refusal (the archive is 64-bit); an elevated window is allowed (a WARNING line: the folder is
-#  owned by the administrators then). The pinned archive goes to backup\git\MinGit-2.56.1.2-64-bit.zip.part (System.Net.WebClient:
-#  http, https, file:// and a local path), its size and SHA-256 are checked, then it is renamed; an archive that is there already is
-#  checked again; a wrong one is deleted and the step stops.
+#  owned by the administrators then). The pinned archive goes to backup\git\MinGit-2.56.1.2-64-bit.zip.part (30.12: by curl.exe of
+#  Windows, setup\36_download_lib.ps1, as steps 01, 36 and 37 do it; a .part that is there is gone on with, a failed download keeps it),
+#  its size and SHA-256 are checked, then it is renamed; an archive that is there already is checked again, a wrong one is deleted and
+#  downloaded anew.
 #  The unpack goes into backup\git\MinGit-2.56.1.2-64-bit.unpack: under backup\ (ignored by git, left out by step 23, never a candidate
 #  of the finder - a half-unpacked folder is never taken for a Git) and on the volume of the project (the move into tools\git is a
 #  rename). Every name of the archive is checked first (no full path, no drive, no '..', the full path stays under the staging folder)
@@ -132,16 +133,6 @@ function Get-L2GitShown {
   return $FullPath
 }
 
-function Get-L2GitFileSha {
-  param([string]$FilePath)
-  $hasher = [Security.Cryptography.SHA256]::Create()
-  try {
-    $stream = [IO.File]::OpenRead($FilePath)
-    try { $digest = $hasher.ComputeHash($stream) } finally { $stream.Dispose() }
-  } finally { $hasher.Dispose() }
-  return (-join ($digest | ForEach-Object { $_.ToString('x2') }))
-}
-
 # The print of a file: "<length>|<CreationTimeUtc ticks>|<LastWriteTimeUtc ticks>"; '' - no file.
 function Get-L2GitFilePrint {
   param([string]$FilePath)
@@ -206,44 +197,23 @@ function Test-L2GitOurs {
   return ((Get-L2GitFilePrint (Join-Path $Folder 'cmd\git.exe')) -ceq [string]$Record.Data.git_exe_print)
 }
 
-function Get-L2GitMismatchText {
-  param([string]$HaveSha, [long]$HaveBytes)
-  return "the downloaded file is not the pinned $ArchiveName (SHA-256 $HaveSha, expected $($ArchiveSha256.ToLowerInvariant()); $HaveBytes bytes, expected $ArchiveBytes). The file was deleted, nothing was unpacked. If a second run says the same - tell the developers and do not use that file."
-}
-
-# The archive at $ArchiveFile, checked: its SHA-256 and its size. A file there is checked again; a wrong one is deleted and the step
-# stops. The download goes to <file>.part and is renamed after the check.
+# The archive at $ArchiveFile, checked (its size and SHA-256): the one that is there, else it is downloaded to <file>.part and renamed after
+# the check. Everything of the library stays inside this function; it writes to the log of this step.
 function Get-L2GitArchive {
   param()
-  $wantSha = $ArchiveSha256.ToLowerInvariant()
+  $downloadLib = Join-Path $PSScriptRoot '36_download_lib.ps1'
+  if (-not [IO.File]::Exists($downloadLib)) { throw 'setup\36_download_lib.ps1 was not found - the setup folder is not whole, update the project. Nothing was downloaded.' }
+  . $downloadLib
+  Initialize-Children -stepStays
+  $archivePin = @{ Name = $ArchiveName; Urls = @(([Uri]$ArchiveUrl).AbsoluteUri); Size = $ArchiveBytes; Sha = $ArchiveSha256.ToLowerInvariant() }
   [void][IO.Directory]::CreateDirectory($ArchiveDir)
-  if ([IO.File]::Exists($ArchiveFile)) {
-    $gotSha = Get-L2GitFileSha $ArchiveFile
-    $gotBytes = (New-Object IO.FileInfo($ArchiveFile)).Length
-    if (($gotSha -eq $wantSha) -and ($gotBytes -eq $ArchiveBytes)) { Log "Archive: $(Get-L2GitShown $ArchiveFile) is there, SHA-256 $gotSha matches"; return }
-    [IO.File]::Delete($ArchiveFile)
-    throw (Get-L2GitMismatchText $gotSha $gotBytes)
+  if (-not (Find-Archive $archivePin '' '' $ArchiveFile)) {
+    # Only the archive: how much comes out of it was never measured. The library wants 500 MB more than this in any case.
+    Assert-Space (Get-DownloadLeft $archivePin $ArchiveFile)
+    try { Get-PinnedFile $archivePin $ArchiveFile '' }
+    catch { throw "$($_.Exception.Message) Nothing was unpacked. You may also install Git for Windows yourself (https://git-scm.com)." }
   }
-  $part = $ArchiveFile + '.part'
-  if ([IO.File]::Exists($part)) { [IO.File]::Delete($part) }
-  Log "Downloading $ArchiveUrl -> $(Get-L2GitShown $part)"
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $client = New-Object System.Net.WebClient
-    try { $client.DownloadFile($ArchiveUrl, $part) } finally { $client.Dispose() }
-  } catch {
-    $netError = $_.Exception.GetBaseException().Message.Trim().TrimEnd('.')
-    if ([IO.File]::Exists($part)) { [IO.File]::Delete($part) }
-    throw "cannot download ${ArchiveUrl}: $netError. Nothing was unpacked. Check the internet connection and run this step again, or install Git for Windows yourself (https://git-scm.com)."
-  }
-  $gotSha = Get-L2GitFileSha $part
-  $gotBytes = (New-Object IO.FileInfo($part)).Length
-  if (($gotSha -ne $wantSha) -or ($gotBytes -ne $ArchiveBytes)) {
-    [IO.File]::Delete($part)
-    throw (Get-L2GitMismatchText $gotSha $gotBytes)
-  }
-  [IO.File]::Move($part, $ArchiveFile)
-  Log "Archive: $(Get-L2GitShown $ArchiveFile), $gotBytes bytes, SHA-256 $gotSha (pinned)"
+  Log "Archive: $(Get-L2GitShown $ArchiveFile), $ArchiveBytes bytes, SHA-256 $($archivePin.Sha) (pinned)"
 }
 
 # The archive unpacked into $Staging: every name checked first (a relative path without a drive and without '..', its full path under
@@ -306,14 +276,16 @@ function Move-L2GitAside {
   return $aside
 }
 
-# The archive is deleted last: a run stopped after the record leaves it - removed once tools\git is ours and answers.
+# The archive is deleted last: a run stopped after the record leaves it - removed once tools\git is ours and answers; a half of it too.
 function Remove-L2GitLeftArchive {
   param()
-  if (-not [IO.File]::Exists($ArchiveFile)) { return }
-  try {
-    [IO.File]::Delete($ArchiveFile)
-    Log "Deleted the archive $(Get-L2GitShown $ArchiveFile) left by a run that was stopped"
-  } catch { Log "WARNING: the archive $(Get-L2GitShown $ArchiveFile) left by a run that was stopped could not be deleted ($($_.Exception.Message)) - delete it by hand." }
+  foreach ($leftFile in @($ArchiveFile, ($ArchiveFile + '.part'))) {
+    if (-not [IO.File]::Exists($leftFile)) { continue }
+    try {
+      [IO.File]::Delete($leftFile)
+      Log "Deleted the archive $(Get-L2GitShown $leftFile) left by a run that was stopped"
+    } catch { Log "WARNING: the archive $(Get-L2GitShown $leftFile) left by a run that was stopped could not be deleted ($($_.Exception.Message)) - delete it by hand." }
+  }
 }
 
 function Invoke-L2GitInstall {

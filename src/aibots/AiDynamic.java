@@ -168,8 +168,28 @@ final class AiDynamic
 		{
 			return new Build(null, wrong, 0);
 		}
+		return within(total, maxBatch, hours * 60, stepMin, now, startMs, roster, random);
+	}
+
+	/**
+	 * ADR-2015 (owner quiz 29.12): {@link #build} with the window in minutes - the order of the launcher ({@link AiPopulation}) takes less
+	 * than an hour or an odd number of minutes. In the plan and its file the hours are rounded up (at least 1): they are only told.
+	 * @param windowMin minutes from the first batch to the last one; 0 - one batch at once
+	 */
+	static Build within(int total, int maxBatch, int windowMin, int stepMin, int now, long startMs, int roster, Random random)
+	{
+		if ((windowMin < 0) || (windowMin > (MAX_HOURS * 60)))
+		{
+			return new Build(null, "window must be 0-" + (MAX_HOURS * 60) + " minutes (got " + windowMin + ")", 0);
+		}
+		final int hours = Math.max(1, (windowMin + 59) / 60);
+		final String wrong = checkArgs(total, maxBatch, hours, stepMin, now);
+		if (wrong != null)
+		{
+			return new Build(null, wrong, 0);
+		}
 		final int fewest = fewestBatches(total, maxBatch);
-		final int most = mostBatches(hours, stepMin);
+		final int most = (windowMin / stepMin) + 1; // As mostBatches, in minutes.
 		if (fewest > most)
 		{
 			final int need = minHours(total, maxBatch, stepMin);
@@ -178,7 +198,7 @@ final class AiDynamic
 		final List<Integer> sizes = sizes(total, maxBatch, random);
 		enlarge(sizes, most, maxBatch, random);
 		Collections.shuffle(sizes, random);
-		final long[] times = times(sizes.size(), startMs, hours * HOUR_MS, stepMin * MINUTE_MS, random);
+		final long[] times = times(sizes.size(), startMs, windowMin * MINUTE_MS, stepMin * MINUTE_MS, random);
 		final AiDynamic plan = new AiDynamic(total, maxBatch, hours, stepMin, now, startMs);
 		for (int i = 0; i < times.length; i++)
 		{

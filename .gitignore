@@ -18,6 +18,9 @@ start_server.bat
 
 # ===== Сторонний код (скачивается скриптами) =====
 L2J_Mobius/
+# Прежние исходники, пока шаг 01 -Fresh качает новые
+L2J_Mobius.old/
+L2J_Mobius.gone/
 external/
 
 # ===== Инструменты и модели (скачиваются скриптами) =====
@@ -25,10 +28,16 @@ tools/jdk-*/
 tools/apache-ant-*/
 # Переносной Git (MinGit) проекта: ставит setup\28_git
 tools/git/
+# Локальная база папки (шаг 32, 24.12): программа MariaDB и мир с данными — ставит setup\32_local_db
+tools/mariadb/
+/database/
 llm/bin/
 llm/models/
 llm/ngl_*.txt
 llm/threads_*.txt
+llm/slots_*.txt
+llm/off.txt
+llm/backup/
 *.gguf
 # Движки голоса: распознавание речи, озвучка, записи микрофона (ставит setup\25_voice)
 /voice/
@@ -74,6 +83,8 @@ setup/tmp/
 
 # ===== Бинарники, архивы, мусор =====
 *.exe
+# setup.exe и текст к его выпуску: собирает launcher/app/installer/build_setup.ps1
+launcher/app/installer/out/
 *.dll
 *.lib
 *.jar

@@ -1,0 +1,46 @@
+[package]
+name = "l2sp-launcher"
+version = "0.1.0"
+description = "L2 Single Player launcher: shows what is installed and what runs, starts the world and the game"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# tray-icon - the icon by the clock.
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Win32 API of the checks: SHA-256 (BCrypt), process names (ToolHelp), command lines of java.exe (Wdk, Threading, RemoteDesktop),
+# the table of listening TCP ports (IpHelper), the memory of the computer and of the programs (SystemInformation, ProcessStatus).
+# Com, Shell and WindowsAndMessaging start the world (ShellExecuteW), ask for a folder (IFileOpenDialog) and run a step with the rights of
+# the administrator (ShellExecuteExW; its structure is under Registry); they hide and show the windows of the servers
+# (ShowWindowAsync) and say the hint by the clock (Shell_NotifyIconW) too. Dxgi names the video cards (Dxgi_Common is a part of it).
+# FileSystem - only the free space of a disk.
+# Same version as the one tauri already uses (Cargo.lock: 0.62.2).
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]

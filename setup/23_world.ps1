@@ -32,6 +32,8 @@
 #            the database of today would make bots a second time), crystal_orders.json (23.12, ADR-0101: what a crystallizer bot
 #            owes a live player - it names characters of the database, like debts.json), dungeon_lab.json (25.12, the agent's
 #            choice by the rule of questlab.json: the dungeon lab names its test characters of the database, ADR-0143),
+#            population_order.json, population.json (29.12, ADR-2015: the bots ordered from the launcher and what came of the order, by
+#            the rule of dynamic.json - an old order must not bring bots a second time; the two always go together);
 #            buffer_schemes.json (28.12, the agent's choice by the rule of debts.json: the saved schemes of the players of the NPC
 #            buffer, ADR-1004 - it names characters of the database);
 #   never  - the settings (life.ini, debug.ini, agent.ini, synonyms.txt, door_packet.txt, crest_format.json, keep_items.json - 04.12:
@@ -59,7 +61,7 @@ function Get-L2WorldParts {
   return @{
     Soul = @('chronicle.json', 'legacy.json', 'quest_log.json'); SoulDir = 'memory'
     Roads = @('learned_routes.json', 'route_problems.json', 'route_edits.json', 'siege_posts.json', 'learned_skills.json', 'route_disputed.json', 'dungeon_rooms.json', 'raid_lab.json', 'crew_mix.txt', 'hotspots.json', 'goal_roads_found.json', 'agent_guides.json', 'textbook.json')
-    Ledger = @('active.txt', 'retired.txt', 'companion.json', 'debts.json', 'clans.json', 'market.json', 'gear_gift.json', 'mana_gift.json', 'siege_smiths.json', 'dungeon_lab.json', 'craftlab.json', 'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')
+    Ledger = @('active.txt', 'retired.txt', 'companion.json', 'debts.json', 'clans.json', 'market.json', 'gear_gift.json', 'mana_gift.json', 'siege_smiths.json', 'dungeon_lab.json', 'population_order.json', 'population.json', 'craftlab.json', 'questlab.json', 'dynamic.json', 'raid_lessons.json', 'cloud_bots.json', 'crystal_orders.json', 'buffer_schemes.json')
     Settings = @('life.ini', 'debug.ini', 'agent.ini', 'synonyms.txt', 'door_packet.txt', 'crest_format.json', 'keep_items.json', 'cloud_usage.json', 'traders.json', 'crystals.json', 'gmshop.json', 'buffer.json')
     Derived = @('kb', 'map', 'map_cache', 'web_cache.txt', 'archive', 'route_disputed.json.bad', 'rank_history.jsonl', 'party_stats.jsonl', 'party_stats.jsonl.1', 'reports')
     NotCopied = @('kb', 'map', 'map_cache', 'agent.ini', 'reports')
@@ -83,11 +85,14 @@ function Read-L2WorldKeys {
   return $map
 }
 
-# A key=value file written whole: a temporary file next to it, then a replace - a killed run leaves the old file or the new one.
+# A key=value file written whole: a temporary file next to it, then a replace - a killed run leaves the old file or the new one. 28.12:
+# the temporary file is on the disk itself (Flush) before the replace - a power cut does not leave the name on an empty file.
 function Write-L2WorldKeys {
   param($FilePath, $Lines)
   $temporary = "$FilePath.tmp"
-  [IO.File]::WriteAllLines($temporary, [string[]]@($Lines), (New-Object Text.UTF8Encoding($false)))
+  $keyBytes = (New-Object Text.UTF8Encoding($false)).GetBytes((@($Lines | ForEach-Object { "$_`r`n" }) -join ''))
+  $keyStream = New-Object IO.FileStream($temporary, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try { $keyStream.Write($keyBytes, 0, $keyBytes.Length); $keyStream.Flush($true) } finally { $keyStream.Dispose() }
   if ([IO.File]::Exists($FilePath)) { [IO.File]::Replace($temporary, $FilePath, [NullString]::Value) }
   else { [IO.File]::Move($temporary, $FilePath) }
 }

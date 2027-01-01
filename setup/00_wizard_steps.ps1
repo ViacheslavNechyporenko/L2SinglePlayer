@@ -5,9 +5,11 @@
 #  T                    a text of setup\00_wizard_text.json in the language of the window
 #  Get-L2State          read-only checks: files of the project, MariaDB (step 19), hosts, the URL port, java, the chat model, git,
 #                       the project against the record of the last build (Compare-L2BuildRecord, setup\09_build_record.ps1, 03.12)
-#  Get-L2Steps          the nine steps: state, lines, buttons (step 6 - setup\00_wizard_voice.ps1: 10.12, under the language model since 14.12)
+#  Get-L2Steps          the nine steps: state, lines, buttons (step 6 - setup\00_wizard_voice.ps1: 10.12, under the language model since 14.12;
+#                       24.12: step 2 "Database" - setup\00_wizard_db.ps1, Get-L2DbStep / Get-L2DbLocalStep)
 #  Get-L2StateWord / Get-L2StepHeading / Get-L2UpdStateText / Get-L2TitleTail   03.12: the branch in the list, the titles, -Check
 #  Get-L2FireView / Get-L2NewerLog   03.12: Fire.dll of the client for step 7 (memo), the newer of two logs
+#  Get-L2RamGb / Get-L2MemorySizes   30.12: the memory of the PC (memo) and the sizes of the Game server step 21 would not refuse on it
 #  Get-L2LogView        the end of a step's log and its hints in plain words
 #  Enter-L2StepLock / Test-L2StepLock / Get-L2HeldLocks   the locks of steps 23 and 09 (copies of setup\23_update.ps1)
 #  Invoke-L2Git         git with its output captured (a copy of setup\23_update_tree.ps1)
@@ -241,6 +243,17 @@ function Get-L2State {
   $st.Db = @(Get-L2MariaDb)
   $st.DbRec = $st.Db | Where-Object { $_.Recommended } | Select-Object -First 1
   $st.DbLogOk = Test-L2LogHas '02_database.log' 'SETUP 02 FINISHED'
+  # 24.12 (step 32): the mark of the local database of this folder and whether its mariadbd runs ($null - unknown).
+  $st.LocalDb = Get-L2LocalDbState $Root
+  $st.LocalDbRun = $null
+  if ($st.LocalDb) {
+    try {
+      $st.LocalDbRun = (@(Find-L2LocalDbProcess $Root).Count -gt 0)
+    }
+    catch {
+      $st.LocalDbRun = $null
+    }
+  }
   $st.UrlPort = Get-L2UrlPort
   $st.Geo = @(Get-ChildItem -LiteralPath (Join-Path $Root 'server\game\data\geodata') -Filter *.l2j -File -ErrorAction SilentlyContinue).Count
   $src = Join-Path $Root 'geodata_src'
@@ -277,6 +290,7 @@ function Get-L2State {
   $st.HeapGb = 0
   $javaCfg = Join-Path $Root 'server\game\java.cfg'
   if ("$(Read-L2Text $javaCfg)" -match '-Xmx(\d+)[gG]') { $st.HeapGb = [int]$Matches[1] }
+  $st.RamGb = Get-L2RamGb
   $st.Oom = $false
   foreach ($errName in 'error0.log', 'error1.log') {
     $errFile = Join-Path $Root "server\game\log\$errName"
@@ -300,6 +314,8 @@ function Get-L2State {
     $st.Upd = Get-L2UpdateState $Root $script:RemoteHeads
     # 14.12 (owner's quiz): the branches that would not find this MinGit (Add-L2GitLost of 00_wizard_world.ps1 - the switch question says so).
     Add-L2GitLost $Root $st.Upd "$($st.GitUse.Source)"
+    # 30.12 (owner's word): the branches that do not know the database of this folder (Add-L2DbLost - the switch question says so).
+    Add-L2DbLost $Root $st.Upd $st.LocalDb
   }
   # 03.12 (owner's quiz): the copies of the bots' world for step 9 (Get-L2WorldState of setup\00_wizard_world.ps1).
   $worldSeen = Get-L2WorldState $Root
@@ -372,6 +388,22 @@ function Get-L2TitleTail {
   return ''
 }
 
+# 30.12 (owner's quiz): whole GB of the PC, as setup\21_server_memory.ps1 counts them; 0 - Windows did not say. Asked once: it does not change.
+function Get-L2RamGb {
+  param()
+  if (-not $script:RamGb) {
+    $script:RamGb = 0
+    try { $script:RamGb = [int][math]::Floor((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) } catch { }
+  }
+  return $script:RamGb
+}
+
+# The sizes of the buttons: step 21 leaves 8 GB to Windows, the models and the game (the same bound is there). Memory not known - all.
+function Get-L2MemorySizes {
+  param([int]$RamGb)
+  return @(6, 8, 12, 16 | Where-Object { ($RamGb -le 0) -or ($_ -le [math]::Max(2, $RamGb - 8)) })
+}
+
 function Get-L2Steps {
   param($st)
   $steps = @()
@@ -398,40 +430,9 @@ function Get-L2Steps {
   if ($st.Git -and ($st.GitUse.Source -eq 'project')) { $lines += (T 'git_project') }
   $steps += (New-L2Step 'build' $status $lines $acts (Get-L2NewerLog '01_setup.log' '28_git.log'))
 
-  # 2. Database
-  $lines = @(); $acts = @(); $logName = Get-L2NewerLog '02_database.log' '29_mariadb.log'
-  foreach ($db in $st.Db) {
-    $service = if ($db.Service) { "$($db.Service) ($($db.State))" } else { T 'db_noservice' }
-    $answer = if ($db.Answers) { T 'db_answers' } else { T 'db_silent' }
-    $lines += (T 'db_found' $db.Product $db.Version $db.Dir $service $db.Port $answer)
-    # 04.12: a server without utf8mb4 (step 19 TooOld) is never recommended - say why and what to install.
-    if ($db.TooOld) { $lines += (T 'db_old' $db.Product $db.Version $db.Dir) }
-  }
-  $answering = @($st.Db | Where-Object { $_.Answers } | ForEach-Object { $_.Port })
-  if ($answering.Count -gt 1) { $lines += (T 'db_several' ($answering -join ', ')) }
-  $rec = $st.DbRec
-  if (-not $rec) {
-    $status = 'blocked'; $acts += (New-L2Action (T 'a_mariadb') (Join-Path $Setup '29_mariadb.bat') '' 'confirm' (T 'q_mariadb'))
-    # 04.12 (owner's quiz): servers were found, but every one is too old (no utf8mb4) - say that, not "none found".
-    # 05.12 (owner's quiz): only when all of them are too old (a usable one without a client next to an old one - db_none, as before).
-    if ((@($st.Db).Count -gt 0) -and (@($st.Db | Where-Object { -not $_.TooOld }).Count -eq 0)) { $lines += (T 'db_only_old') } else { $lines += (T 'db_none') }
-  }
-  else {
-    $lines += (T 'db_rec' $rec.Product $rec.Version $rec.Port)
-    if ($st.Server -and $st.DbLogOk) {
-      if ($st.UrlPort -eq $rec.Port) { $status = 'done'; $lines += (T 'db_done'); $lines += (T 'db_port_ok' $st.UrlPort) }
-      else {
-        $status = 'fix'; $logName = '18_db_port.log'
-        $lines += (T 'db_port_bad' $st.UrlPort $rec.Port)
-        if ($st.ServerRunning) { $lines += (T 'server_running') }
-        else { $acts += (New-L2Action (T 'a_port' $rec.Port) (Join-Path $Setup '18_db_port.bat') "-Port $($rec.Port)" 'run') }
-      }
-    }
-    elseif (-not $st.Zip) { $status = 'blocked'; $lines += (T 'db_need_build') }
-    else { $status = 'ready'; $lines += (T 'db_ready'); $acts += (New-L2Action (T 'a_db') (Join-Path $Setup '02_database.bat') '' 'run') }
-  }
-  $acts += (New-L2Action (T 'a_find_db') (Join-Path $Setup '19_find_mariadb.bat') '' 'run')
-  $steps += (New-L2Step 'db' $status $lines $acts $logName)
+  # 2. Database (24.12, owner's quiz "move the Database step out"): Get-L2DbStep of setup\00_wizard_db.ps1 - the servers of the
+  # system, step 32 for a new folder, the mark of the local database; the state $st.Db / DbRec / LocalDb of Get-L2State.
+  $steps += (Get-L2DbStep $st)
 
   # 3. Geodata
   $lines = @(); $acts = @()
@@ -535,8 +536,11 @@ function Get-L2Steps {
     if ($st.Oom) { $lines += (T 'play_oom') }
     if ($st.HeapGb -gt 0) { $lines += (T 'mem_now' $st.HeapGb ([math]::Max(0, [int](($st.HeapGb - 1.5) * 60)))) }
     $lines += (T 'mem_guide')
+    $sizes = @(Get-L2MemorySizes ([int]$st.RamGb))
+    # 30.12: no button for more is no mistake of the wizard - the PC has no more to give.
+    if (($st.HeapGb -gt 0) -and ($st.HeapGb -lt 16) -and (@($sizes | Where-Object { $_ -gt $st.HeapGb }).Count -eq 0)) { $lines += (T 'mem_none') }
     if (-not $st.ServerRunning) {
-      foreach ($size in 8, 12, 16) { if ($size -ne $st.HeapGb) { $acts += (New-L2Action (T 'a_mem' $size) (Join-Path $Setup '21_server_memory.bat') "-Gb $size" 'run') } }
+      foreach ($size in $sizes) { if ($size -ne $st.HeapGb) { $acts += (New-L2Action (T 'a_mem' $size) (Join-Path $Setup '21_server_memory.bat') "-Gb $size" 'run') } }
     }
   }
   $steps += (New-L2Step 'play' $status $lines $acts '05_admin.log')
@@ -655,6 +659,7 @@ function Get-L2LogView {
   if ($content -match 'has a space in its path|non-English letters in its path|inside Program Files') { $hints += (T 'h_path') }
   if ($content -match 'mysql\.exe not found') { $hints += (T 'h_db_notfound') }
   if ($content -match 'Root login failed|Could not log in as root') { $hints += (T 'h_root') }
+  if ($content -match 'SETUP 32( UNDO)? FAILED') { $hints += (T 'h_local_db') }  # 24.12: step 32, its undo or its start with the server
   if ($content -match 'Server is running') { $hints += (T 'h_running') }
   if ($content -match 'another version of the Mobius core') { $hints += (T 'h_core') }
   elseif ($content -match 'anchor not found') { $hints += (T 'h_anchor') }

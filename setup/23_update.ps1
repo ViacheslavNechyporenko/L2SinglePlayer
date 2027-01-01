@@ -6,7 +6,8 @@
 # git's index, the branch and HEAD are set. Any failure puts the snapshot back; a killed run is put back by the next run first
 # (setup\logs\23_update_pending.txt; putting back - setup\23_update_restore.ps1). Nothing is overwritten and nothing is deleted.
 #  0. one run at a time: setup\logs\23_update.lock is held for the whole run; a running step 09 (setup\logs\09_build_bots.lock)
-#     refuses the run; the step 09 this step starts gets the token of the lock ($env:L2SP_UPDATE_TOKEN);
+#     refuses the run; the step 09 this step starts gets the token of the lock ($env:L2SP_UPDATE_TOKEN); 28.12 (ADR-2011): the mark of an
+#     unfinished step 35 (setup\logs\35_world_reset_pending.txt) refuses every mode - a part of the world is in backup\ then;
 #  1. checks before any change: Git is there (setup\28_git_find.ps1; none answers - step 28 runs as a child process and downloads
 #     MinGit into tools\git, 14.12 owner's quiz), the Login / Game server is not running (a java with GameServer.jar / LoginServer.jar
 #     on its command line, or server\libs\GameServer.jar / LoginServer.jar held by a program), the project's .git (if any) is readable;
@@ -62,6 +63,7 @@ $BeforeFile  = Join-Path $PSScriptRoot 'logs\23_update_before.txt'
 $PendingFile = Join-Path $PSScriptRoot 'logs\23_update_pending.txt'
 $LockFile    = Join-Path $PSScriptRoot 'logs\23_update.lock'
 $Lock09File  = Join-Path $PSScriptRoot 'logs\09_build_bots.lock'
+$HalfWorldFile = Join-Path $PSScriptRoot 'logs\35_world_reset_pending.txt'
 $EngineFile  = Join-Path $PSScriptRoot '23_update_tree.ps1'
 # Tracked files the setup steps write themselves (path -> step): kb\l2db_quests.json - setup\12_l2db_import.ps1 (kb\tools\l2db_import.py
 # writes it); llm\VERSION.txt and llm\start_llm.bat - setup\08_llm.ps1.
@@ -143,6 +145,17 @@ function Write-L2GitBranchNote {
   }
 }
 
+# 30.12 (owner's word): the branch $BranchName ($TipSha) cannot start the database of this folder (database\local_db.json, step 32) - said
+# before any change, the switch goes on (the launcher refuses it before it calls this step).
+function Write-L2DbBranchNote {
+  param($RootDir, $BranchName, $TipSha)
+  if (-not [IO.File]::Exists((Join-Path $RootDir 'database\local_db.json'))) { return }
+  $listed = Invoke-L2Git $RootDir @('ls-tree', '--name-only', "$TipSha", 'setup/32_local_db_run.ps1')
+  if (($listed.Code -eq 0) -and (-not "$($listed.Out)".Trim())) {
+    Log "WARNING: branch $BranchName does not know the database in the game folder (database\) - with it the server does not start until the way back (setup\23_update_undo.bat). The database itself stays as it is. The switch goes on."
+  }
+}
+
 # A .git that git cannot read stops the step before any change (git would otherwise fail in the middle).
 function Assert-L2GitDir {
   param($RepoDir)
@@ -175,6 +188,7 @@ function Get-L2Branch {
   $fetch = Invoke-L2Git $RepoDir @('fetch', '--no-tags', '--quiet', $Url, "+refs/heads/${BranchName}:refs/remotes/l2sp/$BranchName")
   if ($fetch.Code -ne 0) {
     $said = (($fetch.Err -split "`r?`n") | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }) -join ' / '
+    if (-not $said) { $said = "git gave no reason (exit code $($fetch.Code))." }
     throw "Download failed: $said"
   }
   $tip = Invoke-L2Git $RepoDir @('rev-parse', '--verify', '-q', "refs/remotes/l2sp/$BranchName^{commit}")
@@ -341,6 +355,7 @@ function Update-L2Project {
     $lost = Get-L2Rewritten $RootDir $got.OldTip $tip
     if ($lost -gt 0) { Log "Branch $BranchName of the main repository was rewritten: $lost old commits are not in it any more (the last download had $(Get-L2Short $got.OldTip))." }
     Write-L2GitBranchNote $RootDir $BranchName $tip
+    Write-L2DbBranchNote $RootDir $BranchName $tip
     if (-not (Test-L2Updater $RootDir $BranchName)) {
       throw "Branch $BranchName of the main repository has no setup/23_update.ps1 - switching to it would remove the wizard's update."
     }
@@ -535,6 +550,13 @@ $failedRun = $false
 try {
   if ((Test-L2StepLock $Lock09File).Held) {
     $refusal = "`n$Tag FAILED: Step 09 (build) is running (setup\logs\09_build_bots.lock is held) - wait until its window says FINISHED, then run again."
+    Write-Host $refusal
+    try { Add-Content -LiteralPath $LogFile -Value $refusal -Encoding UTF8 -ErrorAction Stop } catch { }
+    $failedRun = $true
+  } elseif (Test-Path -LiteralPath $HalfWorldFile) {
+    # 28.12 (ADR-2011): step 35 stopped in the middle - a part of the world is in backup\. No mode goes on: the files of the project, the
+    # copies of the world and its return would be made of a half of it.
+    $refusal = "`n$Tag FAILED: Finish the change of the world first (setup\logs\35_world_reset_pending.txt: step 35 is not finished): in the launcher, Diagnostics, the button Continue; or by hand - setup\35_world_reset.bat (a new world) or setup\35_world_reset_undo.bat (the earlier one back). Then run again. Nothing was changed."
     Write-Host $refusal
     try { Add-Content -LiteralPath $LogFile -Value $refusal -Encoding UTF8 -ErrorAction Stop } catch { }
     $failedRun = $true

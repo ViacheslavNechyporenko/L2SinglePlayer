@@ -884,6 +884,9 @@ try {
     $runLine = "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File setup\29_mariadb.ps1$(if ($Undo) { ' -Undo' })"
     throw "this PowerShell is 32-bit ($PSHOME) on 64-bit Windows - it sees another view of the registry and of the program folders. Run step 29 in 64-bit PowerShell: setup\29_mariadb$(if ($Undo) { '_undo' }).bat from the folder window or the wizard, or $runLine in the project folder. Nothing was changed."
   }
+  # 24.12 (owner's quiz "Launcher, local database"; step 32): a folder with the mark database\local_db.json (any state) has its own
+  # database - the install is refused before anything is read or downloaded (the undo of a MariaDB this step installed stays possible).
+  if ((-not $Undo) -and [IO.File]::Exists((Join-Path $Root 'database\local_db.json'))) { throw "this folder uses its local database (database\local_db.json, step 32) - step 29 is not needed for it. Nothing was downloaded or changed." }
   $MsiName = 'mariadb-12.3.4-winx64.msi'
   $ServiceNames = @('MariaDB', 'MariaDB_12.3', 'MariaDB_L2')
   $RecordFields = @('format', 'state', 'root', 'version', 'product_code', 'service', 'install_dir', 'data_dir', 'port', 'msi', 'sha256', 'url', 'user_sid', 'msiexec_pid', 'started_utc', 'finished_utc', 'exit_code', 'exe_print')
