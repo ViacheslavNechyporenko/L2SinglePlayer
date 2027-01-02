@@ -165,4 +165,5 @@
 | 19b | [19b-launcher-okna-serverov-i-znachok-u-chasov.md](architecture/19b-launcher-okna-serverov-i-znachok-u-chasov.md) | Лаунчер: мир без чёрных окон, окна серверов и значок у часов (29.12, ADR-2013) |
 | 19c | [19c-launcher-golos-prava-zagruzki-zaselenie.md](architecture/19c-launcher-golos-prava-zagruzki-zaselenie.md) | Лаунчер: голос, права администратора, остановка загрузок и заселение мира (29.12, ADR-2015, ADR-2016) |
 | 19d | [19d-launcher-ustanovshchik.md](architecture/19d-launcher-ustanovshchik.md) | Лаунчер: установщик `setup.exe` и версии (30.12, ADR-2017, ADR-2018, ADR-2019) |
+| 18zzzzp | [18zzzzp-petlya-aden-kolizej.md](architecture/18zzzzp-petlya-aden-kolizej.md) | Ловушки на приземлениях, каст и вход на ребро с середины (01.01.2027, ADR-1012) |
 <!-- dev-docs:toc end -->

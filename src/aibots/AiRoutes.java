@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.aibots.AiData.Zone;
 
@@ -39,6 +40,7 @@ import org.l2jmobius.gameserver.aibots.AiData.Zone;
  */
 public final class AiRoutes
 {
+	private static final Logger LOGGER = Logger.getLogger(AiRoutes.class.getName());
 	/** Nodes within this distance of a point are its ways into the graph (walked with the local planner, AiMove). */
 	static final int ENTRY_RADIUS = 5000;
 	/** Points closer than this are walked straight (the core path search reaches ~3500). */
@@ -74,6 +76,18 @@ public final class AiRoutes
 	/** Off-road legs (to the first road node, from the last one) climb at most this much per unit of distance (no cliffs). */
 	private static final double OFFROAD_SLOPE = 0.25;
 	private static final int OFFROAD_MIN_DZ = 300;
+	/**
+	 * ADR-1012 (a player's world 01.01: 195 bots flew Aden -> Coliseum 2 824 times in a day - 8 200 along the edge Coliseum -> the Satyr
+	 * Elders, 26 597 long, its first node was out of {@link #ENTRY_RADIUS}, the way on was "back to the start of the edge" and the flight
+	 * from Aden was cheaper; owner quiz 01.01: "the edge is entered from its middle"): a bot within this distance of a stretch of a long
+	 * road edge walks the rest of that edge - {@link #joinsAt}.
+	 */
+	static final int EDGE_JOIN = 800;
+	/** ADR-1012: only edges longer than this are joined mid-way - both nodes of a shorter one are within {@link #ENTRY_RADIUS} of its points. */
+	static final int EDGE_JOIN_MIN = ENTRY_RADIUS;
+	/** ADR-1012: the stretches are kept by the cell of their middle; a stretch is at most 2 000 long, so the cells around hold every one in reach. */
+	private static final int JOIN_CELL = 2048;
+	private static final int JOIN_PIECE = 2000;
 
 	record Node(int id, String kind, int x, int y, int z, int ref, String name)
 	{
@@ -296,9 +310,19 @@ public final class AiRoutes
 		_graph = new Graph(all, out, Collections.unmodifiableMap(zn), Collections.unmodifiableMap(spots), townNode);
 		_danger = new int[edgeId][]; // AiData.loadKb sets the danger after the hunting zones (setDanger).
 		TRAPPED.clear();
+		int landings = 0;
 		for (int[] t : AiLearned.traps())
 		{
+			if (landingAt(t[0], t[1], t[2]) != null)
+			{
+				landings++; // ADR-1012: a trap noted where a teleport lands closes nothing (the worlds that saved one before the fix).
+				continue;
+			}
 			markEdges(t[0], t[1], t[2]);
+		}
+		if (landings > 0)
+		{
+			LOGGER.info("AiRoutes: " + landings + " trap(s) lie where a teleport lands or a gatekeeper stands - not used (ADR-1012).");
 		}
 		// ADR-0054: always, after the graph, the danger table and the traps are in place - what a search built meanwhile on the old
 		// graph or a half-loaded one carries the old stamp and is dropped.
@@ -682,6 +706,24 @@ public final class AiRoutes
 			}
 		}
 		return marked;
+	}
+
+	/**
+	 * ADR-1012 (a player's world 01.01: 20 of the traps of a week lay where a teleport lands - Enchanted Valley, Dragon Valley, Tanor Canyon,
+	 * Antharas' Lair...; every road from such a landing cost {@value #TRAP_EXTRA} more for every bot): everybody lands on the same point, so a
+	 * bot that stood there twice proves no pit. A trap is not noted and not used within {@value #TRAP_RADIUS} of an arrival or a town node.
+	 * @return the name of the landing or of the gatekeeper's town node, {@code null} - none is there
+	 */
+	static String landingAt(int x, int y, int z)
+	{
+		for (Node n : _graph.nodes())
+		{
+			if ((n != null) && (n.kind().equals("arrival") || n.kind().equals("town")) && (Math.abs(n.z() - z) <= TRAP_DZ) && (Math.hypot(n.x() - x, n.y() - y) <= TRAP_RADIUS))
+			{
+				return n.name().isEmpty() ? n.kind() : n.name();
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -1196,6 +1238,13 @@ public final class AiRoutes
 		return pts;
 	}
 
+	/** The edges that leave a node (read only; the map, the harness of ADR-1012). */
+	static List<Edge> edgesFrom(int node)
+	{
+		final List<List<Edge>> out = _graph.out();
+		return (node < 0) || (node >= out.size()) ? List.of() : Collections.unmodifiableList(out.get(node));
+	}
+
 	/** Road nodes (index = id; may contain {@code null}), for AiJourney. */
 	static Node[] nodes()
 	{
@@ -1534,6 +1583,222 @@ public final class AiRoutes
 		return field;
 	}
 
+	/**
+	 * ADR-1012: where a bot joins a long edge mid-way.
+	 * @param edge the edge, @param seg the stretch {@code pts[seg] -> pts[seg + 1]} the bot stands at, (x, y, z) - the point of that stretch
+	 *            nearest to the bot, @param cost the walk to that point and the share of the edge's cost that is left from there,
+	 * @param whole the cost of the whole edge
+	 */
+	record Join(Edge edge, int seg, int x, int y, int z, double cost, double whole)
+	{
+		/** The first node of the edge is an entry already and the whole edge from it costs no more - the usual road from the node. */
+		boolean fromNode(double[] dist)
+		{
+			return (dist[edge.from()] < Double.MAX_VALUE) && ((dist[edge.from()] + whole) <= cost);
+		}
+
+		/** The points to walk: the point of the join, then the rest of the edge. */
+		List<int[]> walk()
+		{
+			final List<int[]> out = new ArrayList<>();
+			out.add(new int[]
+			{
+				x,
+				y,
+				z
+			});
+			for (int i = seg + 1; i < edge.pts().length; i++)
+			{
+				final int[] p = edge.pts()[i];
+				if ((out.size() > 1) || (p[0] != x) || (p[1] != y))
+				{
+					out.add(p);
+				}
+			}
+			return out;
+		}
+	}
+
+	/** ADR-1012: the stretches of the long edges of a graph. @param flat the position of each edge ({@link Flat}); @param grid cell -> [edge, stretch]... */
+	private record Joins(Graph graph, Edge[] edges, int[] flat, Map<Long, int[]> grid)
+	{
+	}
+
+	private static volatile Joins _joins = new Joins(null, new Edge[0], new int[0], Map.of());
+
+	/** ADR-1012: the long edges of the graph by the cells of their stretches, made once per graph (about 2.5 MB for the 16 500 long edges of the KB). */
+	private static Joins joins(Graph g)
+	{
+		Joins j = _joins;
+		if (j.graph() != g)
+		{
+			final List<Edge> edges = new ArrayList<>();
+			final List<Integer> flat = new ArrayList<>();
+			final Map<Long, List<int[]>> cells = new HashMap<>();
+			int k = 0;
+			for (List<Edge> list : g.out())
+			{
+				for (Edge e : list)
+				{
+					if ((e.len() > EDGE_JOIN_MIN) && (e.pts().length > 2))
+					{
+						final int idx = edges.size();
+						edges.add(e);
+						flat.add(k);
+						for (int i = 0; (i + 1) < e.pts().length; i++)
+						{
+							final int[] a = e.pts()[i];
+							final int[] b = e.pts()[i + 1];
+							// A stretch longer than the usual 2 000 (a road drawn by hand) is kept by the middle of each of its pieces.
+							final int pieces = Math.max(1, (int) Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / JOIN_PIECE));
+							long last = Long.MIN_VALUE;
+							for (int n = 0; n < pieces; n++)
+							{
+								final double at = (n + 0.5) / pieces;
+								final long cell = packCell(Math.floorDiv((int) (a[0] + ((b[0] - a[0]) * at)), JOIN_CELL), Math.floorDiv((int) (a[1] + ((b[1] - a[1]) * at)), JOIN_CELL));
+								if (cell != last)
+								{
+									cells.computeIfAbsent(cell, c -> new ArrayList<>()).add(new int[]
+									{
+										idx,
+										i
+									});
+									last = cell;
+								}
+							}
+						}
+					}
+					k++;
+				}
+			}
+			final Map<Long, int[]> grid = new HashMap<>(cells.size() * 2);
+			for (Map.Entry<Long, List<int[]>> c : cells.entrySet())
+			{
+				final int[] packed = new int[c.getValue().size() * 2];
+				int n = 0;
+				for (int[] s : c.getValue())
+				{
+					packed[n++] = s[0];
+					packed[n++] = s[1];
+				}
+				grid.put(c.getKey(), packed);
+			}
+			j = new Joins(g, edges.toArray(new Edge[0]), flat.stream().mapToInt(Integer::intValue).toArray(), grid);
+			if (_graph == g)
+			{
+				_joins = j;
+			}
+		}
+		return j;
+	}
+
+	/** Pure (ADR-1012): the point of the stretch a -> b nearest to (x, y): [share of the stretch walked up to it 0..1, its x, its y, its distance]. */
+	static double[] nearestOn(int[] a, int[] b, int x, int y)
+	{
+		final double dx = b[0] - a[0];
+		final double dy = b[1] - a[1];
+		final double len2 = (dx * dx) + (dy * dy);
+		final double t = len2 <= 0 ? 0 : Math.max(0, Math.min(1, (((x - a[0]) * dx) + ((y - a[1]) * dy)) / len2));
+		final double px = a[0] + (dx * t);
+		final double py = a[1] + (dy * t);
+		return new double[]
+		{
+			t,
+			px,
+			py,
+			Math.hypot(px - x, py - y)
+		};
+	}
+
+	/** Pure (ADR-1012): the length of the edge's points from the point (px, py) of its stretch {@code seg} to its end. */
+	static double lengthLeft(int[][] pts, int seg, double px, double py)
+	{
+		double left = Math.hypot(pts[seg + 1][0] - px, pts[seg + 1][1] - py);
+		for (int n = seg + 1; (n + 1) < pts.length; n++)
+		{
+			left += Math.hypot(pts[n + 1][0] - pts[n][0], pts[n + 1][1] - pts[n][1]);
+		}
+		return left;
+	}
+
+	/** ADR-1012: the long edges the point (x, y, z) stands on, for the graph in use. */
+	static List<Join> joinsAt(int x, int y, int z, int band, Shut shut)
+	{
+		return joinsAt(_graph, x, y, z, band, shut);
+	}
+
+	/**
+	 * ADR-1012: the long edges a bot at (x, y, z) stands on - within {@value #EDGE_JOIN} of one of their stretches, no cliff between
+	 * ({@link #offroad}), the edge open for the band, the rest of it not leading into a closure of the bot's own. One join per edge, the cheapest; the cost is the walk to
+	 * the stretch ({@value #OFFROAD} per unit) plus the share of the edge's cost ({@link #edgeCost}: a trap, the danger) left from there.
+	 */
+	private static List<Join> joinsAt(Graph g, int x, int y, int z, int band, Shut shut)
+	{
+		final Joins j = joins(g);
+		if (j.grid().isEmpty())
+		{
+			return List.of();
+		}
+		final EdgeCosts costs = edgeCosts(g, band);
+		Map<Integer, Join> best = null;
+		final int cx = Math.floorDiv(x, JOIN_CELL);
+		final int cy = Math.floorDiv(y, JOIN_CELL);
+		for (int ox = -1; ox <= 1; ox++)
+		{
+			for (int oy = -1; oy <= 1; oy++)
+			{
+				final int[] cell = j.grid().get(packCell(cx + ox, cy + oy));
+				if (cell == null)
+				{
+					continue;
+				}
+				for (int i = 0; i < cell.length; i += 2)
+				{
+					final Edge e = j.edges()[cell[i]];
+					final int seg = cell[i + 1];
+					final int[] a = e.pts()[seg];
+					final int[] b = e.pts()[seg + 1];
+					final double[] p = nearestOn(a, b, x, y);
+					if (p[3] > EDGE_JOIN)
+					{
+						continue;
+					}
+					final int px = (int) Math.round(p[1]);
+					final int py = (int) Math.round(p[2]);
+					final int pz = (a.length < 3) || (b.length < 3) ? z : (int) Math.round(a[2] + ((b[2] - a[2]) * p[0]));
+					final int k = j.flat()[cell[i]];
+					if (!offroad(x, y, z, px, py, pz, EDGE_JOIN))
+					{
+						continue;
+					}
+					final double whole = costs != null ? costs.at()[k] : edgeCost(e, band);
+					if (Double.isInfinite(whole) || (whole == Double.MAX_VALUE))
+					{
+						continue; // Closed for the band (aggressive monsters far above it).
+					}
+					final double cost = (p[3] * OFFROAD) + (whole * Math.min(1.0, lengthLeft(e.pts(), seg, p[1], p[2]) / Math.max(1, e.len())));
+					final Join old = best == null ? null : best.get(cell[i]);
+					if ((old != null) && (old.cost() <= cost))
+					{
+						continue;
+					}
+					final Join join = new Join(e, seg, px, py, pz, cost, whole);
+					// The edge as a whole may be shut by a closure behind the bot: what counts is the step onto it and what is left of it.
+					if ((shut != null) && (shut.on(x, y, z, px, py, pz) || shut.on(join.walk().toArray(new int[0][]))))
+					{
+						continue;
+					}
+					if (best == null)
+					{
+						best = new HashMap<>();
+					}
+					best.put(cell[i], join);
+				}
+			}
+		}
+		return best == null ? List.of() : new ArrayList<>(best.values());
+	}
+
 	/** The Dijkstra of {@link #bandField}: from the road nodes near the point over the whole graph. */
 	private static Field buildField(Graph g, int x, int y, int z, int band, Shut shut, boolean landing)
 	{
@@ -1571,6 +1836,20 @@ public final class AiRoutes
 				{
 					e.len(),
 					e.node()
+				});
+			}
+		}
+		// ADR-1012: a bot on a long edge walks the rest of it - without this its only way on was back to the first node of the edge.
+		for (Join j : landing ? List.<Join> of() : joinsAt(g, x, y, z, band, shut))
+		{
+			final int to = j.edge().to();
+			if ((j.cost() < dist[to]) && !j.fromNode(dist))
+			{
+				dist[to] = j.cost();
+				pq.add(new double[]
+				{
+					j.cost(),
+					to
 				});
 			}
 		}
@@ -2091,9 +2370,14 @@ public final class AiRoutes
 	 * A road from near the bot to near the goal.
 	 * @param pts points to walk in order: the entry node, then the hops of each edge (each next point is a straight walk)
 	 * @param entry name of the first node, @param exit name of the last node
+	 * @param join ADR-1012: the road begins in the middle of a long edge ({@link #joinsAt}) - the node that edge leads to, else -1
 	 */
-	record Route(List<int[]> pts, double length, String entry, String exit)
+	record Route(List<int[]> pts, double length, String entry, String exit, int join)
 	{
+		Route(List<int[]> pts, double length, String entry, String exit)
+		{
+			this(pts, length, entry, exit, -1);
+		}
 	}
 
 	/**
@@ -2182,6 +2466,23 @@ public final class AiRoutes
 				});
 			}
 		}
+		// ADR-1012: the rest of a long edge the bot stands on (a node in skip - the bot could not get onto that edge here).
+		final Map<Integer, Join> joined = new HashMap<>();
+		for (Join j : joinsAt(g, x, y, z, band, shut))
+		{
+			final int to = j.edge().to();
+			if (!skip.contains(to) && !banned.contains(to) && (j.cost() < dist[to]) && !j.fromNode(dist))
+			{
+				dist[to] = j.cost();
+				leave.remove(to);
+				joined.put(to, j);
+				pq.add(new double[]
+				{
+					j.cost(),
+					to
+				});
+			}
+		}
 		if (pq.isEmpty())
 		{
 			final Set<Integer> notIn = new java.util.HashSet<>(skip);
@@ -2240,15 +2541,16 @@ public final class AiRoutes
 			cur = via[cur].from();
 		}
 		final AiGoalRoads.Exit back = leave.get(cur);
+		final Join join = joined.get(cur); // ADR-1012: the road begins in the middle of this edge; cur is the node it leads to.
 		if (edges.isEmpty() && (road == null))
 		{
-			if (back == null)
+			if ((back == null) && (join == null))
 			{
 				return null; // Entry = exit: the goal is near one node, walking straight is as good.
 			}
 		}
 		final List<int[]> pts = new ArrayList<>();
-		final Node entry = nodes[cur];
+		final Node entry = join == null ? nodes[cur] : nodes[join.edge().from()];
 		if (back != null)
 		{
 			final List<int[]> way = AiGoalRoads.walkPoints(back.road()); // Anchor -> goal: walked from its end, the anchor itself is the entry below.
@@ -2257,12 +2559,19 @@ public final class AiRoutes
 				pts.add(way.get(i));
 			}
 		}
-		pts.add(new int[]
+		if (join != null)
 		{
-			entry.x(),
-			entry.y(),
-			entry.z()
-		});
+			pts.addAll(join.walk());
+		}
+		else
+		{
+			pts.add(new int[]
+			{
+				entry.x(),
+				entry.y(),
+				entry.z()
+			});
+		}
 		for (Edge e : edges)
 		{
 			for (int i = 1; i < e.pts().length; i++)
@@ -2273,9 +2582,9 @@ public final class AiRoutes
 		if (road != null)
 		{
 			AiGoalRoads.appendTo(pts, road); // E10: one road to the goal itself.
-			return new Route(pts, best, entry.name(), AiGoalRoads.exitName(nodes[exit].name(), road));
+			return new Route(pts, best, entry.name(), AiGoalRoads.exitName(nodes[exit].name(), road), join == null ? -1 : cur);
 		}
-		return new Route(pts, best, entry.name(), nodes[exit].name());
+		return new Route(pts, best, entry.name(), nodes[exit].name(), join == null ? -1 : cur);
 	}
 
 	/** An open road leads to a node the goal is walked to from. */
@@ -2294,6 +2603,10 @@ public final class AiRoutes
 	/** @return the id of the entry node of a planned route (the first point), or -1 */
 	static int entryNode(Route route)
 	{
+		if (route.join() >= 0)
+		{
+			return route.join(); // ADR-1012: a road that begins in the middle of an edge - the node that edge leads to (no join into it again).
+		}
 		final int[] p = route.pts().get(0);
 		return nodeNear(p[0], p[1], 1);
 	}
