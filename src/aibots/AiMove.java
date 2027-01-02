@@ -937,7 +937,9 @@ final class AiMove
 				return Result.BLOCKED;
 			}
 		}
-		if (Math.hypot(player.getX() - _stillX, player.getY() - _stillY) >= STALL_MOVE)
+		// ADR-1012 (a player's world 01.01: 2 964 of 7 193 stalls of six hours were bots in the middle of a cast - the buffs and the cubic
+		// after a teleport; on a landing, where everybody stands on one point, two of them made a "trap"): a cast holds the bot, no obstacle does.
+		if ((Math.hypot(player.getX() - _stillX, player.getY() - _stillY) >= STALL_MOVE) || player.isCastingNow())
 		{
 			_stillX = player.getX();
 			_stillY = player.getY();

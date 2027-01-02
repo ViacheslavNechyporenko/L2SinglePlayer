@@ -94,6 +94,8 @@ final class AiLearned
 	/** N1: places a bot could not walk out of (watchdog, then /unstuck): [x, y, z, time / 1000]; saved in learned_routes.json. */
 	private static final List<int[]> TRAPS = new CopyOnWriteArrayList<>();
 	private static final int MAX_TRAPS = 300;
+	/** ADR-1012: the landings a refused trap was already written to the log for (one line per landing and server run). */
+	private static final Set<String> LANDINGS_LOGGED = ConcurrentHashMap.newKeySet();
 	/**
 	 * Traps known from the logs, always added on load (a server running an older build rewrites learned_routes.json without
 	 * "traps" - 05.11 night). The pit on the Gludio - lizardmen road: Ulion 12 h and Alex 7.5 h on 31.10.
@@ -339,6 +341,17 @@ final class AiLearned
 		ensureLoaded();
 		if (hasTrap(x, y, z))
 		{
+			return false;
+		}
+		// ADR-1012 (a player's world 01.01: 20 traps of a week lay on teleport landings; the one at Enchanted Valley, Southern Region shut its
+		// 33 roads for every bot): everybody lands on the same point - a bot that stood there twice proves no pit, so no trap is noted there.
+		final String landing = AiRoutes.landingAt(x, y, z);
+		if (landing != null)
+		{
+			if (LANDINGS_LOGGED.add(landing))
+			{
+				LOGGER.info("AiLearned: no trap at " + x + "," + y + "," + z + " (" + bot + " could not walk out) - a teleport lands there or a gatekeeper stands there: " + landing + ".");
+			}
 			return false;
 		}
 		if (AiWorldHealth.sick())

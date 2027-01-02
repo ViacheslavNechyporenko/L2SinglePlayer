@@ -232,6 +232,21 @@ public final class PerfTest
 				n.id()
 			});
 		}
+		// ADR-1012 (owner quiz 01.01: "the reference learns the joins"): the long edges the point stands on are entries too - the same
+		// ones the module takes (AiRoutes.joinsAt; they are checked by tools\edge_join_test), so the search itself is still compared bit for bit.
+		for (AiRoutes.Join j : AiRoutes.joinsAt(x, y, z, band, null))
+		{
+			final int to = j.edge().to();
+			if ((j.cost() < dist[to]) && !j.fromNode(dist))
+			{
+				dist[to] = j.cost();
+				pq.add(new double[]
+				{
+					j.cost(),
+					to
+				});
+			}
+		}
 		if (pq.isEmpty())
 		{
 			refRelaxedEntries(nodes, x, y, null, dist, pq);
@@ -282,6 +297,21 @@ public final class PerfTest
 				dist[n.id()],
 				n.id()
 			});
+		}
+		final java.util.Map<Integer, AiRoutes.Join> joined = new java.util.HashMap<>(); // ADR-1012: as in refField.
+		for (AiRoutes.Join j : AiRoutes.joinsAt(x, y, z, band, null))
+		{
+			final int to = j.edge().to();
+			if (!skip.contains(to) && !banned.contains(to) && (j.cost() < dist[to]) && !j.fromNode(dist))
+			{
+				dist[to] = j.cost();
+				joined.put(to, j);
+				pq.add(new double[]
+				{
+					j.cost(),
+					to
+				});
+			}
 		}
 		if (pq.isEmpty())
 		{
@@ -347,18 +377,26 @@ public final class PerfTest
 			edges.add(0, via[cur]);
 			cur = via[cur].from();
 		}
-		if (edges.isEmpty())
+		final AiRoutes.Join join = joined.get(cur);
+		if (edges.isEmpty() && (join == null))
 		{
 			return null;
 		}
 		final List<int[]> pts = new ArrayList<>();
-		final Node entry = nodes[cur];
-		pts.add(new int[]
+		final Node entry = join == null ? nodes[cur] : nodes[join.edge().from()];
+		if (join != null)
 		{
-			entry.x(),
-			entry.y(),
-			entry.z()
-		});
+			pts.addAll(join.walk());
+		}
+		else
+		{
+			pts.add(new int[]
+			{
+				entry.x(),
+				entry.y(),
+				entry.z()
+			});
+		}
 		for (Edge e : edges)
 		{
 			for (int i = 1; i < e.pts().length; i++)
